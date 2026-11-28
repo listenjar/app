@@ -1,9 +1,9 @@
 // Search, in two modes behind one field. Podcasts asks Apple's directory
 // (directory.dart) and opens shows to look at or follow; before anything is
 // typed it shows the region's charts. YouTube asks YouTube from this device
-// (youtube.dart): a video plays free as an episode of its own, while
-// following a playlist or channel is Listenjar Cloud's, which keeps it as a
-// podcast for every app. A pasted link says what it is: a podcast feed
+// (youtube.dart): a video plays free as an episode of its own, and a
+// playlist or channel opens at once to look at and play from, while
+// following one takes a plan. A pasted link says what it is: a podcast feed
 // opens, a YouTube link switches to YouTube.
 import 'dart:async';
 
@@ -276,10 +276,20 @@ final class _SearchPageState extends State<SearchPage> {
 
   /// Playlists and channels take a plan; they stream here at once, and on
   /// a plan with Listenjar Cloud they upload too.
-  Future<void> _follow(String url, String title) async {
+  Future<void> _follow(String url, String title, {SearchResult? found}) async {
     final link = parseYouTubeLink(url);
     if (link == null) return;
-    await _run(url, () => followYouTube(context, link, '“$title”'), 'Couldn’t follow that');
+    await _run(url, () => followYouTube(context, link, '“$title”', found: found), 'Couldn’t follow that');
+  }
+
+  /// Opens a playlist or channel to look at, at once with what search
+  /// [found] of it.
+  void _openYouTube(YouTubeLink link, {SearchResult? found}) {
+    doneTyping();
+    final show = Services.of(context).podcasts.openYouTubeNow(link, found: found);
+    unawaited(Navigator.of(context).push(pageRoute(
+      show == null ? ShowPage.youtube(link: link) : ShowPage(podcastId: show.id),
+    )));
   }
 
   /// Adds the video to [own], a podcast of the listener's own, or to a new
@@ -495,7 +505,7 @@ final class _SearchPageState extends State<SearchPage> {
         onTap: link == null
           ? null
           : r.kind != SourceRefKind.video
-            ? () => unawaited(_follow(r.url, r.title))
+            ? () => _openYouTube(link, found: r)
             : episode != null
               ? () {
                   doneTyping();
@@ -512,7 +522,7 @@ final class _SearchPageState extends State<SearchPage> {
           ? (busy ? const _Spinner() : null)
           : r.kind == SourceRefKind.video
             ? _videoActions(context, link, r, episode, play: !compact)
-            : _followButton(context, r.url, r.title),
+            : _followButton(context, r.url, r.title, found: r),
       );
     });
   }
@@ -586,14 +596,18 @@ final class _SearchPageState extends State<SearchPage> {
   }
 
   /// Follow: it lists here at once, and uploads on a plan with Listenjar
-  /// Cloud. Without a plan, says
-  /// what following takes.
-  Widget _followButton(BuildContext context, String url, String title) => TextButton.icon(
-    style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm),
-    onPressed: () => unawaited(_follow(url, title)),
-    icon: const GlyphIcon(Glyphs.plus, size: 18),
-    label: const Text('Follow'),
-  );
+  /// Cloud. Without a plan, says what following takes. Followed already, it
+  /// opens the show.
+  Widget _followButton(BuildContext context, String url, String title, {SearchResult? found}) {
+    final known = Services.of(context).library.podcastBySource(url);
+    final following = known != null && known.followed;
+    return TextButton.icon(
+      style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm),
+      onPressed: following ? () => Navigation.of(context).openShow(known.id) : () => unawaited(_follow(url, title, found: found)),
+      icon: GlyphIcon(following ? Glyphs.check : Glyphs.plus, size: 18),
+      label: Text(following ? 'Following' : 'Follow'),
+    );
+  }
 
   Widget _linkCard(BuildContext context, YouTubeLink link) {
     final text = Theme.of(context).textTheme;
@@ -616,8 +630,8 @@ final class _SearchPageState extends State<SearchPage> {
               video
                 ? 'Plays here as an episode of its own. Free, on this device.'
                 : hasCloud(Services.of(context).account.user)
-                  ? 'Follow it here, and as a podcast for any podcast app.'
-                  : 'Follow it. Its videos stream from YouTube.',
+                  ? 'Open it to listen here, or follow it as a podcast for any podcast app.'
+                  : 'Open it to listen. Its videos stream from YouTube.',
               style: text.bodySmall!.copyWith(color: brand.fgSoft),
             ),
           ]),
@@ -627,8 +641,11 @@ final class _SearchPageState extends State<SearchPage> {
           const _Spinner()
         else if (video)
           _videoActions(context, link, null, _videoEpisode(link))
-        else
+        else ...[
+          TextButton(style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm), onPressed: () => _openYouTube(link), child: const Text('Open')),
+          const SizedBox(width: 8),
           _followButton(context, link.url, kindLabel(link.kind)),
+        ],
       ]),
     );
   }
@@ -682,7 +699,7 @@ final class _SearchPageState extends State<SearchPage> {
         ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 560),
           child: Text(
-            'Search YouTube or paste a link. Any single video plays here as an episode, free, straight from YouTube to this device. '
+            'Search YouTube or paste a link. Any video plays here as an episode, free, straight from YouTube to this device. '
             'Following a playlist or a channel makes it a show here with Local YouTube, and a feed for any podcast app with Cloud.',
             style: text.bodyMedium!.copyWith(color: brand.fgSoft),
           ),

@@ -19,7 +19,9 @@ import 'account.dart';
 import 'directory.dart';
 import 'downloads.dart';
 import 'feeds.dart';
+import 'free_plan.dart';
 import 'library.dart';
+import 'links.dart';
 import 'marks.dart';
 import 'menu.dart';
 import 'player.dart';
@@ -66,6 +68,7 @@ final class Navigation {
   NavigationTarget? target;
 
   void openShow(int podcastId) => target?.openShow(podcastId);
+  void openYouTube(YouTubeLink link) => target?.openYouTube(link);
   void openNowPlaying() => target?.openNowPlaying();
   void openSearch({String? query, bool youtube = false, String? into}) =>
     target?.openSearch(query: query, youtube: youtube, into: into);
@@ -79,6 +82,9 @@ final class Navigation {
 
 abstract interface class NavigationTarget {
   void openShow(int podcastId);
+
+  /// A YouTube playlist or channel, followed or to look at.
+  void openYouTube(YouTubeLink link);
   void openNowPlaying();
   /// [into] is a Listenjar Cloud podcast of the listener's own that the
   /// videos found go into, with one click each.
@@ -304,7 +310,7 @@ final class PlayButton extends StatelessWidget {
               onPressed: () {
                 if (playing) return unawaited(player.pause());
                 doneTyping();
-                unawaited(player.playEpisode(episode, oldestFirst: ShowOrder.of(context)));
+                unawaited(startEpisode(context, episode, oldestFirst: ShowOrder.of(context)));
               },
               icon: loading
                 ? SizedBox.square(
@@ -368,7 +374,7 @@ final class DownloadButton extends StatelessWidget {
       DownloadState.none => (
         'Download',
         GlyphIcon(Glyphs.downloadCircle, size: 22, color: p.fgSoft),
-        () => downloads.download(episode),
+        () => downloadEpisode(context, episode),
       ),
       DownloadState.queued => (
         'Waiting to download · Cancel',
@@ -396,7 +402,7 @@ final class DownloadButton extends StatelessWidget {
       DownloadState.failed => (
         '${episode.downloadError ?? 'The download failed'} · Try again',
         GlyphIcon(Glyphs.alert, size: 22, color: p.danger),
-        () => downloads.download(episode),
+        () => downloadEpisode(context, episode),
       ),
     };
     return Tooltip(
@@ -418,11 +424,11 @@ List<Widget> episodeActions(BuildContext context, PodcastEpisode e, {bool showLi
   final current = s.player.current?.id == e.id;
   return [
     if (!current) ...[
-      MenuEntry('Play next', icon: Glyphs.queue, onPressed: () => s.library.playNext(e.id)),
+      MenuEntry('Play next', icon: Glyphs.queue, onPressed: () => unawaited(queueEpisodes(context, [e], first: true))),
       if (queued)
         MenuEntry('Remove from Up Next', icon: Glyphs.queueRemove, onPressed: () => s.library.dequeue(e.id))
       else
-        MenuEntry('Play last', icon: Glyphs.queueAdd, onPressed: () => s.library.playLast([e.id])),
+        MenuEntry('Play last', icon: Glyphs.queueAdd, onPressed: () => unawaited(queueEpisodes(context, [e]))),
     ],
     if (e.played)
       MenuEntry('Mark as unplayed', icon: Glyphs.rewind, onPressed: () => s.library.setPlayed([e.id], false))
@@ -435,7 +441,7 @@ List<Widget> episodeActions(BuildContext context, PodcastEpisode e, {bool showLi
         }
       }),
     if (e.downloadState == DownloadState.none || e.downloadState == DownloadState.failed)
-      MenuEntry('Download', icon: Glyphs.download, onPressed: () => unawaited(s.downloads.download(e)))
+      MenuEntry('Download', icon: Glyphs.download, onPressed: () => unawaited(downloadEpisode(context, e)))
     else
       MenuEntry('Delete download', icon: Glyphs.trash, danger: true, onPressed: () => unawaited(s.downloads.delete(e))),
     if (showLink) MenuEntry('Go to show', icon: Glyphs.podcast, onPressed: () => Navigation.of(context).openShow(e.podcastId)),
@@ -628,6 +634,62 @@ Widget rowsPanel(List<Widget> rows) => Builder(builder: (context) {
     ),
   );
 });
+
+/// [rowsPanel] as a sliver, its rows built as they scroll into view.
+/// [indexOf] says where a row went by its key.
+Widget sliverRowsPanel({required int count, required Widget Function(BuildContext context, int index) row, int? Function(Key key)? indexOf}) =>
+  Builder(builder: (context) {
+    final p = brand.Surface.of(context);
+    return DecoratedSliver(
+      decoration: BoxDecoration(
+        color: p.panel,
+        borderRadius: BorderRadius.circular(brand.radiusTile + 4),
+        boxShadow: p.onInk ? null : const [brand.shadowSoft],
+      ),
+      sliver: SliverPadding(
+        padding: const EdgeInsets.all(6),
+        sliver: SliverList.separated(
+          itemCount: count,
+          itemBuilder: row,
+          separatorBuilder: (_, _) => Divider(height: 1, thickness: 1, indent: 12, endIndent: 12, color: p.line),
+          findItemIndexCallback: indexOf,
+        ),
+      ),
+    );
+  });
+
+/// Rows on their way, as [EpisodeRow] lays them out: the videos of a
+/// playlist or channel YouTube is listing.
+List<Widget> episodeSkeletons(int count) => [for (var i = 0; i < count; i++) _EpisodeSkeleton(i)];
+
+final class _EpisodeSkeleton extends StatelessWidget {
+  const _EpisodeSkeleton(this.index);
+  final int index;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = brand.Surface.of(context);
+    final width = MediaQuery.sizeOf(context).width < 520 ? 80.0 : 96.0;
+    Widget bar(double factor, double height) => FractionallySizedBox(
+      widthFactor: factor,
+      child: Container(height: height, decoration: BoxDecoration(color: p.track, borderRadius: BorderRadius.circular(4))),
+    );
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
+      child: Row(children: [
+        Container(width: width, height: width * 9 / 16, decoration: BoxDecoration(color: p.track, borderRadius: BorderRadius.circular(8))),
+        const SizedBox(width: 14),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            bar(0.12, 11),
+            const SizedBox(height: 8),
+            bar(0.62 - index % 4 * 0.08, 14),
+          ]),
+        ),
+      ]),
+    );
+  }
+}
 
 /// A section's heading, in the display voice, with an optional action.
 Widget sectionHeading(BuildContext context, String title, {Widget? action, double top = 32}) => Padding(
@@ -1053,7 +1115,7 @@ final class _ShowNotesState extends State<ShowNotes> {
 
   Future<void> _seek(PodcastEpisode episode, Duration position) async {
     final player = Services.of(context).player;
-    if (player.current?.id != episode.id) await player.playEpisode(episode);
+    if (player.current?.id != episode.id && !await startEpisode(context, episode)) return;
     await player.seek(position);
     if (!player.playing) await player.play();
   }

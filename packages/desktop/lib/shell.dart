@@ -18,6 +18,7 @@ import 'downloads_page.dart';
 import 'home_page.dart';
 import 'library.dart' show Library, Podcast;
 import 'library_page.dart';
+import 'links.dart' show YouTubeLink;
 import 'marks.dart';
 import 'now_playing.dart';
 import 'plans.dart';
@@ -256,6 +257,17 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
       return;
     }
     _push(_section == Section.settings ? Section.library : _section, ShowPage(podcastId: podcastId));
+  }
+
+  @override
+  void openYouTube(YouTubeLink link) {
+    if (Services.of(context).podcasts.openYouTubeNow(link) case final show?) return openShow(show.id);
+    final page = ShowPage.youtube(link: link);
+    if (_sidebarShow != null) {
+      _front?.push(_route(page));
+    } else {
+      _push(_section == Section.settings ? Section.library : _section, page);
+    }
   }
 
   @override

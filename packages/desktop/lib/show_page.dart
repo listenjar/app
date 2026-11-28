@@ -2,7 +2,10 @@
 // it's about, play, Follow, and every episode, newest first (a serial show's in order), filtered to the unplayed or the downloaded and
 // searchable by title and show notes. Opened
 // from the library, search or an episode; a show looked at from search is
-// in the library unfollowed until the listener follows it. A podcast of the
+// in the library unfollowed until the listener follows it. A YouTube
+// playlist or channel looked at lists its videos as the listener scrolls
+// (youtube_listing.dart), with no searching or filtering what hasn't been
+// listed. A podcast of the
 // listener's own is filled from Search instead. Every show opens here,
 // whatever the plan: on one with Listenjar Cloud, a YouTube playlist,
 // channel or podcast of the listener's own is a classic podcast Listenjar
@@ -10,6 +13,7 @@
 // with nothing uploaded yet isn't in the library, and opens by its feed.
 import 'dart:async';
 
+import 'package:cancellation_token/cancellation_token.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -18,29 +22,37 @@ import 'package:url_launcher/url_launcher.dart';
 import 'artwork.dart' show UnreadablePicture, artworkExtensions;
 import 'backend/api.dart' show Feed, FeedVisibility, Plan, SourceKind;
 import 'cloud.dart' show StorageFullNotice, failure, listenIn, podcastApps, removeCloudFeed;
+import 'free_plan.dart';
 import 'hosted_feed.dart';
 import 'library.dart';
+import 'links.dart';
 import 'marks.dart';
 import 'menu.dart';
 import 'net.dart';
 import 'podcast_apps.dart' show PodcastApp;
 import 'plans.dart' show showPlans;
-import 'shared_links.dart' show OwnPodcast;
+import 'shared_links.dart' show OwnPodcast, followShow;
 import 'sync.dart' show PlanLimit;
 import 'shell.dart';
 import 'sleeve.dart';
 import 'theme.dart' as brand;
 import 'ui.dart';
+import 'youtube_listing.dart';
 
 final class ShowPage extends StatefulWidget {
-  const ShowPage({super.key, required int this.podcastId}) : feedId = null;
+  const ShowPage({super.key, required int this.podcastId}) : feedId = null, link = null;
 
   /// A Listenjar feed with nothing uploaded yet, so no show in the library:
   /// its page, which becomes the show's once the first upload lands.
-  const ShowPage.feed({super.key, required String this.feedId}) : podcastId = null;
+  const ShowPage.feed({super.key, required String this.feedId}) : podcastId = null, link = null;
+
+  /// A YouTube channel by a link only YouTube knows the channel of (its
+  /// @handle): its page, which becomes the show's once YouTube says.
+  const ShowPage.youtube({super.key, required YouTubeLink this.link}) : podcastId = null, feedId = null;
 
   final int? podcastId;
   final String? feedId;
+  final YouTubeLink? link;
 
   @override
   State<ShowPage> createState() => _ShowPageState();
@@ -56,9 +68,13 @@ final class _ShowPageState extends State<ShowPage> {
   final _query = TextEditingController();
   final _queryFocus = FocusNode();
 
-  /// Long back catalogues show this many at first.
-  static const _page = 100;
-  int _shown = _page;
+  /// The show [ShowPage.link] turned out to be, or why YouTube didn't say.
+  int? _linked;
+  Object? _linkFailed;
+  final _life = CancellationToken();
+
+  /// The videos of a playlist or channel not followed, as they list.
+  YouTubeListing? _listing;
 
   /// The show's Listenjar feed's episodes, while it has one.
   FeedEpisodes? _hosted;
@@ -75,6 +91,30 @@ final class _ShowPageState extends State<ShowPage> {
     unawaited(podcastApps.then((apps) {
       if (mounted) setState(() => _apps = apps);
     }));
+    if (widget.link case final link?) unawaited(_open(link));
+  }
+
+  Future<void> _open(YouTubeLink link) async {
+    setState(() => _linkFailed = null);
+    try {
+      final token = _life.merge(TimeoutCancellationToken(const Duration(seconds: 30)));
+      final show = await Services.of(context).podcasts.openYouTube(link, token);
+      if (mounted) setState(() => _linked = show.id);
+    } catch (e) {
+      if (mounted) setState(() => _linkFailed = e is CancelledException ? 'YouTube took too long to answer' : e);
+    }
+  }
+
+  /// [show]'s listing while it's a playlist or channel only looked at.
+  YouTubeListing? _listingFor(Podcast? show) {
+    final looking = show != null && show.kind == PodcastKind.youtubeFeed && !show.followed ? show : null;
+    if (looking?.id == _listing?.podcast) return _listing;
+    _listing?.dispose();
+    final s = Services.of(context);
+    _listing = looking == null
+      ? null
+      : (YouTubeListing(s.library, s.youtube, looking.id, parseYouTubeLink(looking.feedUrl)!)..addListener(_changed));
+    return _listing;
   }
 
   FeedEpisodes? _hostedFor(Feed? feed) {
@@ -91,6 +131,8 @@ final class _ShowPageState extends State<ShowPage> {
 
   @override
   void dispose() {
+    _life.cancel();
+    _listing?.dispose();
     _hosted?.dispose();
     _query.dispose();
     _queryFocus.dispose();
@@ -103,7 +145,8 @@ final class _ShowPageState extends State<ShowPage> {
     return ListenableBuilder(
       listenable: Listenable.merge([s.library, s.podcasts, s.feeds, s.account]),
       builder: (context, _) {
-        final show = switch (widget.podcastId) {
+        if (widget.link case final link? when _linked == null) return _opening(context, link);
+        final show = switch (widget.podcastId ?? _linked) {
           final id? => s.library.podcast(id),
           null => s.library.podcasts.where((p) => p.cloudFeedId == widget.feedId).firstOrNull,
         };
@@ -117,15 +160,17 @@ final class _ShowPageState extends State<ShowPage> {
           ]);
         }
         final own = feed != null ? feed.source == null : show!.isOwn;
-        final episodes = show == null
+        final listing = _listingFor(show);
+        final all = show == null
           ? const <PodcastEpisode>[]
           : s.library.episodes(show.id, filter: _filter, oldestFirst: _firstFirst(show), query: _query.text);
+        final episodes = listing == null ? all : all.take(listing.shown).toList();
         final query = _query.text.trim();
         const p = brand.Palette.ink;
         final page = SleevePage(
           artwork: feed?.imageUrl ?? show?.artworkUrl,
           title: show?.title ?? feed!.title,
-          info: _info(context, show, feed, own),
+          info: _info(context, show, feed, own, listed: listing == null ? null : episodes),
           actions: [
             // A podcast of the listener's own shares its public page, and
             // nothing while it's private: its RSS address is theirs alone.
@@ -140,6 +185,7 @@ final class _ShowPageState extends State<ShowPage> {
               ),
             glassMore(_menu(context, show, feed, own)),
           ],
+          rows: _rows(context, show, hosted, own, episodes, listing),
           children: [
             if (feed != null && s.feeds.storageFull) ...[const StorageFullNotice(), const SizedBox(height: 16)],
             if (show != null && s.podcasts.paused(show)) ...[
@@ -162,10 +208,12 @@ final class _ShowPageState extends State<ShowPage> {
               const SizedBox(height: 28),
             ],
             if (show != null) ...[
-              _toolbar(context, show, episodes),
-              const SizedBox(height: 12),
+              if (listing == null) ...[
+                _toolbar(context, show, episodes),
+                const SizedBox(height: 12),
+              ],
             ],
-            if (episodes.isEmpty)
+            if (episodes.isEmpty && listing == null && !(show != null && _listingWhole(show)))
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 24),
                 child: Text(
@@ -176,6 +224,7 @@ final class _ShowPageState extends State<ShowPage> {
                       EpisodeFilter.downloaded => 'No downloaded episodes match “$query”.',
                     },
                     EpisodeFilter.all when own => 'Add videos: search YouTube or paste a video link, and it’s added here.',
+                    EpisodeFilter.all when show?.kind == PodcastKind.youtubeFeed => 'No videos here yet.',
                     EpisodeFilter.all when show == null => 'Its videos arrive here as they upload.',
                     EpisodeFilter.all => 'This feed lists no episodes with audio.',
                     EpisodeFilter.unplayed => 'You’ve heard every episode.',
@@ -184,38 +233,6 @@ final class _ShowPageState extends State<ShowPage> {
                   style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: p.fgSoft),
                 ),
               )
-            else ...[
-              rowsPanel([
-                for (final e in episodes.take(_shown))
-                  EpisodeRow(
-                    episode: e,
-                    thumbnail: true,
-                    trailing: !own ? null : IconButton(
-                      tooltip: 'Remove episode',
-                      visualDensity: VisualDensity.compact,
-                      onPressed: switch (hosted) {
-                        null => () => s.library.removeEpisode(e.id),
-                        final h => switch (h.of(e)) {
-                          final up? when !h.removing.contains(up.id) => () => unawaited(h.remove(up)),
-                          _ => null,
-                        },
-                      },
-                      icon: GlyphIcon(Glyphs.close, size: 17, color: p.fgFaint),
-                    ),
-                  ),
-              ]),
-              if (episodes.length > _shown)
-                Padding(
-                  padding: const EdgeInsets.only(top: 16),
-                  child: Center(
-                    child: TextButton(
-                      style: brand.button(brand.Tone.quietOnInk, brand.ButtonSize.sm),
-                      onPressed: () => setState(() => _shown += _page),
-                      child: Text('Show ${(episodes.length - _shown).clamp(0, _page)} more'),
-                    ),
-                  ),
-                ),
-            ],
           ],
         );
         final ordered = show == null ? page : ShowOrder(oldestFirst: _firstFirst(show), child: page);
@@ -224,8 +241,108 @@ final class _ShowPageState extends State<ShowPage> {
     );
   }
 
-  /// A playlist or channel here without a plan: what it has still plays,
-  /// and new videos wait until there's a plan again.
+  /// Whether [show], just followed, is having its whole listing read.
+  bool _listingWhole(Podcast show) =>
+    show.kind == PodcastKind.youtubeFeed && show.refreshedAt == null && Services.of(context).podcasts.refreshing.contains(show.id);
+
+  /// The episodes, each row built as it scrolls into view. Near the end of
+  /// what's listed of a playlist or channel looked at, the next page loads.
+  Widget _rows(BuildContext context, Podcast? show, FeedEpisodes? hosted, bool own, List<PodcastEpisode> episodes, YouTubeListing? listing) {
+    final s = Services.of(context);
+    const p = brand.Palette.ink;
+    final coming = listing != null
+      ? !listing.ended && listing.error == null
+      : show != null && _listingWhole(show) && _filter == EpisodeFilter.all && _query.text.isEmpty;
+    final skeletons = episodeSkeletons(!coming ? 0 : episodes.isEmpty ? 8 : 3);
+    final count = episodes.length + skeletons.length;
+    return SliverMainAxisGroup(slivers: [
+      if (count > 0)
+        sliverRowsPanel(
+          count: count,
+          indexOf: (key) => switch (key) {
+            ValueKey<int>(value: final id) => switch (episodes.indexWhere((e) => e.id == id)) {
+              -1 => null,
+              final i => i,
+            },
+            _ => null,
+          },
+          row: (context, i) {
+            if (i >= episodes.length - _ahead) unawaited(listing?.more());
+            if (i >= episodes.length) return skeletons[i - episodes.length];
+            final e = episodes[i];
+            return EpisodeRow(
+              key: ValueKey(e.id),
+              episode: e,
+              thumbnail: true,
+              trailing: !own ? null : IconButton(
+                tooltip: 'Remove episode',
+                visualDensity: VisualDensity.compact,
+                onPressed: switch (hosted) {
+                  null => () => s.library.removeEpisode(e.id),
+                  final h => switch (h.of(e)) {
+                    final up? when !h.removing.contains(up.id) => () => unawaited(h.remove(up)),
+                    _ => null,
+                  },
+                },
+                icon: GlyphIcon(Glyphs.close, size: 17, color: p.fgFaint),
+              ),
+            );
+          },
+        ),
+      if (listing?.error case final error?)
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: EdgeInsets.only(top: episodes.isEmpty ? 0 : 16),
+            child: _listFailed(context, error, episodes.isEmpty ? 'Couldn’t list its videos' : 'Couldn’t list more videos', () => unawaited(listing!.retry())),
+          ),
+        )
+      else if (listing != null && listing.ended && episodes.isEmpty)
+        SliverToBoxAdapter(
+          child: Text('No videos here yet.', style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: brand.snowSoft)),
+        ),
+    ]);
+  }
+
+  /// How many rows from the end the next page is asked for: YouTube takes
+  /// about half a second over it.
+  static const _ahead = 40;
+
+  Widget _listFailed(BuildContext context, Object error, String message, VoidCallback retry) => Row(children: [
+    Expanded(child: problem(context, unreachable(error) ? '$message: YouTube didn’t answer.' : '$message.', error)),
+    const SizedBox(width: 8),
+    TextButton(style: brand.button(brand.Tone.quietOnInk, brand.ButtonSize.sm), onPressed: retry, child: const Text('Try again')),
+  ]);
+
+  /// A channel by its @handle, while YouTube says which it is.
+  Widget _opening(BuildContext context, YouTubeLink link) {
+    final wide = MediaQuery.sizeOf(context).width >= wideWidth;
+    final handle = Uri.decodeComponent(link.id);
+    return SleevePage(
+      artwork: null,
+      title: handle.replaceFirst('@', ''),
+      info: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(
+          kindLabel(link.kind),
+          style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: brand.snowSoft, fontSize: 14, fontWeight: FontWeight.w600, height: 1.3),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          handle,
+          style: Theme.of(context).textTheme.headlineMedium!.copyWith(color: brand.snow, fontSize: wide ? 40 : 28, height: wide ? 1.08 : 1.1),
+        ),
+      ]),
+      rows: _linkFailed != null ? null : Builder(builder: (context) {
+        final rows = episodeSkeletons(8);
+        return sliverRowsPanel(count: rows.length, row: (_, i) => rows[i]);
+      }),
+      children: [
+        if (_linkFailed case final error?) _listFailed(context, error, 'Couldn’t open this channel', () => unawaited(_open(link))),
+      ],
+    );
+  }
+
+  /// A playlist or channel here without a plan: what it has plays one
+  /// episode at a time, and new videos wait until there's a plan again.
   Widget _paused(BuildContext context) {
     final signedIn = Services.of(context).account.user != null;
     return Container(
@@ -236,7 +353,7 @@ final class _ShowPageState extends State<ShowPage> {
         const SizedBox(width: 10),
         Expanded(
           child: Text(
-            'New videos are paused: following playlists and channels takes a plan. Everything here still plays.',
+            'New videos are paused: following playlists and channels takes a plan. Episodes here still play, one at a time.',
             style: Theme.of(context).textTheme.bodySmall!.copyWith(color: brand.snow),
           ),
         ),
@@ -255,14 +372,17 @@ final class _ShowPageState extends State<ShowPage> {
   /// What sits under the hero (beside the artwork on a wide window): who
   /// makes it, its title, play and the show's actions, and what it's about.
   /// [feed] is the show's Listenjar feed, when it has one; [show] is null
-  /// for a feed with nothing uploaded yet.
-  Widget _info(BuildContext context, Podcast? show, Feed? feed, bool own) {
+  /// for a feed with nothing uploaded yet. [listed] are the videos so far of
+  /// a playlist or channel looked at.
+  Widget _info(BuildContext context, Podcast? show, Feed? feed, bool own, {List<PodcastEpisode>? listed}) {
     final s = Services.of(context);
     final text = Theme.of(context).textTheme;
     final wide = MediaQuery.sizeOf(context).width >= wideWidth;
     final about = (show?.description ?? '').replaceAll(RegExp(r'<[^>]+>'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
     // A serial show plays on from its first unplayed episode.
-    final newest = show == null
+    final newest = listed != null
+      ? listed.where((e) => !e.played).firstOrNull ?? listed.firstOrNull
+      : show == null
       ? null
       : s.library.episodes(show.id, filter: EpisodeFilter.unplayed, oldestFirst: show.serial).firstOrNull ??
         s.library.episodes(show.id, oldestFirst: show.serial).firstOrNull;
@@ -270,7 +390,13 @@ final class _ShowPageState extends State<ShowPage> {
     // Signed out, a Listenjar feed's show stays and plays, but the feed
     // isn't there to manage.
     final note = show?.cloudFeedId != null && feed == null ? 'One of your Listenjar feeds. Sign in, in Settings, to manage it.' : null;
-    final author = own ? 'Podcast of your own' : show?.author ?? '';
+    final author = switch (show) {
+      _ when own => 'Podcast of your own',
+      // A channel is its own author.
+      Podcast(kind: PodcastKind.youtubeFeed, :final author, :final title, :final feedUrl) when author == title =>
+        kindLabel(parseYouTubeLink(feedUrl)?.kind ?? SourceKind.channel),
+      _ => show?.author ?? '',
+    };
     final video = switch (feed?.source) {
       final source? when source.kind == SourceKind.video && s.account.user?.plan == Plan.paid => source.url,
       _ => null,
@@ -317,9 +443,9 @@ final class _ShowPageState extends State<ShowPage> {
           SleeveCircle(
             icon: Glyphs.plus,
             tooltip: show.isYouTube ? 'Add to Library' : 'Follow',
-            onPressed: () => s.podcasts.followShow(show),
+            onPressed: () => unawaited(followShow(context, show)),
           ),
-        if (show?.refreshes ?? false)
+        if (listed == null && (show?.refreshes ?? false))
           SleeveCircle(
             icon: Glyphs.sync,
             tooltip: 'Check for new episodes',
@@ -414,10 +540,10 @@ final class _ShowPageState extends State<ShowPage> {
         ],
         const MenuDivider(),
       ],
-      if (show != null) ...[
+      if (show != null && _listing == null) ...[
         MenuEntry('Mark all as played', icon: Glyphs.checkDouble, onPressed: () => s.library.setAllPlayed(show.id, true)),
         MenuEntry('Add unplayed to Up Next', icon: Glyphs.queueAdd, onPressed: () {
-          s.library.playLast([for (final e in s.library.episodes(show.id, filter: EpisodeFilter.unplayed, oldestFirst: true)) e.id]);
+          unawaited(queueEpisodes(context, s.library.episodes(show.id, filter: EpisodeFilter.unplayed, oldestFirst: true)));
         }),
         if (show.kind == PodcastKind.rss && feed == null)
           MenuEntry('Copy feed link', icon: Glyphs.link, onPressed: () => unawaited(copyText(context, show.feedUrl, 'Feed link copied.'))),
@@ -504,10 +630,7 @@ final class _ShowPageState extends State<ShowPage> {
     Widget chip(EpisodeFilter filter, String label) {
       final on = _filter == filter;
       return TextButton(
-        onPressed: () => setState(() {
-          _filter = filter;
-          _shown = _page;
-        }),
+        onPressed: () => setState(() => _filter = filter),
         style: TextButton.styleFrom(
           backgroundColor: on ? brand.accent : brand.inkTile,
           foregroundColor: on ? brand.white : brand.snow,
@@ -565,10 +688,7 @@ final class _ShowPageState extends State<ShowPage> {
   /// Narrows the episodes to those whose title or show notes hold every word typed.
   Widget _searchField(BuildContext context) {
     final text = Theme.of(context).textTheme;
-    void clear() => setState(() {
-      _query.clear();
-      _shown = _page;
-    });
+    void clear() => setState(_query.clear);
     return ListenableBuilder(
       listenable: _queryFocus,
       builder: (context, _) {
@@ -594,7 +714,7 @@ final class _ShowPageState extends State<ShowPage> {
                   // A tap anywhere else puts the keyboard away; Flutter only
                   // does that for a mouse on a phone, not a finger.
                   onTapOutside: (_) => _queryFocus.unfocus(),
-                  onChanged: (_) => setState(() => _shown = _page),
+                  onChanged: (_) => setState(() {}),
                   style: text.bodyMedium!.copyWith(color: brand.snow, height: 1.2),
                   cursorColor: brand.accentLight,
                   decoration: InputDecoration(

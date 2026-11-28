@@ -32,6 +32,8 @@ release older than the bundle in use, or one that fails to evaluate, is never ru
 | [library.dart](packages/desktop/lib/library.dart) | Shows, episodes, Up Next and settings, in SQLite (`library.sqlite`) |
 | [rss.dart](packages/desktop/lib/rss.dart) | Fetches and parses RSS and Atom feeds and OPML, from the address as given (`http` too, as AntennaPod does) |
 | [podcasts.dart](packages/desktop/lib/podcasts.dart) | Following, refreshing (conditional GETs) and OPML import and export |
+| [youtube_listing.dart](packages/desktop/lib/youtube_listing.dart) | A YouTube playlist or channel looked at and not followed: its videos, a page at a time as the listener scrolls |
+| [free_plan.dart](packages/desktop/lib/free_plan.dart) | What Free may do with YouTube: the one-episode question, and the plans for queueing and downloading |
 | [directory.dart](packages/desktop/lib/directory.dart) | Search and top charts from Apple's podcast directory, as AntennaPod uses |
 | [player.dart](packages/desktop/lib/player.dart) | [just_audio](https://pub.dev/packages/just_audio) behind [audio_service](https://pub.dev/packages/audio_service): the lock screen, notification, headphones and media keys |
 | [downloads.dart](packages/desktop/lib/downloads.dart) | Episode downloads ([background_downloader](https://pub.dev/packages/background_downloader)), YouTube's through youtubei, and the storage rules (`tidyDownloads`) |

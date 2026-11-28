@@ -28,6 +28,8 @@ On Mac, Windows and Android the app updates itself; on iPhone and iPad, TestFlig
 - **Downloads.** Download episodes to listen offline. See which shows take the most space, cap
   downloads at a size you pick, and have finished episodes deleted on their own.
 - **YouTube videos as episodes.** Paste a YouTube video's link and it plays like any episode.
+  Channels and playlists open at once too, to play from; downloading from YouTube, and following
+  and queueing channels and playlists, take a plan.
 - **Share to it.** Share a YouTube or podcast link to Listenjar from another app and it opens
   there. On Android, turn on "Open supported links" in the app's settings for YouTube links to
   open in Listenjar.

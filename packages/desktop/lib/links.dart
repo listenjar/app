@@ -42,7 +42,8 @@ YouTubeLink? parseYouTubeLink(String input) {
   }
   if (const {'shorts', 'live', 'embed', 'v'}.contains(first)) return _videoId.hasMatch(second) ? _video(second) : null;
   if (first.startsWith('@') && first.length > 1) {
-    return YouTubeLink(SourceKind.channel, first, 'https://www.youtube.com/${Uri.encodeComponent(first)}');
+    // The @ as it is: some handles, YouTube knows no channel of after %40.
+    return YouTubeLink(SourceKind.channel, first, 'https://www.youtube.com/@${Uri.encodeComponent(first.substring(1))}');
   }
   if (const {'channel', 'c', 'user'}.contains(first) && second.isNotEmpty) {
     return YouTubeLink(SourceKind.channel, second, 'https://www.youtube.com/$first/${Uri.encodeComponent(second)}');

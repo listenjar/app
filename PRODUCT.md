@@ -15,16 +15,21 @@ podcasts, and want both in one player, free and without an account.
 ## Product Purpose
 
 The Listenjar app is the podcast app for YouTube lovers: any YouTube video plays as an episode,
-with the screen off, offline, at any speed and from where you stopped. It is a complete podcast
+with the screen off, at any speed and from where you stopped. It is a complete podcast
 player too: follow any RSS feed or a show from the directory,
 refresh, download for offline, Up Next, playback speed, a sleep timer, and the system's media
 controls and headphone buttons. All of it, single YouTube videos included, is free and needs no
-account.
+account, except that nothing from YouTube downloads on Free: only podcasts do.
+
+A YouTube playlist or channel opens at once, for anyone, with its videos listed as they scroll.
+Free plays its episodes one at a time, saying so before each starts; queueing them, playing on
+from one to the next, following and downloading take a plan. The same goes for what was followed,
+and the listener's own podcasts, once a plan ends: what is already downloaded or queued stays.
 
 Free stays 100% on the device: nothing is uploaded, so nothing a listener adds ever expires.
 Paying makes the player YouTube-charged. A paid plan adds YouTube playlists and channels,
-followed like any show, and podcasts of the listener's own: YouTube videos they gather under
-their own name and artwork. Every one starts on the device, in the app's library: its videos
+followed like any show, YouTube downloads, and podcasts of the listener's own: YouTube videos they
+gather under their own name and artwork. Every one starts on the device, in the app's library: its videos
 list at once and stream from YouTube. The plans differ in what happens next:
 
 - Local YouTube: that's all. The library stays on this device.

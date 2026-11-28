@@ -7,9 +7,8 @@
 // Linux and Windows pass a link as an argument: a first launch's to main(),
 // a second launch's on that channel.
 //
-// A YouTube channel or playlist takes a paid plan: followed on this device,
-// streaming from YouTube, or as a Listenjar Cloud feed, as the listener
-// picks. A YouTube video becomes a podcast of a single episode in the
+// A YouTube channel or playlist opens, for anyone to look at and play from;
+// following it there takes a paid plan. A YouTube video becomes a podcast of a single episode in the
 // library, free; on a paid plan the listener may add it to a podcast of
 // their own instead, on this device or in the Cloud. Any other link goes to search, which knows
 // podcast feeds. Local YouTube pays for everything on this device; what goes
@@ -29,7 +28,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'backend/api.dart' show Feed, SourceKind;
-import 'library.dart' show Podcast;
+import 'library.dart' show Podcast, PodcastKind;
 import 'config.dart' show appScheme;
 import 'links.dart';
 import 'log.dart';
@@ -157,6 +156,7 @@ Future<void> openLink(BuildContext context, Uri link, {bool Function()? replaced
     navigation.openSearch(query: link.toString());
     return;
   }
+  if (youtube.kind != SourceKind.video) return navigation.openYouTube(youtube);
   // A share often opens the app, or comes in as it starts, before the API
   // has said who is signed in: on a paid plan that would read as free, and
   // the video would skip the question of where it goes.
@@ -164,10 +164,6 @@ Future<void> openLink(BuildContext context, Uri link, {bool Function()? replaced
     _log.fine('Waiting for the account before opening $link');
     await s.account.restored();
     if (!context.mounted || isReplaced()) return;
-  }
-  if (youtube.kind != SourceKind.video) {
-    await followYouTube(context, youtube, 'this ${kindLabel(youtube.kind)}');
-    return;
   }
   if (isPaid(s.account.user)) {
     // Their podcasts in Listenjar Cloud list from its feeds, which load just
@@ -197,9 +193,8 @@ Future<void> openLink(BuildContext context, Uri link, {bool Function()? replaced
 }
 
 /// A link tapped in show notes. An Apple Podcasts show or episode opens
-/// here, as does a YouTube video, as a show of one, to play; a YouTube
-/// channel or playlist is followed, which takes a plan. Anything else
-/// opens in the browser.
+/// here, as does a YouTube video, as a show of one, to play, and a YouTube
+/// channel or playlist, to look at. Anything else opens in the browser.
 Future<void> openWebLink(BuildContext context, Uri url) async {
   if (parseApplePodcastsLink(url.toString()) case final apple?) return openApplePodcasts(context, apple, url);
   final youtube = parseYouTubeLink(url.toString());
@@ -213,12 +208,9 @@ Future<void> openWebLink(BuildContext context, Uri url) async {
   final root = Navigator.of(context, rootNavigator: true);
   root.popUntil((r) => r.isFirst);
   final here = root.context;
-  if (youtube.kind != SourceKind.video) {
-    await followYouTube(here, youtube, 'this ${kindLabel(youtube.kind)}');
-    return;
-  }
   final s = Services.of(here);
   final navigation = Navigation.of(here);
+  if (youtube.kind != SourceKind.video) return navigation.openYouTube(youtube);
   await _guard(here, () async {
     tell(here, 'Opening the video…');
     final episode = await s.podcasts.youtubeVideo(youtube, TimeoutCancellationToken(const Duration(minutes: 1)));
@@ -272,17 +264,25 @@ Future<void> openApplePodcasts(BuildContext context, ApplePodcastsLink link, Uri
 /// Follows the YouTube playlist or channel [link], called [what], with a
 /// plan: its videos list here and stream from YouTube at once. On a plan
 /// with Listenjar Cloud this device then uploads them too, and it becomes a
-/// podcast for any podcast app (cloud_shows.dart).
-Future<void> followYouTube(BuildContext context, YouTubeLink link, String what) async {
+/// podcast for any podcast app (cloud_shows.dart). Its page opens unless
+/// it's the one the listener is [onPage].
+Future<void> followYouTube(BuildContext context, YouTubeLink link, String what, {SearchResult? found, bool onPage = false}) async {
   if (!await mayFollowInCloud(context, what) || !context.mounted) return;
   final s = Services.of(context);
   final navigation = Navigation.of(context);
   await _guard(context, () async {
-    tell(context, 'Listing its videos…');
-    final show = await s.podcasts.followYouTube(link, TimeoutCancellationToken(const Duration(minutes: 3)));
-    navigation.openShow(show.id);
+    final show = await s.podcasts.followYouTube(link, TimeoutCancellationToken(const Duration(minutes: 1)), found: found);
+    if (!onPage) navigation.openShow(show.id);
     if (context.mounted) tell(context, 'Following “${show.title}”.');
   });
+}
+
+/// Follows [show], looked at so far: any podcast, or with a plan a YouTube
+/// playlist or channel.
+Future<void> followShow(BuildContext context, Podcast show) async {
+  final s = Services.of(context);
+  if (show.kind != PodcastKind.youtubeFeed) return s.podcasts.followShow(show);
+  await followYouTube(context, parseYouTubeLink(show.feedUrl)!, '“${show.title}”', onPage: true);
 }
 
 /// Whether the listener's plan has Listenjar Cloud (Cloud 10 GB, 100 GB). On
@@ -305,7 +305,7 @@ Future<bool> mayFollowInCloud(BuildContext context, String what) async {
     await _askToSignIn(
       context,
       title: 'Follow $what',
-      body: 'Single videos play here for free. Following a playlist or a channel takes a plan: '
+      body: 'You can play its episodes for free, one at a time. Following a playlist or a channel takes a plan: '
         'with Local YouTube, its new videos stream here from YouTube; with Cloud, '
         'they also become a feed for any podcast app. Sign in to pick a plan.',
     );

@@ -73,6 +73,10 @@ Future<void> runSyncJob() async {
   final library = await Library.open();
   final downloads = Downloads(library, youtube);
   final podcasts = Podcasts(library, downloads, youtube)..paid = () => account.restoring ? null : account.user?.plan == Plan.paid;
+  downloads.mayDownload = (episode) async {
+    await account.restored();
+    return podcasts.mayDownload(episode);
+  };
   try {
     await downloads.start();
     await account.restore();

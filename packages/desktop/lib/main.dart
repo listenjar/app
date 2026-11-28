@@ -54,13 +54,18 @@ Future<void> main([List<String> arguments = const []]) async {
   final library = await Library.open();
   final downloads = Downloads(library, youtube);
   final podcasts = Podcasts(library, downloads, youtube)..paid = () => account.restoring ? null : account.user?.plan == Plan.paid;
+  downloads.mayDownload = (episode) async {
+    await account.restored();
+    return podcasts.mayDownload(episode);
+  };
   var wasPaid = podcasts.paid();
   account.addListener(() {
     if (podcasts.paid() == wasPaid) return;
     wasPaid = podcasts.paid();
     podcasts.planChanged();
   });
-  final player = await Player.start(library, youtube, downloads);
+  final player = await Player.start(library, youtube, downloads)
+    ..playsOn = ((episode) => !podcasts.playsAlone(episode));
   unawaited(downloads.start());
   CloudShows(account, feeds, podcasts);
   librarySync = LibrarySync(account, podcasts);

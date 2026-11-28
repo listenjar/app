@@ -4,6 +4,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import 'free_plan.dart';
 import 'library.dart';
 import 'marks.dart';
 import 'shell.dart';
@@ -47,7 +48,7 @@ final class HomePage extends StatelessWidget {
                 action: latest.length > 1
                   ? TextButton(
                       style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm),
-                      onPressed: () => library.playLast([for (final e in latest.take(20)) e.id]),
+                      onPressed: () => unawaited(queueEpisodes(context, latest.take(20).toList())),
                       child: const Text('Add all to Up Next'),
                     )
                   : null,

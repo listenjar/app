@@ -417,12 +417,16 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
   /// plays after it. Kept until the app closes.
   bool? _showOrder;
 
+  /// Whether an episode's show plays on after it (podcasts.dart's
+  /// playsAlone). Set where the account is.
+  bool Function(PodcastEpisode episode) playsOn = (_) => true;
+
   /// What plays when the episode ends with Up Next empty: the next
   /// unplayed episode of its show, in the order its page listed them.
   PodcastEpisode? get following {
     final current = _current;
     final oldestFirst = _showOrder;
-    if (current == null || oldestFirst == null) return null;
+    if (current == null || oldestFirst == null || !playsOn(current)) return null;
     final list = _library.episodes(current.podcastId, oldestFirst: oldestFirst);
     final at = list.indexWhere((e) => e.id == current.id);
     if (at < 0) return null;

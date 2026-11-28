@@ -574,7 +574,18 @@ final class Library extends ChangeNotifier {
     ];
     // A serial show's by number, those without one last.
     const number = 'case when p.serial = 1 then coalesce(e.number, 9223372036854775807) end';
-    return _episodes(where, args, oldestFirst ? '$number asc, e.published_at asc, e.id asc' : '$number desc, e.published_at desc, e.id desc');
+    // A playlist's or channel's videos by their place in its listing, after
+    // the dated ones a refresh found: one gets its date as it plays, and
+    // doesn't move for it. Hosted by Listenjar their dates come first.
+    const listed = "case when p.kind = 'youtubeFeed' then e.place is not null end";
+    const place = "case when p.kind = 'youtubeFeed' then e.place end";
+    return _episodes(
+      where,
+      args,
+      oldestFirst
+        ? '$number asc, $listed desc, $place desc, e.published_at asc, e.place desc, e.id asc'
+        : '$number desc, $listed asc, $place asc, e.published_at desc, e.place asc, e.id desc',
+    );
   }
 
   PodcastEpisode? episode(int id) => _episodes('e.id = ?', [id]).firstOrNull;
@@ -587,8 +598,10 @@ final class Library extends ChangeNotifier {
   String description(int id) =>
     _db.select('select description from episodes where id = ?', [id]).firstOrNull?['description'] as String? ?? '';
 
-  /// Unplayed episodes of every show, newest first: what's new.
-  List<PodcastEpisode> latest({int limit = 100}) => _episodes('e.played = 0', const [], 'e.published_at desc, e.id desc', limit);
+  /// Unplayed episodes of every show, newest first: what's new. Not what a
+  /// playlist or channel only looked at lists.
+  List<PodcastEpisode> latest({int limit = 100}) =>
+    _episodes("e.played = 0 and (p.followed = 1 or p.kind != 'youtubeFeed')", const [], 'e.published_at desc, e.id desc', limit);
 
   /// Episodes the listener stopped partway through, most recent first.
   List<PodcastEpisode> inProgress({int limit = 20}) =>
@@ -856,25 +869,93 @@ final class Library extends ChangeNotifier {
     [videoId, jsonEncode([for (final c in chapters) [c.start.inMilliseconds, c.title]])],
   );
 
-  /// Follows the YouTube playlist or channel at [url] on this device; a
-  /// show already there is followed again.
-  Podcast followYouTubeFeed({required String url, required String title, required String author, required String? artworkUrl}) {
+  /// The YouTube playlist or channel at [url] as a show to look at, not
+  /// followed, with what is known of it and no videos yet ([listed]); the
+  /// show already there, followed or not.
+  Podcast openYouTubeFeed({required String url, required String title, required String author, required String? artworkUrl, required bool numbered}) {
     final now = DateTime.now().millisecondsSinceEpoch;
+    // Looked at again, it's kept from now.
     _db.execute('''
-      insert into podcasts (feed_url, kind, title, author, artwork_url, link, subscribed_at, followed)
-      values (?, 'youtubeFeed', ?, ?, ?, ?, ?, 1)
-      on conflict (feed_url) do update set followed = 1
-    ''', [url, title, author, artworkUrl, url, now]);
+      insert into podcasts (feed_url, kind, title, author, artwork_url, link, subscribed_at, followed, serial)
+      values (?, 'youtubeFeed', ?, ?, ?, ?, ?, 0, ?)
+      on conflict (feed_url) do update set subscribed_at = excluded.subscribed_at where followed = 0
+    ''', [url, title, author, artworkUrl, url, now, numbered ? 1 : 0]);
     final id = _db.select('select id from podcasts where feed_url = ?', [url]).first['id'] as int;
     _changed();
     return podcast(id)!;
   }
 
+  /// What YouTube says of [podcast], a playlist or channel only looked at
+  /// so far; what isn't given, and artwork it has, stays.
+  void describeYouTubeFeed(int podcast, {String? title, String? author, String? description, String? artworkUrl}) {
+    _db.execute('''
+      update podcasts set title = coalesce(?, title), author = coalesce(?, author),
+        description = coalesce(?, description), artwork_url = coalesce(artwork_url, ?)
+      where id = ?
+    ''', [title, author, description, artworkUrl, podcast]);
+    _changed();
+  }
+
+  /// An episode the listener made use of, which a listing leaves be.
+  static const _touched = '''
+    (e.position_ms > 0 or e.played_at is not null or e.download_state != 'none'
+      or e.id in (select episode_id from queue)
+      or e.id in (select episode_id from now_playing where episode_id is not null))
+  ''';
+
+  /// Stores [videos] of [podcast], a playlist or channel being looked at
+  /// and not followed, listed from [from] on. A listing starting over
+  /// ([from] 0) drops what the last one had beyond these, until it comes
+  /// to them again.
+  void listed(int podcast, List<YouTubeVideo> videos, {required int from, required bool numbered}) {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    _db.execute('begin');
+    try {
+      if (from == 0) {
+        final ids = jsonEncode([for (final v in videos) v.id]);
+        const gone = 'podcast_id = ? and youtube_id not in (select value from json_each(?))';
+        _db
+          ..execute('delete from episodes as e where $gone and not $_touched', [podcast, ids])
+          ..execute('update episodes set place = place + $_unlisted, number = number + $_unlisted where $gone and place < $_unlisted', [podcast, ids]);
+      }
+      final insert = _db.prepare('''
+        insert into episodes (podcast_id, guid, title, duration_ms, link, youtube_id, added_at, source_url, number, place)
+        values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        on conflict (podcast_id, guid) do update set
+          title = excluded.title, duration_ms = coalesce(excluded.duration_ms, duration_ms),
+          number = excluded.number, place = excluded.place
+      ''');
+      for (final (i, v) in videos.indexed) {
+        final url = _watchUrl(v.id);
+        final place = from + i;
+        insert.execute([
+          podcast, 'yt:${v.id}', v.title, v.seconds == null ? null : v.seconds! * 1000, url, v.id, now, url,
+          numbered ? place + 1 : null, place,
+        ]);
+      }
+      insert.close();
+      _db.execute('commit');
+    } catch (_) {
+      _db.execute('rollback');
+      rethrow;
+    }
+    _changed();
+  }
+
+  /// Added to the place of a video the listing hasn't come to again.
+  static const _unlisted = 1000000;
+
+  /// How many of [podcast]'s videos its last listing had come to.
+  int listedCount(int podcast) =>
+    _db.select('select count(*) as n from episodes where podcast_id = ? and place < $_unlisted', [podcast]).first['n'] as int;
+
   /// Stores the videos a YouTube playlist or channel lists now, as
   /// [YouTubeVideo]s in its order, and returns the episodes new to it. The
-  /// first listing ([dated] false) is the back catalogue, undated, and all
-  /// but its first few count as played, as a feed's do; videos found later
-  /// are dated when they turned up, so they count as new. A playlist's
+  /// first listing ([dated] false) is the back catalogue, undated, in its
+  /// order, and all but its first few count as
+  /// played, as a feed's do, those looked at before following among them;
+  /// videos found later are dated when they turned up, so they count as
+  /// new. A playlist's
   /// ([numbered]) are numbered in its order, from 1, every time, and the
   /// show is serial: it lists them as the playlist does.
   List<PodcastEpisode> youtubeFeedRefreshed(int podcast, {required String? title, required String? artworkUrl, required List<YouTubeVideo> videos, required bool dated, required bool numbered}) {
@@ -892,16 +973,22 @@ final class Library extends ChangeNotifier {
         // A video the show has already, uploaded to its Listenjar feed
         // under the feed's guid, is the same episode: one per source.
         final rows = _db.select('''
-          insert into episodes (podcast_id, guid, title, published_at, duration_ms, link, youtube_id, played, added_at, source_url, number)
-          values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          insert into episodes (podcast_id, guid, title, published_at, duration_ms, link, youtube_id, played, added_at, source_url, number, place)
+          values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           on conflict do nothing
           returning id
         ''', [
           podcast, 'yt:${v.id}', v.title, dated ? now : null, v.seconds == null ? null : v.seconds! * 1000, url, v.id,
-          !dated && i >= _newestCount ? 1 : 0, now, url, numbered ? i + 1 : null,
+          !dated && i >= _newestCount ? 1 : 0, now, url, numbered ? i + 1 : null, dated ? null : i,
         ]);
         if (rows.isNotEmpty) {
           added.add(rows.first['id'] as int);
+        } else if (!dated) {
+          // Looked at before it was followed.
+          _db.execute('''
+            update episodes as e set number = ?, place = ?, played = case when ? and not $_touched then 1 else played end
+            where podcast_id = ? and source_url = ?
+          ''', [numbered ? i + 1 : null, i, i >= _newestCount ? 1 : 0, podcast, url]);
         } else if (numbered) {
           // Moved in the playlist.
           _db.execute('update episodes set number = ? where podcast_id = ? and source_url = ? and number is not ?', [i + 1, podcast, url, i + 1]);

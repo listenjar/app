@@ -17,6 +17,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'free_plan.dart';
 import 'library.dart';
 import 'marks.dart';
 import 'menu.dart';
@@ -123,6 +124,7 @@ final class SleevePage extends StatefulWidget {
     required this.title,
     required this.info,
     required this.children,
+    this.rows,
     this.actions = const [],
   });
 
@@ -132,6 +134,9 @@ final class SleevePage extends StatefulWidget {
   final String title;
   final Widget info;
   final List<Widget> children;
+
+  /// A sliver after [children], for what's too long to build whole.
+  final Widget? rows;
   final List<Widget> actions;
 
   @override
@@ -141,6 +146,7 @@ final class SleevePage extends StatefulWidget {
 final class _SleevePageState extends State<SleevePage> with TickerProviderStateMixin {
   /// How far the finger has to push for the title bar to fold in whole.
   static const _travel = 48.0;
+  static const _columnWidth = 960.0;
   static const _spring = SpringDescription(mass: 1, stiffness: 420, damping: 41);
 
   late final _fold = AnimationController(vsync: this);
@@ -315,31 +321,49 @@ final class _SleevePageState extends State<SleevePage> with TickerProviderStateM
     final gutter = _wide ? ((MediaQuery.sizeOf(context).width - left) * 0.04).clamp(16.0, 40.0) : 16.0;
     final info = KeyedSubtree(key: _infoKey, child: widget.info);
     Widget column(Widget child) => Center(
-      child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 960), child: child),
+      child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: _columnWidth), child: child),
     );
+    final side = left + gutter;
     return Scrollbar(
       controller: _scroll,
-      child: ListView(
+      child: CustomScrollView(
         controller: _scroll,
         keyboardDismissBehavior: switch (defaultTargetPlatform) {
           TargetPlatform.iOS || TargetPlatform.android => ScrollViewKeyboardDismissBehavior.onDrag,
           _ => ScrollViewKeyboardDismissBehavior.manual,
         },
-        padding: EdgeInsets.only(bottom: MediaQuery.paddingOf(context).bottom + 40),
-        children: [
+        slivers: [
           if (_wide)
-            Padding(
-              padding: EdgeInsets.fromLTRB(left + gutter, _controlsBottom() + 12, gutter, 0),
-              child: column(_header(info)),
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(side, _controlsBottom() + 12, gutter, 0),
+                child: column(_header(info)),
+              ),
             )
           else ...[
-            _hero(),
-            Padding(padding: const EdgeInsets.fromLTRB(16, 20, 16, 0), child: info),
+            SliverToBoxAdapter(child: _hero()),
+            SliverToBoxAdapter(
+              child: Padding(padding: const EdgeInsets.fromLTRB(16, 20, 16, 0), child: info),
+            ),
           ],
-          Padding(
-            padding: EdgeInsets.fromLTRB(left + gutter, _wide ? 40 : 32, gutter, 0),
-            child: column(Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: widget.children)),
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(side, _wide ? 40 : 32, gutter, 0),
+              child: column(Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: widget.children)),
+            ),
           ),
+          if (widget.rows case final rows?)
+            // As [column] centres a box.
+            SliverLayoutBuilder(
+              builder: (context, constraints) {
+                final spare = math.max(0.0, constraints.crossAxisExtent - side - gutter - _columnWidth) / 2;
+                return SliverPadding(
+                  padding: EdgeInsets.only(left: side + spare, right: gutter + spare),
+                  sliver: rows,
+                );
+              },
+            ),
+          SliverToBoxAdapter(child: SizedBox(height: MediaQuery.paddingOf(context).bottom + 40)),
         ],
       ),
     );
@@ -662,7 +686,7 @@ final class _PlayPillState extends State<PlayPill> with SingleTickerProviderStat
                   onTap: () {
                     if (playing) return unawaited(player.pause());
                     doneTyping();
-                    unawaited(player.playEpisode(e, oldestFirst: ShowOrder.of(context)));
+                    unawaited(startEpisode(context, e, oldestFirst: ShowOrder.of(context)));
                   },
                   child: SizedBox(
                     height: 48,

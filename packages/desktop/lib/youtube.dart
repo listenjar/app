@@ -7,7 +7,6 @@
 // client fallbacks, the same request budget, but audio only, since a
 // Listenjar feed is a podcast.
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -54,6 +53,23 @@ final class Snapshot {
   final bool canRemove;
 }
 
+/// A page of a playlist or a channel's uploads, to look at: as many videos
+/// as YouTube gave, in its order.
+final class ListingPage {
+  const ListingPage._({required this.title, required this.description, required this.artworkUrl, required this.videos, required this._page});
+
+  /// The playlist's own, on its first page. A channel's uploads are a
+  /// playlist named for that: what the channel is, [YouTube.resolve] says.
+  final String? title;
+  final String? description;
+  final String? artworkUrl;
+  final List<Video> videos;
+  final YT.Playlist _page;
+
+  /// Whether [YouTube.nextPage] has more.
+  bool get more => _page.has_continuation && _page.is_complete;
+}
+
 /// What the listener added, resolved: its canonical URL and how it looks.
 final class Resolved {
   const Resolved({required this.url, required this.title, required this.artworkUrl, this.description, this.publishedAt});
@@ -61,7 +77,8 @@ final class Resolved {
   final String title;
   final String? artworkUrl;
 
-  /// A video's description and publication; null for a playlist or channel.
+  /// A video's description and publication, or a channel's description;
+  /// null for a playlist.
   final String? description;
   final DateTime? publishedAt;
 }
@@ -178,6 +195,10 @@ const _liveReason = 'Live or upcoming video; sync after it has finished';
 const _rateLimitNotice = "This content isn't available, try again later";
 const _maximumPlaylistPages = 10000;
 
+/// Pages with no video the listing hasn't had, one after another, that mean
+/// YouTube pages in a circle.
+const _repeatedPages = 3;
+
 /// The client that replaces a playback client whose player response says
 /// the video is unplayable.
 const _unplayableAlternative = {InnerTubeClient.WEB_EMBEDDED: InnerTubeClient.WEB_CREATOR, InnerTubeClient.VISIONOS: InnerTubeClient.TV};
@@ -249,10 +270,6 @@ final class YouTubeService {
 }
 
 /// One YouTube session: one YouTube.js runtime, reused for every request.
-/// The continuation tokens browsed in the current playlist listing; each
-/// listing starts it afresh, since a refresh pages through the same tokens.
-final _continuations = <String>{};
-
 final class YouTube {
   YouTube._(this._innertube, this._openWithPlayer);
 
@@ -285,12 +302,6 @@ final class YouTube {
       fetch: (request, token) {
         final url = Uri.parse(request.url);
         if (!_allowedHost(url)) throw StateError('unexpected YouTube API host ${url.host}');
-        final body = request.body;
-        if (url.path.contains('/youtubei/v1/browse') && body != null) {
-          final continuation = _jsonMap(body)['continuation'];
-          // A repeated token would page forever.
-          if (continuation is String && !_continuations.add(continuation)) throw StateError('repeated YouTube continuation');
-        }
         return traced(
           _httpLog,
           '${request.method} ${url.host}${url.path}',
@@ -364,12 +375,13 @@ final class YouTube {
         }
         final metadata = (await _innertube.getChannel(channelId, token: token)).metadata;
         final resolved = (metadata.external_id ?? '').isNotEmpty ? metadata.external_id! : channelId;
-        if (!_channelId.hasMatch(resolved)) throw StateError('YouTube returned no channel for ${source.url}');
+        if (!youtubeChannelId.hasMatch(resolved)) throw StateError('YouTube returned no channel for ${source.url}');
         final title = metadata.title?.trim() ?? '';
         return Resolved(
           url: 'https://www.youtube.com/channel/$resolved',
           title: title.isEmpty ? resolved : title,
           artworkUrl: _thumbnail(metadata.avatar.isNotEmpty ? metadata.avatar : metadata.thumbnail),
+          description: metadata.description?.trim(),
         );
     }
   }
@@ -422,9 +434,7 @@ final class YouTube {
   /// enough for a channel's newest uploads, which list first.
   Future<Snapshot> snapshot(SourceRef source, CancellationToken token, {int? pages}) => switch (source.kind) {
     SourceRefKind.video => _videoSnapshot(source.id, token),
-    SourceRefKind.playlist => _playlistSnapshot(source.id, token, pages: pages),
-    // A channel's uploads are the playlist UU + the rest of its UC id.
-    SourceRefKind.channel => _playlistSnapshot('UU${source.id.substring(2)}', token, pages: pages),
+    SourceRefKind.playlist || SourceRefKind.channel => _playlistSnapshot(_listId(source), token, pages: pages),
   };
 
   Future<Snapshot> _videoSnapshot(String id, CancellationToken token) async {
@@ -438,6 +448,62 @@ final class YouTube {
     );
   }
 
+  /// The first videos of a playlist or channel, about 20, as YouTube's
+  /// mobile website lists them: a tenth of [firstPage]'s bytes, in a third
+  /// of its time, but with no title or description. Empty when the
+  /// YouTube.js running doesn't read that response.
+  Future<List<Video>> firstVideos(SourceRef source, CancellationToken token) => traced(
+    _log,
+    'first videos of ${source.kind.name} ${source.id}',
+    () async {
+      final response = await _innertube.actions.execute('/browse', {
+        'browseId': 'VL${_listId(source)}',
+        'params': 'wgYCCAA=',
+        'client': InnerTubeClient.MWEB.name,
+      }, token: token);
+      return _videos(await YT.Playlist.create(_innertube.actions, response, token: token));
+    },
+    describe: (videos) => '${videos.length} videos',
+  );
+
+  /// The first page of a playlist or channel, to look at: up to 100 videos,
+  /// with the rest asked for a page at a time ([nextPage]).
+  Future<ListingPage> firstPage(SourceRef source, CancellationToken token) => traced(
+    _log,
+    'first page of ${source.kind.name} ${source.id}',
+    () async => _listingPage(await _playlistHead(_listId(source), token)),
+    describe: (page) => '${page.videos.length} videos',
+  );
+
+  /// The page after [page], which has [ListingPage.more].
+  Future<ListingPage> nextPage(ListingPage page, CancellationToken token) => traced(
+    _log,
+    'next page',
+    () async => _listingPage(await page._page.getContinuation(token: token)),
+    describe: (page) => '${page.videos.length} videos',
+  );
+
+  static ListingPage _listingPage(YT.Playlist page) => ListingPage._(
+    title: page.info.title?.trim(),
+    description: page.info.description?.trim(),
+    artworkUrl: _thumbnail(page.info.thumbnails),
+    videos: _videos(page),
+    page: page,
+  );
+
+  /// [page]'s videos, less what isn't one the listener could play.
+  static List<Video> _videos(YT.Playlist page) => [
+    for (final item in page.items)
+      if (item is YTNodes.PlaylistVideo || item is YTNodes.LockupView)
+        ?_videoOrNull(item),
+  ];
+
+  static String _listId(SourceRef source) => switch (source.kind) {
+    // A channel's uploads are the playlist UU + the rest of its UC id.
+    SourceRefKind.channel => 'UU${source.id.substring(2)}',
+    _ => source.id,
+  };
+
   /// The first page, with the videos YouTube marks unavailable listed
   /// rather than hidden (`wgYCCAA=`): a video missing from the listing is
   /// gone from the playlist.
@@ -450,21 +516,24 @@ final class YouTube {
   }
 
   Future<Snapshot> _playlistSnapshot(String id, CancellationToken token, {int? pages}) async {
-    _continuations.clear();
     var page = await _playlistHead(id, token);
     final title = page.info.title ?? '';
     final artwork = _thumbnail(page.info.thumbnails);
     final videos = <Video>[];
     final seen = <String>{};
     var canRemove = true;
+    var repeated = 0;
     for (var read = 1; ; read++) {
       if (read > _maximumPlaylistPages) throw StateError('YouTube playlist exceeds the scan limit');
       _validPlaylist(page);
       if (page.page.alerts.isNotEmpty) canRemove = false;
+      final before = videos.length;
       for (final item in page.items) {
         final video = _playlistVideo(item);
         if (seen.add(video.id)) videos.add(video);
       }
+      repeated = videos.length == before ? repeated + 1 : 0;
+      if (repeated == _repeatedPages) throw StateError('YouTube repeats the pages of this playlist');
       if (!page.has_continuation) break;
       if (pages != null && read >= pages) {
         // Not the whole listing: nothing missing from it is gone.
@@ -714,7 +783,7 @@ final _videoId = RegExp(r'^[\w-]{11}$');
 final _views = RegExp(r'^\d[\d.,]*\s?[KMB]?( views?)?$');
 final _length = RegExp(r'^\d+(:\d\d){1,2}$');
 final _liveBadge = RegExp(r'^(LIVE|UPCOMING|PREMIERE)', caseSensitive: false);
-final _channelId = RegExp(r'^UC[\w-]{22}$');
+final youtubeChannelId = RegExp(r'^UC[\w-]{22}$');
 final _channelUrl = RegExp(r'^https://www\.youtube\.com/channel/(UC[\w-]{22})$');
 
 /// What a lockup's or video's thumbnail badges say (`1:02:03`, `15 videos`,
@@ -759,7 +828,7 @@ SearchResult? _searchResult(YTNodes.YTNode node) {
         thumbnailUrl: _thumbnail(node.thumbnails),
         badge: clean(node.duration?.text),
       );
-    case YTNodes.Channel(:final id) when _channelId.hasMatch(id):
+    case YTNodes.Channel(:final id) when youtubeChannelId.hasMatch(id):
       final title = node.author?.name.trim() ?? '';
       if (title.isEmpty) return null;
       final texts = [node.subscriber_count?.toString() ?? '', node.video_count?.toString() ?? ''].map((t) => t.trim());
@@ -807,7 +876,7 @@ SearchResult? _searchResult(YTNodes.YTNode node) {
             thumbnailUrl: _thumbnail(thumbnails),
             badge: badges.where(_length.hasMatch).firstOrNull,
           );
-        case 'CHANNEL' when _channelId.hasMatch(id):
+        case 'CHANNEL' when youtubeChannelId.hasMatch(id):
           return SearchResult(
             kind: SourceRefKind.channel,
             id: id,
@@ -840,15 +909,6 @@ bool _allowedHost(Uri url) {
     .any((base) => url.host == base || url.host.endsWith('.$base'));
 }
 
-Map<String, Object?> _jsonMap(List<int> body) {
-  try {
-    final value = jsonDecode(utf8.decode(body));
-    return value is Map<String, Object?> ? value : const {};
-  } catch (_) {
-    return const {};
-  }
-}
-
 void _validPlaylist(YT.Playlist page) {
   if (!page.is_complete) throw StateError('YouTube playlist could not be parsed completely; no changes were made');
   for (final alert in page.page.alerts) {
@@ -857,6 +917,15 @@ void _validPlaylist(YT.Playlist page) {
       _ => null,
     };
     if (type != 'INFO' && type != 'WARNING') throw StateError('YouTube could not list this playlist');
+  }
+}
+
+/// The video [item] is, or null when it's none.
+Video? _videoOrNull(YTNodes.YTNode item) {
+  try {
+    return _playlistVideo(item);
+  } on StateError {
+    return null;
   }
 }
 

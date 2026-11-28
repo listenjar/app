@@ -35,6 +35,11 @@ final class Downloads {
 
   final Library _library;
   final YouTubeService _youtube;
+
+  /// Whether the listener's plan downloads an episode (podcasts.dart's
+  /// mayDownload), once it's known. Set where the account is.
+  Future<bool> Function(PodcastEpisode episode) mayDownload = (_) async => true;
+
   final _http = HttpClient()..connectionTimeout = const Duration(seconds: 30);
   final _life = CancellationToken();
 
@@ -55,16 +60,24 @@ final class Downloads {
     _updates = FileDownloader().updates.listen(_update);
     await FileDownloader().start(autoCleanDatabase: true);
     for (final episode in _library.unfinishedDownloads()) {
-      if (episode.youtubeId != null) unawaited(_youtubeDownload(episode));
+      if (episode.youtubeId != null) unawaited(_resume(episode));
     }
     _tidyTimer ??= Timer.periodic(_tidyEvery, (_) => unawaited(tidyDownloads(_library, this)));
     await tidyDownloads(_library, this);
+  }
+
+  /// Goes on with a YouTube download the app left running, unless there's
+  /// no plan any more.
+  Future<void> _resume(PodcastEpisode episode) async {
+    if (await mayDownload(episode)) return _youtubeDownload(episode);
+    _library.setDownload(episode.id, DownloadState.failed, error: 'Downloading from YouTube takes a plan');
   }
 
   /// Downloads [episode]; [automatic] ones wait for Wi-Fi on a phone when
   /// the listener asked.
   Future<void> download(PodcastEpisode episode, {bool automatic = false}) async {
     if (episode.downloaded || episode.downloadState == DownloadState.downloading) return;
+    if (episode.youtubeId != null && !await mayDownload(episode)) return;
     _library.setDownload(episode.id, DownloadState.queued, progress: 0);
     if (episode.youtubeId != null) {
       unawaited(_youtubeDownload(episode));

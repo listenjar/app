@@ -15,7 +15,7 @@ import 'library.dart';
 import 'marks.dart';
 import 'menu.dart';
 import 'player.dart';
-import 'shared_links.dart' show addVideoToOwnPodcast, ownPodcasts;
+import 'shared_links.dart' show addVideoToOwnPodcast, followShow, ownPodcasts;
 import 'theme.dart' as brand;
 import 'ui.dart';
 
@@ -1461,17 +1461,20 @@ final class _AddVideoButtonState extends State<_AddVideoButton> {
       builder: (context, _) {
         final show = s.library.podcast(e.podcastId);
         final kept = show?.followed ?? false;
+        final ofFeed = show?.kind == PodcastKind.youtubeFeed;
         final user = s.account.user;
         final planned = user != null && user.plan != Plan.free;
         return Dropdown(
         tone: MenuTone.ink,
         items: [
           MenuEntry(
-            kept ? 'In your Library' : 'Add to Library',
+            kept ? 'In your Library' : ofFeed ? 'Follow “${show!.title}”' : 'Add to Library',
             icon: Glyphs.save,
             checked: kept ? true : null,
             onPressed: kept || show == null
               ? null
+              : ofFeed
+              ? () => unawaited(_run((c) => followShow(c, show)))
               : () {
                   s.podcasts.followShow(show);
                   tell(context, 'Added “${e.title}” to your library.');
