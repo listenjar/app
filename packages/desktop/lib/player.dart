@@ -68,8 +68,13 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
   final _audio = AudioPlayer(handleInterruptions: true, handleAudioSessionActivation: true);
   final _life = CancellationToken();
 
-  /// Carries YouTube's streams to the audio player.
-  final _http = HttpClient()..userAgent = null;
+  /// Carries YouTube's streams to the audio player. Its connections wait
+  /// for a seek past what the audio player has buffered, which otherwise
+  /// starts with a TLS handshake; the media servers keep them longer than
+  /// this.
+  final _http = HttpClient()
+    ..userAgent = null
+    ..idleTimeout = const Duration(minutes: 1);
   late final _streams = StreamServer(_http);
   final _subscriptions = <StreamSubscription<Object?>>[];
   WindowsMedia? _windows;
@@ -131,6 +136,21 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
   /// [_load]'s result, which a play or seek during the load waits for
   /// rather than loading the episode a second time.
   Future<bool>? _preparing;
+
+  /// The stream of the YouTube episode that plays next, looked up shortly
+  /// before this one ends ([_lookAhead]); [_prepare] takes it over, with its
+  /// load, when that's the episode it loads.
+  ({int episode, DateTime at, CancellationToken load, Future<AudioSource> source})? _ahead;
+
+  /// The end of the episode loaded was near enough to look ahead: once for
+  /// each time it loads.
+  bool _lookedAhead = false;
+
+  /// How long before the end of an episode [_lookAhead] looks up the next.
+  static const _aheadBy = Duration(seconds: 20);
+
+  /// How long a looked-up stream is good for: far less than YouTube's links.
+  static const _aheadFor = Duration(minutes: 30);
 
   /// Looking up or buffering the episode.
   bool get loading => _loading;
@@ -239,7 +259,10 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
       }, onError: _playbackFailed))
       // Playback events come only on changes (AVPlayer sends none while it
       // just plays), so the ticking position keeps [_reached] current.
-      ..add(_audio.positionStream.listen((_) => _reachedNow()))
+      ..add(_audio.positionStream.listen((_) {
+        _reachedNow();
+        _lookAhead();
+      }))
       ..add(_audio.playingStream.listen(_playingChanged))
       ..add(_audio.processingStateStream.listen((state) {
         if (state == ProcessingState.completed) unawaited(_finished());
@@ -267,6 +290,25 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
       _reached = at;
       _failures = 0;
     }
+  }
+
+  /// Near the end of the episode playing, looks up the stream of the YouTube
+  /// episode that plays after it, so that one starts without the wait. It's
+  /// the request the next episode makes anyway, sooner; at most one for each
+  /// episode, so an end listened to over and over, or an Up Next changed in
+  /// its last seconds, asks YouTube no more often.
+  void _lookAhead() {
+    if (_lookedAhead || !_prepared || !_audio.playing) return;
+    final end = _audio.duration;
+    if (end == null || (end - _audio.position) * (1 / _audio.speed) > _aheadBy) return;
+    _lookedAhead = true;
+    if (_sleep is SleepAtEnd) return;
+    final next = _library.queue.firstOrNull ?? following;
+    if (next == null || next.youtubeId == null || next.downloaded) return;
+    final load = CancellationToken();
+    final source = traced(_log, 'source for “${next.title}”, next', () => _source(next, _life.merge(load)));
+    source.ignore();
+    _ahead = (episode: next.id, at: DateTime.now(), load: load, source: source);
   }
 
   /// The audio player's source failed while loaded: through a network
@@ -409,11 +451,26 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
     if (_preparing case final preparing?) return preparing;
     // A spent source's (the episode finished) stream.
     _load?.cancel();
-    final load = CancellationToken();
+    final ahead = _takeAhead(episode);
+    final load = ahead?.load ?? CancellationToken();
     _load = load;
-    final preparing = _loadEpisode(episode, load);
+    final preparing = _loadEpisode(episode, load, ahead?.source);
     _preparing = preparing;
     return preparing;
+  }
+
+  /// What [_lookAhead] looked up, when it's [episode]'s and still good; gone
+  /// either way.
+  ({CancellationToken load, Future<AudioSource> source})? _takeAhead(PodcastEpisode episode) {
+    final ahead = _ahead;
+    _ahead = null;
+    _lookedAhead = false;
+    if (ahead == null) return null;
+    if (ahead.episode == episode.id && _resumeAt == null && DateTime.now().difference(ahead.at) < _aheadFor) {
+      return (load: ahead.load, source: ahead.source);
+    }
+    ahead.load.cancel();
+    return null;
   }
 
   /// Cancels the load in flight, if any.
@@ -423,7 +480,7 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
     _preparing = null;
   }
 
-  Future<bool> _loadEpisode(PodcastEpisode episode, CancellationToken load) async {
+  Future<bool> _loadEpisode(PodcastEpisode episode, CancellationToken load, Future<AudioSource>? ahead) async {
     final token = _life.merge(load);
     _loading = true;
     _error = null;
@@ -435,14 +492,13 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
     try {
       for (var attempt = 1;; attempt++) {
         try {
-          final (source, chapters) = await traced(_log, 'source for “${episode.title}”', () => _source(episode, token));
+          final from = resume ?? _startOf(episode);
+          final source =
+            (attempt == 1 ? await ahead?.then<AudioSource?>((source) => source, onError: (_) => null) : null) ??
+            await traced<AudioSource>(_log, 'source for “${episode.title}”', () => _source(episode, token, from: from));
           // Checked right before the audio player takes the source, so only the
           // newest load ever reaches it.
           token.throwIfCancelled();
-          final from = resume ??
-            (episode.played || (episode.duration != null && episode.duration! - episode.position < _nearEnd)
-              ? Duration.zero
-              : episode.position);
           if (resume == null) _reached = from;
           _at = from;
           // Heard again, a played episode is in progress again.
@@ -451,7 +507,7 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
           token.throwIfCancelled();
           await _audio.setSpeed(_library.settings.speed);
           _prepared = true;
-          unawaited(_findChapters(episode, chapters));
+          unawaited(_findChapters(episode));
           return true;
         } catch (e) {
           // A replaced load ends quietly: the audio player interrupts its
@@ -478,63 +534,78 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
     }
   }
 
+  /// Where [episode] starts when played: where the listener stopped in it, or
+  /// at its start if they finished it.
+  static Duration _startOf(PodcastEpisode episode) =>
+    episode.played || (episode.duration != null && episode.duration! - episode.position < _nearEnd)
+      ? Duration.zero
+      : episode.position;
+
   /// Where [episode]'s audio comes from: its download, its feed's URL, or
-  /// YouTube's stream, looked up now since YouTube's links expire, with the
-  /// video's chapters from the same lookup. [token] is the load's, so a
-  /// replaced load stops fetching the stream too.
-  Future<(AudioSource, List<Chapter>?)> _source(PodcastEpisode episode, CancellationToken token) async {
+  /// YouTube's stream, looked up now since YouTube's links expire. [token] is
+  /// the load's, so a replaced load stops fetching the stream too.
+  Future<AudioSource> _source(PodcastEpisode episode, CancellationToken token, {Duration? from}) async {
     if (episode.downloaded) {
       final file = _library.downloadFile(episode)!;
-      if (await file.exists()) return (AudioSource.file(file.path), null);
+      if (await file.exists()) return AudioSource.file(file.path);
       _library.setDownload(episode.id, DownloadState.none);
     }
     if (episode.youtubeId case final id?) {
-      final lookup = token.merge(TimeoutCancellationToken(const Duration(seconds: 60)));
-      final session = await _youtube.session(lookup);
-      // Chapters are kept once found, so the next response is asked for
-      // only the first time.
-      final kept = _library.youtubeChapters(id);
-      final (media, reason) = await session.media(id, channel: false, chapters: kept == null, token: lookup);
-      if (media == null) throw StateError(reason ?? 'YouTube won’t play this video');
-      _library.fillVideoDetails(episode.id, description: media.description, publishedAt: media.publishedAt);
-      if (media.chapters case final found?) _library.keepYouTubeChapters(id, found);
-      final length = await transfer.mediaLength(_http, media.audio, lookup);
+      Future<(Playback, CancellationToken)> look({bool fresh = false}) async {
+        final lookup = token.merge(TimeoutCancellationToken(const Duration(seconds: 60)));
+        final session = await _youtube.session(lookup);
+        final (playback, reason) = await session.playback(id, lookup, fresh: fresh);
+        if (playback == null) throw StateError(reason ?? 'YouTube won’t play this video');
+        return (playback, lookup);
+      }
+
+      final ((:audio, :contentType), lookup) = await look();
+      final length = await transfer.mediaLength(_http, audio, lookup);
       // AVPlayer gets an HLS playlist; ExoPlayer and libmpv read the index
       // in the file themselves.
       final hls = Platform.isMacOS || Platform.isIOS;
-      return (AudioSource.uri(await _streams.serve(media.audio, length, media.contentType, token, hls: hls)), kept ?? media.chapters);
+      final url = await _streams.serve(
+        audio,
+        length,
+        contentType,
+        token,
+        hls: hls,
+        from: from ?? _startOf(episode),
+        renew: () async => (await look(fresh: true)).$1.audio,
+      );
+      return AudioSource.uri(url);
     }
     final url = episode.audioUrl;
     if (url == null) throw StateError('This episode has no audio');
-    return (AudioSource.uri(Uri.parse(url)), null);
+    return AudioSource.uri(Uri.parse(url));
   }
 
-  /// [episode]'s chapters, once it loads: [found] with its YouTube stream,
-  /// else its download's own; else, for a YouTube video YouTube still
-  /// streams (a download without them), YouTube's, kept on this device once
-  /// found, and for any other episode its stream's own, read with range
-  /// requests: a Listenjar Cloud episode's are baked into its upload
-  /// (faststart.dart), so YouTube isn't asked for them. Without any of
-  /// those, the ones its show notes list; for a podcast episode those show
-  /// at once, until its audio's own are read.
-  Future<void> _findChapters(PodcastEpisode episode, List<Chapter>? found) async {
+  /// [episode]'s chapters, once it loads: its download's own; else, for a
+  /// YouTube video YouTube streams (or a download without them), YouTube's,
+  /// kept on this device once found, and for any other episode its stream's
+  /// own, read with range requests: a Listenjar Cloud episode's are baked
+  /// into its upload (faststart.dart), so YouTube isn't asked for them.
+  /// Without any of those, the ones its show notes list; for a podcast
+  /// episode those show at once, until its audio's own are read.
+  Future<void> _findChapters(PodcastEpisode episode) async {
     // Loaded again (it finished, and plays again): already found.
-    if (found == null && _chapters.isNotEmpty) return;
-    var chapters = found ?? const <Chapter>[];
-    final written = found == null ? notesChapters(_library.description(episode.id)) : const <Chapter>[];
+    if (_chapters.isNotEmpty) return;
+    var chapters = const <Chapter>[];
+    final streamed = episode.youtubeId != null && !episode.downloaded;
+    final written = streamed ? const <Chapter>[] : notesChapters(_library.description(episode.id));
     if (written.isNotEmpty && episode.videoId == null && _current?.id == episode.id) {
       _chapters = written;
       notifyListeners();
     }
     try {
-      if (found == null && episode.downloaded) {
+      if (episode.downloaded) {
         final file = _library.downloadFile(episode)!;
         chapters = await traced(_log, 'chapters in ${file.path}', () => fileChapters(file), describe: (c) => '${c.length} chapters');
       }
-      if (found == null && chapters.isEmpty) {
+      if (chapters.isEmpty) {
         final token = _life.merge(TimeoutCancellationToken(const Duration(seconds: 60)));
         if (episode.youtubeId case final id?) {
-          chapters = _library.youtubeChapters(id) ?? await _youtubeChapters(id, token);
+          chapters = await _youtubeChapters(episode, id, token);
         } else if (!episode.downloaded && episode.audioUrl != null) {
           final url = Uri.parse(episode.audioUrl!);
           chapters = await traced(_log, 'chapters in ${url.host}${url.path}', () => streamChapters(_http, url, token), describe: (c) => '${c.length} chapters');
@@ -550,14 +621,18 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
     notifyListeners();
   }
 
-  /// The YouTube video [id]'s chapters, asked of YouTube and kept, once it
-  /// answers, for good.
-  Future<List<Chapter>> _youtubeChapters(String id, CancellationToken token) async {
+  /// The YouTube video [id]'s chapters: kept on this device, or asked of
+  /// YouTube and kept, once it answers, for good. Its description comes with
+  /// them, for an episode that has none yet.
+  Future<List<Chapter>> _youtubeChapters(PodcastEpisode episode, String id, CancellationToken token) async {
+    final kept = _library.youtubeChapters(id);
+    if (kept != null && _library.description(episode.id).isNotEmpty) return kept;
     final session = await _youtube.session(token);
-    final found = await traced(_log, 'chapters of $id', () => session.chapters(id, token), describe: (c) => '${c?.length} chapters');
-    if (found == null) return const [];
-    _library.keepYouTubeChapters(id, found);
-    return found;
+    final found = await traced(_log, 'details of $id', () => session.details(id, token), describe: (d) => '${d?.chapters.length} chapters');
+    if (found == null) return kept ?? const [];
+    _library.fillVideoDetails(episode.id, description: found.description, publishedAt: found.publishedAt);
+    _library.keepYouTubeChapters(id, found.chapters);
+    return kept ?? found.chapters;
   }
 
   void _failed(Object e) {
@@ -671,6 +746,8 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
   Future<void> stop() async {
     _savePosition(notify: true);
     _cancelLoad();
+    _ahead?.load.cancel();
+    _ahead = null;
     await _audio.stop();
     _current = null;
     _prepared = false;

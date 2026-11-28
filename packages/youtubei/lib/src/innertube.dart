@@ -100,8 +100,9 @@ final class Session {
   final String? user_agent;
   final bool logged_in;
 
-  /// The player, when the session retrieved it (`retrieve_player`).
-  final Player? player;
+  /// The player, when the session retrieved it (`retrieve_player`) or
+  /// [Innertube.createPlayer] made it.
+  Player? player;
 }
 
 /// A raw InnerTube response, live in YouTube.js until this object is
@@ -217,6 +218,12 @@ final class Innertube {
     await closeYouTubei(_yt);
     _http?.close(force: true);
   }
+
+  /// YouTube.js's `Player.create`, made the session's: the JavaScript player
+  /// [player_id], from the session's cache or else retrieved and analysed,
+  /// which keeps JavaScript busy for seconds.
+  Future<Player> createPlayer(String player_id, {CancellationToken? token}) async =>
+    session.player = Player._(_yt, map(await callYouTubei(_yt, '__bridge.createPlayer', {'player_id': player_id}, token: token)));
 
   /// A video's player response alone, as [client].
   Future<YT.VideoInfo> getBasicInfo(String video_id, {InnerTubeClient? client, String? po_token, CancellationToken? token}) async =>

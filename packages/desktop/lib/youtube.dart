@@ -144,6 +144,12 @@ final class Media {
   final List<InnerTubeClient> _fallback;
 }
 
+/// What plays a video: its audio alone, from one player response.
+typedef Playback = ({MediaStream audio, String contentType});
+
+/// What a video's page says of it.
+typedef VideoDetails = ({String description, DateTime publishedAt, List<Chapter> chapters});
+
 /// YouTube says this computer is asking too often; nothing more will work
 /// until a later sync.
 final class RateLimited implements Exception {
@@ -183,7 +189,12 @@ const _unplayableAlternative = {InnerTubeClient.WEB_EMBEDDED: InnerTubeClient.WE
 /// (youtubejs_updates.dart); [watchReleases] moves to newer ones as the fork
 /// releases them.
 final class YouTubeService {
-  final _http = HttpClient()..userAgent = null;
+  // Connections outlive the listener's thinking between requests, so the
+  // next press of play doesn't wait for a TLS handshake; YouTube keeps them
+  // longer than this.
+  final _http = HttpClient()
+    ..userAgent = null
+    ..idleTimeout = const Duration(minutes: 2);
   final _life = CancellationToken();
   final bundles = YouTubeJsUpdates();
   YouTube? _session;
@@ -243,12 +254,16 @@ final class YouTubeService {
 final _continuations = <String>{};
 
 final class YouTube {
-  YouTube._(this._innertube);
+  YouTube._(this._innertube, this._openWithPlayer);
 
   final Innertube _innertube;
 
-  /// Without a signed-in cookie, visionOS gives plain, unthrottled streams.
-  final _playbackClient = InnerTubeClient.VISIONOS;
+  /// Opens another YouTube.js like [_innertube], with its JavaScript player.
+  final Future<Innertube> Function() _openWithPlayer;
+
+  /// Without a signed-in cookie, visionOS gives plain, unthrottled streams,
+  /// without the JavaScript player.
+  static const _playbackClient = InnerTubeClient.VISIONOS;
 
   /// The first rate limit: after it, no more player requests this session.
   RateLimited? _limited;
@@ -256,15 +271,16 @@ final class YouTube {
   /// Starts YouTube.js and opens a session. [http] carries every request.
   static Future<YouTube> start(HttpClient http, CancellationToken token, {Uint8List? bundle}) async {
     final fetch = httpClientFetch(http);
-    final innertube = await Innertube.create(
+    final cache = '${(await getApplicationCacheDirectory()).path}/youtube';
+    Future<Innertube> open({required bool player}) => Innertube.create(
       bundle: bundle,
       lang: 'en',
       location: 'US',
       timezone: 'UTC',
       fail_fast: true,
-      retrieve_player: true,
+      retrieve_player: player,
       // The session data and the parsed player, kept as YouTube.js keeps them.
-      cache: UniversalCache(true, '${(await getApplicationCacheDirectory()).path}/youtube'),
+      cache: UniversalCache(true, cache),
       log: _logJs,
       fetch: (request, token) {
         final url = Uri.parse(request.url);
@@ -284,10 +300,35 @@ final class YouTube {
       },
       token: token,
     );
-    return YouTube._(innertube);
+    final youtube = YouTube._(await open(player: false), () => open(player: true));
+    // Ready for the first request that needs it.
+    unawaited(youtube._withPlayer(token).then<void>((_) {}, onError: (_) {}));
+    return youtube;
   }
 
-  Future<void> close() => _innertube.close();
+  /// Waits for the session's JavaScript player, which requests as every
+  /// client but [_playbackClient] need (its signature timestamp), as do
+  /// scrambled streams. YouTube releases one every few days, at times two in
+  /// turn, and analysing a new one keeps JavaScript busy for seconds: that
+  /// goes on in a YouTube.js of its own, which leaves it in the cache, so the
+  /// session starts without it and answers meanwhile.
+  Future<void> _withPlayer(CancellationToken token) {
+    if (_innertube.session.player != null) return Future.value();
+    final retrieving = _retrieving ??= traced(_log, 'retrieve player', () async {
+      final other = await _openWithPlayer();
+      final id = other.session.player!.player_id;
+      await other.close();
+      await _innertube.createPlayer(id);
+    }).whenComplete(() => _retrieving = null);
+    return retrieving.asCancellable(token);
+  }
+
+  Future<void>? _retrieving;
+
+  Future<void> close() async {
+    await _retrieving?.then<void>((_) {}, onError: (_) {});
+    await _innertube.close();
+  }
 
   /// The title and artwork of what the listener added, and for a channel
   /// its `/channel/UC…` URL.
@@ -476,6 +517,57 @@ final class YouTube {
     );
   }
 
+  /// The video's audio stream, to play it now, or the reason it can't be
+  /// had, as [media] gives it. One player response when all is well: what
+  /// the website says of the video ([details]) can wait until it plays. None
+  /// for a video played within [_playbackFor], unless its stream has to be
+  /// [fresh], as the media server refused that one.
+  Future<(Playback?, String?)> playback(String id, CancellationToken token, {bool fresh = false}) async {
+    _playbacks.removeWhere((_, kept) => DateTime.now().difference(kept.at) > _playbackFor);
+    if (fresh) _playbacks.remove(id);
+    if (_playbacks[id] case final kept?) return (kept.playback, null);
+    final (playback, reason) = await _findPlayback(id, token);
+    // Without a length, the first request is one nothing renews.
+    if (playback?.audio.format.content_length != null) _playbacks[id] = (at: DateTime.now(), playback: playback!);
+    return (playback, reason);
+  }
+
+  final _playbacks = <String, ({DateTime at, Playback playback})>{};
+
+  /// YouTube's links last six hours, and from one address.
+  static const _playbackFor = Duration(hours: 1);
+
+  Future<(Playback?, String?)> _findPlayback(String id, CancellationToken token) async {
+    var client = _playbackClient;
+    var (info, reason) = await _playerInfo(id, client, token);
+    if (reason == _liveReason || info?.basic_info.is_live == true || info?.basic_info.is_upcoming == true) return (null, _liveReason);
+    if (reason != null) {
+      // Out of this client's reach, or everyone's: the website says which.
+      final (_, unavailable) = await _playerInfo(id, InnerTubeClient.WEB, token);
+      if (unavailable != null) return (null, unavailable);
+      if (_unplayableAlternative[client] case final alternative?) {
+        client = alternative;
+        (info, reason) = await _playerInfo(id, client, token);
+      }
+      if (reason != null) throw StateError('YouTube playback failed for $id: $reason');
+    }
+    final audio = _preferredAudio(_formats(info!));
+    if (audio == null) throw StateError('YouTube returned no downloadable audio for $id');
+    return ((audio: await _stream(audio, info.cpn, client, token), contentType: _contentType(audio)), null);
+  }
+
+  /// What the video's page says of it; null when YouTube won't say (the
+  /// video is unavailable).
+  Future<VideoDetails?> details(String id, CancellationToken token) async {
+    final (info, reason) = await _playerInfo(id, InnerTubeClient.WEB, token, next: true);
+    if (reason != null) return null;
+    return (
+      description: info!.basic_info.short_description ?? '',
+      publishedAt: _publication(info, channel: false),
+      chapters: _chapters(info),
+    );
+  }
+
   /// After the media server refused [media]'s stream: another copy of the
   /// same rendition, else the same video from the next fallback client.
   /// False when there is nothing left to try.
@@ -510,10 +602,7 @@ final class YouTube {
   /// The video's chapters, for one that streams from elsewhere (a
   /// Listenjar Cloud episode) or played from its download; empty when it
   /// has none, null when YouTube won't say (the video is unavailable).
-  Future<List<Chapter>?> chapters(String id, CancellationToken token) async {
-    final (info, reason) = await _playerInfo(id, InnerTubeClient.WEB, token, next: true);
-    return reason == null ? _chapters(info!) : null;
-  }
+  Future<List<Chapter>?> chapters(String id, CancellationToken token) async => (await details(id, token))?.chapters;
 
   /// The chapters on the player bar: the creator's, from the description,
   /// else the ones YouTube made.
@@ -538,6 +627,7 @@ final class YouTube {
   /// `getInfo`: the next response too, in parallel, for the chapters.
   Future<(YT.VideoInfo?, String?)> _playerInfo(String id, InnerTubeClient client, CancellationToken token, {bool next = false}) async {
     if (_limited case final limited?) throw limited;
+    if (client != _playbackClient) await _withPlayer(token);
     final YT.VideoInfo info;
     try {
       info = await traced(
@@ -575,6 +665,7 @@ final class YouTube {
   }
 
   Future<MediaStream> _stream(Misc.Format format, String cpn, InnerTubeClient client, CancellationToken token) async {
+    if (_scrambled(format)) await _withPlayer(token);
     final player = _innertube.session.player;
     final resolved = Uri.parse(await traced(_log, 'decipher itag ${format.itag}', () => format.decipher(player, token: token)));
     final url = resolved.replace(queryParameters: {...resolved.queryParametersAll, 'cpn': cpn});
@@ -872,6 +963,12 @@ List<Misc.Format> _formats(YT.VideoInfo info) => [...?info.streaming_data?.forma
 
 bool _usable(Misc.Format f) =>
   f.drm_families.isEmpty && !f.is_type_otf && [f.url, f.cipher, f.signature_cipher].any((s) => s != null && s.isNotEmpty);
+
+/// Whether only the JavaScript player can tell [f]'s URL.
+bool _scrambled(Misc.Format f) => switch (f.url) {
+  null || '' => true,
+  final url => Uri.parse(url).queryParameters.containsKey('n'),
+};
 
 bool _isAAC(Misc.Format f) => f.mime_type.contains('mp4a.40.');
 

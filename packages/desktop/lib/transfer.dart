@@ -149,7 +149,7 @@ Future<File> download(
             continue;
           }
         }
-        final bytes = await _range(http, stream, start, end, total, validator, add, token);
+        final bytes = await _range(http, stream, start, end, total, validator, (chunk) => add(chunk.length), token);
         await write(start, bytes);
         journal.saveRange(key, start, sha256.convert(bytes).toString());
       }
@@ -171,37 +171,64 @@ Future<int> mediaLength(HttpClient http, MediaStream stream, CancellationToken t
 Future<Uint8List> fetchRange(HttpClient http, MediaStream stream, int start, int end, int total, CancellationToken token) =>
   _range(http, stream, start, end - 1, total, null, (_) {}, token);
 
+/// The first [end] bytes of [stream] in one request, and the first [first] of
+/// them as soon as they're here; a failure of either may go unread.
+(Future<Uint8List> first, Future<Uint8List> all) fetchHead(
+  HttpClient http,
+  MediaStream stream,
+  int first,
+  int end,
+  int total,
+  CancellationToken token,
+) {
+  final head = Completer<Uint8List>();
+  final bytes = BytesBuilder(copy: false);
+  final all = _range(http, stream, 0, end - 1, total, null, (chunk) {
+    if (head.isCompleted) return;
+    bytes.add(chunk);
+    if (bytes.length >= first) head.complete(Uint8List.sublistView(bytes.takeBytes(), 0, first));
+  }, token);
+  all.then<void>((_) {}, onError: (Object e, StackTrace stack) {
+    if (!head.isCompleted) head.completeError(e, stack);
+  });
+  return (head.future, all);
+}
+
+/// Less than this, a range the player no longer reads is let finish: that's
+/// sooner than a TLS handshake, which its connection saves the next range.
+const _finishBytes = 256 << 10;
+
 /// The bytes of [stream] from [start] up to [end], in order, for playing
-/// while they arrive. The media servers send a request for more than about
+/// as they arrive. The media servers send a request for more than about
 /// 10 MB at a trickle (~32 KB/s), so like [download] this asks for
-/// [rangeBytes] at a time, four ranges in flight.
+/// [rangeBytes] at a time: the first alone, so nothing slows the bytes the
+/// player waits for, and once it's here four in flight.
 Stream<List<int>> streamRange(HttpClient http, MediaStream stream, int start, int end, int total, CancellationToken token) async* {
   // Ending the stream (the player seeked or stopped) cancels the ranges
   // still in flight.
   final ended = CancellationToken();
-  final merged = token.merge(ended);
-  final pending = Queue<Future<Uint8List>>();
+  final merged = end - start > _finishBytes ? token.merge(ended) : token;
+  final pending = Queue<Stream<List<int>>>();
   var next = start;
-  void fill() {
-    while (pending.length < _rangeWorkers && next < end) {
+  void fill(int most) {
+    while (pending.length < most && next < end) {
       final last = (next + rangeBytes < end ? next + rangeBytes : end) - 1;
-      pending.add(_range(http, stream, next, last, total, null, (_) {}, merged));
+      // Holds the range's bytes until its turn.
+      final range = StreamController<List<int>>();
+      unawaited(_range(http, stream, next, last, total, null, range.add, merged).then<void>((_) {}, onError: range.addError).whenComplete(range.close));
+      pending.add(range.stream);
       next = last + 1;
     }
   }
 
   try {
-    fill();
+    fill(1);
     while (pending.isNotEmpty) {
-      final bytes = await pending.removeFirst();
-      fill();
-      yield bytes;
+      yield* pending.removeFirst();
+      fill(_rangeWorkers);
     }
   } finally {
     ended.cancel();
-    for (final range in pending) {
-      range.ignore();
-    }
   }
 }
 
@@ -234,7 +261,7 @@ Future<Uint8List> _range(
   int end,
   int total,
   String? validator,
-  void Function(int) add,
+  void Function(List<int> chunk) received,
   CancellationToken token,
 ) async {
   final request = await http.getUrl(stream.url).asCancellable(token);
@@ -261,7 +288,7 @@ Future<Uint8List> _range(
         return;
       }
       bytes.add(chunk);
-      add(chunk.length);
+      received(chunk);
     },
     onError: done.completeError,
     onDone: () => done.isCompleted ? null : done.complete(),

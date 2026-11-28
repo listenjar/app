@@ -87,6 +87,13 @@ globalThis.__bridge = {
     __innertube = await YouTubeJS.Innertube.create({...config, cache: universal, fetch});
     return {session: __session(__innertube.session), constants: {CLIENTS: __serialize(YouTubeJS.Constants.CLIENTS)}};
   },
+  // `Player.create`, and the session's from then on: its requests carry the
+  // player's signature timestamp.
+  async createPlayer({player_id}) {
+    const {session} = __innertube;
+    session.player = await YouTubeJS.Player.create(session.cache, fetch, session.po_token, player_id);
+    return __serialize(session.player);
+  },
   async getBasicInfo({video_id, options}) { return __videoInfo(await __innertube.getBasicInfo(video_id, options)); },
   // Of the next response, the player overlay's bar: its chapters.
   async getInfo({target, options}) {
