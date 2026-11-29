@@ -79,6 +79,13 @@ Future<HttpServer> serveBackend(List<String> unknown) {
       sessions[session.token] = asked.email;
       return json(request, session.toJson());
     }
+    if (request.method == 'POST' && path == '/desktop/google') {
+      final known = accounts[GoogleSignIn.fromJson(jsonDecode(body)).code];
+      if (known == null) return status(request, HttpStatus.badRequest);
+      final session = Session(token: 'token-${++signedIn}', user: known.user);
+      sessions[session.token] = known.user.email;
+      return json(request, session.toJson());
+    }
 
     final token = request.headers.value(HttpHeaders.authorizationHeader)?.replaceFirst('Bearer ', '');
     final account = accounts[sessions[token]];
@@ -110,6 +117,9 @@ Future<HttpServer> serveBackend(List<String> unknown) {
           'POST /me/library' ||
           'GET /me/library/events' when account == null:
         return status(request, HttpStatus.unauthorized);
+      case 'GET /desktop/google/url':
+        final {'redirectUri': back, 'state': state} = request.uri.queryParameters;
+        return json(request, AuthUrl(url: _google(back, state)).toJson());
       case 'GET /me':
         return json(request, account!.user.toJson());
       case 'POST /logout':
@@ -186,6 +196,11 @@ Future<HttpServer> serveBackend(List<String> unknown) {
     }
   });
 }
+
+/// Google's page for [redirectUri]: where Google goes back to, but for the
+/// `code`, which is the email of the account to sign in to.
+String _google(String redirectUri, String state) =>
+    '${Uri.parse(redirectUri).replace(queryParameters: {'state': state})}';
 
 /// Starts a stream of events with [data], and leaves it open.
 void _event(HttpRequest request, Object? data) => request.response

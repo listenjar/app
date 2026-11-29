@@ -342,7 +342,11 @@ or Google, which follows [RFC 8252](https://www.rfc-editor.org/rfc/rfc8252): the
 a random `127.0.0.1` port, opens Google in the default browser, and trades the one-time code
 Google brings back for its own token, proving with PKCE that it started the sign-in. The page
 the browser lands on opens `listenjar://sign-in` (`listenjar-dev://` in debug builds), which
-each platform's runner registers, to bring the app back to the front. The token lives in the system credential store
+each platform's runner registers, to bring the app back to the front. iOS suspends an app seconds
+after Safari covers it, and takes the port it listens on; so there Google's page is over the app
+instead, in the system's sign-in browser, which has Safari's cookies
+([SignInPage.swift](packages/desktop/ios/Runner/SignInPage.swift)), and an app that slept while the
+person went for a code listens on the port again. The token lives in the system credential store
 (Keychain, Credential Manager, Secret Service or the Android Keystore); "Sign out" revokes and
 forgets it.
 

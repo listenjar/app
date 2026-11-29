@@ -6,10 +6,11 @@
 // loopback port, opens Google in the browser for the "Listenjar desktop"
 // client, and Google comes back to the port with a one-time code, which the
 // API trades, with the PKCE verifier only the app knows, for the app's
-// token. Passkeys are listenjar.com's, through the platform's own prompt
-// (package:passkeys' platform halves): macOS and iOS with the app's
-// Associated Domain, Android's Credential Manager and Windows Hello. Linux
-// has none.
+// token. On iOS Google's page is over the app instead (sign_in_page.dart):
+// behind Safari iOS suspends the app, which then answers nobody. Passkeys are
+// listenjar.com's, through the platform's own prompt (package:passkeys'
+// platform halves): macOS and iOS with the app's Associated Domain, Android's
+// Credential Manager and Windows Hello. Linux has none.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -20,13 +21,17 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleListener;
 import 'package:http/http.dart' as http;
+import 'package:logging/logging.dart';
 import 'package:passkeys_platform_interface/passkeys_platform_interface.dart';
 import 'package:passkeys_platform_interface/types/types.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'backend/api.dart';
 import 'config.dart';
+
+final _log = Logger('signin');
 
 /// How long the app waits for the browser, or the passkey prompt.
 const signInTimeout = Duration(minutes: 10);
@@ -206,8 +211,52 @@ Future<T> _refusing<T>(Future<T> call, int status, SignInRefused refused) async 
   }
 }
 
-/// Signs in with Google: opens Google's page with [open] in the default
-/// browser and waits for it to come back to the app's loopback address.
+/// Answers the browser with [answer] on a loopback port, until closed.
+///
+/// iOS takes the sockets of an app it suspends, the ones it listens on too,
+/// and Dart hears nothing of it. That happens when the person leaves Google's
+/// page for a code or a password: back in front, the app listens on the port
+/// again if it has to.
+Future<({int port, Future<void> Function() close})> _loopback(Future<void> Function(HttpRequest) answer) async {
+  // 127.0.0.1 rather than localhost, so no resolver or IPv6 preference can
+  // send the browser elsewhere (RFC 8252 section 8.3).
+  Future<HttpServer> listen(int port) async =>
+      (await HttpServer.bind(InternetAddress.loopbackIPv4, port))..listen((request) => unawaited(answer(request)));
+  var server = await listen(0);
+  final port = server.port;
+  var closed = false;
+  var awake = Future<void>.value();
+
+  Future<void> wake() async {
+    try {
+      (await Socket.connect(InternetAddress.loopbackIPv4, port)).destroy();
+      return;
+    } on SocketException {
+      _log.info('The app slept, and lost the port it waits for the browser on');
+    }
+    await server.close(force: true);
+    if (closed) return;
+    try {
+      server = await listen(port);
+    } on SocketException catch (e, stack) {
+      _log.warning('Couldn’t listen for the browser again', e, stack);
+    }
+  }
+
+  final lifecycle = AppLifecycleListener(onRestart: () => awake = awake.then((_) => wake()));
+  return (
+    port: port,
+    close: () async {
+      closed = true;
+      lifecycle.dispose();
+      await awake;
+      await server.close(force: true);
+    },
+  );
+}
+
+/// Signs in with Google: opens Google's page with [open] and waits for it to
+/// come back to the app's loopback address.
 Future<Session> signInWithGoogle(
   PublicApiClient api,
   Future<void> Function(Uri) open,
@@ -218,33 +267,29 @@ Future<Session> signInWithGoogle(
   final state = _randomString();
   final challenge = base64Url.encode(sha256.convert(ascii.encode(verifier)).bytes).replaceAll('=', '');
 
-  // 127.0.0.1 rather than localhost, so no resolver or IPv6 preference can
-  // send the browser elsewhere (RFC 8252 section 8.3).
-  final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+  final code = CancellableCompleter<String>(token);
+  final loopback = await _loopback((request) async {
+    final query = request.uri.queryParameters;
+    final response = request.response;
+    if (request.method != 'GET' || request.uri.path != '/') {
+      response.statusCode = HttpStatus.notFound;
+    } else if (query['state'] != state) {
+      response
+        ..statusCode = HttpStatus.badRequest
+        ..write('This sign-in is not the one the app started.');
+    } else {
+      final value = query['code'] ?? '';
+      final denied = query['error'] != null || value.isEmpty;
+      response.headers.contentType = ContentType.html;
+      response.write(denied
+        ? _callbackPage('Not signed in', 'You chose Cancel on Google’s page, so the app isn’t signed in. Sign in again from the app.')
+        : _callbackPage('Back to Listenjar', 'The app is finishing signing you in. You can close this tab.'));
+      if (!code.isCompleted) denied ? code.completeError(const AccessDenied()) : code.complete(value);
+    }
+    await response.close();
+  });
   try {
-    final redirectUri = 'http://127.0.0.1:${server.port}/';
-    final code = CancellableCompleter<String>(token);
-    server.listen((request) async {
-      final query = request.uri.queryParameters;
-      final response = request.response;
-      if (request.method != 'GET' || request.uri.path != '/') {
-        response.statusCode = HttpStatus.notFound;
-      } else if (query['state'] != state) {
-        response
-          ..statusCode = HttpStatus.badRequest
-          ..write('This sign-in is not the one the app started.');
-      } else {
-        final value = query['code'] ?? '';
-        final denied = query['error'] != null || value.isEmpty;
-        response.headers.contentType = ContentType.html;
-        response.write(denied
-          ? _callbackPage('Not signed in', 'You chose Cancel on Google’s page, so the app isn’t signed in. Sign in again from the app.')
-          : _callbackPage('Back to Listenjar', 'The app is finishing signing you in. You can close this tab.'));
-        if (!code.isCompleted) denied ? code.completeError(const AccessDenied()) : code.complete(value);
-      }
-      await response.close();
-    });
-
+    final redirectUri = 'http://127.0.0.1:${loopback.port}/';
     final google = await api
       .desktopGoogleAuthUrl(redirectUri: redirectUri, state: state, codeChallenge: challenge)
       .asCancellable(token);
@@ -255,7 +300,7 @@ Future<Session> signInWithGoogle(
       const GoogleRefused(),
     ).asCancellable(token);
   } finally {
-    await server.close(force: true);
+    await loopback.close();
   }
 }
 

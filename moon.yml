@@ -151,8 +151,8 @@ tasks:
       outputStyle: stream
   ffigen-ios:
     description: >-
-      Regenerate packages/desktop/lib/shared_links_ios.g.dart, the Objective-C bindings
-      lib/shared_links.dart calls ios/Runner/SharedLinks.swift through, after changing that file.
+      Regenerate packages/desktop/lib/*_ios.g.dart, the Objective-C bindings lib calls
+      ios/Runner/SharedLinks.swift and SignInPage.swift through, after changing either.
     script: cd packages/desktop && dart run tool/ffigen.dart
     inputs: []
     options:

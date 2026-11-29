@@ -9,6 +9,7 @@
 // in the browser when the button is pressed.
 // The way this device signed in last wears listenjar.com's "Last used" mark.
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:cancellation_token/cancellation_token.dart';
 import 'package:flutter/gestures.dart';
@@ -19,6 +20,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'account.dart';
 import 'config.dart';
 import 'marks.dart';
+import 'sign_in_page.dart';
 import 'signin.dart';
 import 'theme.dart' as brand;
 import 'turnstile.dart';
@@ -148,9 +150,18 @@ final class _SignInFormState extends State<SignInForm> {
     }
   }
 
-  Future<void> _google() => _account.signInWithGoogle((url) async {
-    if (!await _openBrowser(url)) throw StateError('open the browser');
-  });
+  Future<void> _google() async {
+    try {
+      await _account.signInWithGoogle((url) async {
+        final opened = Platform.isIOS
+          ? openSignInPage(url, onCancelled: () => _account.signingIn?.token.cancel())
+          : await _openBrowser(url);
+        if (!opened) throw StateError('open the browser');
+      });
+    } finally {
+      if (Platform.isIOS) closeSignInPage();
+    }
+  }
 
   Future<void> _submit() async {
     if (_busy) return;
