@@ -9,6 +9,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart' show DragStartBehavior, PointerDeviceKind;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -86,6 +87,13 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
   /// How tall the floating mini player is on a wide window, so pages can
   /// scroll their last rows clear of it.
   double _miniPlayer = 0;
+
+  /// How wide the listener made the sidebar; null until they do. A window
+  /// too narrow for it shows less ([_railFit]), and all of it once widened.
+  double? _railWidth;
+
+  /// The sidebar's edge is being dragged.
+  bool _resizing = false;
   final _navigators = {for (final s in Section.values) s: GlobalKey<NavigatorState>()};
 
   /// The show the sidebar opened, in front of every section; null while a
@@ -126,6 +134,7 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
     if (library != _library) {
       _library?.removeListener(_libraryChanged);
       _library = library..addListener(_libraryChanged);
+      _railWidth = library.sidebarWidth;
     }
     _lifecycle;
   }
@@ -227,6 +236,18 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
       _section = section;
       _sidebarShow = null;
     });
+  }
+
+  /// The sidebar as wide as asked, kept once its edge is let go; null puts
+  /// back its own width.
+  void _resize(double? width) {
+    setState(() => _railWidth = width);
+    if (!_resizing) _library?.sidebarWidth = width;
+  }
+
+  void _dragging(bool resizing) {
+    setState(() => _resizing = resizing);
+    if (!resizing) _library?.sidebarWidth = _railWidth;
   }
 
   /// Puts [show] in the middle in place of whatever was there, with nothing
@@ -365,9 +386,13 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
 
   @override
   Widget build(BuildContext context) {
-    final wide = MediaQuery.sizeOf(context).width >= wideWidth;
+    final window = MediaQuery.sizeOf(context).width;
+    final wide = window >= wideWidth;
     final mac = defaultTargetPlatform == TargetPlatform.macOS;
     final s = Services.of(context);
+    final railWidth = _railFit(_railWidth ?? _railDefault, window);
+    // Where the sidebar ends: pages pad their left by this.
+    final railEdge = _railInset + railWidth;
     return CallbackShortcuts(
       bindings: {
         SingleActivator(LogicalKeyboardKey.keyF, meta: mac, control: !mac): () => openSearch(),
@@ -401,7 +426,7 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
                     child: MediaQuery(
                       data: MediaQuery.of(context).copyWith(
                         padding: MediaQuery.paddingOf(context).copyWith(
-                          left: _railEdge,
+                          left: railEdge,
                           top: mac ? 0 : MediaQuery.paddingOf(context).top,
                           bottom: MediaQuery.paddingOf(context).bottom + _miniPlayer,
                         ),
@@ -410,7 +435,7 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
                     ),
                   ),
                   Positioned(
-                    left: _railEdge,
+                    left: railEdge,
                     right: 0,
                     bottom: 0,
                     child: _OnHeight(
@@ -422,9 +447,21 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
                     left: _railInset,
                     top: _railInset,
                     bottom: _railInset,
-                    width: _railWidth,
-                    child: _Sidebar(section: _sidebarShow == null ? _section : null, showing: _showing, onGo: _go, onShow: _goShow),
+                    width: railWidth + _railGrip,
+                    child: _Sidebar(
+                      section: _sidebarShow == null ? _section : null,
+                      showing: _showing,
+                      onGo: _go,
+                      onShow: _goShow,
+                      width: railWidth,
+                      onResize: (width) => _resize(width == null ? null : _railFit(width, window)),
+                      onDragging: _dragging,
+                    ),
                   ),
+                  // Dragged past its limits, the edge leaves the pointer:
+                  // it keeps its cursor, and nothing under it lights up.
+                  if (_resizing)
+                    const Positioned.fill(child: MouseRegion(cursor: SystemMouseCursors.resizeColumn)),
                 ])
               // No top inset here: a show's artwork runs under the status
               // bar; pages pad themselves by it (PageBody, SleevePage).
@@ -473,10 +510,19 @@ final class SearchRequest extends ChangeNotifier {
 // window's edges (DESIGN.md "Sidebar"). It takes the page's tone: light
 // glass over paper, dark over a sleeve's ink, crossfading as pages change.
 const _railInset = 10.0;
-const _railWidth = 216.0;
+const _railDefault = 216.0;
+const _railMin = 180.0;
+const _railMax = 400.0;
 
-/// Where the sidebar ends: pages pad their left by this.
-const _railEdge = _railInset + _railWidth;
+/// How far past the panel its edge can be taken hold of: inside the page's
+/// own gutter, so over nothing it shows.
+const _railGrip = 12.0;
+
+/// [width], in whole points, within the sidebar's limits, leaving the page
+/// beside it no less than the narrowest wide window does.
+double _railFit(double width, double window) =>
+  width.clamp(_railMin, math.max(_railMin, math.min(_railMax, window - (wideWidth - _railDefault)))).roundToDouble();
+
 const _railRadius = 18.0;
 
 /// What the page in front is, for the chrome floating over it: whether it's
@@ -566,13 +612,26 @@ final class _RailTone {
 }
 
 final class _Sidebar extends StatelessWidget {
-  const _Sidebar({required this.section, required this.showing, required this.onGo, required this.onShow});
+  const _Sidebar({
+    required this.section,
+    required this.showing,
+    required this.onGo,
+    required this.onShow,
+    required this.width,
+    required this.onResize,
+    required this.onDragging,
+  });
 
   /// The section in front; null while a show the sidebar opened is.
   final Section? section;
   final Showing showing;
   final void Function(Section) onGo;
   final void Function(Podcast) onShow;
+
+  /// The panel's width; the space past it is its edge's, to drag.
+  final double width;
+  final ValueChanged<double?> onResize;
+  final ValueChanged<bool> onDragging;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -581,7 +640,20 @@ final class _Sidebar extends StatelessWidget {
       tween: Tween(end: showing.onInk ? 1 : 0),
       duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : brand.toneSpeed,
       curve: brand.easeOutExpo,
-      builder: (context, t, _) => _panel(context, _RailTone(t)),
+      builder: (context, t, _) {
+        final tone = _RailTone(t);
+        return Stack(children: [
+          Positioned(left: 0, top: 0, bottom: 0, width: width, child: _panel(context, tone)),
+          Positioned(
+            right: 0,
+            // Below macOS's titlebar, whose drags move the window.
+            top: math.max(MediaQuery.paddingOf(context).top - _railInset, _railRadius),
+            bottom: _railRadius,
+            width: _railGrip + 2,
+            child: _RailEdge(tone: tone, width: width, onResize: onResize, onDragging: onDragging),
+          ),
+        ]);
+      },
     ),
   );
 
@@ -685,6 +757,88 @@ final class _Sidebar extends StatelessWidget {
           ),
         ]),
       ]),
+    );
+  }
+}
+
+/// The sidebar's right edge: dragged, it resizes the panel; double-clicked,
+/// it puts back the panel's own width.
+final class _RailEdge extends StatefulWidget {
+  const _RailEdge({required this.tone, required this.width, required this.onResize, required this.onDragging});
+  final _RailTone tone;
+  final double width;
+  final ValueChanged<double?> onResize;
+  final ValueChanged<bool> onDragging;
+
+  @override
+  State<_RailEdge> createState() => _RailEdgeState();
+}
+
+final class _RailEdgeState extends State<_RailEdge> {
+  bool _hover = false;
+
+  /// The panel's width less the pointer's x, as the drag began: the edge
+  /// stays under the pointer, and waits for it past a limit. Null when not
+  /// dragged.
+  double? _from;
+
+  void _end() {
+    if (_from == null) return;
+    setState(() => _from = null);
+    widget.onDragging(false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    const step = 16.0;
+    return Semantics(
+      slider: true,
+      label: 'Sidebar width',
+      value: '${widget.width.round()}',
+      increasedValue: '${(widget.width + step).round()}',
+      decreasedValue: '${(widget.width - step).round()}',
+      onIncrease: () => widget.onResize(widget.width + step),
+      onDecrease: () => widget.onResize(widget.width - step),
+      // Both let what's under them have the wheel, and a finger's scroll.
+      child: MouseRegion(
+        cursor: SystemMouseCursors.resizeColumn,
+        opaque: false,
+        hitTestBehavior: HitTestBehavior.translucent,
+        onEnter: (_) => setState(() => _hover = true),
+        onExit: (_) => setState(() => _hover = false),
+        child: GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          excludeFromSemantics: true,
+          // Two fingers on a trackpad scroll.
+          supportedDevices: const {PointerDeviceKind.mouse, PointerDeviceKind.touch, PointerDeviceKind.stylus, PointerDeviceKind.invertedStylus},
+          dragStartBehavior: DragStartBehavior.down,
+          onHorizontalDragStart: (d) {
+            setState(() => _from = widget.width - d.globalPosition.dx);
+            widget.onDragging(true);
+          },
+          onHorizontalDragUpdate: (d) {
+            if (_from case final from?) widget.onResize(from + d.globalPosition.dx);
+          },
+          onHorizontalDragEnd: (_) => _end(),
+          onHorizontalDragCancel: _end,
+          onDoubleTap: () => widget.onResize(null),
+          child: Align(
+            alignment: Alignment.center,
+            child: IgnorePointer(
+              child: AnimatedOpacity(
+                opacity: _hover || _from != null ? 1 : 0,
+                duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : brand.quick,
+                curve: brand.easeOutExpo,
+                child: Container(
+                  width: 4,
+                  height: 36,
+                  decoration: BoxDecoration(color: widget.tone.faint, borderRadius: BorderRadius.circular(2)),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

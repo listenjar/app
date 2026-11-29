@@ -387,6 +387,7 @@ final class Library extends ChangeNotifier {
   List<Podcast> _podcasts = const [];
   List<Podcast> _followed = const [];
   late PlayerSettings _settings;
+  double? _sidebarWidth;
 
   /// The shows the listener follows, most recently updated first.
   List<Podcast> get podcasts => _followed;
@@ -402,6 +403,7 @@ final class Library extends ChangeNotifier {
     ''').map(_podcast).toList();
     _followed = _podcasts.where((p) => p.followed).toList();
     final kv = {for (final row in _db.select('select key, value from settings')) row['key'] as String: row['value'] as String};
+    _sidebarWidth = double.tryParse(kv['sidebar_width'] ?? '');
     const d = PlayerSettings();
     _settings = PlayerSettings(
       speed: double.tryParse(kv['speed'] ?? '') ?? d.speed,
@@ -1298,10 +1300,26 @@ final class Library extends ChangeNotifier {
       'storage_limit_bytes': '${s.storageLimit ?? 0}',
     };
     for (final MapEntry(:key, :value) in kv.entries) {
-      _db.execute('insert into settings (key, value) values (?, ?) on conflict (key) do update set value = excluded.value', [key, value]);
+      _set(key, value);
     }
     _changed();
   }
+
+  /// How wide the listener made the sidebar (shell.dart); null until they do.
+  double? get sidebarWidth => _sidebarWidth;
+
+  /// The window already shows it, so nobody is told.
+  set sidebarWidth(double? width) {
+    _sidebarWidth = width;
+    if (width == null) {
+      _db.execute("delete from settings where key = 'sidebar_width'");
+    } else {
+      _set('sidebar_width', '$width');
+    }
+  }
+
+  void _set(String key, String value) =>
+    _db.execute('insert into settings (key, value) values (?, ?) on conflict (key) do update set value = excluded.value', [key, value]);
 
   @override
   void dispose() {
