@@ -3,9 +3,10 @@
 // phone's full-width hero, a wide window's square beside the title) is the
 // tile's cover, scaled: on opening, the page grows from the tile, the
 // artwork's square widening to the window; once open, a finger anywhere on
-// it (a swipe toward the back, or a pull down past the top of its content,
-// on a touch screen, a trackpad or with a mouse) takes the whole page, which shrinks as it
-// travels and moves with the finger in any direction. Let go with the finger
+// it (a swipe toward the back on a touch screen, a trackpad or with a mouse,
+// or a drag down past the top of its content on a touch screen or with a
+// mouse) takes the whole page, which shrinks as it travels and moves with the
+// finger in any direction. Let go with the finger
 // heading away, or far enough out, and it flies home into the tile at the
 // finger's speed; otherwise it springs back.
 import 'dart:async';
@@ -134,6 +135,7 @@ final class ZoomRoute extends PageRoute<void> {
 
   /// The touch the page follows, where it went down, and how it moves.
   int? _pointer;
+  PointerDeviceKind? _kind;
   Offset _finger = Offset.zero;
   Offset _start = Offset.zero;
   VelocityTracker? _tracker;
@@ -244,6 +246,7 @@ final class ZoomRoute extends PageRoute<void> {
     // out, unless it holds the page.
     if (_pointer != null && _holder != null) return;
     _pointer = pointer;
+    _kind = kind;
     _finger = at;
     _tracker = VelocityTracker.withKind(kind)..addPosition(time, at);
   }
@@ -331,8 +334,10 @@ final class ZoomRoute extends PageRoute<void> {
     if (back || down) _grab(_Swipe.instance);
   }
 
-  /// A scroll position pulled down past its top, by [excess].
-  bool _pullDown(ScrollMetrics position, double excess) => _grab(position, already: excess);
+  /// A scroll position dragged down past its top, by [excess]. Two fingers
+  /// on a trackpad only scroll it.
+  bool _pullDown(ScrollMetrics position, double excess) =>
+    _kind != PointerDeviceKind.trackpad && _grab(position, already: excess);
 
   bool _heldBy(Object holder) => _holder == holder;
 
@@ -724,7 +729,7 @@ final class _Shadow extends CustomPainter {
   bool shouldRepaint(_Shadow old) => true;
 }
 
-/// Lets a pull down past the top of the page's content take the page, and
+/// Lets a drag down past the top of the page's content take the page, and
 /// hands it back to the content once the finger brings it back up.
 final class _PullPhysics extends ScrollPhysics {
   const _PullPhysics(this.route, {super.parent});
