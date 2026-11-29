@@ -225,7 +225,7 @@ final class _OwnSearchResultsState extends State<OwnSearchResults> {
             child: const Text('Try again'),
           ),
         ]),
-        _ => ResultsSkeleton(rows: search.link == null ? 5 : 1, videos: true),
+        _ => ResultsSkeleton(rows: search.link == null ? 5 : 1, shape: ResultShape.frame),
       },
     ]);
   }

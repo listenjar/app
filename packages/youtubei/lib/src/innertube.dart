@@ -35,6 +35,9 @@ enum InnerTubeClient {
   WEB_CREATOR,
 }
 
+/// What a search finds (`SearchFilters.type`), by the names YouTube.js takes.
+enum SearchType { all, video, shorts, channel, playlist, movie }
+
 /// The session's client (`ClientType`).
 enum ClientType {
   WEB('WEB'),
@@ -239,8 +242,8 @@ final class Innertube {
       'options': {'client': ?client?.name, 'po_token': ?po_token},
     }, token: token));
 
-  Future<YT.Search> search(String query, {CancellationToken? token}) async =>
-    YT.Search.fromJson(await callYouTubei(_yt, '__bridge.search', {'query': query, 'filters': const <String, Object?>{}}, token: token));
+  Future<YT.Search> search(String query, {SearchType? type, CancellationToken? token}) async =>
+    YT.Search.fromJson(await callYouTubei(_yt, '__bridge.search', {'query': query, 'filters': {'type': ?type?.name}}, token: token));
 
   Future<YT.Playlist> getPlaylist(String id, {CancellationToken? token}) async =>
     YT.Playlist.fromJson(_yt, await callYouTubei(_yt, '__bridge.getPlaylist', {'id': id}, token: token));

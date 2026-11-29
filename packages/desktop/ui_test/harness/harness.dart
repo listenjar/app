@@ -258,6 +258,10 @@ final class Podcasts {
   /// has [video] too, if so.
   Uri feedOf(String title, {String? link, bool video = false}) => feedAt(env.Address.podcasts.port, title, link: link, video: video);
 
+  /// What to search Apple's directory for to find the show titled [title]
+  /// and its episode; [gone], an episode its feed no longer has.
+  String search(String title, {bool gone = false}) => searchFor(title, gone: gone);
+
   /// The episode's audio.
   Uri get audio => audioAt(env.Address.podcasts.port);
 }
@@ -288,6 +292,8 @@ final class _Network extends HttpOverrides {
           }
           return Socket.startConnect(InternetAddress.loopbackIPv4, proxyPort ?? switch (url) {
           Uri(host: 'localhost' || '127.0.0.1', :final port) => port == devConfig.api.port ? env.Address.backend.port : port,
+          // In the clear: what a connection factory makes isn't secured.
+          Uri(host: 'itunes.apple.com') => env.Address.podcasts.port,
           Uri(:final host) => throw SocketException('$host is off in UI tests'),
           });
         };

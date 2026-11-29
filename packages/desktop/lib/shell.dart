@@ -392,7 +392,7 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
   void openNewPodcast() => unawaited(createPodcast(context));
 
   @override
-  void openSearch({String? query, bool youtube = false}) {
+  void openSearch({String? query, bool? youtube}) {
     _navigators[Section.search]!.currentState?.popUntil((r) => r.isFirst);
     setState(() {
       _section = Section.search;
@@ -555,12 +555,14 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
 /// What search should show when another screen opens it.
 final class SearchRequest extends ChangeNotifier {
   String? query;
-  bool youtube = false;
+
+  /// YouTube or the podcast directory; null for the one it last asked.
+  bool? youtube;
 
   /// How many times [ask] was called; [focus] leaves it be.
   int asked = 0;
 
-  void ask({String? query, bool youtube = false}) {
+  void ask({String? query, bool? youtube}) {
     this.query = query;
     this.youtube = youtube;
     asked++;

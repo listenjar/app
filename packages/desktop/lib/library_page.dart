@@ -70,7 +70,7 @@ final class LibraryPage extends StatelessWidget {
                   enabled: true,
                   child: TextButton(
                     style: brand.button(brand.Tone.accent),
-                    onPressed: () => Navigation.of(context).openSearch(),
+                    onPressed: () => Navigation.of(context).openSearch(youtube: false),
                     child: const Text('Find a podcast'),
                   ),
                 ),

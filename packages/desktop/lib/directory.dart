@@ -35,6 +35,35 @@ final class DirectoryPodcast {
   final int? episodeCount;
 }
 
+/// An episode the directory knows, and the show it's in. Its feed has the
+/// episode itself: the one with its guid, else with its audio.
+final class DirectoryEpisode {
+  const DirectoryEpisode({
+    required this.id,
+    required this.title,
+    required this.show,
+    required this.feedUrl,
+    required this.guid,
+    required this.audioUrl,
+    required this.artworkUrl,
+    required this.publishedAt,
+    required this.duration,
+  });
+
+  /// Apple's, its `trackId`.
+  final int id;
+  final String title;
+
+  /// The show's title.
+  final String show;
+  final String feedUrl;
+  final String? guid;
+  final String? audioUrl;
+  final String? artworkUrl;
+  final DateTime? publishedAt;
+  final Duration? duration;
+}
+
 final class PodcastDirectory {
   PodcastDirectory();
 
@@ -64,6 +93,38 @@ final class PodcastDirectory {
       token,
     );
     return _results(json);
+  }
+
+  /// Episodes whose names, notes or shows match [query].
+  Future<List<DirectoryEpisode>> searchEpisodes(String query, CancellationToken token) async {
+    final json = await _get(
+      Uri.https('itunes.apple.com', '/search', {
+        'media': 'podcast',
+        'entity': 'podcastEpisode',
+        'limit': '40',
+        'country': _country,
+        'term': query,
+      }),
+      token,
+    );
+    return [
+      for (final r in (json['results'] as List?) ?? const [])
+        if (r case {'trackId': final int id, 'feedUrl': final String feed, 'trackName': final String title} when feed.isNotEmpty)
+          DirectoryEpisode(
+            id: id,
+            title: title,
+            show: r['collectionName'] as String? ?? '',
+            feedUrl: feed,
+            guid: r['episodeGuid'] as String?,
+            audioUrl: r['episodeUrl'] as String?,
+            artworkUrl: r['artworkUrl600'] as String? ?? r['artworkUrl160'] as String?,
+            publishedAt: DateTime.tryParse(r['releaseDate'] as String? ?? ''),
+            duration: switch (r['trackTimeMillis']) {
+              final int ms when ms > 0 => Duration(milliseconds: ms),
+              _ => null,
+            },
+          ),
+    ];
   }
 
   /// The region's top shows, asked once per launch.

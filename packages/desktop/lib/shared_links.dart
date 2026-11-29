@@ -153,7 +153,7 @@ Future<void> openLink(BuildContext context, Uri link, {bool Function()? replaced
   final youtube = parseYouTubeLink(link.toString());
   _log.info('Opening $link as ${youtube?.kind.name ?? 'a search'}');
   if (youtube == null) {
-    navigation.openSearch(query: link.toString());
+    navigation.openSearch(query: link.toString(), youtube: false);
     return;
   }
   if (youtube.kind != SourceKind.video) return navigation.openYouTube(youtube);

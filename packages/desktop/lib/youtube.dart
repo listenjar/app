@@ -465,13 +465,26 @@ final class YouTube {
   }
 
   /// What YouTube's search finds for [query] that can become a feed, in
-  /// YouTube's order: no Shorts shelves, live streams or mixes.
-  Future<List<SearchResult>> search(String query, CancellationToken token) async {
-    final search = await traced(_log, 'search “$query”', () => _innertube.search(query, token: token), describe: (s) => '${s.results.length} items');
+  /// YouTube's order: no Shorts shelves, live streams or mixes. Of one [kind],
+  /// YouTube is asked for that alone: among everything it finds, nearly all
+  /// are videos.
+  Future<List<SearchResult>> search(String query, CancellationToken token, {SourceRefKind? kind}) async {
+    final type = switch (kind) {
+      null => null,
+      SourceRefKind.video => SearchType.video,
+      SourceRefKind.channel => SearchType.channel,
+      SourceRefKind.playlist => SearchType.playlist,
+    };
+    final search = await traced(
+      _log,
+      'search “$query”${kind == null ? '' : ' for ${kind.name}s'}',
+      () => _innertube.search(query, type: type, token: token),
+      describe: (s) => '${s.results.length} items',
+    );
     final results = <SearchResult>[];
     final seen = <String>{};
     for (final item in search.results) {
-      if (_searchResult(item) case final result? when seen.add(result.url)) results.add(result);
+      if (_searchResult(item) case final result? when (kind == null || result.kind == kind) && seen.add(result.url)) results.add(result);
     }
     return results;
   }
@@ -951,8 +964,9 @@ SearchResult? _searchResult(YTNodes.YTNode node) {
             details: [...parts.where((p) => p.startsWith('@')), ...parts.where((p) => p.contains('subscriber'))],
             thumbnailUrl: _thumbnail(thumbnails),
           );
-        // Mixes (RD…) are made up per listener and never end.
-        case 'PLAYLIST' when id.isNotEmpty && !id.startsWith('RD'):
+        // A podcast is a playlist its channel calls one. Mixes (RD…) are made
+        // up per listener and never end.
+        case 'PLAYLIST' || 'PODCAST' when id.isNotEmpty && !id.startsWith('RD'):
           return SearchResult(
             kind: SourceRefKind.playlist,
             id: id,

@@ -112,7 +112,7 @@ final class _Welcome extends StatelessWidget {
             enabled: true,
             child: TextButton.icon(
               style: brand.button(brand.Tone.accent),
-              onPressed: () => navigation.openSearch(),
+              onPressed: () => navigation.openSearch(youtube: false),
               icon: const GlyphIcon(Glyphs.search, size: 20),
               label: const Text('Find a podcast'),
             ),

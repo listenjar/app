@@ -468,6 +468,8 @@ final class Library extends ChangeNotifier {
   List<Podcast> _followed = const [];
   late PlayerSettings _settings;
   double? _sidebarWidth;
+  late bool _searchesYouTube;
+  late bool _searchesEpisodes;
 
   /// The shows the listener follows, most recently updated first.
   List<Podcast> get podcasts => _followed;
@@ -484,6 +486,8 @@ final class Library extends ChangeNotifier {
     _followed = _podcasts.where((p) => p.followed).toList();
     final kv = {for (final row in _db.select('select key, value from settings')) row['key'] as String: row['value'] as String};
     _sidebarWidth = double.tryParse(kv['sidebar_width'] ?? '');
+    _searchesYouTube = kv['searches_youtube'] == 'true';
+    _searchesEpisodes = kv['searches_episodes'] == 'true';
     const d = PlayerSettings();
     _settings = PlayerSettings(
       speed: double.tryParse(kv['speed'] ?? '') ?? d.speed,
@@ -682,6 +686,14 @@ final class Library extends ChangeNotifier {
   }
 
   PodcastEpisode? episode(int id) => _episodes('e.id = ?', [id]).firstOrNull;
+
+  /// [podcast]'s episode with [guid], else the one whose audio is at
+  /// [audioUrl].
+  PodcastEpisode? episodeIn(int podcast, {String? guid, String? audioUrl}) {
+    final byGuid = guid == null ? null : _episodes('e.podcast_id = ? and e.guid = ?', [podcast, guid]).firstOrNull;
+    if (byGuid != null || audioUrl == null) return byGuid;
+    return _episodes('e.podcast_id = ? and e.audio_url = ?', [podcast, audioUrl]).firstOrNull;
+  }
 
   /// The YouTube video [videoId] as an episode of its own, once it was
   /// played or kept from search ([addYouTubeVideo]).
@@ -1458,6 +1470,21 @@ final class Library extends ChangeNotifier {
     } else {
       _set('sidebar_width', '$width');
     }
+  }
+
+  /// Whether Search (search_page.dart) last asked YouTube, not the podcast
+  /// directory. Search already shows it, so nobody is told.
+  bool get searchesYouTube => _searchesYouTube;
+  set searchesYouTube(bool youtube) {
+    if (youtube == _searchesYouTube) return;
+    _set('searches_youtube', '${_searchesYouTube = youtube}');
+  }
+
+  /// Whether it last asked the directory for episodes, not shows.
+  bool get searchesEpisodes => _searchesEpisodes;
+  set searchesEpisodes(bool episodes) {
+    if (episodes == _searchesEpisodes) return;
+    _set('searches_episodes', '${_searchesEpisodes = episodes}');
   }
 
   void _set(String key, String value) =>

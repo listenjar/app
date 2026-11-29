@@ -74,7 +74,7 @@ final class Navigation {
   void openShow(int podcastId) => target?.openShow(podcastId);
   void openYouTube(YouTubeLink link) => target?.openYouTube(link);
   void openNowPlaying() => target?.openNowPlaying();
-  void openSearch({String? query, bool youtube = false}) =>
+  void openSearch({String? query, bool? youtube}) =>
     target?.openSearch(query: query, youtube: youtube);
   void openFeed(String feedId) => target?.openFeed(feedId);
   void openSettings() => target?.openSettings();
@@ -90,7 +90,10 @@ abstract interface class NavigationTarget {
   /// A YouTube playlist or channel, followed or to look at.
   void openYouTube(YouTubeLink link);
   void openNowPlaying();
-  void openSearch({String? query, bool youtube = false});
+
+  /// Search, asking [query] if so, of YouTube or the podcast directory as
+  /// [youtube] says; null for the one it last asked.
+  void openSearch({String? query, bool? youtube});
 
   /// A Listenjar feed of the listener's, in the Library.
   void openFeed(String feedId);

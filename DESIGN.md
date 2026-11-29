@@ -290,8 +290,12 @@ Home, Library, Search, Up Next, Downloads and Settings keep the core's paper sur
 
 ### Search
 - **Source switch:** Podcasts and YouTube as one 44px segmented pill under the field: a paper-deep track, the chosen source on a white thumb that slides between them (300ms, ease-out-expo; instant with reduced motion). The chosen source's icon is periwinkle, its label the primary colour; the other is soft. YouTube is drawn as the app's own mark (`YouTubeMark`: a rounded screen with the play triangle cut out), in periwinkle or soft, never YouTube's red.
-- **Video rows:** the frame leads, 16:9 with 12px corners: 160px wide, 120px where the row is under 480px. Its length sits on it as a small ink tag (white, tabular figures, 6px corners) at the bottom right; a playlist's tag carries its size, a playing video's turns periwinkle and says Playing. A started video's progress runs along the frame's foot in periwinkle. Below 480px the row itself plays and only the add menu stays beside it, so titles keep two lines.
-- **Loading** shows rows of the shape that's coming: squares for shows, frames for videos.
+- **Kind chips:** under the switch once something is typed, gone for a pasted link: Shows and Episodes for Podcasts; All, Videos, Channels and Playlists for YouTube. Quiet 34px pills, 6px apart, pressed over 48px: the chosen one mist with a periwinkle-deep label and no border, the rest the paper itself with a hairline and a soft label, so they never read as a second switch. They scroll sideways where they don't fit. Choosing a source or a kind keeps the query and asks at once. Search opens on the source, and Shows or Episodes, last asked; YouTube starts at All.
+- **Episode rows:** the 60px artwork of the episode, its title over two lines, its show, when and how long; below 480px when and how long get a line of their own. The row opens the episode over its show; play sits beside it, a spinner while the show's feed comes.
+- **Video rows:** the frame leads, 16:9 with 12px corners: 160px wide, 120px where the row is under 480px. Its length sits on it as a small ink tag (white, tabular figures, 6px corners) at the bottom right; a playlist's tag carries its size, a playing video's turns periwinkle and says Playing. A started video's progress runs along the frame's foot in periwinkle. Below 480px the row itself plays or opens and only an icon stays beside it, the add menu or a playlist's or channel's follow, so titles keep two lines.
+- **Channels alone** lead with a 63px avatar and no frame's room around it.
+- **Nothing found** names the kind, and offers the other kind or everything on a white button. A search that failed says who didn't answer and offers Try again.
+- **Loading** shows rows of the shape that's coming: squares for shows and episodes, frames for videos and playlists, rounds for channels.
 
 ## Do's and Don'ts
 

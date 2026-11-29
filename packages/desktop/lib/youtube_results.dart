@@ -27,9 +27,10 @@ final class YouTubeSearch extends ChangeNotifier {
   final _life = CancellationToken();
 
   String _query = '';
+  SourceRefKind? _kind;
   CancellationToken? _asking;
-  final _found = <String, List<SearchResult>>{};
-  final _failed = <String, Object>{};
+  final _found = <(String, SourceRefKind?), List<SearchResult>>{};
+  final _failed = <(String, SourceRefKind?), Object>{};
 
   /// What's asked, trimmed.
   String get query => _query;
@@ -37,8 +38,12 @@ final class YouTubeSearch extends ChangeNotifier {
   /// The pasted link [query] is.
   YouTubeLink? get link => parseYouTubeLink(_query);
 
-  /// A pasted link by its canonical URL, so each way to write it is one.
-  String get _key => link?.url ?? _query;
+  /// A pasted link by its canonical URL, so each way to write it is one; a
+  /// query with the kind it's asked for.
+  (String, SourceRefKind?) get _key => switch (link) {
+    final link? => (link.url, null),
+    null => (_query, _kind),
+  };
 
   bool get busy => _asking != null;
 
@@ -48,14 +53,15 @@ final class YouTubeSearch extends ChangeNotifier {
   /// Why it didn't.
   Object? get error => _failed[_key];
 
-  /// Asks for [text]: typing, once it rests; a link, or [now], at once. A
-  /// query that failed is asked again.
-  Future<void> ask(String text, {bool now = false}) async {
+  /// Asks for [text], of everything or of one [kind]: typing, once it rests;
+  /// a link, or [now], at once. A query that failed is asked again.
+  Future<void> ask(String text, {SourceRefKind? kind, bool now = false}) async {
     final query = text.trim();
-    if (query == _query && !now) return;
+    if (query == _query && kind == _kind && !now) return;
     _asking?.cancel();
     _asking = null;
     _query = query;
+    _kind = kind;
     final key = _key;
     final link = this.link;
     _failed.remove(key);
@@ -66,7 +72,7 @@ final class YouTubeSearch extends ChangeNotifier {
       if (!now && link == null) await Future<void>.delayed(searchDelay).asCancellable(asking);
       final token = _life.merge(asking).merge(TimeoutCancellationToken(const Duration(seconds: 30)));
       final session = await _youtube.session(token);
-      _found[key] = link == null ? await session.search(query, token) : [await session.lookup(sourceOf(link), token)];
+      _found[key] = link == null ? await session.search(query, token, kind: kind) : [await session.lookup(sourceOf(link), token)];
     } on CancelledException {
       if (asking.isCancelled || _life.isCancelled) return;
       _failed[key] = 'YouTube took too long to answer';
@@ -116,10 +122,13 @@ double? progressOf(PodcastEpisode e) => switch (e.duration) {
 const compactRow = 480.0;
 
 final class ResultRow extends StatefulWidget {
-  const ResultRow({super.key, required this.leading, required this.title, required this.subtitle, required this.trailing, required this.onTap});
+  const ResultRow({super.key, required this.leading, required this.title, required this.subtitle, this.details = '', required this.trailing, required this.onTap});
   final Widget leading;
   final String title;
   final String subtitle;
+
+  /// A line of its own under [subtitle].
+  final String details;
   final Widget? trailing;
   final VoidCallback? onTap;
 
@@ -151,9 +160,14 @@ final class _ResultRowState extends State<ResultRow> {
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text(widget.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: text.titleMedium!.copyWith(color: p.fg, fontSize: 15, height: 1.3)),
-                  if (widget.subtitle.isNotEmpty) ...[
-                    const SizedBox(height: 4),
-                    Text(widget.subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.bodySmall!.copyWith(color: p.fgSoft, fontSize: 13)),
+                  for (final (i, line) in [widget.subtitle, widget.details].where((l) => l.isNotEmpty).indexed) ...[
+                    SizedBox(height: i == 0 ? 4 : 0),
+                    Text(
+                      line,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: text.bodySmall!.copyWith(color: p.fgSoft, fontSize: 13, fontFeatures: const [FontFeature.tabularFigures()]),
+                    ),
                   ],
                 ]),
               ),
@@ -170,9 +184,13 @@ final class _ResultRowState extends State<ResultRow> {
 /// started, how far the listener got along its foot; a playlist's with its
 /// size; a channel's round avatar.
 final class ResultThumbnail extends StatelessWidget {
-  const ResultThumbnail({super.key, required this.result, required this.width, this.episode});
+  const ResultThumbnail({super.key, required this.result, required this.width, this.episode, this.snug = false});
   final SearchResult result;
   final double width;
+
+  /// A channel's avatar takes its own width alone, with no frames above or
+  /// below it to line up with.
+  final bool snug;
 
   /// The video as an episode, once it was played or kept.
   final PodcastEpisode? episode;
@@ -194,7 +212,7 @@ final class ResultThumbnail extends StatelessWidget {
     };
     if (result.kind == SourceRefKind.channel) {
       return SizedBox(
-        width: width,
+        width: snug ? height : width,
         height: height,
         child: Center(child: ClipOval(child: SizedBox.square(dimension: height, child: image(height)))),
       );
@@ -276,17 +294,28 @@ final class ResultSpinner extends StatelessWidget {
   );
 }
 
-/// Rows of grey while results come, the shape of what's coming: square
-/// artwork for shows, wide frames for videos.
+/// What leads a result: square artwork for shows and episodes, wide frames
+/// for videos and playlists, round avatars for channels.
+enum ResultShape { square, frame, round }
+
+/// The width [ResultThumbnail] takes in a list of channels alone.
+const avatarWidth = 112.0;
+
+/// Rows of grey while results come, the shape of what's coming.
 final class ResultsSkeleton extends StatelessWidget {
-  const ResultsSkeleton({super.key, this.rows = 5, this.videos = false});
+  const ResultsSkeleton({super.key, this.rows = 5, this.shape = ResultShape.square});
   final int rows;
-  final bool videos;
+  final ResultShape shape;
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
     final track = brand.Surface.of(context).track;
-    final width = videos ? (box.maxWidth - 32 < compactRow ? 120.0 : 160.0) : 60.0;
+    final (width, height, radius) = switch (shape) {
+      ResultShape.square => (60.0, 60.0, 10.0),
+      ResultShape.frame when box.maxWidth - 32 < compactRow => (120.0, 67.5, 12.0),
+      ResultShape.frame => (160.0, 90.0, 12.0),
+      ResultShape.round => (avatarWidth * 9 / 16, avatarWidth * 9 / 16, 999.0),
+    };
     return rowsPanel([
       for (var i = 0; i < rows; i++)
         Padding(
@@ -294,8 +323,8 @@ final class ResultsSkeleton extends StatelessWidget {
           child: Row(children: [
             Container(
               width: width,
-              height: videos ? width * 9 / 16 : width,
-              decoration: BoxDecoration(color: track, borderRadius: BorderRadius.circular(videos ? 12 : 10)),
+              height: height,
+              decoration: BoxDecoration(color: track, borderRadius: BorderRadius.circular(radius)),
             ),
             const SizedBox(width: 14),
             Expanded(

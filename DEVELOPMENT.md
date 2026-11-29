@@ -34,7 +34,7 @@ release older than the bundle in use, or one that fails to evaluate, is never ru
 | [podcasts.dart](packages/desktop/lib/podcasts.dart) | Following, refreshing (conditional GETs) and OPML import and export |
 | [youtube_listing.dart](packages/desktop/lib/youtube_listing.dart) | A YouTube playlist or channel looked at and not followed: its videos, a page at a time as the listener scrolls |
 | [free_plan.dart](packages/desktop/lib/free_plan.dart) | What Free may do with YouTube: the one-episode question, and the plans for queueing and downloading |
-| [directory.dart](packages/desktop/lib/directory.dart) | Search and top charts from Apple's podcast directory, as AntennaPod uses |
+| [directory.dart](packages/desktop/lib/directory.dart) | Search for shows and episodes, and top charts, from Apple's podcast directory, as AntennaPod uses |
 | [player.dart](packages/desktop/lib/player.dart) | What plays and what's next, behind [audio_service](https://pub.dev/packages/audio_service): the lock screen, notification, headphones and media keys |
 | [sound.dart](packages/desktop/lib/sound.dart) | The sound: one libmpv ([media_kit](https://pub.dev/packages/media_kit)) for the app's life, with no picture |
 | [watch.dart](packages/desktop/lib/watch.dart) | The picture: which one, how sharp, when, and in step with the sound; [picture.dart](packages/desktop/lib/picture.dart) is the libmpv that draws it, [watch_view.dart](packages/desktop/lib/watch_view.dart) its widgets and the whole screen of it |
