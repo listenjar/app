@@ -77,6 +77,18 @@ class MainFlutterWindow: NSWindow {
 
     super.awakeFromNib()
   }
+
+  // A key while the window is in front always reaches Flutter (lib/keys.dart):
+  // when the view that had the keyboard is gone (a text field, a web page),
+  // AppKit leaves it with the window itself, which only beeps.
+  override func sendEvent(_ event: NSEvent) {
+    if event.type == .keyDown, firstResponder === self,
+      let flutter = contentViewController?.view.subviews.first(where: { $0.className == "FlutterView" })
+    {
+      makeFirstResponder(flutter)
+    }
+    super.sendEvent(event)
+  }
 }
 
 /// A toast that floats over every app: Podcasts takes a feed only by pasting

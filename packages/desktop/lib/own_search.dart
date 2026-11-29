@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'backend/api.dart' show SourceKind;
+import 'keys.dart';
 import 'library.dart' show PodcastEpisode;
 import 'links.dart';
 import 'marks.dart';
@@ -57,13 +58,18 @@ final class OwnSearchField extends StatelessWidget {
             ),
             const SizedBox(width: 10),
             Expanded(
-              child: CallbackShortcuts(
-                bindings: {
-                  const SingleActivator(LogicalKeyboardKey.escape): () {
-                    _clear();
-                    focus.unfocus();
-                  },
-                },
+              child: Keys(
+                focus: focus,
+                bindings: [
+                  (
+                    on: const SingleActivator(LogicalKeyboardKey.escape),
+                    run: () {
+                      _clear();
+                      focus.unfocus();
+                    },
+                    typing: true,
+                  ),
+                ],
                 child: LayoutBuilder(
                   builder: (context, box) => TextField(
                     controller: field,

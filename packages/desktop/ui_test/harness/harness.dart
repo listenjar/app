@@ -130,14 +130,19 @@ final class Ui {
     await _still();
   }
 
-  /// Puts another app in front of the window, and what [meanwhile] does.
-  Future<void> away(void Function() meanwhile) async {
-    final binding = tester.binding;
-    binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+  /// Puts another app in front of the window, and does [meanwhile]; unless
+  /// [back], Flutter doesn't hear that the window is in front again.
+  Future<void> away(void Function() meanwhile, {bool back = true}) async {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     await tester.pump();
     meanwhile();
     await _still();
-    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    if (back) await this.back();
+  }
+
+  /// Tells Flutter that the window is in front.
+  Future<void> back() async {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await _still();
   }
 

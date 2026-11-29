@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'backend/api.dart' show Plan;
 import 'chapters.dart';
+import 'keys.dart';
 import 'library.dart';
 import 'marks.dart';
 import 'menu.dart';
@@ -591,35 +592,32 @@ final class NowPlaying extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = Services.of(context);
-    return CallbackShortcuts(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.escape): () => Navigator.of(context).maybePop(),
-      },
-      child: playerKeys(
-        player: s.player,
-        back: const SingleActivator(LogicalKeyboardKey.arrowLeft),
-        forward: const SingleActivator(LogicalKeyboardKey.arrowRight),
-        child: Scaffold(
-          backgroundColor: brand.ink,
-          body: brand.inkSurface(
-            child: SafeArea(
-              child: ListenableBuilder(
-                listenable: Listenable.merge([s.player, s.library]),
-                builder: (context, _) {
-                  final e = s.player.current;
-                  if (e == null) {
-                    WidgetsBinding.instance.addPostFrameCallback((_) {
-                      if (context.mounted) Navigator.of(context).maybePop();
-                    });
-                    return const SizedBox.expand();
-                  }
-                  return LayoutBuilder(
-                    builder: (context, box) => box.maxWidth >= 900
-                      ? _wide(context, s, e, box)
-                      : _narrow(context, s, e, box),
-                  );
-                },
-              ),
+    return Keys(
+      bindings: [
+        (on: const SingleActivator(LogicalKeyboardKey.escape), run: () => Navigator.of(context).maybePop(), typing: true),
+        (on: const SingleActivator(LogicalKeyboardKey.arrowLeft), run: () => unawaited(s.player.rewind()), typing: false),
+        (on: const SingleActivator(LogicalKeyboardKey.arrowRight), run: () => unawaited(s.player.fastForward()), typing: false),
+      ],
+      child: Scaffold(
+        backgroundColor: brand.ink,
+        body: brand.inkSurface(
+          child: SafeArea(
+            child: ListenableBuilder(
+              listenable: Listenable.merge([s.player, s.library]),
+              builder: (context, _) {
+                final e = s.player.current;
+                if (e == null) {
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (context.mounted) Navigator.of(context).maybePop();
+                  });
+                  return const SizedBox.expand();
+                }
+                return LayoutBuilder(
+                  builder: (context, box) => box.maxWidth >= 900
+                    ? _wide(context, s, e, box)
+                    : _narrow(context, s, e, box),
+                );
+              },
             ),
           ),
         ),
@@ -1037,19 +1035,11 @@ final class _ChapterListState extends State<_ChapterList> {
     if (!player.playing) await player.play();
   }
 
-  KeyEventResult _key(FocusNode _, KeyEvent event) {
-    if (event is! KeyDownEvent && event is! KeyRepeatEvent) return KeyEventResult.ignored;
-    final step = switch (event.logicalKey) {
-      LogicalKeyboardKey.arrowUp => -1,
-      LogicalKeyboardKey.arrowDown => 1,
-      _ => 0,
-    };
-    if (step == 0) return KeyEventResult.ignored;
+  void _walk(int step) {
     final chapters = widget.chapters;
     final from = _going ?? chapterAt(chapters, widget.player.position);
     final to = (from + step).clamp(0, chapters.length - 1);
     if (to != from) unawaited(_go(to, step));
-    return KeyEventResult.handled;
   }
 
   Future<void> _go(int i, int step) async {
@@ -1082,62 +1072,68 @@ final class _ChapterListState extends State<_ChapterList> {
     painter.dispose();
     // The ring only for the keyboard: a click focuses the list too.
     final ring = _focus.hasFocus && FocusManager.instance.highlightMode == FocusHighlightMode.traditional;
-    return Focus(
-      focusNode: _focus,
-      onKeyEvent: _key,
-      child: Listener(
-        onPointerDown: (_) => _focus.requestFocus(),
-        child: StreamBuilder<int>(
-          stream: widget.player.positionStream.map((p) => chapterAt(chapters, p)).distinct(),
-          initialData: chapterAt(chapters, widget.player.position),
-          builder: (context, snapshot) {
-            final playing = snapshot.data ?? -1;
-            return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              for (final (i, c) in chapters.indexed)
-                Semantics(
-                  key: _rows[i],
-                  button: true,
-                  selected: i == playing,
-                  child: Material(
-                    type: MaterialType.transparency,
-                    child: InkWell(
-                      // One stop for the whole list: the arrows move within it.
-                      canRequestFocus: false,
-                      borderRadius: BorderRadius.circular(12),
-                      hoverColor: brand.inkTile,
-                      onTap: () => unawaited(_play(c)),
-                      child: Ink(
-                        decoration: BoxDecoration(
-                          color: i == playing ? brand.inkLine : brand.inkLine.withValues(alpha: 0),
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.fromBorderSide(ring && i == playing ? brand.focusSide : brand.focusSideOff),
-                        ),
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                          SizedBox(
-                            width: timeWidth,
-                            child: Text(
-                              clock(c.start),
-                              style: timeStyle.copyWith(color: i == playing ? brand.accentLight : brand.snowSoft),
-                            ),
+    return Keys(
+      focus: _focus,
+      bindings: [
+        (on: const SingleActivator(LogicalKeyboardKey.arrowUp), run: () => _walk(-1), typing: false),
+        (on: const SingleActivator(LogicalKeyboardKey.arrowDown), run: () => _walk(1), typing: false),
+      ],
+      child: Focus(
+        focusNode: _focus,
+        child: Listener(
+          onPointerDown: (_) => _focus.requestFocus(),
+          child: StreamBuilder<int>(
+            stream: widget.player.positionStream.map((p) => chapterAt(chapters, p)).distinct(),
+            initialData: chapterAt(chapters, widget.player.position),
+            builder: (context, snapshot) {
+              final playing = snapshot.data ?? -1;
+              return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                for (final (i, c) in chapters.indexed)
+                  Semantics(
+                    key: _rows[i],
+                    button: true,
+                    selected: i == playing,
+                    child: Material(
+                      type: MaterialType.transparency,
+                      child: InkWell(
+                        // One stop for the whole list: the arrows move within it.
+                        canRequestFocus: false,
+                        borderRadius: BorderRadius.circular(12),
+                        hoverColor: brand.inkTile,
+                        onTap: () => unawaited(_play(c)),
+                        child: Ink(
+                          decoration: BoxDecoration(
+                            color: i == playing ? brand.inkLine : brand.inkLine.withValues(alpha: 0),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.fromBorderSide(ring && i == playing ? brand.focusSide : brand.focusSideOff),
                           ),
-                          Expanded(
-                            child: Text(
-                              c.title,
-                              style: text.bodyMedium!.copyWith(
-                                color: brand.snow,
-                                fontWeight: i == playing ? FontWeight.w600 : FontWeight.w400,
-                                height: 1.45,
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                            SizedBox(
+                              width: timeWidth,
+                              child: Text(
+                                clock(c.start),
+                                style: timeStyle.copyWith(color: i == playing ? brand.accentLight : brand.snowSoft),
                               ),
                             ),
-                          ),
-                        ]),
+                            Expanded(
+                              child: Text(
+                                c.title,
+                                style: text.bodyMedium!.copyWith(
+                                  color: brand.snow,
+                                  fontWeight: i == playing ? FontWeight.w600 : FontWeight.w400,
+                                  height: 1.45,
+                                ),
+                              ),
+                            ),
+                          ]),
+                        ),
                       ),
                     ),
                   ),
-                ),
-            ]);
-          },
+              ]);
+            },
+          ),
         ),
       ),
     );

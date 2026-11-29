@@ -25,6 +25,7 @@ import 'backend/api.dart' show Episode, Feed, FeedVisibility, Plan, SourceKind;
 import 'cloud.dart' show StorageFullNotice, failure, listenIn, podcastApps, removeCloudFeed;
 import 'free_plan.dart';
 import 'hosted_feed.dart';
+import 'keys.dart';
 import 'library.dart';
 import 'links.dart';
 import 'marks.dart';
@@ -757,8 +758,9 @@ final class _ShowPageState extends State<ShowPage> {
             GlyphIcon(Glyphs.search, size: 18, color: focused ? brand.accentLight : brand.snowSoft),
             const SizedBox(width: 8),
             Expanded(
-              child: CallbackShortcuts(
-                bindings: {const SingleActivator(LogicalKeyboardKey.escape): clear},
+              child: Keys(
+                focus: _queryFocus,
+                bindings: [(on: const SingleActivator(LogicalKeyboardKey.escape), run: clear, typing: true)],
                 child: TextField(
                   controller: _query,
                   focusNode: _queryFocus,

@@ -20,6 +20,7 @@ import 'directory.dart';
 import 'downloads.dart';
 import 'feeds.dart';
 import 'free_plan.dart';
+import 'keys.dart' show listenerTypes;
 import 'library.dart';
 import 'links.dart';
 import 'marks.dart';
@@ -324,82 +325,11 @@ final class PlayButton extends StatelessWidget {
   }
 }
 
-/// Whether focus is in a text field.
-bool get _typing {
-  final focus = FocusManager.instance.primaryFocus?.context;
-  return focus != null && (focus.widget is EditableText || focus.findAncestorWidgetOfExactType<EditableText>() != null);
-}
-
 /// Takes focus out of a text field, which hides the software keyboard, as
 /// pressing play does: the listener is done typing and wants to listen.
 /// Focus anywhere else stays, so keyboard navigation keeps its place.
 void doneTyping() {
-  if (_typing) FocusManager.instance.primaryFocus?.unfocus();
-}
-
-/// Space plays and pauses and [back] and [forward] skip, wherever focus
-/// is, except in a text field: there those keys type and move the cursor.
-///
-/// Focus that its widget loses (a section hidden, a list gone) goes to the
-/// scope around it, so [child] has one of its own here: the window's is
-/// above the keys, which then don't hear them.
-Widget playerKeys({required Player player, required SingleActivator back, required SingleActivator forward, required Widget child}) => Focus(
-  canRequestFocus: false,
-  skipTraversal: true,
-  onKeyEvent: (node, event) {
-    if (_typing) return KeyEventResult.ignored;
-    final keys = HardwareKeyboard.instance;
-    if (const SingleActivator(LogicalKeyboardKey.space, includeRepeats: false).accepts(event, keys)) {
-      unawaited(player.toggle());
-    } else if (back.accepts(event, keys)) {
-      unawaited(player.rewind());
-    } else if (forward.accepts(event, keys)) {
-      unawaited(player.fastForward());
-    } else {
-      return KeyEventResult.ignored;
-    }
-    return KeyEventResult.handled;
-  },
-  child: _KeptFocus(child: child),
-);
-
-/// A focus scope that has focus whenever the window does, unless a route over
-/// this one has it. Flutter sets focus aside while another app is in front,
-/// and can't give it back to what has gone meanwhile: then nothing has it.
-final class _KeptFocus extends StatefulWidget {
-  const _KeptFocus({required this.child});
-  final Widget child;
-
-  @override
-  State<_KeptFocus> createState() => _KeptFocusState();
-}
-
-final class _KeptFocusState extends State<_KeptFocus> {
-  final _scope = FocusScopeNode(debugLabel: 'Player keys');
-  late final AppLifecycleListener _lifecycle;
-
-  @override
-  void initState() {
-    super.initState();
-    // Once Flutter has given back what it can.
-    _lifecycle = AppLifecycleListener(onResume: () => scheduleMicrotask(_take));
-  }
-
-  void _take() {
-    if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? true)) return;
-    final focus = FocusManager.instance;
-    if (focus.primaryFocus == null || focus.primaryFocus == focus.rootScope) _scope.requestFocus();
-  }
-
-  @override
-  void dispose() {
-    _lifecycle.dispose();
-    _scope.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => FocusScope(node: _scope, autofocus: true, child: widget.child);
+  if (listenerTypes) FocusManager.instance.primaryFocus?.unfocus();
 }
 
 /// An episode's download, at a glance: offer, progress, done, or why not.

@@ -18,6 +18,7 @@ import 'backend/models.dart' show Feed;
 import 'cloud.dart';
 import 'downloads_page.dart';
 import 'home_page.dart';
+import 'keys.dart';
 import 'library.dart' show Library, Podcast;
 import 'library_page.dart';
 import 'links.dart' show YouTubeLink;
@@ -457,97 +458,94 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
     final railWidth = _railFit(_railWidth ?? _railDefault, window);
     // Where the sidebar ends: pages pad their left by this.
     final railEdge = _railInset + railWidth;
-    return CallbackShortcuts(
-      bindings: {
-        SingleActivator(LogicalKeyboardKey.keyF, meta: mac, control: !mac): () => openSearch(),
-        SingleActivator(LogicalKeyboardKey.keyL, meta: mac, control: !mac): () => openSearch(),
-        SingleActivator(LogicalKeyboardKey.bracketLeft, meta: mac, control: !mac): () => _front?.maybePop(),
+    return Keys(
+      bindings: [
+        (on: SingleActivator(LogicalKeyboardKey.keyF, meta: mac, control: !mac), run: () => openSearch(), typing: true),
+        (on: SingleActivator(LogicalKeyboardKey.keyL, meta: mac, control: !mac), run: () => openSearch(), typing: true),
+        (on: SingleActivator(LogicalKeyboardKey.bracketLeft, meta: mac, control: !mac), run: () => _front?.maybePop(), typing: true),
         for (final (i, section) in _railSections.indexed)
-          SingleActivator(LogicalKeyboardKey(LogicalKeyboardKey.digit1.keyId + i), meta: mac, control: !mac): () => _go(section),
+          (on: SingleActivator(LogicalKeyboardKey(LogicalKeyboardKey.digit1.keyId + i), meta: mac, control: !mac), run: () => _go(section), typing: true),
         // In a text field too: Search's takes focus as it opens, and the walk
         // goes on through it.
-        if (wide) ...{
-          const SingleActivator(LogicalKeyboardKey.arrowUp, alt: true): () => _walk(-1),
-          const SingleActivator(LogicalKeyboardKey.arrowDown, alt: true): () => _walk(1),
+        if (wide) ...[
+          (on: const SingleActivator(LogicalKeyboardKey.arrowUp, alt: true), run: () => _walk(-1), typing: true),
+          (on: const SingleActivator(LogicalKeyboardKey.arrowDown, alt: true), run: () => _walk(1), typing: true),
+        ],
+        (on: SingleActivator(LogicalKeyboardKey.arrowLeft, meta: mac, control: !mac), run: () => unawaited(s.player.rewind()), typing: false),
+        (on: SingleActivator(LogicalKeyboardKey.arrowRight, meta: mac, control: !mac), run: () => unawaited(s.player.fastForward()), typing: false),
+      ],
+      child: PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, _) async {
+          if (didPop) return;
+          final navigator = _front;
+          if (navigator != null && await navigator.maybePop()) return;
+          if (_section != Section.home || _sidebarShow != null) _go(Section.home);
         },
-      },
-      child: playerKeys(
-        player: s.player,
-        back: SingleActivator(LogicalKeyboardKey.arrowLeft, meta: mac, control: !mac),
-        forward: SingleActivator(LogicalKeyboardKey.arrowRight, meta: mac, control: !mac),
-        child: PopScope(
-          canPop: false,
-          onPopInvokedWithResult: (didPop, _) async {
-            if (didPop) return;
-            final navigator = _front;
-            if (navigator != null && await navigator.maybePop()) return;
-            if (_section != Section.home || _sidebarShow != null) _go(Section.home);
-          },
-          child: Scaffold(
-            body: wide
-              ? Stack(children: [
-                  // The page fills the window and runs on under the
-                  // sidebar's glass; it pads its left by the sidebar and its
-                  // bottom by the mini player floating over it (MediaQuery
-                  // padding), so a show's sleeve and glow carry on under
-                  // both. macOS's window buttons sit in the sidebar, so the
-                  // page needn't clear them.
-                  Positioned.fill(
-                    child: MediaQuery(
-                      data: MediaQuery.of(context).copyWith(
-                        padding: MediaQuery.paddingOf(context).copyWith(
-                          left: railEdge,
-                          top: mac ? 0 : MediaQuery.paddingOf(context).top,
-                          bottom: MediaQuery.paddingOf(context).bottom + _miniPlayer,
-                        ),
+        child: Scaffold(
+          body: wide
+            ? Stack(children: [
+                // The page fills the window and runs on under the
+                // sidebar's glass; it pads its left by the sidebar and its
+                // bottom by the mini player floating over it (MediaQuery
+                // padding), so a show's sleeve and glow carry on under
+                // both. macOS's window buttons sit in the sidebar, so the
+                // page needn't clear them.
+                Positioned.fill(
+                  child: MediaQuery(
+                    data: MediaQuery.of(context).copyWith(
+                      padding: MediaQuery.paddingOf(context).copyWith(
+                        left: railEdge,
+                        top: mac ? 0 : MediaQuery.paddingOf(context).top,
+                        bottom: MediaQuery.paddingOf(context).bottom + _miniPlayer,
                       ),
-                      child: _ShowingScope(showing: _showing, child: _stacks()),
                     ),
+                    child: _ShowingScope(showing: _showing, child: _stacks()),
                   ),
-                  Positioned(
-                    left: railEdge,
-                    right: 0,
-                    bottom: 0,
-                    child: _OnHeight(
-                      onHeight: (h) => setState(() => _miniPlayer = h),
-                      child: const MiniPlayer(wide: true),
-                    ),
+                ),
+                Positioned(
+                  left: railEdge,
+                  right: 0,
+                  bottom: 0,
+                  child: _OnHeight(
+                    onHeight: (h) => setState(() => _miniPlayer = h),
+                    child: const MiniPlayer(wide: true),
                   ),
-                  Positioned(
-                    left: _railInset,
-                    top: _railInset,
-                    bottom: _railInset,
-                    width: railWidth + _railGrip,
-                    child: _Sidebar(
-                      section: _sidebarShow == null ? _section : null,
-                      showing: _showing,
-                      scroll: _railScroll,
-                      rowKey: (row) => _railKeys.putIfAbsent(row, GlobalKey.new),
-                      onGo: _go,
-                      onShow: _goShow,
-                      width: railWidth,
-                      onResize: (width) => _resize(width == null ? null : _railFit(width, window)),
-                      onDragging: _dragging,
-                    ),
+                ),
+                Positioned(
+                  left: _railInset,
+                  top: _railInset,
+                  bottom: _railInset,
+                  width: railWidth + _railGrip,
+                  child: _Sidebar(
+                    section: _sidebarShow == null ? _section : null,
+                    showing: _showing,
+                    scroll: _railScroll,
+                    rowKey: (row) => _railKeys.putIfAbsent(row, GlobalKey.new),
+                    onGo: _go,
+                    onShow: _goShow,
+                    width: railWidth,
+                    onResize: (width) => _resize(width == null ? null : _railFit(width, window)),
+                    onDragging: _dragging,
                   ),
-                  // Dragged past its limits, the edge leaves the pointer:
-                  // it keeps its cursor, and nothing under it lights up.
-                  if (_resizing)
-                    const Positioned.fill(child: MouseRegion(cursor: SystemMouseCursors.resizeColumn)),
-                ])
-              // No top inset here: a show's artwork runs under the status
-              // bar; pages pad themselves by it (PageBody, SleevePage).
-              : SafeArea(top: false, bottom: false, child: _ShowingScope(showing: _showing, child: _stacks())),
-            // The page runs on under the mini player and the tab bar, and
-            // pads its end by their height (Scaffold's MediaQuery padding).
-            extendBody: !wide,
-            bottomNavigationBar: wide
-              ? null
-              : Column(mainAxisSize: MainAxisSize.min, children: [
-                  const MiniPlayer(wide: false),
-                  _PhoneBar(section: _section, onGo: _go),
-                ]),
-          ),
+                ),
+                // Dragged past its limits, the edge leaves the pointer:
+                // it keeps its cursor, and nothing under it lights up.
+                if (_resizing)
+                  const Positioned.fill(child: MouseRegion(cursor: SystemMouseCursors.resizeColumn)),
+              ])
+            // No top inset here: a show's artwork runs under the status
+            // bar; pages pad themselves by it (PageBody, SleevePage).
+            : SafeArea(top: false, bottom: false, child: _ShowingScope(showing: _showing, child: _stacks())),
+          // The page runs on under the mini player and the tab bar, and
+          // pads its end by their height (Scaffold's MediaQuery padding).
+          extendBody: !wide,
+          bottomNavigationBar: wide
+            ? null
+            : Column(mainAxisSize: MainAxisSize.min, children: [
+                const MiniPlayer(wide: false),
+                _PhoneBar(section: _section, onGo: _go),
+              ]),
         ),
       ),
     );

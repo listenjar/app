@@ -1,8 +1,11 @@
 // Space plays and pauses wherever the listener is in the window, except
 // while they type.
+import 'dart:async';
+
 import 'package:cancellation_token/cancellation_token.dart';
+import 'package:desktop/downloads_page.dart' show DownloadsPage;
 import 'package:desktop/now_playing.dart' show NowPlaying;
-import 'package:desktop/shell.dart' show Section;
+import 'package:desktop/shell.dart' show Section, Shell;
 import 'package:desktop/show_page.dart' show ShowPage;
 import 'package:material_ui/material_ui.dart';
 
@@ -50,6 +53,37 @@ void main() => uiTest('space plays and pauses wherever the listener is in the wi
 
   await ui.away(() {});
   await toggles('back from another app');
+
+  // The window is back, and Flutter hasn't heard: focus stays parked outside
+  // every page.
+  await ui.away(() {}, back: false);
+  expect(FocusManager.instance.primaryFocus, FocusManager.instance.rootScope);
+  await toggles('with the window back and Flutter not told');
+  await ui.press(LogicalKeyboardKey.arrowDown, alt: true);
+  expect(find.byType(DownloadsPage).hitTestable(), findsOneWidget, reason: 'the other keys work too');
+  await ui.back();
+  await ui.sidebar(Section.queue.label);
+
+  // A question over the window, with focus in none of its fields.
+  final context = ui.tester.element(find.byType(Shell));
+  unawaited(showDialog<void>(context: context, builder: (_) => const AlertDialog(title: Text('A question'))));
+  await ui.until('the question', () => find.text('A question').evaluate().isNotEmpty);
+  await toggles('with a question open');
+  await ui.away(() {}, back: false);
+  await toggles('with a question open and Flutter not told');
+  await ui.back();
+  await ui.press(LogicalKeyboardKey.escape);
+  await ui.until('the question to close', () => find.text('A question').evaluate().isEmpty);
+  await toggles('with the question closed');
+
+  // Held, space counts once, and presses nothing that has focus.
+  await ui.tester.sendKeyDownEvent(LogicalKeyboardKey.space);
+  for (var i = 0; i < 4; i++) {
+    await ui.tester.sendKeyRepeatEvent(LogicalKeyboardKey.space);
+  }
+  await ui.tester.sendKeyUpEvent(LogicalKeyboardKey.space);
+  expect(player.playing, isFalse, reason: 'space held pauses once');
+  await ui.press(LogicalKeyboardKey.space);
 
   // What has focus goes while another app is in front: the show is
   // unfollowed on another device.

@@ -21,6 +21,7 @@ import 'backend/api.dart' show FeedVisibility, Plan;
 import 'directory.dart';
 import 'downloads.dart';
 import 'feeds.dart';
+import 'keys.dart';
 import 'library.dart';
 import 'library_sync.dart';
 import 'links.dart' show parseYouTubeLink;
@@ -383,18 +384,21 @@ class _AppState extends State<App> {
       directory: s.directory,
       child: NavigationScope(
         navigation: _navigation,
-        child: MaterialApp(
-          title: 'Listenjar',
-          debugShowCheckedModeBanner: false,
-          // macOS's window buttons are the status bar (shell.dart).
-          builder: (context, child) => windowInsets(
-            context,
-            kDebugMode ? Banner(message: 'DEBUG', location: BannerLocation.topEnd, child: child!) : child!,
+        child: Keys(
+          bindings: [(on: const SingleActivator(LogicalKeyboardKey.space, includeRepeats: false), run: () => unawaited(s.player.toggle()), typing: false)],
+          child: MaterialApp(
+            title: 'Listenjar',
+            debugShowCheckedModeBanner: false,
+            // macOS's window buttons are the status bar (shell.dart).
+            builder: (context, child) => windowInsets(
+              context,
+              kDebugMode ? Banner(message: 'DEBUG', location: BannerLocation.topEnd, child: child!) : child!,
+            ),
+            // Light only, like listenjar.com: paper is the ground (DESIGN.md).
+            theme: brand.theme(),
+            // Android asks about updates over the window (updates.dart).
+            home: UpdatePrompt(child: Shell(links: widget.links)),
           ),
-          // Light only, like listenjar.com: paper is the ground (DESIGN.md).
-          theme: brand.theme(),
-          // Android asks about updates over the window (updates.dart).
-          home: UpdatePrompt(child: Shell(links: widget.links)),
         ),
       ),
     );
