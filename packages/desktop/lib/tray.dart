@@ -1,18 +1,22 @@
-// The tray icon (the macOS menu bar, Windows' notification area): Listenjar
-// keeps syncing after its window closes. Closing the window only hides it,
-// and on macOS its Dock icon with it; the tray says how the sync is going,
-// brings the window back, syncs now, or quits. Quitting is the only way the
-// sync stops. It shows the account and the feeds (account.dart, feeds.dart), with or
-// without a window.
+// The tray icon (the macOS menu bar, Windows' notification area, Ubuntu's top
+// bar): it says how the sync is going, brings the window to the front, syncs
+// now, or quits. It shows the account and the feeds (account.dart, feeds.dart),
+// with or without a window.
+//
+// On macOS and Windows Listenjar keeps syncing after its window closes: closing
+// only hides it, and on macOS its Dock icon with it, and quitting is the only
+// way the sync stops. On Linux closing the window quits, as not every desktop
+// there has a tray to bring it back from.
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart' show Listenable;
+import 'package:flutter/foundation.dart' show Listenable, kDebugMode;
 import 'package:nativeapi/nativeapi.dart' as native show Size;
 import 'package:nativeapi_flutter/nativeapi_flutter.dart';
 
 import 'account.dart';
 import 'feeds.dart';
+import 'tray_ribbon.dart';
 
 final class Tray {
   Tray._(this._account, this._feeds, this._icon, this._menu, this._status, this._syncNow);
@@ -35,10 +39,12 @@ final class Tray {
   final MenuItem _status;
   final MenuItem _syncNow;
 
-  /// Puts the icon in the tray and keeps the window from closing, on macOS
-  /// and Windows; null elsewhere, or when the system has no tray for it.
+  /// Puts the icon in the tray, on macOS, Windows and Linux, and keeps the
+  /// window from closing, except on Linux; null elsewhere, or when the system
+  /// has no tray for it.
   static Tray? start(Account account, Feeds feeds) {
-    if (!Platform.isMacOS && !Platform.isWindows) return null;
+    if (!Platform.isMacOS && !Platform.isWindows && !Platform.isLinux) return null;
+    if (!TrayManager.instance.isSupported()) return null;
     final icon = TrayIcon.create();
     final menu = Menu.create();
     if (icon == null || menu == null) return null;
@@ -69,17 +75,18 @@ final class Tray {
     if (Platform.isMacOS) {
       // A template image: the menu bar tints it for light, dark and selected.
       icon
-        ..icon = ImageAsset.fromAsset('assets/tray/template.png')
+        ..icon = ImageAsset.fromAsset(kDebugMode ? 'assets/tray/template_debug.png' : 'assets/tray/template.png')
         ..isIconTemplate = true
         ..iconSize = const native.Size(width: 18, height: 18);
+      if (kDebugMode) addTrayRibbon(icon.nativeObject, 'assets/tray/ribbon.png', 18);
     } else {
-      icon.icon = ImageAsset.fromAsset('assets/tray/tile.png');
+      icon.icon = ImageAsset.fromAsset(kDebugMode ? 'assets/tray/tile_debug.png' : 'assets/tray/tile.png');
     }
     icon
       ..setTooltip('Listenjar')
       ..setContextMenu(menu)
-      // A menu-bar icon opens its menu on a click; a Windows one opens the
-      // window, its menu on a right click.
+      // A menu-bar icon opens its menu on a click; a Windows or Linux one opens
+      // the window, its menu on a right click (GNOME opens it on either).
       ..setContextMenuTrigger(Platform.isMacOS ? ContextMenuTrigger.clicked : ContextMenuTrigger.rightClicked)
       ..setVisible(true);
 
@@ -93,7 +100,7 @@ final class Tray {
     return tray;
   }
 
-  /// Takes over the window's close button once the window is there.
+  /// Takes the window once it's there, and its close button but on Linux.
   void _findWindow([int attempt = 0]) {
     final window = Application.instance.getPrimaryWindow() ?? WindowManager.instance.getCurrent();
     if (window == null) {
@@ -101,6 +108,7 @@ final class Tray {
       return;
     }
     _window = window;
+    if (Platform.isLinux) return;
     window.addListener((event) {
       if (event is WindowCloseRequestedEvent) {
         event.request.cancel();

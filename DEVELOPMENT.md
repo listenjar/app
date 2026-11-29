@@ -291,8 +291,9 @@ runtime errors show (the MCP's `get_runtime_errors`).
 
 [resources/icon.svg](resources/icon.svg) is the one source. `moon run app:icons` renders it
 for macOS, Windows, Android and Linux: as is for release and profile builds, and with a red
-DEBUG ribbon for debug builds, so a dev build never passes for the installed app. iOS gets one
-opaque, full-bleed 1024 px icon, without the ribbon, as iOS rounds the corners itself.
+DEBUG ribbon for debug builds, the tray's included, so a dev build never passes for the
+installed app. iOS gets one opaque, full-bleed 1024 px icon, without the ribbon, as iOS rounds
+the corners itself.
 
 ## Configuration
 

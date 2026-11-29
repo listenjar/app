@@ -3,6 +3,7 @@
 
 Also the tray icons (lib/tray.dart): the mark alone, black on clear, as the
 macOS menu bar's template image, and the tile for Windows' notification area.
+Debug builds show each with the ribbon.
 
 Also the podcast apps' icons for the "Listen in…" menu, from
 resources/podcast_apps/*.svg (taken from listenbox.app), as asset PNGs.
@@ -27,22 +28,48 @@ ROOT = Path(__file__).resolve().parent.parent
 APP = ROOT / "packages" / "desktop"
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 
-# Flutter's debug banner: Color(0xA0B71C1C) over the icon, white bold text.
-RIBBON = """<g clip-path="url(#tile)"><g transform="rotate(45 724 300)">
-<rect x="224" y="230" width="1000" height="140" fill="#B71C1C"/>
+
+def ribbon(height: int, font: int, spacing: int) -> str:
+    """Flutter's debug banner: Color(0xA0B71C1C) over the icon, white bold text."""
+    return f"""<g clip-path="url(#tile)"><g transform="rotate(45 724 300)">
+<rect x="224" y="{300 - height // 2}" width="1000" height="{height}" fill="#B71C1C"/>
 <text x="724" y="300" dominant-baseline="central" text-anchor="middle"
  font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-weight="800"
- font-size="92" letter-spacing="8" fill="#fff">DEBUG</text></g></g>"""
+ font-size="{font}" letter-spacing="{spacing}" fill="#fff">DEBUG</text></g></g>"""
 
 
-def debug_svg(svg: str) -> str:
+RIBBON = ribbon(140, 92, 8)
+
+# As wide as the mark leaves room for, so it reads at the tray's 16-18 points.
+TRAY_RIBBON = ribbon(190, 136, 4)
+
+
+def menu_bar_debug(mark: str) -> tuple[str, str]:
+    """The menu bar's debug icon in two layers: the mark, and the ribbon over it.
+
+    The menu bar tints only a template, which has no colour: the mark is one,
+    cut back from where the ribbon goes, and the ribbon is drawn on top of it
+    (lib/tray_ribbon.dart).
+    """
+    def band(height: int, fill: str) -> str:
+        return f'<rect x="-71" y="{71 - height / 2}" width="400" height="{height}" fill="{fill}" transform="rotate(45 129 71)"/>'
+    head = '<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="38 38 124 124">'
+    return (f'{head}<mask id="cut"><rect x="38" y="38" width="124" height="124" fill="#fff"/>{band(40, "#000")}</mask>'
+            f'<g mask="url(#cut)">{mark.replace("#fff", "#000")}</g></svg>',
+            f'{head}{band(30, "#D32F2F")}'
+            '<text x="129" y="71" transform="rotate(45 129 71)" dominant-baseline="central" text-anchor="middle"'
+            ' font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-weight="800" font-size="24"'
+            ' letter-spacing="1" fill="#fff">DEBUG</text></svg>')
+
+
+def debug_svg(svg: str, banner: str = RIBBON) -> str:
     """The icon with the ribbon, clipped to the icon's tile (its first path)."""
     tile = re.search(r'<path d="([^"]+)"', svg)
     if not tile:
         sys.exit("icon.svg: expected its first <path> to be the tile")
     head, body = re.match(r"(<svg[^>]*>)(.*)</svg>\s*$", svg, re.S).groups()
     clip = f'<defs><clipPath id="tile"><path d="{tile.group(1)}"/></clipPath></defs>'
-    return f"{head}{clip}{body}{RIBBON}</svg>\n"
+    return f"{head}{clip}{body}{banner}</svg>\n"
 
 
 def render(svg: str, out: Path, work: Path) -> None:
@@ -110,6 +137,14 @@ def tray_icons(svg: str, work: Path) -> None:
     tile = work / "tray-tile.png"
     render(svg, tile, work)
     resize(tile, 32, tray / "tile.png")
+
+    tile = work / "tray-tile-debug.png"
+    render(debug_svg(svg, TRAY_RIBBON), tile, work)
+    resize(tile, 32, tray / "tile_debug.png")
+    for name, layer in zip(("template_debug", "ribbon"), menu_bar_debug(mark)):
+        master = work / f"tray-{name}.png"
+        render(layer, master, work)
+        resize(master, 36, tray / f"{name}.png")
 
 
 def ios_icon(svg: str, work: Path) -> None:
