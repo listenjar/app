@@ -1,0 +1,312 @@
+// What YouTube found, as rows: Search's (search_page.dart) and those of a
+// podcast of the listener's own (own_search.dart), in the colours of the
+// page they're on. [YouTubeSearch] asks it, for a query or a pasted link.
+import 'dart:async';
+
+import 'package:cancellation_token/cancellation_token.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'backend/api.dart' show SourceKind;
+import 'library.dart' show PodcastEpisode;
+import 'links.dart';
+import 'marks.dart';
+import 'podcasts.dart' show sourceOf;
+import 'theme.dart' as brand;
+import 'ui.dart';
+import 'youtube.dart';
+
+/// How long typing rests before it's searched.
+const searchDelay = Duration(milliseconds: 350);
+
+/// What YouTube says to what's being typed: results for a query, the one
+/// thing a pasted link is. Answers are kept, so typing back to one doesn't
+/// ask again.
+final class YouTubeSearch extends ChangeNotifier {
+  YouTubeSearch(this._youtube);
+  final YouTubeService _youtube;
+  final _life = CancellationToken();
+
+  String _query = '';
+  CancellationToken? _asking;
+  final _found = <String, List<SearchResult>>{};
+  final _failed = <String, Object>{};
+
+  /// What's asked, trimmed.
+  String get query => _query;
+
+  /// The pasted link [query] is.
+  YouTubeLink? get link => parseYouTubeLink(_query);
+
+  /// A pasted link by its canonical URL, so each way to write it is one.
+  String get _key => link?.url ?? _query;
+
+  bool get busy => _asking != null;
+
+  /// What YouTube found, once it answered.
+  List<SearchResult>? get results => _found[_key];
+
+  /// Why it didn't.
+  Object? get error => _failed[_key];
+
+  /// Asks for [text]: typing, once it rests; a link, or [now], at once. A
+  /// query that failed is asked again.
+  Future<void> ask(String text, {bool now = false}) async {
+    final query = text.trim();
+    if (query == _query && !now) return;
+    _asking?.cancel();
+    _asking = null;
+    _query = query;
+    final key = _key;
+    final link = this.link;
+    _failed.remove(key);
+    if (query.isEmpty || _found.containsKey(key)) return notifyListeners();
+    final asking = _asking = CancellationToken();
+    notifyListeners();
+    try {
+      if (!now && link == null) await Future<void>.delayed(searchDelay).asCancellable(asking);
+      final token = _life.merge(asking).merge(TimeoutCancellationToken(const Duration(seconds: 30)));
+      final session = await _youtube.session(token);
+      _found[key] = link == null ? await session.search(query, token) : [await session.lookup(sourceOf(link), token)];
+    } on CancelledException {
+      if (asking.isCancelled || _life.isCancelled) return;
+      _failed[key] = 'YouTube took too long to answer';
+    } catch (e) {
+      if (asking.isCancelled || _life.isCancelled) return;
+      _failed[key] = e;
+    }
+    if (_asking != asking) return;
+    _asking = null;
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _life.cancel();
+    _asking?.cancel();
+    super.dispose();
+  }
+}
+
+/// The video at [link] as the episode it became when it was played or kept,
+/// if it was: the player knows it by that, as it knows any other episode.
+PodcastEpisode? videoEpisode(BuildContext context, YouTubeLink? link) =>
+  link == null || link.kind != SourceKind.video ? null : Services.of(context).library.youtubeVideo(link.id);
+
+/// The video at [link] as an episode of its own, with what search [found]
+/// of it; [follow] keeps it in the Library.
+Future<PodcastEpisode> foundVideo(Services s, YouTubeLink link, CancellationToken token, {SearchResult? found, bool follow = false}) =>
+  s.podcasts.youtubeVideo(
+    link,
+    token,
+    title: found?.title,
+    channel: found?.details.firstOrNull,
+    artworkUrl: found?.thumbnailUrl,
+    description: found?.description,
+    publishedAt: found?.publishedAt,
+    follow: follow,
+  );
+
+/// How far the listener got in [e], once they started it.
+double? progressOf(PodcastEpisode e) => switch (e.duration) {
+  final d? when e.started && d > Duration.zero => (e.position.inMilliseconds / d.inMilliseconds).clamp(0.0, 1.0),
+  _ => null,
+};
+
+/// Below this width a video's row drops its play button: the row plays.
+const compactRow = 480.0;
+
+final class ResultRow extends StatefulWidget {
+  const ResultRow({super.key, required this.leading, required this.title, required this.subtitle, required this.trailing, required this.onTap});
+  final Widget leading;
+  final String title;
+  final String subtitle;
+  final Widget? trailing;
+  final VoidCallback? onTap;
+
+  @override
+  State<ResultRow> createState() => _ResultRowState();
+}
+
+final class _ResultRowState extends State<ResultRow> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final p = brand.Surface.of(context);
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: AnimatedContainer(
+        duration: brand.quick,
+        decoration: BoxDecoration(color: _hover ? p.hover : p.hover.withValues(alpha: 0), borderRadius: BorderRadius.circular(14)),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: widget.onTap,
+          child: Padding(
+            padding: const EdgeInsets.all(10),
+            child: Row(children: [
+              widget.leading,
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(widget.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: text.titleMedium!.copyWith(color: p.fg, fontSize: 15, height: 1.3)),
+                  if (widget.subtitle.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Text(widget.subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.bodySmall!.copyWith(color: p.fgSoft, fontSize: 13)),
+                  ],
+                ]),
+              ),
+              if (widget.trailing case final trailing?) ...[const SizedBox(width: 8), trailing],
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A result's picture: a video's frame with its length on it and, once
+/// started, how far the listener got along its foot; a playlist's with its
+/// size; a channel's round avatar.
+final class ResultThumbnail extends StatelessWidget {
+  const ResultThumbnail({super.key, required this.result, required this.width, this.episode});
+  final SearchResult result;
+  final double width;
+
+  /// The video as an episode, once it was played or kept.
+  final PodcastEpisode? episode;
+
+  @override
+  Widget build(BuildContext context) {
+    final height = width * 9 / 16;
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final placeholder = ColoredBox(color: brand.Surface.of(context).track);
+    Widget image(double w) => switch (result.thumbnailUrl) {
+      null => placeholder,
+      final url => Image.network(
+        url,
+        fit: BoxFit.cover,
+        cacheWidth: (w * dpr).round(),
+        errorBuilder: (_, _, _) => placeholder,
+        frameBuilder: (_, child, frame, sync) => sync || frame != null ? child : placeholder,
+      ),
+    };
+    if (result.kind == SourceRefKind.channel) {
+      return SizedBox(
+        width: width,
+        height: height,
+        child: Center(child: ClipOval(child: SizedBox.square(dimension: height, child: image(height)))),
+      );
+    }
+    final player = Services.of(context).player;
+    return Semantics(
+      excludeSemantics: true,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(12),
+        child: SizedBox(
+          width: width,
+          height: height,
+          child: ListenableBuilder(
+            listenable: player,
+            builder: (context, _) {
+              final e = episode;
+              final playing = e != null && player.current?.id == e.id && player.playing;
+              final progress = e == null ? null : progressOf(e);
+              return Stack(fit: StackFit.expand, children: [
+                image(width),
+                if (playing)
+                  const Positioned(right: 6, bottom: 9, child: _Badge(icon: Glyphs.playing, label: 'Playing', accent: true))
+                else if (result.badge case final badge?)
+                  Positioned(
+                    right: 6,
+                    bottom: progress == null ? 6 : 9,
+                    child: _Badge(icon: result.kind == SourceRefKind.playlist ? Glyphs.queue : null, label: badge),
+                  ),
+                if (progress != null)
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    height: 3,
+                    child: ColoredBox(
+                      color: const Color(0x66FFFFFF),
+                      child: FractionallySizedBox(alignment: Alignment.centerLeft, widthFactor: progress, child: const ColoredBox(color: brand.accent)),
+                    ),
+                  ),
+              ]);
+            },
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A small ink tag over a thumbnail: a length, a playlist's size, or that
+/// it's playing.
+final class _Badge extends StatelessWidget {
+  const _Badge({required this.label, this.icon, this.accent = false});
+  final String label;
+  final Glyph? icon;
+  final bool accent;
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: BoxDecoration(color: accent ? brand.accent : const Color(0xD90A0B0F), borderRadius: BorderRadius.circular(6)),
+    child: Padding(
+      padding: EdgeInsets.fromLTRB(icon == null ? 6 : 4, 3, 6, 3),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        if (icon case final icon?) ...[GlyphIcon(icon, size: 13, color: brand.white), const SizedBox(width: 3)],
+        Text(
+          label,
+          style: const TextStyle(color: brand.white, fontSize: 12, fontWeight: FontWeight.w600, height: 1.15, fontFeatures: [FontFeature.tabularFigures()]),
+        ),
+      ]),
+    ),
+  );
+}
+
+final class ResultSpinner extends StatelessWidget {
+  const ResultSpinner({super.key});
+  @override
+  Widget build(BuildContext context) => SizedBox.square(
+    dimension: 40,
+    child: Center(child: SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2, color: brand.Surface.of(context).link))),
+  );
+}
+
+/// Rows of grey while results come, the shape of what's coming: square
+/// artwork for shows, wide frames for videos.
+final class ResultsSkeleton extends StatelessWidget {
+  const ResultsSkeleton({super.key, this.rows = 5, this.videos = false});
+  final int rows;
+  final bool videos;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
+    final track = brand.Surface.of(context).track;
+    final width = videos ? (box.maxWidth - 32 < compactRow ? 120.0 : 160.0) : 60.0;
+    return rowsPanel([
+      for (var i = 0; i < rows; i++)
+        Padding(
+          padding: const EdgeInsets.all(10),
+          child: Row(children: [
+            Container(
+              width: width,
+              height: videos ? width * 9 / 16 : width,
+              decoration: BoxDecoration(color: track, borderRadius: BorderRadius.circular(videos ? 12 : 10)),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                FractionallySizedBox(widthFactor: 0.6 - i * 0.05, child: Container(height: 14, decoration: BoxDecoration(color: track, borderRadius: BorderRadius.circular(4)))),
+                const SizedBox(height: 8),
+                FractionallySizedBox(widthFactor: 0.35, child: Container(height: 11, decoration: BoxDecoration(color: track, borderRadius: BorderRadius.circular(4)))),
+              ]),
+            ),
+          ]),
+        ),
+    ]);
+  });
+}

@@ -690,7 +690,7 @@ final class _NewPodcastSheetState extends State<_NewPodcastSheet> {
               Text('New podcast', style: text.titleLarge),
               const SizedBox(height: 6),
               Text(
-                'Any videos you pick, as one podcast. Add them from Search.',
+                'Any videos you pick, as one podcast. Its page searches YouTube for them.',
                 style: text.bodySmall!.copyWith(color: brand.fgSoft),
               ),
               const SizedBox(height: 16),

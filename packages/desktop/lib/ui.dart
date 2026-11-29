@@ -70,8 +70,8 @@ final class Navigation {
   void openShow(int podcastId) => target?.openShow(podcastId);
   void openYouTube(YouTubeLink link) => target?.openYouTube(link);
   void openNowPlaying() => target?.openNowPlaying();
-  void openSearch({String? query, bool youtube = false, String? into}) =>
-    target?.openSearch(query: query, youtube: youtube, into: into);
+  void openSearch({String? query, bool youtube = false}) =>
+    target?.openSearch(query: query, youtube: youtube);
   void openFeed(String feedId) => target?.openFeed(feedId);
   void openSettings() => target?.openSettings();
   void openPlans({String? title}) => target?.openPlans(title: title);
@@ -86,9 +86,7 @@ abstract interface class NavigationTarget {
   /// A YouTube playlist or channel, followed or to look at.
   void openYouTube(YouTubeLink link);
   void openNowPlaying();
-  /// [into] is a Listenjar Cloud podcast of the listener's own that the
-  /// videos found go into, with one click each.
-  void openSearch({String? query, bool youtube = false, String? into});
+  void openSearch({String? query, bool youtube = false});
 
   /// A Listenjar feed of the listener's, in the Library.
   void openFeed(String feedId);

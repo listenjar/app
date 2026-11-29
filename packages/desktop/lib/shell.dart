@@ -391,13 +391,13 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
   void openNewPodcast() => unawaited(createPodcast(context));
 
   @override
-  void openSearch({String? query, bool youtube = false, String? into}) {
+  void openSearch({String? query, bool youtube = false}) {
     _navigators[Section.search]!.currentState?.popUntil((r) => r.isFirst);
     setState(() {
       _section = Section.search;
       _sidebarShow = null;
     });
-    search.ask(query: query, youtube: youtube, into: into);
+    search.ask(query: query, youtube: youtube);
   }
 
   static Route<void> _page(Widget page) => PageRouteBuilder<void>(
@@ -559,16 +559,12 @@ final class SearchRequest extends ChangeNotifier {
   String? query;
   bool youtube = false;
 
-  /// The id of a Listenjar Cloud podcast of the listener's own to add
-  /// videos to, when search was opened from it.
-  String? into;
   /// How many times [ask] was called; [focus] leaves it be.
   int asked = 0;
 
-  void ask({String? query, bool youtube = false, String? into}) {
+  void ask({String? query, bool youtube = false}) {
     this.query = query;
     this.youtube = youtube;
-    this.into = into;
     asked++;
     notifyListeners();
   }

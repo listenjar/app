@@ -228,6 +228,11 @@ Grows out of the floating controls as the finger pushes the sleeve away (the Fin
 - **The one limit:** while content sits under the controls, the bar can't fold away completely; it rests at its glass, so the controls stay readable over text.
 - Height: the top inset plus 52px. The bar title is centred between the back button and the cluster.
 
+### Search in a podcast of your own
+A podcast of the listener's own has YouTube's search at its very top: a 44px glass pill among the floating controls, over the page's column on a wide window and between back and the cluster on a phone (dark glass there, since it holds text over a picture).
+- **Folding:** it gives the bar to the title, fading as the title fades in, and is back as the bar unfolds. Being typed in, it keeps the bar and the title stays away; its own glass still goes, to an ink tile with a hairline. On a phone it then takes the cluster's room too.
+- **Results** take the page's place, under the podcast's name, and stay after each Add, so a podcast fills in one go. They're Search's video rows on ink: Add is the accent button and becomes a check and "Added"; a playlist or channel opens over them. Done, the field's clear, Escape and Back return to the page where it was scrolled to.
+
 ### Play pill
 The one primary action on a sleeve: periwinkle, 48px tall, a full pill, the core's accent shadow. Its label tells you what pressing it does:
 - **Unplayed:** a play icon and the length ("1h", "42m").

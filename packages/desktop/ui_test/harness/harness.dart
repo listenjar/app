@@ -1,7 +1,7 @@
 // Runs the app under a UI test, headless (flutter_tester: no window, no app)
 // and alone on this machine: its library, settings and token in a temporary
 // directory, Listenjar's API a mock (mock_backend.dart), a podcast served
-// from here (podcast_host.dart), no other host reachable, and audio that
+// from here (podcast_host.dart), YouTube's search too (youtube_host.dart), no other host reachable, and audio that
 // plays to nobody (silent_player.dart). Everything else is the app's own,
 // SQLite included.
 //
@@ -25,6 +25,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart' show databaseFactory, datab
 import 'mock_backend.dart';
 import 'podcast_host.dart';
 import 'silent_player.dart';
+import 'youtube_host.dart';
 
 export 'package:desktop/backend/models.dart' show Feed, Plan;
 export 'package:flutter/services.dart' show LogicalKeyboardKey;
@@ -53,11 +54,12 @@ void uiTest(String description, Future<void> Function(Ui ui) body, {void Functio
       JustAudioPlatform.instance = SilentAudio();
       final backend = await MockBackend.start();
       final podcast = await PodcastHost.start();
+      final youtube = await YouTubeHost.start();
       before?.call(backend);
-      HttpOverrides.global = _Network(backend);
+      HttpOverrides.global = _Network(backend, youtube);
 
       final services = await app.startServices(YouTubeService());
-      final ui = Ui._(tester, services, backend, podcast);
+      final ui = Ui._(tester, services, backend, podcast, youtube);
       await tester.pumpWidget(app.App(services: services, links: IncomingLinks(const [])));
       binding
         ..handleAppLifecycleStateChanged(AppLifecycleState.resumed)
@@ -71,6 +73,7 @@ void uiTest(String description, Future<void> Function(Ui ui) body, {void Functio
       await services.player.stop();
       await tester.pumpWidget(const SizedBox());
       await podcast.close();
+      await youtube.close();
       await backend.close();
       await home.delete(recursive: true);
     },
@@ -92,11 +95,12 @@ Future<void> _fonts() async {
 
 /// The app under test.
 final class Ui {
-  Ui._(this.tester, this.services, this.backend, this.podcast);
+  Ui._(this.tester, this.services, this.backend, this.podcast, this.youtube);
   final WidgetTester tester;
   final app.AppServices services;
   final MockBackend backend;
   final PodcastHost podcast;
+  final YouTubeHost youtube;
 
   /// Pumps until [done], at most half a minute.
   Future<void> until(String what, bool Function() done) async {
@@ -147,15 +151,18 @@ final class Ui {
   }
 }
 
-/// The app's API is [backend], other servers on this machine are themselves,
+/// The app's API is [backend], YouTube is [youtube], other servers on this machine are themselves,
 /// and the rest of the internet can't be reached.
 final class _Network extends HttpOverrides {
-  _Network(this.backend);
+  _Network(this.backend, this.youtube);
   final MockBackend backend;
+  final YouTubeHost youtube;
 
   @override
   HttpClient createHttpClient(SecurityContext? context) => super.createHttpClient(context)
     ..connectionFactory = (url, _, _) {
+      // TLS is the factory's to do, so YouTube's host goes without.
+      if (url.host == 'www.youtube.com') return Socket.startConnect(InternetAddress.loopbackIPv4, youtube.port);
       if (url.host != 'localhost' && url.host != '127.0.0.1') throw SocketException('${url.host} is off in UI tests');
       return Socket.startConnect(InternetAddress.loopbackIPv4, url.port == devConfig.api.port ? backend.port : url.port);
     };

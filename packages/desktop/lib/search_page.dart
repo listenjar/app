@@ -17,7 +17,7 @@ import 'library.dart' show PodcastEpisode;
 import 'links.dart';
 import 'marks.dart';
 import 'menu.dart';
-import 'shared_links.dart' show OwnPodcast, addVideoToOwnPodcast, followYouTube, openApplePodcasts, ownPodcast, ownPodcasts;
+import 'shared_links.dart' show OwnPodcast, addVideoToOwnPodcast, followYouTube, openApplePodcasts, ownPodcasts;
 import 'plans.dart';
 import 'podcasts.dart' show feedUrl;
 import 'shell.dart';
@@ -26,8 +26,7 @@ import 'sync.dart' show PlanLimit;
 import 'theme.dart' as brand;
 import 'ui.dart';
 import 'youtube.dart';
-
-const _searchDelay = Duration(milliseconds: 350);
+import 'youtube_results.dart';
 
 enum _Mode { podcasts, youtube }
 
@@ -49,31 +48,21 @@ final class _SearchPageState extends State<SearchPage> {
   String? _answered;
   Object? _error;
   List<DirectoryPodcast> _podcasts = const [];
-  List<SearchResult> _videos = const [];
   List<DirectoryPodcast>? _charts;
   Object? _chartsError;
 
   /// Results kept per query, so typing back to one doesn't ask again.
   final _podcastCache = <String, List<DirectoryPodcast>>{};
-  final _youtubeCache = <String, List<SearchResult>>{};
 
-  /// Pasted YouTube links looked up, by link: as search would list them, or
-  /// why YouTube couldn't say.
-  final _linked = <String, SearchResult>{};
-  final _linkFailed = <String, Object>{};
-  final _lookingUp = <String>{};
+  /// YouTube's side: queries, and pasted links looked up.
+  late final _youtube = YouTubeSearch(Services.of(context).youtube)..addListener(_changed);
 
   /// Something being opened or added: its feed or video link.
   final _busy = <String>{};
 
-  /// The podcast of the listener's own that search was opened from, by id,
-  /// while they search for videos to put in it; and what went in this time.
-  String? _intoId;
-  final _added = <String>{};
-  OwnPodcast? get _into => switch (_intoId) {
-    final id? => ownPodcast(context, id),
-    null => null,
-  };
+  void _changed() {
+    if (mounted) setState(() {});
+  }
 
   @override
   void initState() {
@@ -87,6 +76,7 @@ final class _SearchPageState extends State<SearchPage> {
   void dispose() {
     widget.request.removeListener(_asked);
     _life.cancel();
+    _youtube.dispose();
     _field.dispose();
     _focus.dispose();
     super.dispose();
@@ -100,10 +90,7 @@ final class _SearchPageState extends State<SearchPage> {
     final r = widget.request;
     if (r.asked != _seen) {
       _seen = r.asked;
-      setState(() {
-        _mode = r.youtube ? _Mode.youtube : _Mode.podcasts;
-        _intoId = r.into;
-      });
+      setState(() => _mode = r.youtube ? _Mode.youtube : _Mode.podcasts);
       // The caret at the end, so typing carries on where another screen's
       // field left off.
       if (r.query case final q?) _field.value = TextEditingValue(text: q, selection: TextSelection.collapsed(offset: q.length));
@@ -141,29 +128,6 @@ final class _SearchPageState extends State<SearchPage> {
     unawaited(_search());
   }
 
-  /// What a pasted link is: its title, thumbnail and channel, once.
-  Future<void> _lookUp(YouTubeLink link) async {
-    if (!mounted || _linked.containsKey(link.url) || _linkFailed.containsKey(link.url) || !_lookingUp.add(link.url)) return;
-    setState(() {});
-    final s = Services.of(context);
-    final token = _life.merge(TimeoutCancellationToken(const Duration(seconds: 30)));
-    try {
-      final source = SourceRef(switch (link.kind) {
-        SourceKind.video => SourceRefKind.video,
-        SourceKind.playlist => SourceRefKind.playlist,
-        SourceKind.channel => SourceRefKind.channel,
-      }, link.id, link.url);
-      final found = await (await s.youtube.session(token)).lookup(source, token);
-      _linked[link.url] = found;
-    } catch (e) {
-      if (_life.isCancelled) return;
-      _linkFailed[link.url] = e;
-    } finally {
-      _lookingUp.remove(link.url);
-      if (mounted) setState(() {});
-    }
-  }
-
   void _setMode(_Mode mode) {
     if (mode == _mode) return;
     setState(() {
@@ -178,46 +142,36 @@ final class _SearchPageState extends State<SearchPage> {
     _searching?.cancel();
     _searching = null;
     final query = _query;
-    final key = '${_mode.name}:$query';
-    if (query.isEmpty || _youtubeLink != null || _feed != null) {
+    unawaited(_youtube.ask(_mode == _Mode.youtube && _feed == null ? query : '', now: now));
+    if (_mode == _Mode.youtube || query.isEmpty || _feed != null) {
       setState(() => _answered = null);
       return;
     }
-    final cachedPodcasts = _mode == _Mode.podcasts ? _podcastCache[query] : null;
-    final cachedVideos = _mode == _Mode.youtube ? _youtubeCache[query] : null;
-    if (cachedPodcasts != null || cachedVideos != null) {
-      setState(() => _answer(key, podcasts: cachedPodcasts, videos: cachedVideos));
+    if (_podcastCache[query] case final podcasts?) {
+      setState(() => _answer(query, podcasts: podcasts));
       return;
     }
     final token = CancellationToken();
     setState(() => _searching = token);
     final s = Services.of(context);
     try {
-      if (!now) await Future<void>.delayed(_searchDelay).asCancellable(token);
-      final merged = _life.merge(token).merge(TimeoutCancellationToken(const Duration(seconds: 30)));
-      if (_mode == _Mode.podcasts) {
-        final found = await s.directory.search(query, merged);
-        _podcastCache[query] = found;
-        if (mounted) setState(() => _answer(key, podcasts: found));
-      } else {
-        final found = await (await s.youtube.session(merged)).search(query, merged);
-        _youtubeCache[query] = found;
-        if (mounted) setState(() => _answer(key, videos: found));
-      }
+      if (!now) await Future<void>.delayed(searchDelay).asCancellable(token);
+      final found = await s.directory.search(query, _life.merge(token).merge(TimeoutCancellationToken(const Duration(seconds: 30))));
+      _podcastCache[query] = found;
+      if (mounted) setState(() => _answer(query, podcasts: found));
     } on CancelledException {
-      if (!token.isCancelled && !_life.isCancelled && mounted) setState(() => _answer(key, error: 'It took too long.'));
+      if (!token.isCancelled && !_life.isCancelled && mounted) setState(() => _answer(query, error: 'It took too long.'));
     } catch (e) {
-      if (mounted) setState(() => _answer(key, error: e));
+      if (mounted) setState(() => _answer(query, error: e));
     } finally {
       if (_searching == token && mounted) setState(() => _searching = null);
     }
   }
 
-  void _answer(String key, {List<DirectoryPodcast>? podcasts, List<SearchResult>? videos, Object? error}) {
-    _answered = key;
+  void _answer(String query, {List<DirectoryPodcast>? podcasts, Object? error}) {
+    _answered = query;
     _error = error;
     if (podcasts != null) _podcasts = podcasts;
-    if (videos != null) _videos = videos;
   }
 
   // Acting on results.
@@ -257,16 +211,7 @@ final class _SearchPageState extends State<SearchPage> {
 
   Future<void> _playVideo(YouTubeLink link, {SearchResult? result, bool keep = false}) => _run(link.url, () async {
     final s = Services.of(context);
-    final episode = await s.podcasts.youtubeVideo(
-      link,
-      _life,
-      title: result?.title,
-      channel: result?.details.firstOrNull,
-      artworkUrl: result?.thumbnailUrl,
-      description: result?.description,
-      publishedAt: result?.publishedAt,
-      follow: keep,
-    );
+    final episode = await foundVideo(s, link, _life, found: result, follow: keep);
     if (keep) {
       if (mounted) tell(context, 'Added “${episode.title}” to your library.');
     } else {
@@ -295,10 +240,7 @@ final class _SearchPageState extends State<SearchPage> {
   /// Adds the video to [own], a podcast of the listener's own, or to a new
   /// one they make. Signed out or on Free, says what that takes instead.
   Future<void> _addToPodcast(YouTubeLink link, OwnPodcast? own, {String? title}) async {
-    await _run(link.url, () async {
-      final target = await addVideoToOwnPodcast(context, link.url, own, title: title);
-      if (target != null) _added.add('${target.id} ${link.url}');
-    }, 'Couldn’t add that video');
+    await _run(link.url, () => addVideoToOwnPodcast(context, link.url, own, title: title), 'Couldn’t add that video');
   }
 
   // Building.
@@ -314,7 +256,6 @@ final class _SearchPageState extends State<SearchPage> {
         _searchField(context),
         const SizedBox(height: 12),
         _modes(context),
-        if (_mode == _Mode.youtube && _into != null) ...[const SizedBox(height: 16), _intoBar(context, _into!)],
         const SizedBox(height: 24),
         ..._results(context),
       ]),
@@ -340,7 +281,7 @@ final class _SearchPageState extends State<SearchPage> {
         child: Row(children: [
           SizedBox.square(
             dimension: 20,
-            child: _searching != null || _lookingUp.isNotEmpty
+            child: _searching != null || _youtube.busy
               ? const Padding(padding: EdgeInsets.all(2), child: CircularProgressIndicator(strokeWidth: 2, color: brand.accent))
               : GlyphIcon(
                   _youtubeLink != null || _feed != null ? Glyphs.link : Glyphs.search,
@@ -382,59 +323,30 @@ final class _SearchPageState extends State<SearchPage> {
 
   Widget _modes(BuildContext context) => _SourceSwitch(youtube: _mode == _Mode.youtube, onChanged: (youtube) => _setMode(youtube ? _Mode.youtube : _Mode.podcasts));
 
-  /// Search opened from a podcast of the listener's own: the videos found
-  /// go into it, until they're done.
-  Widget _intoBar(BuildContext context, OwnPodcast own) {
-    final text = Theme.of(context).textTheme;
-    return Container(
-      padding: const EdgeInsets.fromLTRB(14, 6, 6, 6),
-      decoration: BoxDecoration(color: brand.mist, borderRadius: BorderRadius.circular(12)),
-      child: Row(children: [
-        const GlyphIcon(Glyphs.podcast, size: 18, color: brand.accent),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Text.rich(
-            TextSpan(children: [
-              const TextSpan(text: 'Adding videos to '),
-              TextSpan(text: '“${own.title}”', style: const TextStyle(fontWeight: FontWeight.w600)),
-            ]),
-            style: text.bodyMedium!.copyWith(color: brand.fg),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-        ),
-        const SizedBox(width: 12),
-        TextButton(
-          style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm),
-          onPressed: () => setState(() => _intoId = null),
-          child: const Text('Done'),
-        ),
-      ]),
-    );
-  }
-
   List<Widget> _results(BuildContext context) {
     final text = Theme.of(context).textTheme;
     if (_youtubeLink case final link?) {
-      if (_linked[link.url] case final r?) return [rowsPanel([_youtubeRow(context, r)])];
       // Should YouTube not say, the link still plays or follows as it is.
-      if (_linkFailed.containsKey(link.url)) return [_linkCard(context, link)];
-      WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(_lookUp(link)));
-      return [const _ResultsSkeleton(rows: 1, videos: true)];
+      if (_youtube.error != null) return [_linkCard(context, link)];
+      return switch (_youtube.results) {
+        final found? => [rowsPanel([for (final r in found) _youtubeRow(context, r)])],
+        null => const [ResultsSkeleton(rows: 1, videos: true)],
+      };
     }
     if (_feed case final url?) return [_feedCard(context, url)];
-    final key = '${_mode.name}:$_query';
     if (_query.isEmpty) return _mode == _Mode.podcasts ? _chartsList(context) : [_youtubeIntro(context)];
-    if (_answered != key) return [_ResultsSkeleton(videos: _mode == _Mode.youtube)];
-    if (_error case final error?) {
-      return [problem(context, _mode == _Mode.podcasts ? 'Couldn’t reach Apple’s podcast directory.' : 'Couldn’t search YouTube.', error)];
+    if (_mode == _Mode.youtube) {
+      if (_youtube.error case final error?) return [problem(context, 'Couldn’t search YouTube.', error)];
+      return switch (_youtube.results) {
+        null => const [ResultsSkeleton(videos: true)],
+        [] => [Text('Nothing found on YouTube for “$_query”.', style: text.bodyMedium!.copyWith(color: brand.fgSoft))],
+        final found => [rowsPanel([for (final r in found) _youtubeRow(context, r)])],
+      };
     }
-    if (_mode == _Mode.podcasts) {
-      if (_podcasts.isEmpty) return [Text('No shows found for “$_query”.', style: text.bodyMedium!.copyWith(color: brand.fgSoft))];
-      return [rowsPanel([for (final p in _podcasts) _podcastRow(context, p)])];
-    }
-    if (_videos.isEmpty) return [Text('Nothing found on YouTube for “$_query”.', style: text.bodyMedium!.copyWith(color: brand.fgSoft))];
-    return [rowsPanel([for (final r in _videos) _youtubeRow(context, r)])];
+    if (_answered != _query) return const [ResultsSkeleton()];
+    if (_error case final error?) return [problem(context, 'Couldn’t reach Apple’s podcast directory.', error)];
+    if (_podcasts.isEmpty) return [Text('No shows found for “$_query”.', style: text.bodyMedium!.copyWith(color: brand.fgSoft))];
+    return [rowsPanel([for (final p in _podcasts) _podcastRow(context, p)])];
   }
 
   List<Widget> _chartsList(BuildContext context) {
@@ -442,7 +354,7 @@ final class _SearchPageState extends State<SearchPage> {
     return [
       sectionHeading(context, 'Top podcasts', top: 0),
       if (charts == null && _chartsError == null)
-        const _ResultsSkeleton()
+        const ResultsSkeleton()
       else if (_chartsError != null)
         problem(context, 'Couldn’t load the charts. Search still works.', _chartsError)
       else
@@ -456,7 +368,7 @@ final class _SearchPageState extends State<SearchPage> {
     final known = library.podcastByUrl(p.feedUrl);
     final following = known?.followed ?? false;
     final busy = _busy.contains(p.feedUrl);
-    return _ResultRow(
+    return ResultRow(
       onTap: () => unawaited(_openFeed(p.feedUrl)),
       leading: Artwork(url: p.artworkUrl, title: p.title, size: 60),
       title: p.title,
@@ -466,7 +378,7 @@ final class _SearchPageState extends State<SearchPage> {
         if (p.episodeCount case final n? when n > 0) '$n episodes',
       ].join(' · '),
       trailing: busy
-        ? const _Spinner()
+        ? const ResultSpinner()
         : following
           ? TextButton.icon(
               style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm),
@@ -483,15 +395,10 @@ final class _SearchPageState extends State<SearchPage> {
     );
   }
 
-  /// The video as the episode it became when it was played or kept, if it
-  /// was: the player knows it by that, as it knows any other episode.
-  PodcastEpisode? _videoEpisode(YouTubeLink? link) =>
-    link == null || link.kind != SourceKind.video ? null : Services.of(context).library.youtubeVideo(link.id);
-
   Widget _youtubeRow(BuildContext context, SearchResult r) {
     final link = parseYouTubeLink(r.url);
     final busy = _busy.contains(link?.url ?? r.url);
-    final episode = _videoEpisode(link);
+    final episode = videoEpisode(context, link);
     final kind = switch (r.kind) {
       SourceRefKind.video => null,
       SourceRefKind.playlist => 'Playlist',
@@ -500,8 +407,8 @@ final class _SearchPageState extends State<SearchPage> {
     return LayoutBuilder(builder: (context, box) {
       // Narrow, the row itself plays and only the add menu stays beside it,
       // so the title keeps room for two lines.
-      final compact = box.maxWidth < _compactRow;
-      return _ResultRow(
+      final compact = box.maxWidth < compactRow;
+      return ResultRow(
         onTap: link == null
           ? null
           : r.kind != SourceRefKind.video
@@ -515,23 +422,17 @@ final class _SearchPageState extends State<SearchPage> {
                   doneTyping();
                   unawaited(_playVideo(link, result: r));
                 },
-        leading: _Thumbnail(result: r, width: compact ? 120 : 160, episode: episode),
+        leading: ResultThumbnail(result: r, width: compact ? 120 : 160, episode: episode),
         title: r.title,
         subtitle: [?kind, ...r.details].join(' · '),
         trailing: busy || link == null
-          ? (busy ? const _Spinner() : null)
+          ? (busy ? const ResultSpinner() : null)
           : r.kind == SourceRefKind.video
             ? _videoActions(context, link, r, episode, play: !compact)
             : _followButton(context, r.url, r.title, found: r),
       );
     });
   }
-
-  /// How far the listener got in [e], once they started it.
-  static double? _progress(PodcastEpisode e) => switch (e.duration) {
-    final d? when e.started && d > Duration.zero => (e.position.inMilliseconds / d.inMilliseconds).clamp(0.0, 1.0),
-    _ => null,
-  };
 
   /// Add and play. Add keeps the video in the Library, or puts it in a
   /// podcast of the listener's own. Once the video is an
@@ -541,8 +442,6 @@ final class _SearchPageState extends State<SearchPage> {
     final s = Services.of(context);
     final kept = episode != null && (s.library.podcast(episode.podcastId)?.followed ?? false);
     final own = ownPodcasts(context);
-    final into = _into;
-    final added = into != null && _added.contains('${into.id} ${link.url}');
     return Row(mainAxisSize: MainAxisSize.min, children: [
       Dropdown(
         align: MenuAlign.end,
@@ -565,15 +464,6 @@ final class _SearchPageState extends State<SearchPage> {
         ),
       ),
       const SizedBox(width: 4),
-      if (into != null) ...[
-        TextButton.icon(
-          style: brand.button(added ? brand.Tone.quiet : brand.Tone.accent, brand.ButtonSize.sm),
-          onPressed: added ? null : () => unawaited(_addToPodcast(link, into, title: r?.title)),
-          icon: GlyphIcon(added ? Glyphs.check : Glyphs.plus, size: 18),
-          label: Text(added ? 'Added' : 'Add'),
-        ),
-        if (play) const SizedBox(width: 8),
-      ],
       if (!play)
         const SizedBox.shrink()
       else if (episode != null)
@@ -638,9 +528,9 @@ final class _SearchPageState extends State<SearchPage> {
         ),
         const SizedBox(width: 12),
         if (_busy.contains(link.url))
-          const _Spinner()
+          const ResultSpinner()
         else if (video)
-          _videoActions(context, link, null, _videoEpisode(link))
+          _videoActions(context, link, null, videoEpisode(context, link))
         else ...[
           TextButton(style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm), onPressed: () => _openYouTube(link), child: const Text('Open')),
           const SizedBox(width: 8),
@@ -672,7 +562,7 @@ final class _SearchPageState extends State<SearchPage> {
         ),
         const SizedBox(width: 12),
         if (_busy.contains('$url'))
-          const _Spinner()
+          const ResultSpinner()
         else ...[
           TextButton(style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm), onPressed: () => unawaited(_openFeed('$url')), child: const Text('Open')),
           const SizedBox(width: 8),
@@ -716,160 +606,6 @@ final class _SearchPageState extends State<SearchPage> {
       ]),
     );
   }
-}
-
-/// Below this width a video's row drops its play button: the row plays.
-const _compactRow = 480.0;
-
-final class _ResultRow extends StatefulWidget {
-  const _ResultRow({required this.leading, required this.title, required this.subtitle, required this.trailing, required this.onTap});
-  final Widget leading;
-  final String title;
-  final String subtitle;
-  final Widget? trailing;
-  final VoidCallback? onTap;
-
-  @override
-  State<_ResultRow> createState() => _ResultRowState();
-}
-
-final class _ResultRowState extends State<_ResultRow> {
-  bool _hover = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final text = Theme.of(context).textTheme;
-    return MouseRegion(
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
-      child: AnimatedContainer(
-        duration: brand.quick,
-        decoration: BoxDecoration(color: _hover ? brand.mist : brand.mist.withValues(alpha: 0), borderRadius: BorderRadius.circular(14)),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(14),
-          onTap: widget.onTap,
-          child: Padding(
-            padding: const EdgeInsets.all(10),
-            child: Row(children: [
-              widget.leading,
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(widget.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: text.titleMedium!.copyWith(fontSize: 15, height: 1.3)),
-                  if (widget.subtitle.isNotEmpty) ...[
-                    const SizedBox(height: 4),
-                    Text(widget.subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.bodySmall!.copyWith(color: brand.fgSoft, fontSize: 13)),
-                  ],
-                ]),
-              ),
-              if (widget.trailing case final trailing?) ...[const SizedBox(width: 8), trailing],
-            ]),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// A result's picture: a video's frame with its length on it and, once
-/// started, how far the listener got along its foot; a playlist's with its
-/// size; a channel's round avatar.
-final class _Thumbnail extends StatelessWidget {
-  const _Thumbnail({required this.result, required this.width, this.episode});
-  final SearchResult result;
-  final double width;
-
-  /// The video as an episode, once it was played or kept.
-  final PodcastEpisode? episode;
-
-  @override
-  Widget build(BuildContext context) {
-    final height = width * 9 / 16;
-    final dpr = MediaQuery.devicePixelRatioOf(context);
-    const placeholder = ColoredBox(color: brand.paperDeep);
-    Widget image(double w) => switch (result.thumbnailUrl) {
-      null => placeholder,
-      final url => Image.network(
-        url,
-        fit: BoxFit.cover,
-        cacheWidth: (w * dpr).round(),
-        errorBuilder: (_, _, _) => placeholder,
-        frameBuilder: (_, child, frame, sync) => sync || frame != null ? child : placeholder,
-      ),
-    };
-    if (result.kind == SourceRefKind.channel) {
-      return SizedBox(
-        width: width,
-        height: height,
-        child: Center(child: ClipOval(child: SizedBox.square(dimension: height, child: image(height)))),
-      );
-    }
-    final player = Services.of(context).player;
-    return Semantics(
-      excludeSemantics: true,
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(12),
-        child: SizedBox(
-          width: width,
-          height: height,
-          child: ListenableBuilder(
-            listenable: player,
-            builder: (context, _) {
-              final e = episode;
-              final playing = e != null && player.current?.id == e.id && player.playing;
-              final progress = e == null ? null : _SearchPageState._progress(e);
-              return Stack(fit: StackFit.expand, children: [
-                image(width),
-                if (playing)
-                  const Positioned(right: 6, bottom: 9, child: _Badge(icon: Glyphs.playing, label: 'Playing', accent: true))
-                else if (result.badge case final badge?)
-                  Positioned(
-                    right: 6,
-                    bottom: progress == null ? 6 : 9,
-                    child: _Badge(icon: result.kind == SourceRefKind.playlist ? Glyphs.queue : null, label: badge),
-                  ),
-                if (progress != null)
-                  Positioned(
-                    left: 0,
-                    right: 0,
-                    bottom: 0,
-                    height: 3,
-                    child: ColoredBox(
-                      color: const Color(0x66FFFFFF),
-                      child: FractionallySizedBox(alignment: Alignment.centerLeft, widthFactor: progress, child: const ColoredBox(color: brand.accent)),
-                    ),
-                  ),
-              ]);
-            },
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// A small ink tag over a thumbnail: a length, a playlist's size, or that
-/// it's playing.
-final class _Badge extends StatelessWidget {
-  const _Badge({required this.label, this.icon, this.accent = false});
-  final String label;
-  final Glyph? icon;
-  final bool accent;
-
-  @override
-  Widget build(BuildContext context) => DecoratedBox(
-    decoration: BoxDecoration(color: accent ? brand.accent : const Color(0xD90A0B0F), borderRadius: BorderRadius.circular(6)),
-    child: Padding(
-      padding: EdgeInsets.fromLTRB(icon == null ? 6 : 4, 3, 6, 3),
-      child: Row(mainAxisSize: MainAxisSize.min, children: [
-        if (icon case final icon?) ...[GlyphIcon(icon, size: 13, color: brand.white), const SizedBox(width: 3)],
-        Text(
-          label,
-          style: const TextStyle(color: brand.white, fontSize: 12, fontWeight: FontWeight.w600, height: 1.15, fontFeatures: [FontFeature.tabularFigures()]),
-        ),
-      ]),
-    ),
-  );
 }
 
 /// The two places search asks, as one control: a track with the chosen
@@ -949,47 +685,4 @@ final class _SourceSwitch extends StatelessWidget {
       ),
     );
   }
-}
-
-final class _Spinner extends StatelessWidget {
-  const _Spinner();
-  @override
-  Widget build(BuildContext context) => const SizedBox.square(
-    dimension: 40,
-    child: Center(child: SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2, color: brand.accent))),
-  );
-}
-
-/// Rows of grey while results come, the shape of what's coming: square
-/// artwork for shows, wide frames for videos.
-final class _ResultsSkeleton extends StatelessWidget {
-  const _ResultsSkeleton({this.rows = 5, this.videos = false});
-  final int rows;
-  final bool videos;
-
-  @override
-  Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
-    final width = videos ? (box.maxWidth - 32 < _compactRow ? 120.0 : 160.0) : 60.0;
-    return rowsPanel([
-      for (var i = 0; i < rows; i++)
-        Padding(
-          padding: const EdgeInsets.all(10),
-          child: Row(children: [
-            Container(
-              width: width,
-              height: videos ? width * 9 / 16 : width,
-              decoration: BoxDecoration(color: brand.paperDeep, borderRadius: BorderRadius.circular(videos ? 12 : 10)),
-            ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                FractionallySizedBox(widthFactor: 0.6 - i * 0.05, child: Container(height: 14, decoration: BoxDecoration(color: brand.paperDeep, borderRadius: BorderRadius.circular(4)))),
-                const SizedBox(height: 8),
-                FractionallySizedBox(widthFactor: 0.35, child: Container(height: 11, decoration: BoxDecoration(color: brand.paperDeep, borderRadius: BorderRadius.circular(4)))),
-              ]),
-            ),
-          ]),
-        ),
-    ]);
-  });
 }

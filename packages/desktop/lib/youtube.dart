@@ -110,6 +110,12 @@ final class SearchResult {
   /// playlist's size (`24 videos`).
   final String? badge;
 
+  /// A video's length, as [badge] says it: `2:13:48`, `4:05`.
+  Duration? get length {
+    if (kind != SourceRefKind.video || badge == null || !RegExp(r'^\d+(:\d{2}){1,2}$').hasMatch(badge!)) return null;
+    return Duration(seconds: badge!.split(':').fold(0, (total, part) => total * 60 + int.parse(part)));
+  }
+
   /// A pasted video's description and publication, which its lookup reads;
   /// null for what search lists.
   final String? description;

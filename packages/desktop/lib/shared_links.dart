@@ -351,8 +351,6 @@ final class OwnPodcast {
   final Podcast? show;
   final Feed? feed;
 
-  /// Its id for [Navigation.openSearch]'s `into`.
-  String get id => feed?.id ?? 'local:${show!.id}';
   String get title => feed?.title ?? show!.title;
 }
 
@@ -368,9 +366,6 @@ List<OwnPodcast> ownPodcasts(BuildContext context) {
   ];
 }
 
-/// The podcast of the listener's own whose [OwnPodcast.id] is [id].
-OwnPodcast? ownPodcast(BuildContext context, String id) => ownPodcasts(context).where((o) => o.id == id).firstOrNull;
-
 /// Makes a podcast of the listener's own, asking its name, offered as
 /// [name]. It starts here; on a plan with Listenjar Cloud it becomes a
 /// feed Listenjar hosts too (cloud_shows.dart). Null when they cancel or
@@ -380,6 +375,17 @@ Future<OwnPodcast?> newOwnPodcast(BuildContext context, {String? name}) async {
   final title = await askNewPodcast(context, name: name);
   if (title == null || !context.mounted) return null;
   return OwnPodcast.show(Services.of(context).library.createOwn(title));
+}
+
+/// The podcast of the listener's own called [title] isn't here to add to:
+/// signed out, offers to sign in; signed in, its feed is still on its way.
+Future<void> explainNoOwnPodcast(BuildContext context, String title) async {
+  if (Services.of(context).account.user != null) return tell(context, 'Still loading “$title”. Try again in a moment.');
+  await _askToSignIn(
+    context,
+    title: 'Sign in to add to “$title”',
+    body: 'It’s one of your Listenjar feeds, so adding to it takes the account it’s in.',
+  );
 }
 
 /// Adds the YouTube video at [url] to [own], a podcast of the listener's

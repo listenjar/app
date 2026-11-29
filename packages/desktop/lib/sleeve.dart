@@ -116,7 +116,9 @@ const _glassOnInk = Color(0x1FFFFFFF);
 
 /// A sleeve page: [info] (kicker, title, actions) under the hero on a
 /// phone, beside the artwork on a wide window, then [children], all on ink.
-/// [actions] float at the top right, beside back.
+/// [actions] float at the top right, beside back. A podcast of the
+/// listener's own has a [field] between them, and, once something's typed
+/// in it, [results] in the page's place.
 final class SleevePage extends StatefulWidget {
   const SleevePage({
     super.key,
@@ -126,6 +128,9 @@ final class SleevePage extends StatefulWidget {
     required this.children,
     this.rows,
     this.actions = const [],
+    this.field,
+    this.typing = false,
+    this.results,
   });
 
   final String? artwork;
@@ -138,6 +143,14 @@ final class SleevePage extends StatefulWidget {
   /// A sliver after [children], for what's too long to build whole.
   final Widget? rows;
   final List<Widget> actions;
+
+  /// A text field among the floating controls, 44px tall. It gives the bar
+  /// to the title as they fold, unless the listener is [typing] in it.
+  final Widget? field;
+  final bool typing;
+
+  /// What [field] found, over the page until there's none.
+  final Widget? results;
 
   @override
   State<SleevePage> createState() => _SleevePageState();
@@ -152,7 +165,9 @@ final class _SleevePageState extends State<SleevePage> with TickerProviderStateM
   late final _fold = AnimationController(vsync: this);
   late final _light = AnimationController(vsync: this, duration: brand.toneSpeed);
   final _scroll = ScrollController();
+  final _resultsScroll = ScrollController();
   final _infoKey = GlobalKey();
+  final _resultsKey = GlobalKey();
   final _stackKey = GlobalKey();
 
   Color _glow = brand.accent;
@@ -172,6 +187,12 @@ final class _SleevePageState extends State<SleevePage> with TickerProviderStateM
   void didUpdateWidget(SleevePage old) {
     super.didUpdateWidget(old);
     if (old.artwork != widget.artwork) _sample();
+    // Another page under the controls, each with nothing under them yet.
+    if ((old.results == null) != (widget.results == null)) {
+      _fold
+        ..stop()
+        ..value = 0;
+    }
   }
 
   /// The glow fades in from its own colour at alpha 0 (the Opaque Fade
@@ -198,6 +219,7 @@ final class _SleevePageState extends State<SleevePage> with TickerProviderStateM
     _fold.dispose();
     _light.dispose();
     _scroll.dispose();
+    _resultsScroll.dispose();
     super.dispose();
   }
 
@@ -210,10 +232,10 @@ final class _SleevePageState extends State<SleevePage> with TickerProviderStateM
   /// Where the controls end, from the top of the page.
   double _controlsBottom() => _controlsTop() + 44;
 
-  /// How far [SleevePage.info] still is below the controls: negative once
-  /// the page's title is under them.
+  /// How far [SleevePage.info], or the results, still are below the
+  /// controls: negative once they're under them.
   double _infoBelowControls() {
-    final info = _infoKey.currentContext?.findRenderObject() as RenderBox?;
+    final info = (widget.results == null ? _infoKey : _resultsKey).currentContext?.findRenderObject() as RenderBox?;
     final stack = _stackKey.currentContext?.findRenderObject() as RenderBox?;
     if (info == null || stack == null || !info.attached) return double.infinity;
     return info.localToGlobal(Offset.zero, ancestor: stack).dy - _controlsBottom();
@@ -221,7 +243,8 @@ final class _SleevePageState extends State<SleevePage> with TickerProviderStateM
 
   /// The Finger Rule: the fold moves by the distance the content moves.
   bool _onScroll(ScrollNotification n) {
-    if (n.depth != 0) return false;
+    // A text field scrolls sideways.
+    if (n.depth != 0 || n.metrics.axis != Axis.vertical) return false;
     switch (n) {
       case ScrollUpdateNotification(:final scrollDelta?):
         final now = SchedulerBinding.instance.currentSystemFrameTimeStamp;
@@ -265,8 +288,17 @@ final class _SleevePageState extends State<SleevePage> with TickerProviderStateM
           onNotification: _onScroll,
           child: Stack(key: _stackKey, children: [
             _glowLayer(),
-            Positioned.fill(child: _page()),
-            Positioned(left: 0, right: 0, top: 0, child: _chrome()),
+            // Kept, where it was scrolled to, under the results.
+            Positioned.fill(
+              child: Offstage(
+                offstage: widget.results != null,
+                child: ExcludeFocus(excluding: widget.results != null, child: _page()),
+              ),
+            ),
+            if (widget.results case final results?) Positioned.fill(key: const ValueKey('results'), child: _found(results)),
+            // Keyed, here and the field in it: what comes and goes beside the
+            // field mustn't take its place, and its caret, from it.
+            Positioned(key: const ValueKey('chrome'), left: 0, right: 0, top: 0, child: _chrome()),
           ]),
         ),
       ),
@@ -278,9 +310,10 @@ final class _SleevePageState extends State<SleevePage> with TickerProviderStateM
   /// glow from behind the artwork (DESIGN.md "The Glow-Not-Border Rule"),
   /// in a box tall enough that it fades out before any edge.
   Widget _glowLayer() => AnimatedBuilder(
-    animation: Listenable.merge([_scroll, _light]),
+    animation: Listenable.merge([_scroll, _resultsScroll, _light]),
     builder: (context, _) {
-      final offset = _scroll.hasClients ? _scroll.offset : 0.0;
+      final scroll = widget.results == null ? _scroll : _resultsScroll;
+      final offset = scroll.hasClients ? scroll.offset : 0.0;
       final light = brand.easeOutExpo.transform(_light.value);
       final size = MediaQuery.sizeOf(context);
       // The page runs on under the sidebar's glass, and the glow with it.
@@ -316,27 +349,53 @@ final class _SleevePageState extends State<SleevePage> with TickerProviderStateM
     },
   );
 
-  Widget _page() {
+  /// The page's side padding: past the sidebar, and at its right.
+  (double, double) _sides() {
     final left = MediaQuery.paddingOf(context).left;
     final gutter = _wide ? ((MediaQuery.sizeOf(context).width - left) * 0.04).clamp(16.0, 40.0) : 16.0;
+    return (left + gutter, gutter);
+  }
+
+  /// [SleevePage.results], in the page's column under the controls.
+  Widget _found(Widget results) {
+    final (side, gutter) = _sides();
+    return Scrollbar(
+      controller: _resultsScroll,
+      child: SingleChildScrollView(
+        controller: _resultsScroll,
+        keyboardDismissBehavior: _dismiss,
+        padding: EdgeInsets.fromLTRB(side, _controlsBottom() + 24, gutter, MediaQuery.paddingOf(context).bottom + 40),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: _columnWidth),
+            child: KeyedSubtree(key: _resultsKey, child: results),
+          ),
+        ),
+      ),
+    );
+  }
+
+  ScrollViewKeyboardDismissBehavior get _dismiss => switch (defaultTargetPlatform) {
+    TargetPlatform.iOS || TargetPlatform.android => ScrollViewKeyboardDismissBehavior.onDrag,
+    _ => ScrollViewKeyboardDismissBehavior.manual,
+  };
+
+  Widget _page() {
+    final (side, gutter) = _sides();
     final info = KeyedSubtree(key: _infoKey, child: widget.info);
     Widget column(Widget child) => Center(
       child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: _columnWidth), child: child),
     );
-    final side = left + gutter;
     return Scrollbar(
       controller: _scroll,
       child: CustomScrollView(
         controller: _scroll,
-        keyboardDismissBehavior: switch (defaultTargetPlatform) {
-          TargetPlatform.iOS || TargetPlatform.android => ScrollViewKeyboardDismissBehavior.onDrag,
-          _ => ScrollViewKeyboardDismissBehavior.manual,
-        },
+        keyboardDismissBehavior: _dismiss,
         slivers: [
           if (_wide)
             SliverToBoxAdapter(
               child: Padding(
-                padding: EdgeInsets.fromLTRB(side, _controlsBottom() + 12, gutter, 0),
+                padding: EdgeInsets.fromLTRB(side, _controlsBottom() + (widget.field == null ? 12 : 28), gutter, 0),
                 child: column(_header(info)),
               ),
             )
@@ -412,6 +471,17 @@ final class _SleevePageState extends State<SleevePage> with TickerProviderStateM
     },
   );
 
+  /// Where [SleevePage.field] starts and ends, from the window's sides:
+  /// over the page's column, clear of back and of [actions].
+  (double, double) _fieldBox({required bool canPop, required int actions}) {
+    final (side, gutter) = _sides();
+    final spare = math.max(0.0, MediaQuery.sizeOf(context).width - side - gutter - _columnWidth) / 2;
+    final edge = _wide ? 24.0 : 16.0;
+    final left = MediaQuery.paddingOf(context).left + edge + (canPop ? 44 + 8 : 0);
+    final right = edge + (actions == 0 ? 0 : 44.0 * actions + 8);
+    return (math.max(side + spare, left), math.max(gutter + spare, right));
+  }
+
   /// The floating controls, and the glass title bar they fold into.
   Widget _chrome() => AnimatedBuilder(
     animation: _fold,
@@ -426,6 +496,9 @@ final class _SleevePageState extends State<SleevePage> with TickerProviderStateM
       final glass = _wide ? _glassOnInk : _lightTop ? brand.glassDark : brand.glassClear;
       final canPop = Navigator.of(context).canPop();
       final text = Theme.of(context).textTheme;
+      // The field takes a phone's whole bar while it's typed in.
+      final actions = widget.typing && !_wide ? const <Widget>[] : widget.actions;
+      final field = widget.field == null ? null : _fieldBox(canPop: canPop, actions: actions.length);
       return SizedBox(
         height: top + 52,
         child: Stack(children: [
@@ -444,7 +517,7 @@ final class _SleevePageState extends State<SleevePage> with TickerProviderStateM
                 ),
               ),
             ),
-          if (fold > 0)
+          if (fold > 0 && !widget.typing)
             Positioned(
               left: left + 60,
               right: side + 60 + 44.0 * math.max(0, widget.actions.length - 1),
@@ -462,6 +535,33 @@ final class _SleevePageState extends State<SleevePage> with TickerProviderStateM
                 ),
               ),
             ),
+          if (field case (final start, final end))
+            Positioned(
+              key: const ValueKey('field'),
+              left: start,
+              right: end,
+              top: top,
+              height: 44,
+              child: IgnorePointer(
+                ignoring: fold > 0.5 && !widget.typing,
+                child: ExcludeFocus(
+                  excluding: fold > 0.5 && !widget.typing,
+                  child: Stack(fit: StackFit.expand, children: [
+                    if (fold < 1)
+                      Opacity(opacity: 1 - fold, child: Glass(tint: _wide ? _glassOnInk : brand.glassDark, shape: const StadiumBorder())),
+                    // On the bar, whose glass it doesn't add to.
+                    if (fold > 0 && widget.typing)
+                      Opacity(
+                        opacity: fold,
+                        child: const DecoratedBox(
+                          decoration: ShapeDecoration(color: brand.inkTile, shape: StadiumBorder(side: BorderSide(color: brand.inkLine))),
+                        ),
+                      ),
+                    Opacity(key: const ValueKey('field'), opacity: widget.typing ? 1 : 1 - fold, child: widget.field),
+                  ]),
+                ),
+              ),
+            ),
           if (canPop)
             Positioned(
               left: left,
@@ -473,7 +573,7 @@ final class _SleevePageState extends State<SleevePage> with TickerProviderStateM
                 child: GlassIcon(icon: Glyphs.chevronLeft, tooltip: 'Back', onPressed: () => Navigator.of(context).maybePop()),
               ),
             ),
-          if (widget.actions.isNotEmpty)
+          if (actions.isNotEmpty)
             Positioned(
               right: side,
               top: top,
@@ -481,7 +581,7 @@ final class _SleevePageState extends State<SleevePage> with TickerProviderStateM
                 glass: 1 - fold,
                 tint: glass,
                 shape: const StadiumBorder(),
-                child: Row(mainAxisSize: MainAxisSize.min, children: widget.actions),
+                child: Row(mainAxisSize: MainAxisSize.min, children: actions),
               ),
             ),
         ]),

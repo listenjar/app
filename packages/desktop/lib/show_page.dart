@@ -6,7 +6,8 @@
 // playlist or channel looked at lists its videos as the listener scrolls
 // (youtube_listing.dart), with no searching or filtering what hasn't been
 // listed. A podcast of the
-// listener's own is filled from Search instead. Every show opens here,
+// listener's own has YouTube's search at its top, to fill it from
+// (own_search.dart). Every show opens here,
 // whatever the plan: on one with Listenjar Cloud, a YouTube playlist,
 // channel or podcast of the listener's own is a classic podcast Listenjar
 // hosts, and its page also says how its uploads go (hosted_feed.dart). One
@@ -20,7 +21,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'artwork.dart' show UnreadablePicture, artworkExtensions;
-import 'backend/api.dart' show Feed, FeedVisibility, Plan, SourceKind;
+import 'backend/api.dart' show Episode, Feed, FeedVisibility, Plan, SourceKind;
 import 'cloud.dart' show StorageFullNotice, failure, listenIn, podcastApps, removeCloudFeed;
 import 'free_plan.dart';
 import 'hosted_feed.dart';
@@ -29,6 +30,7 @@ import 'links.dart';
 import 'marks.dart';
 import 'menu.dart';
 import 'net.dart';
+import 'own_search.dart';
 import 'podcast_apps.dart' show PodcastApp;
 import 'plans.dart' show showPlans;
 import 'shared_links.dart' show OwnPodcast, followShow;
@@ -38,6 +40,7 @@ import 'sleeve.dart';
 import 'theme.dart' as brand;
 import 'ui.dart';
 import 'youtube_listing.dart';
+import 'youtube_results.dart' show YouTubeSearch;
 
 final class ShowPage extends StatefulWidget {
   const ShowPage({super.key, required int this.podcastId}) : feedId = null, link = null;
@@ -82,6 +85,11 @@ final class _ShowPageState extends State<ShowPage> {
   /// The podcast apps this device can open the feed in, for "Listen in".
   List<PodcastApp> _apps = const [];
 
+  /// YouTube, searched from a podcast of the listener's own.
+  final _youtubeField = TextEditingController();
+  final _youtubeFocus = FocusNode();
+  late final _youtube = YouTubeSearch(Services.of(context).youtube);
+
   /// While a podcast of the listener's own is going public or private.
   bool _changingVisibility = false;
 
@@ -92,6 +100,7 @@ final class _ShowPageState extends State<ShowPage> {
       if (mounted) setState(() => _apps = apps);
     }));
     if (widget.link case final link?) unawaited(_open(link));
+    _youtubeFocus.addListener(_changed);
   }
 
   Future<void> _open(YouTubeLink link) async {
@@ -136,6 +145,9 @@ final class _ShowPageState extends State<ShowPage> {
     _hosted?.dispose();
     _query.dispose();
     _queryFocus.dispose();
+    _youtubeField.dispose();
+    _youtubeFocus.dispose();
+    _youtube.dispose();
     super.dispose();
   }
 
@@ -143,7 +155,7 @@ final class _ShowPageState extends State<ShowPage> {
   Widget build(BuildContext context) {
     final s = Services.of(context);
     return ListenableBuilder(
-      listenable: Listenable.merge([s.library, s.podcasts, s.feeds, s.account]),
+      listenable: Listenable.merge([s.library, s.podcasts, s.feeds, s.account, _youtube]),
       builder: (context, _) {
         if (widget.link case final link? when _linked == null) return _opening(context, link);
         final show = switch (widget.podcastId ?? _linked) {
@@ -160,6 +172,8 @@ final class _ShowPageState extends State<ShowPage> {
           ]);
         }
         final own = feed != null ? feed.source == null : show!.isOwn;
+        final mine = own || _hostedOwn(show, feed);
+        final searching = mine && _youtube.query.isNotEmpty;
         final listing = _listingFor(show);
         final all = show == null
           ? const <PodcastEpisode>[]
@@ -186,6 +200,23 @@ final class _ShowPageState extends State<ShowPage> {
             glassMore(_menu(context, show, feed, own)),
           ],
           rows: _rows(context, show, hosted, own, episodes, listing),
+          field: !mine ? null : OwnSearchField(search: _youtube, field: _youtubeField, focus: _youtubeFocus),
+          typing: mine && (searching || _youtubeFocus.hasFocus),
+          results: !searching ? null : OwnSearchResults(
+            search: _youtube,
+            title: show?.title ?? feed!.title,
+            own: switch ((show, feed)) {
+              (final show?, _) when show.isOwn => OwnPodcast.show(show),
+              (_, final feed?) => OwnPodcast.feed(feed),
+              _ => null,
+            },
+            has: {
+              if (show != null)
+                for (final e in s.library.episodes(show.id)) if (e.link case final link?) canonicalSourceUrl(link),
+              for (final e in hosted?.episodes ?? const <Episode>[]) canonicalSourceUrl(e.sourceUrl),
+            },
+            onDone: _doneSearching,
+          ),
           children: [
             if (feed != null && s.feeds.storageFull) ...[const StorageFullNotice(), const SizedBox(height: 16)],
             if (show != null && s.podcasts.paused(show)) ...[
@@ -223,7 +254,7 @@ final class _ShowPageState extends State<ShowPage> {
                       EpisodeFilter.unplayed => 'No unplayed episodes match “$query”.',
                       EpisodeFilter.downloaded => 'No downloaded episodes match “$query”.',
                     },
-                    EpisodeFilter.all when own => 'Add videos: search YouTube or paste a video link, and it’s added here.',
+                    EpisodeFilter.all when own => 'No videos here yet. Search YouTube above, or paste a link, to add some.',
                     EpisodeFilter.all when show?.kind == PodcastKind.youtubeFeed => 'No videos here yet.',
                     EpisodeFilter.all when show == null => 'Its videos arrive here as they upload.',
                     EpisodeFilter.all => 'This feed lists no episodes with audio.',
@@ -235,10 +266,30 @@ final class _ShowPageState extends State<ShowPage> {
               )
           ],
         );
-        final ordered = show == null ? page : ShowOrder(oldestFirst: _firstFirst(show), child: page);
+        // Back leaves the results first.
+        final backed = PopScope(
+          canPop: !searching,
+          onPopInvokedWithResult: (popped, _) {
+            if (!popped) _doneSearching();
+          },
+          child: page,
+        );
+        final ordered = show == null ? backed : ShowOrder(oldestFirst: _firstFirst(show), child: backed);
         return show == null && feedId == null ? ordered : Shown(show: show?.id, feed: feedId, child: ordered);
       },
     );
+  }
+
+  /// Whether [show] is a podcast of the listener's own that Listenjar hosts
+  /// and [feed] isn't here to say so, signed out: only theirs is made of no
+  /// YouTube link.
+  static bool _hostedOwn(Podcast? show, Feed? feed) =>
+    feed == null && show?.cloudFeedId != null && parseYouTubeLink(show?.link ?? '') == null;
+
+  void _doneSearching() {
+    _youtubeField.clear();
+    _youtubeFocus.unfocus();
+    unawaited(_youtube.ask(''));
   }
 
   /// Whether [show], just followed, is having its whole listing read.
@@ -420,7 +471,7 @@ final class _ShowPageState extends State<ShowPage> {
           SleeveCircle(
             icon: Glyphs.plus,
             tooltip: 'Add videos',
-            onPressed: () => Navigation.of(context).openSearch(youtube: true, into: feed?.id ?? OwnPodcast.show(show!).id),
+            onPressed: _youtubeFocus.requestFocus,
           )
         else if (show == null)
           const SizedBox.shrink()

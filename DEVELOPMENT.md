@@ -119,6 +119,7 @@ own engine: no window opens, no sound plays, and it needs no backend and no inte
 - a [mock of the backend](packages/desktop/ui_test/harness/mock_backend.dart), which answers
   [public.yaml](public.yaml)'s operations in the models generated from it. An operation it doesn't
   have answers 501 and fails the test: add it there when a test needs it.
+- [YouTube's search](packages/desktop/ui_test/harness/youtube_host.dart), as the app's own YouTube.js asks it
 - a [podcast](packages/desktop/ui_test/harness/podcast_host.dart) to follow, and a
   [player](packages/desktop/ui_test/harness/silent_player.dart) that plays it to nobody
 - a temporary directory for everything the app keeps
