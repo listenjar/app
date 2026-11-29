@@ -127,7 +127,6 @@ final class MpvPicture implements Picture {
       ('cache-secs', '40'),
       ('cache-on-disk', 'no'),
       ('demuxer-max-back-bytes', '8388608'),
-      ('network-timeout', '20'),
       ('user-agent', userAgent),
     ]) {
       await _native.setProperty(name, value);
@@ -193,6 +192,7 @@ final class MpvPicture implements Picture {
     final loading = _loading = Completer();
     loaded = ready = ended = false;
     _clock.set(from);
+    await _native.setProperty('network-timeout', mpvTimeout(url));
     await _player.open(mk.Media(mpvUrl(url), start: from), play: false);
     await loading.future;
     unawaited(_firstFrame());

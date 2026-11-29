@@ -262,6 +262,14 @@ final class Podcasts {
   Uri get audio => audioAt(env.Address.podcasts.port);
 }
 
+/// The network between the app and YouTube's media servers.
+abstract final class MediaNetwork {
+  /// How many of the next connections to them go through, before [resets]
+  /// more are reset.
+  static int passes = 0;
+  static int resets = 0;
+}
+
 /// The app's API and YouTube are the env's, other servers on this machine
 /// are themselves, and the rest of the internet can't be reached.
 final class _Network extends HttpOverrides {
@@ -269,10 +277,20 @@ final class _Network extends HttpOverrides {
   HttpClient createHttpClient(SecurityContext? context) =>
       super.createHttpClient(SecurityContext(withTrustedRoots: false)..setTrustedCertificates(env.youtubeCa))
         ..findProxy = ((url) => _youtube.hasMatch(url.host) ? 'PROXY 127.0.0.1:${env.Address.youtube.port}' : 'DIRECT')
-        ..connectionFactory = (url, _, proxyPort) => Socket.startConnect(InternetAddress.loopbackIPv4, proxyPort ?? switch (url) {
+        ..connectionFactory = (url, _, proxyPort) {
+          if (url.host.endsWith('.googlevideo.com')) {
+            if (MediaNetwork.passes > 0) {
+              MediaNetwork.passes--;
+            } else if (MediaNetwork.resets > 0) {
+              MediaNetwork.resets--;
+              throw SocketException('Connection reset by peer', address: InternetAddress.loopbackIPv4, port: url.port);
+            }
+          }
+          return Socket.startConnect(InternetAddress.loopbackIPv4, proxyPort ?? switch (url) {
           Uri(host: 'localhost' || '127.0.0.1', :final port) => port == devConfig.api.port ? env.Address.backend.port : port,
           Uri(:final host) => throw SocketException('$host is off in UI tests'),
-        });
+          });
+        };
 }
 
 /// The hosts the env's YouTube answers for.

@@ -12,8 +12,11 @@ import 'package:cancellation_token/cancellation_token.dart';
 import 'package:crypto/crypto.dart';
 import 'package:sqlite3/sqlite3.dart';
 
+import 'log.dart';
 import 'migrations.dart';
 import 'youtube.dart';
+
+final _log = Logger('transfer');
 
 const rangeBytes = 1 << 20;
 const _rangeWorkers = 4;
@@ -26,6 +29,15 @@ final class TransferStatusException implements Exception {
   @override
   String toString() => '$what: HTTP $statusCode';
 }
+
+/// A failure of the network on the way, or of a server for a moment, which
+/// the next try may not meet: some networks reset connections now and then,
+/// in the TLS handshake mostly.
+bool passing(Object e) => switch (e) {
+  SocketException() || TlsException() || HttpException() || TimeoutException() => true,
+  TransferStatusException(:final statusCode) => statusCode >= 500,
+  _ => false,
+};
 
 /// Progress of one transfer, in bytes.
 typedef Progress = void Function(int done, int total);
@@ -332,6 +344,13 @@ Future<Uint8List> _fetch(
   if (validator != null) request.headers.set(HttpHeaders.ifRangeHeader, validator);
   final response = await request.close().asCancellable(token);
   if (response.statusCode != HttpStatus.partialContent) {
+    // A link works from the address that asked for it: an IPv4 link refused
+    // over IPv6 says which went where.
+    final link = stream.url.queryParameters['ip'] ?? '';
+    _log.warning(
+      'HTTP ${response.statusCode} for $start-$end from ${stream.url.host} over ${response.connectionInfo?.remoteAddress.type.name}, '
+      'with a link for ${link.contains(':') ? 'IPv6' : 'IPv4'}',
+    );
     await response.drain<void>();
     if (response.statusCode == HttpStatus.forbidden) throw const MediaUnavailable();
     throw TransferStatusException('download source', response.statusCode);

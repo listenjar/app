@@ -83,6 +83,10 @@ Duration? mpvDuration(String value) => switch (double.tryParse(value)) {
   _ => null,
 };
 
+/// How long libmpv waits for [url], in seconds: for the stream server, longer
+/// than it takes to give up.
+String mpvTimeout(Uri url) => url.host == '127.0.0.1' ? '60' : '20';
+
 /// [url] as libmpv takes it.
 String mpvUrl(Uri url) => url.isScheme('file') ? url.toFilePath() : url.toString();
 
@@ -160,7 +164,6 @@ final class MpvSound implements Sound {
       // video file, whose picture it drops, all of it.
       ('cache-secs', '300'),
       ('cache-on-disk', 'no'),
-      ('network-timeout', '20'),
       ('audio-client-name', 'Listenjar'),
       ('user-agent', userAgent),
     ]) {
@@ -319,6 +322,7 @@ final class MpvSound implements Sound {
     _waiting = _seeking = false;
     _clock.set(from);
     _to(SoundState.loading);
+    await _native.setProperty('network-timeout', mpvTimeout(url));
     await _player.open(mk.Media(mpvUrl(url), start: from), play: _wanted);
     await loading.future;
   }

@@ -23,6 +23,7 @@ import 'media_chapters.dart';
 import 'rss.dart' show Enclosure;
 import 'sound.dart';
 import 'stream_server.dart';
+import 'transfer.dart' as transfer;
 import 'video.dart';
 import 'windows_media.dart';
 import 'youtube.dart';
@@ -86,6 +87,7 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
   /// this.
   final _http = HttpClient()
     ..userAgent = null
+    ..connectionTimeout = const Duration(seconds: 10)
     ..idleTimeout = const Duration(minutes: 1);
   late final _streams = StreamServer(_http);
   final _subscriptions = <StreamSubscription<Object?>>[];
@@ -178,10 +180,16 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
     SignInRequired() => 'YouTube wants to confirm you’re not a bot before it plays this. Try again later.',
     RateLimited() => 'YouTube is limiting this device for now. Try again in a few minutes.',
     MediaUnavailable() => 'YouTube refused to stream this video. Try again in a few minutes.',
-    SocketException() || TlsException() || HttpException() || TimeoutException() => 'Couldn’t reach the podcast’s server. Check your connection and try again.',
-    SoundException(transient: true) => 'Couldn’t reach the podcast’s server. Check your connection and try again.',
+    final e when _transient(e) => 'Couldn’t reach ${_fromYouTube ? 'YouTube' : 'the podcast’s server'}. Check your connection and try again.',
     SoundException(:final message) => 'Couldn’t play this episode: $message.',
     final e => 'Couldn’t play this episode: $e',
+  };
+
+  /// The sound of [_current] streams from YouTube, rather than from a
+  /// podcast's host or this device.
+  bool get _fromYouTube => switch (_current) {
+    final episode? => episode.youtubeId != null && _sourceId(episode) == episode.youtubeId,
+    null => false,
   };
 
   bool get playing => _sound.playing;
@@ -292,10 +300,13 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
 
   /// A failure of the network on the way, which the next try may not meet.
   static bool _transient(Object e) => switch (e) {
-    SocketException() || TlsException() || HttpException() => true,
     SoundException(:final transient) => transient,
-    _ => false,
+    _ => transfer.passing(e),
   };
+
+  /// What the stream server couldn't fetch behind [e], libmpv's word for it;
+  /// [e] itself when there is nothing behind it.
+  Object _cause(Object e, Source? source) => e is SoundException && source != null ? _streams.failure(source.sound) ?? e : e;
 
   void _listen() {
     _subscriptions
@@ -358,7 +369,8 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
 
   /// The sound's source failed while loaded: through a network
   /// failure it loads again where it was, and plays on if it was playing.
-  void _playbackFailed(Object e) {
+  void _playbackFailed(Object said) {
+    final e = _cause(said, _source);
     // A load in flight tries again, or reports, on its own.
     if (_preparing != null) return;
     if (_current == null || !_prepared || !_transient(e) || _failures + 1 >= _attempts) {
@@ -560,11 +572,14 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
           _prepared = true;
           unawaited(_findChapters(episode));
           return true;
-        } catch (e) {
+        } catch (said) {
           // A replaced load ends quietly: the sound's player interrupts
           // it when the next one's arrives.
           if (token.isCancelled) return false;
-          if (attempt >= _attempts || !_transient(e)) {
+          final e = _cause(said, _source);
+          // The stream server has tried again already.
+          final tried = !identical(e, said);
+          if (tried || attempt >= _attempts || !_transient(e)) {
             _failed(e);
             return false;
           }

@@ -261,6 +261,7 @@ final class YouTubeService {
   // longer than this.
   final _http = HttpClient()
     ..userAgent = null
+    ..connectionTimeout = const Duration(seconds: 10)
     ..idleTimeout = const Duration(minutes: 2);
   final _life = CancellationToken();
   final bundles = YouTubeJsUpdates();

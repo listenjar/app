@@ -10,6 +10,10 @@
 //
 // A podcast's video file ([StreamServer.share]): the sound's player and the
 // picture's read the same file, a little apart, and this fetches it once.
+//
+// Where the network fails on the way, this asks again from where it was.
+// libmpv can't: it would hear only that its own connection, to here, ended.
+// Once this gives up, [StreamServer.failure] says why.
 import 'dart:async';
 import 'dart:io';
 import 'dart:math';
@@ -27,6 +31,26 @@ final _log = Logger('stream');
 /// A little longer than the segments of YouTube's sound, about 10 s each,
 /// and of its picture, about 5 s.
 const _segment = Duration(milliseconds: 10500);
+
+/// Asking again for what the network failed to bring, waiting longer before
+/// each try; [got] anything, it starts over.
+final class _Tries {
+  _Tries(this.token);
+  final CancellationToken token;
+  int _failed = 0;
+
+  static const _most = 3;
+
+  void got() => _failed = 0;
+
+  /// Waits for the next try after [e]; throws it when it won't pass, or after
+  /// too many.
+  Future<void> again(Object e, StackTrace stack, String what) async {
+    if (!transfer.passing(e) || ++_failed > _most) Error.throwWithStackTrace(e, stack);
+    _log.info('$what failed (try $_failed); trying again', e);
+    await Future<void>.delayed(Duration(milliseconds: 250 << (_failed - 1))).asCancellable(token);
+  }
+}
 
 final class StreamServer {
   StreamServer(this._http);
@@ -67,6 +91,10 @@ final class StreamServer {
     final file = await _Shared.open(_http, url, token);
     return file == null ? url : _serve(file, 'mp4');
   }
+
+  /// Why what's served at [url] couldn't be fetched, however often it was
+  /// asked for; null when it could, or isn't from here.
+  Object? failure(Uri url) => url.host == InternetAddress.loopbackIPv4.address ? _served[url.path]?.failure : null;
 
   Future<Uri> _serve(_Served served, String extension) async {
     final server = await (_server ??= _start());
@@ -113,7 +141,16 @@ final class StreamServer {
         ..bufferOutput = false;
       if (request.method == 'HEAD') return;
       _log.finer('${request.method} $start-$end of $total');
-      await response.addStream(served.bytes(start, end));
+      await response.addStream(served.bytes(start, end).map((bytes) {
+        served.failure = null;
+        return bytes;
+      }).handleError((Object e, StackTrace stack) {
+        if (e is! CancelledException) {
+          served.failure = e;
+          _log.warning('Fetching ${request.uri.path} failed', e, stack);
+        }
+        Error.throwWithStackTrace(e, stack);
+      }));
     } on CancelledException {
       // Another episode, or the app is closing.
     } on HttpException {
@@ -121,7 +158,7 @@ final class StreamServer {
     } on SocketException {
       // The same, noticed while writing.
     } catch (e, stack) {
-      _log.warning('Streaming ${request.uri.path} failed', e, stack);
+      if (!identical(e, served?.failure)) _log.warning('Streaming ${request.uri.path} failed', e, stack);
     } finally {
       await response.close().then<void>((_) {}, onError: (_) {});
     }
@@ -133,18 +170,21 @@ final class StreamServer {
   }
 }
 
-sealed class _Served {
+abstract base class _Served {
   int get length;
   String get contentType;
   CancellationToken get token;
   Stream<List<int>> bytes(int start, int end);
+
+  /// Why the last of it asked for couldn't be fetched; null once more comes.
+  Object? failure;
 }
 
 /// Bytes fetched before libmpv asks for them.
 typedef _Block = ({int start, int end, Future<Uint8List> bytes});
 
 /// A YouTube stream.
-final class _Stream implements _Served {
+final class _Stream extends _Served {
   _Stream(this._http, this._stream, this.length, this.contentType, this.token, this._renewed);
 
   final HttpClient _http;
@@ -211,6 +251,7 @@ final class _Stream implements _Served {
 
   @override
   Stream<List<int>> bytes(int start, int end) async* {
+    final tries = _Tries(token);
     var at = start;
     while (at < end) {
       if (_blocks.where((b) => b.start <= at && at < b.end).firstOrNull case final block?) {
@@ -233,10 +274,17 @@ final class _Stream implements _Served {
       try {
         await for (final chunk in transfer.streamRange(_http, stream, at, until, length, token)) {
           at += chunk.length;
+          tries.got();
           yield chunk;
         }
       } on MediaUnavailable {
-        await _renew(stream);
+        try {
+          await _renew(stream);
+        } catch (e, stack) {
+          await tries.again(e, stack, 'Renewing the stream');
+        }
+      } catch (e, stack) {
+        await tries.again(e, stack, 'Fetching from $at');
       }
     }
   }
@@ -248,8 +296,8 @@ final class _Stream implements _Served {
     return _renewing ??= () async {
       final last = _lastRenewed;
       if (last != null && DateTime.now().difference(last) < _renewEvery) throw const MediaUnavailable();
-      _lastRenewed = DateTime.now();
       final stream = await traced(_log, 'renew stream', _renewed);
+      _lastRenewed = DateTime.now();
       if (stream.identity != refused.identity) throw const MediaUnavailable();
       _stream = stream;
     }().whenComplete(() => _renewing = null);
@@ -257,7 +305,7 @@ final class _Stream implements _Served {
 }
 
 /// A file on a podcast's host, in parts kept a while for the next to read it.
-final class _Shared implements _Served {
+final class _Shared extends _Served {
   _Shared._(this._http, this._url, this.length, this.contentType, this.token);
 
   final HttpClient _http;
@@ -331,13 +379,22 @@ final class _Shared implements _Served {
 
   @override
   Stream<List<int>> bytes(int start, int end) async* {
+    final tries = _Tries(token);
     var at = start;
     while (at < end) {
       final part = at ~/ _part;
-      final bytes = _get(part);
+      final got = _get(part);
       if ((part + 1) * _part < end) _get(part + 1).ignore();
+      final Uint8List bytes;
+      try {
+        bytes = await got;
+      } catch (e, stack) {
+        await tries.again(e, stack, 'Fetching part $part');
+        continue;
+      }
+      tries.got();
       final until = min(end, (part + 1) * _part);
-      yield Uint8List.sublistView(await bytes, at - part * _part, until - part * _part);
+      yield Uint8List.sublistView(bytes, at - part * _part, until - part * _part);
       at = until;
     }
   }
