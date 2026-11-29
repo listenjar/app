@@ -50,7 +50,7 @@ Future<void> main(List<String> args) async {
   }
   final pidFile = File('${Directory.systemTemp.path}/listenjar-desktop-${pid}.pid');
   final flutter = await Process.start(
-    'flutter',
+    device == 'macos' ? '${root.path}/tool/flutter-macos.sh' : 'flutter',
     ['run', '-d', device, '--pid-file', pidFile.path, '--print-dtd'],
     workingDirectory: app.path,
     mode: ProcessStartMode.inheritStdio,

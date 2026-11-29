@@ -380,8 +380,6 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
         player: s.player,
         back: SingleActivator(LogicalKeyboardKey.arrowLeft, meta: mac, control: !mac),
         forward: SingleActivator(LogicalKeyboardKey.arrowRight, meta: mac, control: !mac),
-        child: Focus(
-        autofocus: true,
         child: PopScope(
           canPop: false,
           onPopInvokedWithResult: (didPop, _) async {
@@ -441,7 +439,6 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
                   _PhoneBar(section: _section, onGo: _go),
                 ]),
           ),
-        ),
         ),
       ),
     );

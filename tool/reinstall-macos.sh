@@ -30,7 +30,7 @@ if ! security find-identity -v -p codesigning | grep -qF "\"$LISTENJAR_SIGNING_I
   exit 1
 fi
 
-(cd packages/desktop && flutter build macos --release)
+(cd packages/desktop && ../../tool/flutter-macos.sh build macos --release)
 if [[ "$(/usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' "$app/Contents/Info.plist")" != "$LISTENJAR_UPDATE_PUBLIC_KEY" ]]; then
   echo "The built app does not carry LISTENJAR_UPDATE_PUBLIC_KEY: run flutter clean and reinstall again." >&2
   exit 1

@@ -599,8 +599,6 @@ final class NowPlaying extends StatelessWidget {
         player: s.player,
         back: const SingleActivator(LogicalKeyboardKey.arrowLeft),
         forward: const SingleActivator(LogicalKeyboardKey.arrowRight),
-        child: Focus(
-        autofocus: true,
         child: Scaffold(
           backgroundColor: brand.ink,
           body: brand.inkSurface(
@@ -624,7 +622,6 @@ final class NowPlaying extends StatelessWidget {
               ),
             ),
           ),
-        ),
         ),
       ),
     );

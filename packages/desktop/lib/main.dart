@@ -48,6 +48,17 @@ Future<void> main([List<String> arguments = const []]) async {
   final youtube = YouTubeService()
     ..warmUp()
     ..watchReleases();
+  final s = await startServices(youtube);
+  Tray.start(s.account, s.feeds);
+  unawaited(SyncSchedule().start(s.feeds, s.podcasts));
+  unawaited(startUpdates());
+  services = s;
+  runApp(App(links: links, services: s));
+}
+
+/// Everything under the window, running. What's the process's, the tray, the
+/// schedule and the updater, is [main]'s.
+Future<AppServices> startServices(YouTubeService youtube) async {
   final account = Account();
   final feeds = Feeds(account, youtube);
   unawaited(account.restore());
@@ -69,8 +80,6 @@ Future<void> main([List<String> arguments = const []]) async {
   unawaited(downloads.start());
   CloudShows(account, feeds, podcasts);
   librarySync = LibrarySync(account, podcasts);
-  Tray.start(account, feeds);
-  unawaited(SyncSchedule().start(feeds, podcasts));
   unawaited(podcasts.refreshAll());
   // Back online: the feeds that couldn't sync while it was gone sync now.
   var wasOffline = podcasts.offline;
@@ -79,8 +88,7 @@ Future<void> main([List<String> arguments = const []]) async {
     wasOffline = podcasts.offline;
     if (!wasOffline) feeds.syncNow();
   });
-  unawaited(startUpdates());
-  services = (
+  return (
     youtube: youtube,
     account: account,
     feeds: feeds,
@@ -90,7 +98,6 @@ Future<void> main([List<String> arguments = const []]) async {
     downloads: downloads,
     directory: PodcastDirectory(),
   );
-  runApp(App(links: links, services: services));
 }
 
 /// The library between the listener's devices, on a Listenjar Cloud plan.

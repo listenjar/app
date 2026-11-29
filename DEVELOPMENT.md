@@ -69,7 +69,8 @@ for the YouTube.js bundle, all pinned in [mise.toml](mise.toml). Initialize subm
 moon run app:dev       # macOS against backend:dev on :8787, hot reloads on save (tool/dev.dart)
 moon run app:build     # release macOS app in packages/desktop/build/macos
 moon run app:reinstall # it, Developer ID signed, into /Applications
-moon run app:check     # flutter analyze
+moon run app:check     # flutter analyze, then the UI tests
+moon run app:ui-test   # the UI tests alone
 ```
 
 `app:codegen` (public.yaml → `lib/backend`, [pricing](pricing) → `lib/pricing`), `app:scripts` (packages/youtubejs →
@@ -108,6 +109,26 @@ docker run -itd --rm --privileged --name redroid -p 5555:5555 redroid/redroid:14
 adb connect localhost:5555
 flutter run -d localhost:5555
 ```
+
+## UI tests
+
+[packages/desktop/ui_test](packages/desktop/ui_test) drives the Mac app headless, in `flutter test`'s
+own engine: no window opens, no sound plays, and it needs no backend and no internet. Its
+[harness](packages/desktop/ui_test/harness/harness.dart) runs the app's own services and widgets, with
+
+- a [mock of the backend](packages/desktop/ui_test/harness/mock_backend.dart), which answers
+  [public.yaml](public.yaml)'s operations in the models generated from it. An operation it doesn't
+  have answers 501 and fails the test: add it there when a test needs it.
+- a [podcast](packages/desktop/ui_test/harness/podcast_host.dart) to follow, and a
+  [player](packages/desktop/ui_test/harness/silent_player.dart) that plays it to nobody
+- a temporary directory for everything the app keeps
+
+Any other host is refused, and a test waits for what it waits for, never for a time. The native
+runners, AVPlayer, the tray and the system's media controls aren't in it: look at those in `app:dev`.
+Each `*_test.dart` holds one `uiTest`.
+Run them with `moon run app:ui-test`: it waits for another run in the same checkout, which would
+replace the native libraries under it, recompiles no native code that didn't change, whichever shell
+runs it ([tool/flutter-macos.sh](tool/flutter-macos.sh)), and runs nothing when no source did.
 
 ## Releases
 

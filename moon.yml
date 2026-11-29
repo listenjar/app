@@ -14,12 +14,14 @@ fileGroups:
     - packages/youtubei/native/quickjs/*.{c,h}
     - packages/youtubei/hook/engine.dart
     - packages/youtubei/tool/engine.dart
-    - pubspec.lock
+    - packages/youtubei/pubspec.yaml
   sources:
+    - mise.toml
     - pubspec.yaml
     - pubspec.lock
     - public.yaml
     - packages/desktop/lib/**/*
+    - packages/desktop/assets/**/*
     - packages/desktop/pubspec.yaml
     - packages/desktop/{android,ios,linux,macos,windows}/**/*
     - "!packages/desktop/**/ephemeral/**/*"
@@ -69,9 +71,8 @@ tasks:
   # worktree shares (.moon/workspace.yml), so each version compiles once per machine.
   engine-macos:
     description: Prebuild QuickJS for macOS on arm64 and x64 (tool/engine.dart).
-    # The tool needs the workspace's packages, which CI's macOS and iOS jobs
-    # only fetch in flutter build.
-    script: flutter pub get --enforce-lockfile && dart packages/youtubei/tool/engine.dart macos-arm64 macos-x64
+    deps: [~:pub]
+    command: dart packages/youtubei/tool/engine.dart macos-arm64 macos-x64
     inputs: ["@group(engine)"]
     outputs: [packages/youtubei/native/engine/macos-*/**/*]
     options:
@@ -80,9 +81,8 @@ tasks:
       outputStyle: buffer-only-failure
   engine-ios:
     description: Prebuild QuickJS for iOS devices and Apple silicon simulators (tool/engine.dart).
-    # The tool needs the workspace's packages, which CI's macOS and iOS jobs
-    # only fetch in flutter build.
-    script: flutter pub get --enforce-lockfile && dart packages/youtubei/tool/engine.dart ios-arm64 ios-arm64-simulator
+    deps: [~:pub]
+    command: dart packages/youtubei/tool/engine.dart ios-arm64 ios-arm64-simulator
     inputs: ["@group(engine)"]
     outputs: [packages/youtubei/native/engine/ios-*/**/*]
     options:
@@ -91,9 +91,8 @@ tasks:
       outputStyle: buffer-only-failure
   engine-linux:
     description: Prebuild QuickJS for Linux on this machine's architecture (tool/engine.dart).
-    # The tool needs the workspace's packages, which CI's macOS and iOS jobs
-    # only fetch in flutter build.
-    script: flutter pub get --enforce-lockfile && dart packages/youtubei/tool/engine.dart host
+    deps: [~:pub]
+    command: dart packages/youtubei/tool/engine.dart host
     inputs: ["@group(engine)"]
     outputs: [packages/youtubei/native/engine/linux-*/**/*]
     options:
@@ -183,7 +182,7 @@ tasks:
     deps: [~:codegen, ~:scripts, ~:engine-macos]
     inputs: ["@group(sources)"]
     outputs: [packages/desktop/build/macos/Build/Products/Release/**/*]
-    script: cd packages/desktop && flutter build macos --release
+    script: cd packages/desktop && ../../tool/flutter-macos.sh build macos --release
     options:
       cache: true
       runInCI: false
@@ -224,14 +223,42 @@ tasks:
       runInCI: true
       outputStyle: stream
       os: macos
+  pub:
+    description: Fetch the workspace's Dart packages, once for the tasks that then run side by side.
+    command: flutter pub get --enforce-lockfile
+    inputs: []
+    options:
+      cache: false
+      internal: true
+      outputStyle: buffer-only-failure
   check:
-    description: Analyze the Flutter app and youtubei.
-    deps: [~:codegen, ~:scripts]
-    script: flutter analyze packages/desktop packages/youtubei
+    description: Analyze the Flutter app and youtubei, and run the UI tests.
+    deps: [~:analyze, ~:ui-test]
     inputs: []
     options:
       cache: false
       runInCI: false
+  analyze:
+    description: Analyze the Flutter app and youtubei.
+    deps: [~:codegen, ~:scripts, ~:pub]
+    script: flutter analyze --no-pub packages/desktop packages/youtubei
+    inputs: []
+    options:
+      cache: false
+      runInCI: false
+  ui-test:
+    description: >-
+      Run the UI tests (packages/desktop/ui_test) headless on macOS: the app against a mock of
+      Listenjar's API, with nothing else running and no internet (DEVELOPMENT.md's UI tests).
+    deps: [~:codegen, ~:scripts, ~:pub, ~:engine-macos]
+    # One run at a time: flutter test rewrites build/native_assets, which
+    # another run in this checkout may be loading.
+    script: cd packages/desktop && mkdir -p build && lockf -k build/ui-test.lock ../../tool/flutter-macos.sh test --no-pub ui_test
+    inputs: ["@group(sources)", packages/desktop/ui_test/**/*]
+    options:
+      cache: true
+      runInCI: false
+      os: macos
   # Releases (DEVELOPMENT.md's Releases): .github/workflows/version.yaml runs
   # release-prepare on every push to master, which tags the next version, then
   # dispatches release.yaml on that tag, which runs package-<platform> on each

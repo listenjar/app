@@ -341,6 +341,10 @@ void doneTyping() {
 
 /// Space plays and pauses and [back] and [forward] skip, wherever focus
 /// is, except in a text field: there those keys type and move the cursor.
+///
+/// Focus that its widget loses (a section hidden, a list gone) goes to the
+/// scope around it, so [child] has one of its own here: the window's is
+/// above the keys, which then don't hear them.
 Widget playerKeys({required Player player, required SingleActivator back, required SingleActivator forward, required Widget child}) => Focus(
   canRequestFocus: false,
   skipTraversal: true,
@@ -358,7 +362,7 @@ Widget playerKeys({required Player player, required SingleActivator back, requir
     }
     return KeyEventResult.handled;
   },
-  child: child,
+  child: FocusScope(autofocus: true, child: child),
 );
 
 /// An episode's download, at a glance: offer, progress, done, or why not.
