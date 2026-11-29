@@ -113,23 +113,33 @@ flutter run -d localhost:5555
 ## UI tests
 
 [packages/desktop/ui_test](packages/desktop/ui_test) drives the Mac app headless, in `flutter test`'s
-own engine: no window opens, no sound plays, and it needs no backend and no internet. Its
-[harness](packages/desktop/ui_test/harness/harness.dart) runs the app's own services and widgets, with
+own engine: no window opens, no sound plays, and it needs no running backend and no internet.
 
-- a [mock of the backend](packages/desktop/ui_test/harness/mock_backend.dart), which answers
-  [public.yaml](public.yaml)'s operations in the models generated from it. An operation it doesn't
-  have answers 501 and fails the test: add it there when a test needs it.
-- [YouTube's search](packages/desktop/ui_test/harness/youtube_host.dart), as the app's own YouTube.js asks it
-- a [podcast](packages/desktop/ui_test/harness/podcast_host.dart) to follow, and a
-  [player](packages/desktop/ui_test/harness/silent_player.dart) that plays it to nobody
-- a temporary directory for everything the app keeps
+`moon run app:ui-test` runs them all inside one process, the test env
+([ui_test/env/main.dart](packages/desktop/ui_test/env/main.dart)), which starts each mock once, runs
+`flutter test` with their addresses in its environment, in UTC and en_US, and stops them after:
 
-Any other host is refused, and a test waits for what it waits for, never for a time. The native
+- the [backend](packages/desktop/ui_test/env/mock_backend.dart), which answers
+  [public.yaml](public.yaml)'s operations in the models generated from it, and a
+  [podcast host](packages/desktop/ui_test/env/podcast_host.dart). What either doesn't have answers 501
+  and fails the run: add it there when a test needs it.
+- [YouTube](packages/desktop/ui_test/env/youtube.dart):
+  [youtube-web-mock](https://github.com/meoyawn/mock-servers/tree/master/youtube-web-mock), an HTTPS
+  proxy that answers for YouTube's hosts. It comes from the listenjar monorepo's
+  `packages/mock-servers` submodule, so UI tests run in the monorepo; in a checkout of this repo alone,
+  set `LISTENJAR_MOCK_SERVERS` to a checkout of mock-servers that has run
+  `moon run youtube-web-mock:generate-fixtures`.
+
+Test files run side by side against the same mocks, each with what it names its own: an account's
+email, a show's title, a playlist's id. The
+[harness](packages/desktop/ui_test/harness/harness.dart) runs the app's own services and widgets in a
+temporary directory, with a [player](packages/desktop/ui_test/harness/silent_player.dart) that plays to
+nobody, and refuses any other host. A test waits for what it waits for, never for a time. The native
 runners, AVPlayer, the tray and the system's media controls aren't in it: look at those in `app:dev`.
-Each `*_test.dart` holds one `uiTest`.
-Run them with `moon run app:ui-test`: it waits for another run in the same checkout, which would
-replace the native libraries under it, recompiles no native code that didn't change, whichever shell
-runs it ([tool/flutter-macos.sh](tool/flutter-macos.sh)), and runs nothing when no source did.
+Each `*_test.dart` holds one `uiTest`; run one with
+`moon run app:ui-test -- ui_test/space_test.dart`. A run waits for another in the same checkout, which
+would replace the native libraries under it, recompiles no native code that didn't change, whichever
+shell runs it ([tool/flutter-macos.sh](tool/flutter-macos.sh)), and runs nothing when no source did.
 
 ## Releases
 

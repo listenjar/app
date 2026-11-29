@@ -6,7 +6,6 @@ import 'package:desktop/shell.dart' show Section;
 import 'package:material_ui/material_ui.dart';
 
 import 'harness/harness.dart';
-import 'harness/podcast_host.dart';
 
 void main() => uiTest('space plays and pauses wherever the listener is in the window', (ui) async {
   final player = ui.services.player;
@@ -29,7 +28,7 @@ void main() => uiTest('space plays and pauses wherever the listener is in the wi
     await toggles('in ${section.label}');
   }
 
-  await ui.sidebar(PodcastHost.show);
+  await ui.sidebar(Podcasts.show);
   await toggles('on a show the sidebar opened');
   await ui.sidebar(Section.library.label);
   await toggles('back in Library from a show the sidebar opened');

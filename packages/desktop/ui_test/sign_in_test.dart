@@ -5,14 +5,14 @@ import 'harness/harness.dart';
 
 void main() => uiTest(
   'an email and password sign in, and a wrong one says so',
-  before: (backend) => backend.account(email: 'ada@example.com', password: 'correct horse'),
+  before: (backend) => backend.account(email: 'sign-in@example.com', password: 'correct horse'),
   (ui) async {
     final field = find.byType(TextField).hitTestable();
     await ui.sidebar('Settings');
     await ui.until('the form', () => field.evaluate().length == 2);
 
     Future<void> signIn(String password) async {
-      await ui.tester.enterText(field.first, 'ada@example.com');
+      await ui.tester.enterText(field.first, 'sign-in@example.com');
       await ui.tester.enterText(field.last, password);
       await ui.tester.pump();
       await ui.click(find.widgetWithText(TextButton, 'Sign in'));
@@ -22,7 +22,7 @@ void main() => uiTest(
     await ui.until('the refusal', () => find.textContaining('email and password don’t match').evaluate().isNotEmpty);
 
     await signIn('correct horse');
-    final name = find.byWidgetPredicate((w) => w is Text && w.data == 'ada@example.com');
+    final name = find.byWidgetPredicate((w) => w is Text && w.data == 'sign-in@example.com');
     await ui.until('the account', () => name.evaluate().isNotEmpty);
     expect(find.widgetWithText(TextButton, 'Sign in'), findsNothing);
   },

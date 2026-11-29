@@ -114,6 +114,10 @@ final class Podcast {
   /// A podcast of the listener's own on this device.
   bool get isOwn => kind == PodcastKind.own;
 
+  /// A podcast of the listener's own that Listenjar hosts, an RSS show here
+  /// (cloud_shows.dart). A hosted video, playlist or channel links to YouTube.
+  bool get isHostedOwn => kind == PodcastKind.rss && cloudFeedId != null && parseYouTubeLink(link ?? '') == null;
+
   /// Gets new episodes by refreshing: a feed, a playlist or a channel.
   bool get refreshes => kind == PodcastKind.rss || kind == PodcastKind.youtubeFeed;
 }

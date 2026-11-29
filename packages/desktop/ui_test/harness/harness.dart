@@ -1,16 +1,17 @@
 // Runs the app under a UI test, headless (flutter_tester: no window, no app)
-// and alone on this machine: its library, settings and token in a temporary
-// directory, Listenjar's API a mock (mock_backend.dart), a podcast served
-// from here (podcast_host.dart), YouTube's search too (youtube_host.dart), no other host reachable, and audio that
-// plays to nobody (silent_player.dart). Everything else is the app's own,
-// SQLite included.
+// in the test env (env/main.dart): its library, settings and token in a
+// temporary directory, Listenjar's API, YouTube and the podcast's host the
+// env's, no other host reachable, and audio that plays to nobody
+// (silent_player.dart). Everything else is the app's own, SQLite included.
 //
 // Waits are for what they wait for, never for a time. One uiTest a file.
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' show AppLifecycleState, ViewFocusDirection, ViewFocusEvent, ViewFocusState;
 
 import 'package:audio_service_platform_interface/audio_service_platform_interface.dart';
 import 'package:audio_service_platform_interface/no_op_audio_service.dart';
+import 'package:desktop/backend/models.dart' show Feed, Plan, User;
 import 'package:desktop/config.dart';
 import 'package:desktop/main.dart' as app;
 import 'package:desktop/shared_links.dart' show IncomingLinks;
@@ -22,18 +23,18 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart' show databaseFactory, databaseFactoryFfiNoIsolate;
 
-import 'mock_backend.dart';
-import 'podcast_host.dart';
+import '../env/addresses.dart' as env;
+import '../env/mock_backend.dart';
+import '../env/podcast_host.dart';
 import 'silent_player.dart';
-import 'youtube_host.dart';
 
-export 'package:desktop/backend/models.dart' show Feed, Plan;
+export 'package:desktop/backend/models.dart' show Feed, FeedVisibility, Plan, Source, SourceKind;
 export 'package:flutter/services.dart' show LogicalKeyboardKey;
 export 'package:flutter_test/flutter_test.dart';
 
 /// A test of the Mac app in a wide window in front, signed out, with nothing
 /// in its library; [before] it starts, the backend can be given accounts.
-void uiTest(String description, Future<void> Function(Ui ui) body, {void Function(MockBackend backend)? before}) {
+void uiTest(String description, Future<void> Function(Ui ui) body, {Future<void> Function(Backend backend)? before}) {
   // Live: its servers, files and SQLite are real, so its time is too.
   final binding = LiveTestWidgetsFlutterBinding.ensureInitialized()
     ..framePolicy = LiveTestWidgetsFlutterBindingFramePolicy.fullyLive;
@@ -45,21 +46,18 @@ void uiTest(String description, Future<void> Function(Ui ui) body, {void Functio
         ..devicePixelRatio = 1
         ..physicalSize = const Size(1200, 800);
       tester.platformDispatcher.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(disableAnimations: true);
-      final home = await Directory.systemTemp.createTemp('listenjar-ui-test');
+      final home = await env.home.createTemp();
       PathProviderPlatform.instance = _Paths(home.path);
       // audio_service's cache of artwork.
       databaseFactory = databaseFactoryFfiNoIsolate;
       await databaseFactory.setDatabasesPath('${home.path}/databases');
       AudioServicePlatform.instance = NoOpAudioService();
       JustAudioPlatform.instance = SilentAudio();
-      final backend = await MockBackend.start();
-      final podcast = await PodcastHost.start();
-      final youtube = await YouTubeHost.start();
-      before?.call(backend);
-      HttpOverrides.global = _Network(backend, youtube);
+      HttpOverrides.global = _Network();
+      await before?.call(const Backend._());
 
       final services = await app.startServices(YouTubeService());
-      final ui = Ui._(tester, services, backend, podcast, youtube);
+      final ui = Ui._(tester, services);
       await tester.pumpWidget(app.App(services: services, links: IncomingLinks(const [])));
       binding
         ..handleAppLifecycleStateChanged(AppLifecycleState.resumed)
@@ -68,13 +66,9 @@ void uiTest(String description, Future<void> Function(Ui ui) body, {void Functio
         );
       await ui.until('the account', () => !services.account.restoring);
       await body(ui);
-      expect(backend.unknown, isEmpty, reason: 'operations mock_backend.dart doesn’t have');
 
       await services.player.stop();
       await tester.pumpWidget(const SizedBox());
-      await podcast.close();
-      await youtube.close();
-      await backend.close();
       await home.delete(recursive: true);
     },
     variant: TargetPlatformVariant.only(TargetPlatform.macOS),
@@ -95,12 +89,11 @@ Future<void> _fonts() async {
 
 /// The app under test.
 final class Ui {
-  Ui._(this.tester, this.services, this.backend, this.podcast, this.youtube);
+  Ui._(this.tester, this.services);
   final WidgetTester tester;
   final app.AppServices services;
-  final MockBackend backend;
-  final PodcastHost podcast;
-  final YouTubeHost youtube;
+  final podcast = const Podcasts();
+  final youtube = const YouTube();
 
   /// Pumps until [done], at most half a minute.
   Future<void> until(String what, bool Function() done) async {
@@ -151,22 +144,92 @@ final class Ui {
   }
 }
 
-/// The app's API is [backend], YouTube is [youtube], other servers on this machine are themselves,
-/// and the rest of the internet can't be reached.
-final class _Network extends HttpOverrides {
-  _Network(this.backend, this.youtube);
-  final MockBackend backend;
-  final YouTubeHost youtube;
+/// Listenjar's backend, which every test in the run shares.
+final class Backend {
+  const Backend._();
 
-  @override
-  HttpClient createHttpClient(SecurityContext? context) => super.createHttpClient(context)
-    ..connectionFactory = (url, _, _) {
-      // TLS is the factory's to do, so YouTube's host goes without.
-      if (url.host == 'www.youtube.com') return Socket.startConnect(InternetAddress.loopbackIPv4, youtube.port);
-      if (url.host != 'localhost' && url.host != '127.0.0.1') throw SocketException('${url.host} is off in UI tests');
-      return Socket.startConnect(InternetAddress.loopbackIPv4, url.port == devConfig.api.port ? backend.port : url.port);
-    };
+  /// Makes an account that signs in with [password]. No other test may have
+  /// its [email].
+  Future<User> account({
+    required String email,
+    required String password,
+    Plan plan = Plan.free,
+    int? storageLimitBytes,
+    List<Feed> feeds = const [],
+  }) async {
+    final user = User(id: 'user-$email', email: email, name: '', plan: plan, storageLimitBytes: storageLimitBytes);
+    await _control(devConfig.api.resolve(accountsPath), encodeAccount((user: user, password: password, feeds: feeds)));
+    return user;
+  }
 }
+
+/// YouTube, which every test in the run shares: youtube-web-mock, through
+/// its test controls.
+final class YouTube {
+  const YouTube();
+
+  /// Makes a playlist without videos, whose [id] (PL…) no other test may have.
+  Future<void> emptyPlaylist(String id) =>
+      _control(Uri.http('127.0.0.1:${env.Address.youtube.port}', '/__mock__/playlist'), {
+        'id': id,
+        'pages': [<Object?>[]],
+      });
+
+  /// Makes [query] find [videos], or fail when they are null. No other test
+  /// may search for it; a search nobody made fails too.
+  Future<void> search(String query, List<({String id, String title, String channel, String length})>? videos) =>
+      _control(Uri.http('127.0.0.1:${env.Address.youtube.port}', '/__mock__/search'), {
+        'query': query,
+        'videos': [
+          for (final v in videos ?? const [])
+            {'id': v.id, 'title': v.title, 'channel': v.channel, 'length': v.length},
+        ],
+        if (videos == null) 'status': HttpStatus.internalServerError,
+      });
+}
+
+Future<void> _control(Uri url, Object? body) async {
+  final client = HttpClient();
+  try {
+    final request = await client.postUrl(url);
+    request.write(jsonEncode(body));
+    final response = await request.close();
+    final said = await utf8.decodeStream(response);
+    if (response.statusCode != HttpStatus.noContent) throw StateError('$url ${response.statusCode}: $said');
+  } finally {
+    client.close(force: true);
+  }
+}
+
+/// The podcast's host, which every test in the run shares.
+final class Podcasts {
+  const Podcasts();
+
+  /// The title of the show at [feed].
+  static const show = 'A quiet show';
+  static const episode = episodeTitle;
+
+  Uri get feed => feedOf(show);
+
+  /// The feed of a show titled [title], whose page is [link].
+  Uri feedOf(String title, {String? link}) => feedAt(env.Address.podcasts.port, title, link: link);
+}
+
+/// The app's API and YouTube are the env's, other servers on this machine
+/// are themselves, and the rest of the internet can't be reached.
+final class _Network extends HttpOverrides {
+  @override
+  HttpClient createHttpClient(SecurityContext? context) =>
+      super.createHttpClient(SecurityContext(withTrustedRoots: false)..setTrustedCertificates(env.youtubeCa))
+        ..findProxy = ((url) => _youtube.hasMatch(url.host) ? 'PROXY 127.0.0.1:${env.Address.youtube.port}' : 'DIRECT')
+        ..connectionFactory = (url, _, proxyPort) => Socket.startConnect(InternetAddress.loopbackIPv4, proxyPort ?? switch (url) {
+          Uri(host: 'localhost' || '127.0.0.1', :final port) => port == devConfig.api.port ? env.Address.backend.port : port,
+          Uri(:final host) => throw SocketException('$host is off in UI tests'),
+        });
+}
+
+/// The hosts the env's YouTube answers for.
+final _youtube = RegExp(r'^((www|m|music)\.)?youtube\.com$|\.googlevideo\.com$');
 
 /// Every directory the app keeps things in, under [root].
 final class _Paths extends PathProviderPlatform {

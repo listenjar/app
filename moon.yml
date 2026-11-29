@@ -248,17 +248,35 @@ tasks:
       runInCI: false
   ui-test:
     description: >-
-      Run the UI tests (packages/desktop/ui_test) headless on macOS: the app against a mock of
-      Listenjar's API, with nothing else running and no internet (DEVELOPMENT.md's UI tests).
-    deps: [~:codegen, ~:scripts, ~:pub, ~:engine-macos]
-    # One run at a time: flutter test rewrites build/native_assets, which
-    # another run in this checkout may be loading.
-    script: cd packages/desktop && mkdir -p build && lockf -k build/ui-test.lock ../../tool/flutter-macos.sh test --no-pub ui_test
-    inputs: ["@group(sources)", packages/desktop/ui_test/**/*]
+      Run the UI tests (packages/desktop/ui_test) headless on macOS, inside the test env
+      (ui_test/env): the app against one mock each of Listenjar's API, YouTube and a podcast host,
+      with nothing else running and no internet (DEVELOPMENT.md's UI tests). Arguments after `--`
+      go to flutter test in place of every test.
+    deps:
+      - ~:codegen
+      - ~:scripts
+      - ~:pub
+      - ~:engine-macos
+      # YouTube's media, in the monorepo: this repo alone has no mock-servers (DEVELOPMENT.md).
+      - target: youtube-web-mock:generate-fixtures
+        optional: true
+    command:
+      - bash
+      - -euo
+      - pipefail
+      - -c
+      - cd packages/desktop && exec dart ui_test/env/main.dart -- ../../tool/flutter-macos.sh test --no-pub "${@:-ui_test}"
+      - --
+    inputs:
+      - "@group(sources)"
+      - packages/desktop/ui_test/**/*
+      - /packages/mock-servers/youtube-web-mock/**/*.go
+      - /packages/mock-servers/youtube-web-mock/go.*
     options:
       cache: true
       runInCI: false
       os: macos
+      shell: false
   # Releases (DEVELOPMENT.md's Releases): .github/workflows/version.yaml runs
   # release-prepare on every push to master, which tags the next version, then
   # dispatches release.yaml on that tag, which runs package-<platform> on each

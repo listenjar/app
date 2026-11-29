@@ -351,18 +351,24 @@ final class OwnPodcast {
   final Podcast? show;
   final Feed? feed;
 
+  /// Listenjar hosts it already: adding to it takes a plan with the Cloud.
+  bool get hosted => feed != null || show!.isHostedOwn;
   String get title => feed?.title ?? show!.title;
 }
 
 /// The listener's podcasts of their own: those here, then those Listenjar
-/// hosts that aren't one of them on its way up.
+/// hosts that aren't one of them on its way up. Without the listener's feeds
+/// (signed out, offline since the start, or still loading) the hosted ones
+/// are known by their shows, which the library keeps.
 List<OwnPodcast> ownPodcasts(BuildContext context) {
   final s = Services.of(context);
   final here = [for (final p in s.library.podcasts) if (p.isOwn) p];
   final linked = {for (final p in here) ?p.cloudFeedId};
+  final feeds = {for (final f in s.feeds.feeds) f.id};
   return [
     for (final p in here) OwnPodcast.show(p),
     for (final f in s.feeds.own) if (!linked.contains(f.id)) OwnPodcast.feed(f),
+    for (final p in s.library.podcasts) if (p.isHostedOwn && !feeds.contains(p.cloudFeedId)) OwnPodcast.show(p),
   ];
 }
 
@@ -395,12 +401,16 @@ Future<void> explainNoOwnPodcast(BuildContext context, String title) async {
 Future<OwnPodcast?> addVideoToOwnPodcast(BuildContext context, String url, OwnPodcast? own, {String? title, Duration? duration}) async {
   final link = parseYouTubeLink(url);
   if (link == null || link.kind != SourceKind.video) return null;
+  if (own != null && own.hosted && Services.of(context).account.user == null) {
+    await explainNoOwnPodcast(context, own.title);
+    return null;
+  }
   if (own != null && !await mayMakePodcast(context)) return null;
   if (!context.mounted) return null;
   final target = own ?? await newOwnPodcast(context, name: title);
   if (target == null || !context.mounted) return null;
   // One of theirs in the Cloud from when the plan had it.
-  if (target.feed != null && !await mayUseCloud(context, 'Add to “${target.title}”')) return null;
+  if (target.hosted && !await mayUseCloud(context, 'Add to “${target.title}”')) return null;
   if (!context.mounted) return null;
   final s = Services.of(context);
   final token = TimeoutCancellationToken(const Duration(minutes: 2));
