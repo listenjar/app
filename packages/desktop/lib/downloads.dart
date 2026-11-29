@@ -225,7 +225,15 @@ final class Downloads {
       await Directory('${_library.directory.path}/$_folder').create(recursive: true);
       // A regular M4A rather than YouTube's fragments, which AVPlayer plays
       // at twice the length, the second half silent (faststart.dart).
-      final rewritten = media.contentType == 'audio/mp4' ? await faststart(part, merged) : null;
+      // Elsewhere the players read fragments as well.
+      File? rewritten;
+      if (media.contentType == 'audio/mp4') {
+        try {
+          rewritten = await faststart(part, merged);
+        } on NotRewritable {
+          if (Platform.isMacOS || Platform.isIOS) rethrow;
+        }
+      }
       await (rewritten ?? part).rename('${_library.directory.path}/$_folder/$name');
       await journal.forget(key);
       _library.setDownload(episode.id, DownloadState.done, path: '$_folder/$name', progress: 1);

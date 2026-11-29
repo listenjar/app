@@ -25,7 +25,7 @@ void main() => uiTest(
   'a video can go to the podcasts of the listener’s own that Listenjar hosts, signed in or out',
   before: (backend) async {
     // Nothing for this device to upload.
-    await const YouTube().emptyPlaylist(_playlist);
+    await const YouTube().playlist(_playlist, const []);
     await backend.account(
       email: _email,
       password: _password,

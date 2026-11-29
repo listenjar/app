@@ -3,6 +3,7 @@
 import 'package:cancellation_token/cancellation_token.dart';
 import 'package:desktop/now_playing.dart' show NowPlaying;
 import 'package:desktop/shell.dart' show Section;
+import 'package:desktop/show_page.dart' show ShowPage;
 import 'package:material_ui/material_ui.dart';
 
 import 'harness/harness.dart';
@@ -46,4 +47,21 @@ void main() => uiTest('space plays and pauses wherever the listener is in the wi
   await ui.press(LogicalKeyboardKey.escape);
   await ui.until('Now Playing to close', () => find.byType(NowPlaying).evaluate().isEmpty);
   await toggles('with Now Playing closed');
+
+  await ui.away(() {});
+  await toggles('back from another app');
+
+  // What has focus goes while another app is in front: the show is
+  // unfollowed on another device.
+  final other = await ui.services.podcasts.follow(ui.podcast.feedOf('A show that goes'), CancellationToken());
+  await ui.until('its row', () => find.text(other.title).evaluate().isNotEmpty);
+  await ui.sidebar(other.title);
+  bool onShow() => FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<ShowPage>() != null;
+  for (var i = 0; i < 100 && !onShow(); i++) {
+    await ui.press(LogicalKeyboardKey.tab);
+  }
+  expect(onShow(), isTrue, reason: 'tab reaches the show’s page');
+  await ui.away(() => ui.services.podcasts.unfollow(other));
+  expect(find.byType(ShowPage), findsNothing);
+  await toggles('back from another app, with what had focus gone');
 });

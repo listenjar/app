@@ -360,8 +360,47 @@ Widget playerKeys({required Player player, required SingleActivator back, requir
     }
     return KeyEventResult.handled;
   },
-  child: FocusScope(autofocus: true, child: child),
+  child: _KeptFocus(child: child),
 );
+
+/// A focus scope that has focus whenever the window does, unless a route over
+/// this one has it. Flutter sets focus aside while another app is in front,
+/// and can't give it back to what has gone meanwhile: then nothing has it.
+final class _KeptFocus extends StatefulWidget {
+  const _KeptFocus({required this.child});
+  final Widget child;
+
+  @override
+  State<_KeptFocus> createState() => _KeptFocusState();
+}
+
+final class _KeptFocusState extends State<_KeptFocus> {
+  final _scope = FocusScopeNode(debugLabel: 'Player keys');
+  late final AppLifecycleListener _lifecycle;
+
+  @override
+  void initState() {
+    super.initState();
+    // Once Flutter has given back what it can.
+    _lifecycle = AppLifecycleListener(onResume: () => scheduleMicrotask(_take));
+  }
+
+  void _take() {
+    if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? true)) return;
+    final focus = FocusManager.instance;
+    if (focus.primaryFocus == null || focus.primaryFocus == focus.rootScope) _scope.requestFocus();
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    _scope.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => FocusScope(node: _scope, autofocus: true, child: widget.child);
+}
 
 /// An episode's download, at a glance: offer, progress, done, or why not.
 final class DownloadButton extends StatelessWidget {

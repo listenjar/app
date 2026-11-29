@@ -7,6 +7,7 @@
 // Waits are for what they wait for, never for a time. One uiTest a file.
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data' show BytesBuilder;
 import 'dart:ui' show AppLifecycleState, ViewFocusDirection, ViewFocusEvent, ViewFocusState;
 
 import 'package:audio_service_platform_interface/audio_service_platform_interface.dart';
@@ -92,6 +93,7 @@ final class Ui {
   Ui._(this.tester, this.services);
   final WidgetTester tester;
   final app.AppServices services;
+  final backend = const Backend._();
   final podcast = const Podcasts();
   final youtube = const YouTube();
 
@@ -128,6 +130,17 @@ final class Ui {
     await _still();
   }
 
+  /// Puts another app in front of the window, and what [meanwhile] does.
+  Future<void> away(void Function() meanwhile) async {
+    final binding = tester.binding;
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump();
+    meanwhile();
+    await _still();
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await _still();
+  }
+
   /// Waits for every route to arrive, or leave.
   Future<void> _still() async {
     await tester.pump();
@@ -161,6 +174,18 @@ final class Backend {
     await _control(devConfig.api.resolve(accountsPath), encodeAccount((user: user, password: password, feeds: feeds)));
     return user;
   }
+
+  /// The audio uploaded for [feed]'s first episode; null until it is live.
+  Future<Uint8List?> audio(Feed feed) async {
+    final client = HttpClient();
+    try {
+      final response = await (await client.getUrl(devConfig.api.resolve('$uploadsPath/${feed.id}-1'))).close();
+      final bytes = await response.fold(BytesBuilder(copy: false), (all, chunk) => all..add(chunk));
+      return response.statusCode == HttpStatus.ok ? bytes.takeBytes() : null;
+    } finally {
+      client.close(force: true);
+    }
+  }
 }
 
 /// YouTube, which every test in the run shares: youtube-web-mock, through
@@ -168,11 +193,13 @@ final class Backend {
 final class YouTube {
   const YouTube();
 
-  /// Makes a playlist without videos, whose [id] (PL…) no other test may have.
-  Future<void> emptyPlaylist(String id) =>
+  /// Makes a playlist of [videos], whose [id] (PL…) no other test may have.
+  Future<void> playlist(String id, List<({String id, String title})> videos) =>
       _control(Uri.http('127.0.0.1:${env.Address.youtube.port}', '/__mock__/playlist'), {
         'id': id,
-        'pages': [<Object?>[]],
+        'pages': [
+          [for (final v in videos) {'id': v.id, 'title': v.title}],
+        ],
       });
 
   /// Makes [query] find [videos], or fail when they are null. No other test

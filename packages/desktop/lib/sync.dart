@@ -608,7 +608,8 @@ final class SyncEngine {
 
           // A regular M4A rather than YouTube's fragments, which AVPlayer (and
           // so Apple Podcasts) plays at twice the length, with the video's
-          // chapters baked in for every podcast app (faststart.dart).
+          // chapters baked in for every podcast app (faststart.dart). Never
+          // the fragments instead: what lands first stays, for everyone.
           show('Preparing');
           final rewritten = media.contentType == 'audio/mp4' ? await faststart(file, token, chapters: chapters) : null;
           try {

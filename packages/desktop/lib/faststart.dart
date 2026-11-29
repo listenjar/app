@@ -11,8 +11,10 @@
 // file, never holding the audio in memory: the first reads the fragment
 // headers into one sample table (ISO/IEC 14496-12: stts, stsc, stsz, stco),
 // the second writes ftyp, moov and a single mdat, copying each run of
-// samples in order (one chunk per run). Anything unexpected (more than one
-// track, an edit list, encryption, a gap) leaves the file as downloaded.
+// samples in order (one chunk per run). An edit list, which skips the
+// encoder's delay ahead of the audio, stays, with how long it plays written
+// out: a fragmented file's may leave that open. Anything unexpected (more
+// than one track, encryption, a gap) can't be rewritten.
 //
 // The video's chapters go in too, as podcast apps read them: a QuickTime
 // chapter track (a disabled text track the audio names in tref `chap`,
@@ -34,9 +36,9 @@ final _log = Logger('faststart');
 
 /// [file], YouTube's AAC as downloaded (`audio/mp4`), rewritten as a
 /// regular M4A next to it with [chapters] in it; the caller deletes or keeps
-/// the copy. Null, with a warning, when [file] isn't a fragmented MP4 this
-/// can rewrite: use it as it is.
-Future<File?> faststart(File file, CancellationToken token, {List<Chapter> chapters = const []}) async {
+/// the copy. Throws [NotRewritable] when [file] isn't a fragmented MP4 this
+/// can rewrite.
+Future<File> faststart(File file, CancellationToken token, {List<Chapter> chapters = const []}) async {
   final output = File('${file.path}.m4a');
   try {
     final stopwatch = Stopwatch()..start();
@@ -50,10 +52,22 @@ Future<File?> faststart(File file, CancellationToken token, {List<Chapter> chapt
       // Failed before writing.
     }
     if (e is! FormatException && e is! RangeError) rethrow;
-    _log.warning('Leaving ${file.path} as downloaded: $e');
-    return null;
+    _log.warning('Can’t rewrite ${file.path}: $e');
+    throw const NotRewritable();
   }
 }
+
+/// YouTube sent audio that [faststart] can't make a regular M4A of.
+final class NotRewritable implements Exception {
+  const NotRewritable();
+  @override
+  String toString() => 'YouTube sent this video’s audio in a form Listenjar can’t read yet';
+}
+
+/// An edit: [duration] of the movie, in its timescale (0 for as long as the
+/// media lasts), that plays the media from [start], in the media's, or
+/// nothing when that is -1.
+typedef _Edit = ({int duration, int start});
 
 /// A run of samples in the input: one chunk in the output.
 typedef _Run = ({int offset, int length, int count, int description});
@@ -166,7 +180,7 @@ final class _Track {
     _movieTimescale = _mid32(mvhd.data);
     final trak = _one(_moov, 'trak');
     final trakBoxes = _children(trak.data);
-    if (trakBoxes.any((b) => b.type == 'edts')) throw const FormatException('edit list');
+    if (trakBoxes.any((b) => b.type == 'edts')) _edits = _editList(_one(_children(_one(trakBoxes, 'edts').data), 'elst').data);
     _id = _mid32(_one(trakBoxes, 'tkhd').data);
     final mdia = _children(_one(trakBoxes, 'mdia').data);
     _mediaTimescale = _mid32(_one(mdia, 'mdhd').data);
@@ -194,6 +208,7 @@ final class _Track {
   late final int _movieTimescale;
   late final int _mediaTimescale;
   late final int _id;
+  List<_Edit> _edits = const [];
   int? _defaultDescription;
   int? _defaultDuration;
   int? _defaultSize;
@@ -295,14 +310,31 @@ final class _Track {
     }
   }
 
-  /// How long the audio is, in milliseconds.
-  int get milliseconds => _duration * 1000 ~/ _mediaTimescale;
+  /// How long the audio plays, in milliseconds.
+  int get milliseconds => _movieDuration * 1000 ~/ _movieTimescale;
+
+  /// How long the audio plays, in the movie's timescale: its edits, if any,
+  /// else all of it.
+  int get _movieDuration => _edits.isEmpty ? _inMovie(_duration) : _played.fold(0, (sum, edit) => sum + edit.duration);
+
+  int _inMovie(int media) => (media * _movieTimescale + _mediaTimescale ~/ 2) ~/ _mediaTimescale;
+
+  /// [_edits], each as long as it plays.
+  List<_Edit> get _played => [
+    for (final (:duration, :start) in _edits)
+      if (start == -1)
+        (duration: duration, start: start)
+      else if (start >= _duration)
+        throw const FormatException('edit past the audio')
+      else
+        (duration: duration == 0 ? _inMovie(_duration - start) : min(duration, _inMovie(_duration - start)), start: start),
+  ];
 
   /// The regular moov, its chunks starting at [dataStart] in the output, the
   /// titles of [marks] first, then the audio's; [wide] chunk offsets (co64)
   /// when they pass 4 GiB.
   Uint8List moov(int dataStart, List<_Mark> marks, {required bool wide}) {
-    final movieDuration = (_duration * _movieTimescale + _mediaTimescale ~/ 2) ~/ _mediaTimescale;
+    final movieDuration = _movieDuration;
     final mvhd = _one(_moov, 'mvhd').data;
     // The chapter track's ID: the next free one, which the mvhd then moves on.
     final chapterId = max(mvhd.getUint32(mvhd.lengthInBytes - 4), _id + 1);
@@ -315,6 +347,7 @@ final class _Track {
       'trak' => _rebuild('trak', _children(box.data), (box) => switch (box.type) {
         'tkhd' when marks.isNotEmpty => _join([_withDuration(box, 8, movieDuration), _box('tref', [_box('chap', [_u32(chapterId)])])]),
         'tkhd' => _withDuration(box, 8, movieDuration),
+        'edts' => _box('edts', [_elst(_played)]),
         'mdia' => _rebuild('mdia', _children(box.data), (box) => switch (box.type) {
           'mdhd' => _withDuration(box, 4, _duration),
           'minf' => _rebuild('minf', _children(box.data), (box) => switch (box.type) {
@@ -444,6 +477,35 @@ Uint8List _withDuration(_Box box, int mid, int duration) {
     Uint8List.sublistView(durationBytes),
     Uint8List.sublistView(data, restAt),
   ]);
+}
+
+/// The edits of [elst], which play at normal speed.
+List<_Edit> _editList(ByteData elst) {
+  final version = elst.getUint8(0);
+  if (version > 1) throw FormatException('elst version $version');
+  final w = version == 1 ? 8 : 4;
+  final edits = <_Edit>[];
+  for (var i = 0, at = 8; i < elst.getUint32(4); i++, at += 2 * w + 4) {
+    final edit = w == 8
+      ? (duration: elst.getUint64(at), start: elst.getInt64(at + w))
+      : (duration: elst.getUint32(at), start: elst.getInt32(at + w));
+    if (edit.duration < 0 || edit.start < -1 || elst.getUint32(at + 2 * w) != 0x10000) throw const FormatException('unusual edit');
+    edits.add(edit);
+  }
+  return edits;
+}
+
+Uint8List _elst(List<_Edit> edits) {
+  final elst = ByteData(8 + edits.length * 20)
+    ..setUint8(0, 1)
+    ..setUint32(4, edits.length);
+  for (final (i, edit) in edits.indexed) {
+    elst
+      ..setUint64(8 + i * 20, edit.duration)
+      ..setInt64(16 + i * 20, edit.start)
+      ..setUint32(24 + i * 20, 0x10000);
+  }
+  return _box('elst', [Uint8List.sublistView(elst)]);
 }
 
 /// The 32-bit field after a full box's two times: mvhd's and mdhd's
