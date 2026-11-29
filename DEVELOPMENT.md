@@ -39,7 +39,7 @@ release older than the bundle in use, or one that fails to evaluate, is never ru
 | [sound.dart](packages/desktop/lib/sound.dart) | The sound: one libmpv ([media_kit](https://pub.dev/packages/media_kit)) for the app's life, with no picture |
 | [watch.dart](packages/desktop/lib/watch.dart) | The picture: which one, how sharp, when, and in step with the sound; [picture.dart](packages/desktop/lib/picture.dart) is the libmpv that draws it, [watch_view.dart](packages/desktop/lib/watch_view.dart) its widgets and the whole screen of it |
 | [video.dart](packages/desktop/lib/video.dart) | What there is to watch of an episode: YouTube's formats, a feed's files, an HLS stream's variants |
-| [stream_server.dart](packages/desktop/lib/stream_server.dart) | The loopback server libmpv reads YouTube's streams and feeds' video files from |
+| [stream_server.dart](packages/desktop/lib/stream_server.dart) | Loopback servers libmpv reads YouTube's streams and feeds' video files from, one for each thing that plays, gone with it |
 | [downloads.dart](packages/desktop/lib/downloads.dart) | Episode downloads ([background_downloader](https://pub.dev/packages/background_downloader)), YouTube's through youtubei, its sound and picture as a file each, and the storage rules (`tidyDownloads`) |
 | [storage_page.dart](packages/desktop/lib/storage_page.dart) | Settings → Storage: the space downloads take, show by show, and the rules for it |
 
@@ -284,6 +284,13 @@ Save a diagnostic log shares both.
 What fails to play says why there: the stream server logs each try at what the network failed to
 bring (`stream`), a refused link logs which IP version it was for and went over (`transfer`), and the
 player logs the cause behind libmpv's "loading failed".
+
+A phone's app sleeps. iOS takes its sockets, the ones it listens on too, and says nothing: libmpv finds
+its server gone. So play and seek ask first whether it's still there, and load again if not. Networks
+change, too, and connections over the old one are silent forever: none is waited for longer than
+`silence` ([net.dart](packages/desktop/lib/net.dart)). What the network stopped while it played is tried
+again by itself for five minutes, and when the app comes back in front, unless the listener did
+anything meanwhile.
 
 `traced()` wraps slow work (each YouTube request, resolving a video, a feed refresh): it logs how
 long the work took and how it ended, shows it as a task in DevTools' Performance view and the

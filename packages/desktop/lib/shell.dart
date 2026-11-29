@@ -133,6 +133,12 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
       unawaited(s.podcasts.refreshAll());
       if (s.account.user != null) unawaited(s.account.refresh());
     },
+    // A phone's, back from the background.
+    onRestart: () {
+      final s = Services.of(context);
+      s.youtube.wake();
+      unawaited(s.player.wake());
+    },
   );
 
   late Navigation _navigation;

@@ -51,6 +51,9 @@ final class _Shown {
   final Rendition rendition;
   final Picture picture;
   final token = CancellationToken();
+
+  /// What it plays, once that's known.
+  Uri? url;
   bool running = false;
   bool paused = false;
   int seeks = 0;
@@ -290,6 +293,8 @@ final class Watch extends ChangeNotifier with WidgetsBindingObserver {
       }
       return;
     }
+    // Back: the network may be another by now.
+    if (state == AppLifecycleState.resumed && _failure != null) return retry();
     _update();
   }
 
@@ -408,6 +413,7 @@ final class Watch extends ChangeNotifier with WidgetsBindingObserver {
     try {
       final url = await shown.rendition.open(shown.token, from);
       if (shown.token.isCancelled) return;
+      shown.url = url;
       _log.fine('Picture ${shown.rendition.name} ${shown.rendition.codec?.name ?? ''} from $from');
       await shown.picture.load(url, from: from);
       if (shown.token.isCancelled) return;
@@ -451,12 +457,30 @@ final class Watch extends ChangeNotifier with WidgetsBindingObserver {
       _update();
     }
     final (current, incoming) = (_current, _incoming);
-    if (current != null) _follow(current);
+    if (current != null) {
+      if (_cutShort(current)) return;
+      _follow(current);
+    }
     if (incoming != null) {
       _follow(incoming);
       _pictureChangedIfReady(incoming);
     }
     if (current != null && incoming == null) _adapt(current);
+  }
+
+  /// Drops [s] when it ended because the network brought no more of it: libmpv
+  /// takes that for its end, and would show its last frame from then on.
+  bool _cutShort(_Shown s) {
+    if (!s.picture.loaded || !s.picture.ended) return false;
+    final failure = switch (s.url) {
+      final url? => _player.streams.failure(url),
+      null => null,
+    };
+    if (failure == null) return false;
+    _drop();
+    _failed(failure, StackTrace.current);
+    notifyListeners();
+    return true;
   }
 
   void _pictureChangedIfReady(_Shown incoming) {

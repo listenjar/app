@@ -19,6 +19,7 @@ import 'package:youtubei/yt_nodes.dart' as YTNodes; // ignore: library_prefixes
 
 import 'chapters.dart';
 import 'log.dart';
+import 'net.dart' show closeIdle, silence;
 import 'youtubejs_updates.dart';
 
 final _log = Logger('youtube');
@@ -300,6 +301,9 @@ final class YouTubeService {
     }
   }
 
+  /// The app was asleep: whatever its connections were, they may be gone.
+  void wake() => closeIdle(_http);
+
   /// Ends the session; the next call starts afresh. Calls already accepted
   /// finish first.
   Future<void> restart() async {
@@ -329,12 +333,13 @@ final class YouTube {
   /// without the JavaScript player.
   static const _playbackClient = InnerTubeClient.VISIONOS;
 
-  /// The first rate limit: after it, no more player requests this session.
-  RateLimited? _limited;
+  /// The last rate limit: after it, no more player requests for a while.
+  ({RateLimited reason, DateTime at})? _limited;
+  static const _limitedFor = Duration(minutes: 3);
 
   /// Starts YouTube.js and opens a session. [http] carries every request.
   static Future<YouTube> start(HttpClient http, CancellationToken token, {Uint8List? bundle}) async {
-    final fetch = httpClientFetch(http);
+    final fetch = httpClientFetch(http, silence: silence);
     final cache = '${(await getApplicationCacheDirectory()).path}/youtube';
     Future<Innertube> open({required bool player}) => Innertube.create(
       bundle: bundle,
@@ -352,7 +357,14 @@ final class YouTube {
         return traced(
           _httpLog,
           '${request.method} ${url.host}${url.path}',
-          () => fetch(request, token),
+          () async {
+            try {
+              return await fetch(request, token);
+            } on TimeoutException {
+              closeIdle(http);
+              rethrow;
+            }
+          },
           describe: (r) => '${r.status}, ${r.body.length} bytes',
         );
       },
@@ -765,7 +777,7 @@ final class YouTube {
   /// YouTube answered with an error, no response). With [next], YouTube.js's
   /// `getInfo`: the next response too, in parallel, for the chapters.
   Future<(YT.VideoInfo?, String?)> _playerInfo(String id, InnerTubeClient client, CancellationToken token, {bool next = false}) async {
-    if (_limited case final limited?) throw limited;
+    if (_limited case (:final reason, :final at) when DateTime.now().difference(at) < _limitedFor) throw reason;
     if (client != _playbackClient) await _withPlayer(token);
     final YT.VideoInfo info;
     try {
@@ -804,7 +816,9 @@ final class YouTube {
   String _unavailable(YT.IPlayabilityStatus status) {
     final reason = _reasonText(status);
     if (!reason.replaceAll('’', "'").contains(_rateLimitNotice)) return reason;
-    throw _limited ??= RateLimited(reason);
+    final limited = RateLimited(reason);
+    _limited = (reason: limited, at: DateTime.now());
+    throw limited;
   }
 
   Future<MediaStream> _stream(Misc.Format format, String cpn, InnerTubeClient client, CancellationToken token) async {

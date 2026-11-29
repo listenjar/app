@@ -11,9 +11,11 @@ import 'dart:typed_data';
 import 'package:cancellation_token/cancellation_token.dart';
 import 'package:crypto/crypto.dart';
 import 'package:sqlite3/sqlite3.dart';
+import 'package:youtubei/youtubei.dart' show InnertubeError;
 
 import 'log.dart';
 import 'migrations.dart';
+import 'net.dart' as net;
 import 'youtube.dart';
 
 final _log = Logger('transfer');
@@ -36,6 +38,7 @@ final class TransferStatusException implements Exception {
 bool passing(Object e) => switch (e) {
   SocketException() || TlsException() || HttpException() || TimeoutException() => true,
   TransferStatusException(:final statusCode) => statusCode >= 500,
+  InnertubeError(:final cause?) => passing(cause),
   _ => false,
 };
 
@@ -251,11 +254,8 @@ Map<String, String> _mediaHeaders(RemoteStream stream) => {
 
 /// The stream's size and validator, from its first byte.
 Future<(int, String?)> _probe(HttpClient http, RemoteStream stream, CancellationToken token) async {
-  final request = await http.getUrl(stream.url).asCancellable(token);
-  _mediaHeaders(stream).forEach(request.headers.set);
-  request.headers.set(HttpHeaders.rangeHeader, 'bytes=0-0');
-  final response = await request.close().asCancellable(token);
-  await response.drain<void>();
+  final response = await net.get(http, stream.url, {..._mediaHeaders(stream), HttpHeaders.rangeHeader: 'bytes=0-0'}, token);
+  await net.audible(http, response).drain<void>();
   if (response.statusCode == HttpStatus.forbidden) throw const MediaUnavailable();
   if (response.statusCode != HttpStatus.partialContent) throw TransferStatusException('download source', response.statusCode);
   final range = response.headers.value(HttpHeaders.contentRangeHeader) ?? '';
@@ -338,11 +338,11 @@ Future<Uint8List> _fetch(
   void Function(List<int> chunk) received,
   CancellationToken token,
 ) async {
-  final request = await http.getUrl(stream.url).asCancellable(token);
-  _mediaHeaders(stream).forEach(request.headers.set);
-  request.headers.set(HttpHeaders.rangeHeader, 'bytes=$start-$end');
-  if (validator != null) request.headers.set(HttpHeaders.ifRangeHeader, validator);
-  final response = await request.close().asCancellable(token);
+  final response = await net.get(http, stream.url, {
+    ..._mediaHeaders(stream),
+    HttpHeaders.rangeHeader: 'bytes=$start-$end',
+    HttpHeaders.ifRangeHeader: ?validator,
+  }, token);
   if (response.statusCode != HttpStatus.partialContent) {
     // A link works from the address that asked for it: an IPv4 link refused
     // over IPv6 says which went where.
@@ -351,18 +351,18 @@ Future<Uint8List> _fetch(
       'HTTP ${response.statusCode} for $start-$end from ${stream.url.host} over ${response.connectionInfo?.remoteAddress.type.name}, '
       'with a link for ${link.contains(':') ? 'IPv6' : 'IPv4'}',
     );
-    await response.drain<void>();
+    await net.audible(http, response).drain<void>();
     if (response.statusCode == HttpStatus.forbidden) throw const MediaUnavailable();
     throw TransferStatusException('download source', response.statusCode);
   }
   if (response.headers.value(HttpHeaders.contentRangeHeader) != 'bytes $start-$end/$total') {
-    await response.drain<void>();
+    await net.audible(http, response).drain<void>();
     throw StateError('media range differs from the requested bytes');
   }
   final length = end - start + 1;
   final bytes = BytesBuilder(copy: false);
   final done = Completer<void>();
-  final subscription = response.listen(
+  final subscription = net.audible(http, response).listen(
     (chunk) {
       if (bytes.length + chunk.length > length) {
         done.completeError(StateError('media range exceeded its declared length'));

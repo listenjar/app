@@ -10,6 +10,7 @@ import 'dart:math';
 
 import 'package:cancellation_token/cancellation_token.dart';
 
+import 'net.dart' as net;
 import 'rss.dart' show userAgent;
 import 'youtube.dart' show PictureCodec;
 
@@ -65,14 +66,12 @@ final _attribute = RegExp(r'([A-Z0-9-]+)=("([^"]*)"|[^,]*)');
 /// Reads the HLS playlist at [url]. A player given the whole of it would
 /// choose a variant of its own, and fetch the picture for its sound.
 Future<Hls> readHls(HttpClient http, Uri url, CancellationToken token) async {
-  final request = await http.getUrl(url).asCancellable(token);
-  request.headers.set(HttpHeaders.userAgentHeader, userAgent);
-  final response = await request.close().asCancellable(token);
+  final response = await net.get(http, url, const {HttpHeaders.userAgentHeader: userAgent}, token);
   if (response.statusCode != HttpStatus.ok) {
     unawaited(response.listen((_) {}).cancel());
     throw HttpException('The video’s playlist answered HTTP ${response.statusCode}', uri: url);
   }
-  final text = await response.transform(const Utf8Decoder(allowMalformed: true)).join().asCancellable(token);
+  final text = await net.audible(http, response).transform(const Utf8Decoder(allowMalformed: true)).join().asCancellable(token);
   return parseHls(text, response.redirects.fold(url, (at, redirect) => at.resolveUri(redirect.location)));
 }
 

@@ -59,6 +59,9 @@ abstract class Sound {
   Future<void> seek(Duration position);
   Future<void> setSpeed(double speed);
   Future<void> setVolume(double volume);
+
+  /// The app was in the background, and may have been asleep there.
+  Future<void> wake();
   Future<void> dispose();
 }
 
@@ -140,6 +143,9 @@ final class MpvSound implements Sound {
   final _errors = StreamController<Object>.broadcast();
   final _clock = MpvClock();
 
+  /// How many times libmpv has said where it is.
+  int _moves = 0;
+
   bool _wanted = false;
   bool _waiting = false;
   bool _seeking = false;
@@ -174,6 +180,7 @@ final class MpvSound implements Sound {
     await _native.observeProperty('time-pos', (value) async {
       final at = mpvDuration(value);
       if (at == null || _loading != null) return;
+      _moves++;
       _clock.set(at);
       _positions.add(position);
     });
@@ -399,6 +406,23 @@ final class MpvSound implements Sound {
     await _player.setVolume(volume * 100);
   }
 
+  /// Between hearing that it should be moving and taking it for stuck.
+  static const _stuck = Duration(seconds: 2);
+
+  /// iOS deactivates the audio session of an app it suspends, and libmpv's
+  /// output, which it stopped, doesn't start again by itself.
+  @override
+  Future<void> wake() async {
+    if (!Platform.isIOS || !_wanted) return;
+    if (!await (await AudioSession.instance).setActive(true)) return;
+    final moves = _moves;
+    await Future<void>.delayed(_stuck);
+    if (!_advancing || _moves != moves) return;
+    _log.info('The sound stands still after the app was away; starting it again');
+    await _native.setProperty('pause', 'yes');
+    if (_wanted) await _native.setProperty('pause', 'no');
+  }
+
   @override
   Future<void> dispose() async {
     _loads++;
@@ -453,6 +477,8 @@ final class NoSound implements Sound {
   Future<void> setSpeed(double speed) async => this.speed = speed;
   @override
   Future<void> setVolume(double volume) async {}
+  @override
+  Future<void> wake() async {}
   @override
   Future<void> dispose() async {}
 }

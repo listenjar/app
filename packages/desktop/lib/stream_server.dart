@@ -1,4 +1,7 @@
-// Serves what plays to libmpv, from a loopback HTTP server.
+// Serves what plays to libmpv over loopback HTTP, each thing from a listener
+// of its own that closes with it. None outlives what it's for: iOS takes the
+// sockets of an app it suspends, and Dart hears nothing of it, so one kept for
+// later would refuse libmpv from then on ([StreamServer.serves]).
 //
 // A YouTube stream, sound or picture ([StreamServer.serve]): libmpv asks for
 // the rest of the file in one request, which YouTube's media servers send at
@@ -22,6 +25,7 @@ import 'dart:typed_data';
 import 'package:cancellation_token/cancellation_token.dart';
 
 import 'log.dart';
+import 'net.dart' as net;
 import 'rss.dart' show userAgent;
 import 'transfer.dart' as transfer;
 import 'youtube.dart';
@@ -56,11 +60,9 @@ final class StreamServer {
   StreamServer(this._http);
 
   final HttpClient _http;
-  Future<HttpServer>? _server;
 
-  /// What's served, by path: what's playing, and at times what plays after.
-  final _served = <String, _Served>{};
-  var _count = 0;
+  /// What's served, by port: what's playing, and at times what plays after.
+  final _served = <int, _Served>{};
 
   /// A URL that plays [stream] until [token] is cancelled, with the segment
   /// at [from], where playing starts, fetched ahead. A stream the media
@@ -94,31 +96,39 @@ final class StreamServer {
 
   /// Why what's served at [url] couldn't be fetched, however often it was
   /// asked for; null when it could, or isn't from here.
-  Object? failure(Uri url) => url.host == InternetAddress.loopbackIPv4.address ? _served[url.path]?.failure : null;
+  Object? failure(Uri url) => url.host == InternetAddress.loopbackIPv4.address ? _served[url.port]?.failure : null;
+
+  /// Whether libmpv can still ask for [url]: not from here, once the app was
+  /// suspended.
+  Future<bool> serves(Uri url) async {
+    if (url.host != InternetAddress.loopbackIPv4.address || !_served.containsKey(url.port)) return true;
+    try {
+      (await Socket.connect(url.host, url.port)).destroy();
+      return true;
+    } on SocketException {
+      return false;
+    }
+  }
 
   Future<Uri> _serve(_Served served, String extension) async {
-    final server = await (_server ??= _start());
-    served.token.throwIfCancelled();
-    _served.removeWhere((_, served) => served.token.isCancelled);
-    final path = '/${++_count}.$extension';
-    _served[path] = served;
-    return Uri(scheme: 'http', host: server.address.address, port: server.port, path: path);
-  }
-
-  Future<HttpServer> _start() async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-    server.listen((request) => unawaited(_handle(request)));
-    return server;
+    void close() {
+      _served.remove(server.port);
+      // Its requests end with the token.
+      unawaited(server.close());
+    }
+
+    if (served.token.isCancelled) close();
+    served.token.throwIfCancelled();
+    _served[server.port] = served;
+    CancellableCompleter<void>(served.token, onCancel: close).future.ignore();
+    server.listen((request) => unawaited(_handle(served, request)));
+    return Uri(scheme: 'http', host: server.address.address, port: server.port, path: '/stream.$extension');
   }
 
-  Future<void> _handle(HttpRequest request) async {
+  Future<void> _handle(_Served served, HttpRequest request) async {
     final response = request.response;
-    final served = _served[request.uri.path];
     try {
-      if (served == null || served.token.isCancelled) {
-        response.statusCode = HttpStatus.notFound;
-        return;
-      }
       final total = served.length;
       response.headers
         ..contentType = ContentType.parse(served.contentType)
@@ -147,7 +157,7 @@ final class StreamServer {
       }).handleError((Object e, StackTrace stack) {
         if (e is! CancelledException) {
           served.failure = e;
-          _log.warning('Fetching ${request.uri.path} failed', e, stack);
+          _log.warning('Fetching a stream failed', e, stack);
         }
         Error.throwWithStackTrace(e, stack);
       }));
@@ -158,15 +168,10 @@ final class StreamServer {
     } on SocketException {
       // The same, noticed while writing.
     } catch (e, stack) {
-      if (!identical(e, served?.failure)) _log.warning('Streaming ${request.uri.path} failed', e, stack);
+      if (!identical(e, served.failure)) _log.warning('Streaming failed', e, stack);
     } finally {
       await response.close().then<void>((_) {}, onError: (_) {});
     }
-  }
-
-  Future<void> close() async {
-    _served.clear();
-    await (await _server)?.close(force: true);
   }
 }
 
@@ -207,6 +212,10 @@ final class _Stream extends _Served {
   Future<void>? _renewing;
   DateTime? _lastRenewed;
   static const _renewEvery = Duration(minutes: 1);
+
+  /// Nothing came since the last one. A device that moves from network to
+  /// network needs one at each; a stream that's refused for good, none.
+  bool _refused = false;
 
   /// How long to wait for libmpv to seek before fetching what follows the
   /// file's first bytes.
@@ -275,6 +284,7 @@ final class _Stream extends _Served {
         await for (final chunk in transfer.streamRange(_http, stream, at, until, length, token)) {
           at += chunk.length;
           tries.got();
+          _refused = false;
           yield chunk;
         }
       } on MediaUnavailable {
@@ -295,9 +305,10 @@ final class _Stream extends _Served {
     if (!identical(_stream, refused)) return Future.value();
     return _renewing ??= () async {
       final last = _lastRenewed;
-      if (last != null && DateTime.now().difference(last) < _renewEvery) throw const MediaUnavailable();
+      if (_refused && last != null && DateTime.now().difference(last) < _renewEvery) throw const MediaUnavailable();
       final stream = await traced(_log, 'renew stream', _renewed);
       _lastRenewed = DateTime.now();
+      _refused = true;
       if (stream.identity != refused.identity) throw const MediaUnavailable();
       _stream = stream;
     }().whenComplete(() => _renewing = null);
@@ -326,11 +337,10 @@ final class _Shared extends _Served {
   final _parts = <int, Future<Uint8List>>{};
 
   static Future<_Shared?> open(HttpClient http, Uri url, CancellationToken token) async {
-    final request = await http.getUrl(url).asCancellable(token);
-    request.headers
-      ..set(HttpHeaders.userAgentHeader, userAgent)
-      ..set(HttpHeaders.rangeHeader, 'bytes=0-0');
-    final response = await request.close().asCancellable(token);
+    final response = await net.get(http, url, const {
+      HttpHeaders.userAgentHeader: userAgent,
+      HttpHeaders.rangeHeader: 'bytes=0-0',
+    }, token);
     // The rest of a file that came whole isn't read.
     unawaited(response.listen((_) {}).cancel());
     final total = RegExp(r'^bytes 0-0/(\d+)$').firstMatch(response.headers.value(HttpHeaders.contentRangeHeader) ?? '')?[1];
@@ -357,16 +367,15 @@ final class _Shared extends _Served {
     final end = min(start + _part, length);
     transfer.network.begin();
     try {
-      final request = await _http.getUrl(_url).asCancellable(token);
-      request.headers
-        ..set(HttpHeaders.userAgentHeader, userAgent)
-        ..set(HttpHeaders.rangeHeader, 'bytes=$start-${end - 1}');
-      final response = await request.close().asCancellable(token);
+      final response = await net.get(_http, _url, {
+        HttpHeaders.userAgentHeader: userAgent,
+        HttpHeaders.rangeHeader: 'bytes=$start-${end - 1}',
+      }, token);
       if (response.statusCode != HttpStatus.partialContent) {
         unawaited(response.listen((_) {}).cancel());
         throw transfer.TransferStatusException('podcast video', response.statusCode);
       }
-      final bytes = await response.fold(BytesBuilder(copy: false), (all, chunk) {
+      final bytes = await net.audible(_http, response).fold(BytesBuilder(copy: false), (all, chunk) {
         transfer.network.received(chunk.length);
         return all..add(chunk);
       }).asCancellable(token);

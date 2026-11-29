@@ -1,6 +1,8 @@
-// What plays sound, for UI tests: it loads anything at once as ten minutes
-// long and plays it to nobody. What it was told to load is in [loaded].
+// What plays sound, for UI tests: it loads anything at once, a file or what a
+// server listens for, as ten minutes long and plays it to nobody. What it was
+// told to load is in [loaded].
 import 'dart:async';
+import 'dart:io';
 
 import 'package:desktop/sound.dart';
 
@@ -43,7 +45,11 @@ final class SilentSound implements Sound {
   @override
   Stream<Duration> get bufferedStream => _buffers.stream;
   @override
-  Stream<Object> get errors => const Stream.empty();
+  Stream<Object> get errors => _errors.stream;
+  static final _errors = StreamController<Object>.broadcast();
+
+  /// What libmpv says when its connection is gone.
+  static void fail() => _errors.add(const SoundException('loading failed', transient: true));
 
   void _to(SoundState to) {
     state = to;
@@ -54,6 +60,12 @@ final class SilentSound implements Sound {
   @override
   Future<void> load(Uri url, {required Duration from}) async {
     loaded.add(url);
+    try {
+      if (!url.isScheme('file')) (await Socket.connect(url.host, url.port)).destroy();
+    } on SocketException {
+      // As libmpv says it.
+      throw const SoundException('loading failed', transient: true);
+    }
     duration = _length;
     _durations.add(_length);
     await seek(from);
@@ -91,6 +103,8 @@ final class SilentSound implements Sound {
 
   @override
   Future<void> setVolume(double volume) async {}
+  @override
+  Future<void> wake() async {}
   @override
   Future<void> dispose() async {}
 }

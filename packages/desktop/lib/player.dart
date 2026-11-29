@@ -20,6 +20,7 @@ import 'downloads.dart';
 import 'library.dart';
 import 'log.dart';
 import 'media_chapters.dart';
+import 'net.dart' show closeIdle;
 import 'rss.dart' show Enclosure;
 import 'sound.dart';
 import 'stream_server.dart';
@@ -124,6 +125,10 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
     // The listener's speed, before anything loads.
     await player._sound.setSpeed(settings.speed);
     player._listen();
+    // Headphones out, or another app's sound: not the time to play by itself.
+    player._subscriptions
+      ..add(session.becomingNoisyEventStream.listen((_) => player._notLater()))
+      ..add(session.interruptionEventStream.where((e) => e.begin).listen((_) => player._notLater()));
     player._restore();
     return player;
   }
@@ -233,8 +238,7 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
     if (_prepared) _resumeAt = position;
     _cancelLoad();
     _prepared = false;
-    if (!await _prepare()) return;
-    if (playing) unawaited(_sound.play());
+    await (playing ? play() : _prepare());
   }
 
   /// The chapters of the episode loaded, from the audio's own metadata (its
@@ -297,6 +301,15 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
   /// TLS handshake, mostly) get through on the next try.
   static const _attempts = 4;
   static Duration _backoff(int failures) => Duration(seconds: 1 << (failures - 1));
+
+  /// The next try at what the network stopped while it was to play, by itself:
+  /// less and less often, for a while after [_stoppedAt].
+  Timer? _again;
+  Duration _againIn = _againFirst;
+  DateTime? _stoppedAt;
+  static const _againFirst = Duration(seconds: 5);
+  static const _againLast = Duration(seconds: 40);
+  static const _againFor = Duration(minutes: 5);
 
   /// A failure of the network on the way, which the next try may not meet.
   static bool _transient(Object e) => switch (e) {
@@ -371,10 +384,14 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
   /// failure it loads again where it was, and plays on if it was playing.
   void _playbackFailed(Object said) {
     final e = _cause(said, _source);
-    // A load in flight tries again, or reports, on its own.
-    if (_preparing != null) return;
-    if (_current == null || !_prepared || !_transient(e) || _failures + 1 >= _attempts) {
+    // A load in flight, or about to be, tries again or reports on its own.
+    if (_preparing != null || _current == null || !_prepared) return;
+    if (!_transient(e) || _failures + 1 >= _attempts) {
+      final playing = _sound.playing;
+      _resumeAt = _at;
+      _library.savePosition(_current!.id, _at, notify: true);
       _failed(e);
+      if (playing) _tryLater();
       return;
     }
     unawaited(_recover(e));
@@ -382,7 +399,6 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
 
   Future<void> _recover(Object e) async {
     final episode = _current!;
-    final playing = _sound.playing;
     _failures++;
     _prepared = false;
     _resumeAt = _at;
@@ -404,8 +420,9 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
       }
       return;
     }
-    if (!await _prepare()) return;
-    if (playing) unawaited(_sound.play());
+    final playing = _sound.playing;
+    // Loaded, it plays on, unless the listener paused it meanwhile.
+    if (!await _prepare() && playing && _current?.id == episode.id) _tryLater();
   }
 
   /// Keeps the loaded episode's row fresh (downloaded, renamed, played).
@@ -455,6 +472,7 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
     }
     _savePosition();
     _cancelLoad();
+    _notLater();
     _showOrder = oldestFirst;
     _current = episode;
     _prepared = false;
@@ -522,6 +540,17 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
     return preparing;
   }
 
+  /// Loads again, at [at] or where it was, what was loaded before the app
+  /// slept: libmpv, refused the rest, would play on from elsewhere.
+  Future<void> _awake([Duration? at]) async {
+    final source = _source;
+    if (!_prepared || source == null || await _streams.serves(source.sound)) return;
+    if (!_prepared || !identical(source, _source)) return;
+    _log.info('The app slept; loading again');
+    _resumeAt = at ?? position;
+    _prepared = false;
+  }
+
   /// What [_lookAhead] looked up, when it's [episode]'s and still good; gone
   /// either way.
   ({CancellationToken load, Future<Source> source})? _takeAhead(PodcastEpisode episode) {
@@ -580,6 +609,7 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
           // The stream server has tried again already.
           final tried = !identical(e, said);
           if (tried || attempt >= _attempts || !_transient(e)) {
+            _resumeAt = resume;
             _failed(e);
             return false;
           }
@@ -797,12 +827,44 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
     return kept ?? found.chapters;
   }
 
+  /// The episode doesn't play: the next play loads it again.
   void _failed(Object e) {
     _error = e;
     _loading = false;
+    _prepared = false;
     _log.warning('Playback failed', e);
+    unawaited(_sound.pause());
     notifyListeners();
     _broadcast();
+  }
+
+  /// Plays what the network stopped once it's back, unless the listener does
+  /// anything else first.
+  void _tryLater() {
+    final e = _error;
+    if (e == null || !_transient(e) || (_again?.isActive ?? false)) return;
+    final now = DateTime.now();
+    if (now.difference(_stoppedAt ??= now) > _againFor) return;
+    _again = Timer(_againIn, () => unawaited(_play()));
+    _againIn = _againIn * 2 < _againLast ? _againIn * 2 : _againLast;
+  }
+
+  void _notLater() {
+    _again?.cancel();
+    _again = null;
+    _againIn = _againFirst;
+    _stoppedAt = null;
+  }
+
+  /// The app was in the background, and may have been asleep there: its
+  /// connections may be gone, and what plays, or the network stopped, plays
+  /// on.
+  Future<void> wake() async {
+    closeIdle(_http);
+    unawaited(_sound.wake());
+    if (!playing && !(_again?.isActive ?? false)) return;
+    _again?.cancel();
+    await _play();
   }
 
   void _playingChanged(bool playing) {
@@ -828,13 +890,17 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
   /// end.
   Future<void> _finished() async {
     final done = _current;
-    if (done == null) return;
+    // Else another is on its way, and what it replaces ran dry.
+    if (done == null || !_prepared) return;
     _saving?.cancel();
     // The source is spent: the next play loads it again.
     _prepared = false;
     final end = _sound.duration ?? done.duration;
     final cutAt = _cutAt;
-    if (end != null && end - _reached > _cutShort && (cutAt == null || _reached - cutAt > _cutSame)) {
+    final again = cutAt != null && _reached - cutAt <= _cutSame;
+    // The network ended it, however often it does so there.
+    final lost = _source != null && _streams.failure(_source!.sound) != null;
+    if (end != null && end - _reached > _cutShort && (lost || !again)) {
       _cutAt = _reached;
       _library.savePosition(done.id, _reached, notify: true);
       _prepared = true;
@@ -863,21 +929,42 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
       if (next == null) return;
       return playEpisode(next);
     }
-    if (!await _prepare()) return;
+    _notLater();
+    await _play();
+  }
+
+  Future<void> _play() async {
+    final episode = _current?.id;
+    await _awake();
+    if (!await _prepare()) {
+      if (_current?.id == episode) _tryLater();
+      return;
+    }
+    _notLater();
     // Resolves when playback stops, not when it starts.
     unawaited(_sound.play());
   }
 
   @override
-  Future<void> pause() => _sound.pause();
+  Future<void> pause() {
+    _notLater();
+    return _sound.pause();
+  }
 
   Future<void> toggle() => playing ? pause() : play();
 
   @override
   Future<void> seek(Duration position) async {
+    Duration within() {
+      final end = duration;
+      return position < Duration.zero ? Duration.zero : (end != null && position > end ? end : position);
+    }
+
+    await _awake(within());
     if (!_prepared && !await _prepare()) return;
-    final end = duration;
-    final clamped = position < Duration.zero ? Duration.zero : (end != null && position > end ? end : position);
+    final clamped = within();
+    // There, if getting there fails.
+    _at = clamped;
     await _sound.seek(clamped);
     _savePosition();
   }
@@ -911,6 +998,7 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
   Future<void> stop() async {
     _savePosition(notify: true);
     _cancelLoad();
+    _notLater();
     _ahead?.load.cancel();
     _ahead = null;
     await _sound.stop();
@@ -969,7 +1057,7 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
     final left = at.difference(DateTime.now());
     if (left <= Duration.zero) {
       setSleep(null);
-      unawaited(_sound.pause().then((_) => _sound.setVolume(1)));
+      unawaited(pause().then((_) => _sound.setVolume(1)));
       return;
     }
     if (left < _fade && playing) unawaited(_sound.setVolume(left.inMilliseconds / _fade.inMilliseconds));
@@ -1037,13 +1125,13 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
     _life.cancel();
     _saving?.cancel();
     _sleepTimer?.cancel();
+    _notLater();
     _library.removeListener(_libraryChanged);
     for (final s in _subscriptions) {
       await s.cancel();
     }
     await _windows?.dispose();
     await _sound.dispose();
-    await _streams.close();
     _http.close(force: true);
     super.dispose();
   }

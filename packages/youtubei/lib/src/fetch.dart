@@ -26,10 +26,23 @@ final class FetchResponse {
 }
 
 /// A [Fetch] over a dart:io [HttpClient]. Cancelling the token aborts the
-/// request. Set `client.userAgent = null`: YouTube.js sends its own.
-Fetch httpClientFetch(HttpClient client) => (request, token) async {
+/// request, and a server silent for [silence], once asked, throws a
+/// TimeoutException: without it, a connection that died unnoticed is waited
+/// for forever. Set `client.userAgent = null`: YouTube.js sends its own.
+Fetch httpClientFetch(HttpClient client, {Duration? silence}) => (request, token) async {
   token.throwIfCancelled();
-  final outgoing = await client.openUrl(request.method, Uri.parse(request.url)).asCancellable(token);
+  final opening = client.openUrl(request.method, Uri.parse(request.url));
+  final HttpClientRequest outgoing;
+  try {
+    outgoing = await (silence == null ? opening : opening.timeout(silence * 2)).asCancellable(token);
+  } catch (_) {
+    // Nobody's when it opens: it would keep its connection.
+    unawaited(opening.then((request) {
+      request.done.ignore();
+      request.abort();
+    }, onError: (_) {}));
+    rethrow;
+  }
   final done = CancellableCompleter<FetchResponse>(token, onCancel: () => outgoing.abort(token.exception));
   unawaited(() async {
     try {
@@ -40,14 +53,16 @@ Fetch httpClientFetch(HttpClient client) => (request, token) async {
         outgoing.contentLength = body.length;
         outgoing.add(body);
       }
-      final response = await outgoing.close();
+      final answer = outgoing.close();
+      final response = await (silence == null ? answer : answer.timeout(silence));
       final body = BytesBuilder(copy: false);
-      await response.forEach(body.add);
+      await (silence == null ? response : response.timeout(silence)).forEach(body.add);
       final headers = <(String, String)>[];
       response.headers.forEach((name, values) => headers.addAll([for (final v in values) (name, v)]));
       final url = response.redirects.fold(Uri.parse(request.url), (url, r) => url.resolveUri(r.location));
       done.complete(FetchResponse(url: '$url', status: response.statusCode, headers: headers, body: body.takeBytes()));
     } catch (error, stack) {
+      outgoing.abort();
       done.completeError(error, stack);
     }
   }());
