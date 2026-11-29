@@ -9,17 +9,24 @@ adaptive
 ## Users
 
 People who listen to YouTube more than they watch it: interviews, lectures, explainers, audiobooks
-posted as video, other people's channels, heard with the screen off. Most of them also follow
+posted as video, other people's channels, heard with the screen off, and now and then looked at. Most of them also follow
 podcasts, and want both in one player, free and without an account.
 
 ## Product Purpose
 
 The Listenjar app is the podcast app for YouTube lovers: any YouTube video plays as an episode,
 with the screen off, at any speed and from where you stopped. It is a complete podcast
-player too: follow any RSS feed or a show from the directory,
+player too, video podcasts among them: follow any RSS feed or a show from the directory,
 refresh, download for offline, Up Next, playback speed, a sleep timer, and the system's media
 controls and headphone buttons. All of it, single YouTube videos included, is free and needs no
 account, except that nothing from YouTube downloads on Free: only podcasts do.
+
+Every video has its picture: YouTube's, and what a podcast's feed carries. Now Playing opens on it,
+with a Video and an Audio tab that each show remembers. Sound comes first: nobody looking (the window
+closed, the phone locked) means audio, and the sound never waits for the picture. A video downloads
+as audio unless asked for with its picture; watching and downloading follow the same plans as
+listening. YouTube's video streams to the device or downloads to it and stays there: it never
+reaches Listenjar's storage or any feed.
 
 A YouTube playlist or channel opens at once, for anyone, with its videos listed as they scroll.
 Free plays its episodes one at a time, saying so before each starts; queueing them, playing on

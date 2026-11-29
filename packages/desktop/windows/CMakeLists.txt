@@ -72,6 +72,14 @@ endif()
 add_subdirectory("runner")
 
 
+# media_kit_video draws through ANGLE, which media_kit has for x64 only, so on
+# Arm it can't link: there it builds as an empty plugin, and the app shows no
+# pictures (lib/video.dart's showsPictures). Drop both once media_kit draws on
+# Arm (https://github.com/media-kit/media-kit/pull/1481).
+if(FLUTTER_TARGET_PLATFORM STREQUAL "windows-arm64")
+  set(MEDIA_KIT_LIBS_AVAILABLE OFF)
+endif()
+
 # Generated plugin build rules, which manage building the plugins and adding
 # them to the application.
 include(flutter/generated_plugins.cmake)

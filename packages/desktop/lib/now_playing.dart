@@ -1,6 +1,6 @@
 // What's playing, on ink (DESIGN.md: ink carries the moments that sell
 // listening): the mini player under every section, and Now Playing, which
-// it opens. Now Playing holds the cover, the scrubber, skip and play, the
+// it opens. Now Playing holds the cover, or the video (watch_view.dart), the scrubber, skip and play, the
 // speed, the sleep timer, Up Next, a video's chapters and the show notes.
 import 'dart:async';
 
@@ -19,6 +19,7 @@ import 'player.dart';
 import 'shared_links.dart' show addVideoToOwnPodcast, followShow, ownPodcasts;
 import 'theme.dart' as brand;
 import 'ui.dart';
+import 'watch_view.dart';
 
 /// Opens Now Playing over the window, rising from the mini player.
 Future<void> showNowPlaying(BuildContext context) => Navigator.of(context, rootNavigator: true).push(_NowPlayingRoute());
@@ -44,16 +45,23 @@ final class _NowPlayingRoute extends PageRoute<void> {
 
   @override
   Widget buildTransitions(BuildContext context, Animation<double> animation, Animation<double> secondaryAnimation, Widget child) {
-    // Under a finger, the page is wherever the finger put it.
     final Animation<double> position;
+    var opacity = kAlwaysCompleteAnimation;
     if (navigator?.userGestureInProgress ?? false) {
+      // Under a finger, the page is wherever the finger put it.
       position = animation;
     } else if (MediaQuery.disableAnimationsOf(context)) {
-      return FadeTransition(opacity: animation, child: child);
+      position = kAlwaysCompleteAnimation;
+      opacity = animation;
     } else {
       position = CurvedAnimation(parent: animation, curve: brand.easeOutExpo, reverseCurve: Curves.easeInCubic);
     }
-    return SlideTransition(position: Tween(begin: const Offset(0, 1), end: Offset.zero).animate(position), child: child);
+    // One shape of tree throughout: moved to another, the page's scroll views
+    // would make new positions, and the swipe's would no longer hold it.
+    return SlideTransition(
+      position: Tween(begin: const Offset(0, 1), end: Offset.zero).animate(position),
+      child: FadeTransition(opacity: opacity, child: child),
+    );
   }
 
   /// Pushes Now Playing [value] of the way up, where a swipe up out of the
@@ -188,7 +196,7 @@ final class _SwipePhysics extends ScrollPhysics {
 }
 
 /// The icon for a skip of [d], when Material has one with that number.
-Glyph _skipIcon(Duration d, {required bool forward}) {
+Glyph skipIcon(Duration d, {required bool forward}) {
   final glyph = forward ? Glyphs.forward : Glyphs.rewind;
   final s = d.inSeconds;
   return s > 0 && s < 100 ? glyph.labelled('$s') : glyph;
@@ -209,7 +217,7 @@ final class MiniPlayer extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = Services.of(context);
     return ListenableBuilder(
-      listenable: s.player,
+      listenable: Listenable.merge([s.player, s.watch]),
       builder: (context, _) {
         final e = s.player.current;
         return AnimatedSize(
@@ -219,6 +227,21 @@ final class MiniPlayer extends StatelessWidget {
           child: e == null ? const SizedBox(width: double.infinity) : _bar(context, s, e),
         );
       },
+    );
+  }
+
+  /// The episode's artwork, or its video once it's been watched, [height]
+  /// tall.
+  Widget _art(Services s, PodcastEpisode e, double height, double radius) {
+    if (!s.watch.offered || !s.watch.opened) return Artwork(url: e.artwork, title: e.podcastTitle, size: height, radius: radius);
+    final width = height * 16 / 9;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(radius),
+      child: SizedBox(
+        width: width,
+        height: height,
+        child: WatchPicture(opens: false, cover: Artwork(url: e.artwork, title: e.podcastTitle, size: width, height: height, radius: 0)),
+      ),
     );
   }
 
@@ -237,28 +260,28 @@ final class MiniPlayer extends StatelessWidget {
         style: text.bodySmall!.copyWith(color: player.problem != null ? brand.dangerOnInk : brand.snowSoft, fontSize: 12.5, height: 1.3),
       ),
     ]);
-    final play = _InkPlay(player: player, size: wide ? 44 : 40);
+    final play = InkPlay(player: player, size: wide ? 44 : 40);
     final content = wide
       ? Row(children: [
-          Artwork(url: e.artwork, title: e.podcastTitle, size: 48, radius: 10),
+          _art(s, e, 48, 10),
           const SizedBox(width: 14),
           Expanded(child: title),
           const SizedBox(width: 16),
-          _inkIcon(_skipIcon(settings.skipBack, forward: false), 'Back ${settings.skipBack.inSeconds} seconds', player.rewind),
+          inkIcon(skipIcon(settings.skipBack, forward: false), 'Back ${settings.skipBack.inSeconds} seconds', player.rewind),
           const SizedBox(width: 6),
           play,
           const SizedBox(width: 6),
-          _inkIcon(_skipIcon(settings.skipForward, forward: true), 'Forward ${settings.skipForward.inSeconds} seconds', player.fastForward),
+          inkIcon(skipIcon(settings.skipForward, forward: true), 'Forward ${settings.skipForward.inSeconds} seconds', player.fastForward),
           const SizedBox(width: 18),
-          _SpeedButton(player: player),
+          SpeedButton(player: player),
           _SleepButton(player: player),
-          _inkIcon(Glyphs.chevronUp, 'Now Playing', () async => open()),
+          inkIcon(Glyphs.chevronUp, 'Now Playing', () async => open()),
         ])
       : Row(children: [
-          Artwork(url: e.artwork, title: e.podcastTitle, size: 44, radius: 9),
+          _art(s, e, 44, 9),
           const SizedBox(width: 12),
           Expanded(child: title),
-          _inkIcon(_skipIcon(settings.skipBack, forward: false), 'Back ${settings.skipBack.inSeconds} seconds', player.rewind),
+          inkIcon(skipIcon(settings.skipBack, forward: false), 'Back ${settings.skipBack.inSeconds} seconds', player.rewind),
           play,
         ]);
     return Padding(
@@ -366,15 +389,15 @@ final class _LiftState extends State<_Lift> with SingleTickerProviderStateMixin 
   );
 }
 
-Widget _inkIcon(Glyph icon, String tip, Future<void> Function() onPressed, {double size = 24}) => IconButton(
+Widget inkIcon(Glyph icon, String tip, Future<void> Function() onPressed, {double size = 24}) => IconButton(
   tooltip: tip,
   onPressed: () => unawaited(onPressed()),
   style: IconButton.styleFrom(foregroundColor: brand.snow, hoverColor: brand.inkTile),
   icon: GlyphIcon(icon, size: size),
 );
 
-final class _InkPlay extends StatelessWidget {
-  const _InkPlay({required this.player, required this.size});
+final class InkPlay extends StatelessWidget {
+  const InkPlay({super.key, required this.player, required this.size});
   final Player player;
   final double size;
 
@@ -595,6 +618,7 @@ final class NowPlaying extends StatelessWidget {
     return Keys(
       bindings: [
         (on: const SingleActivator(LogicalKeyboardKey.escape), run: () => Navigator.of(context).maybePop(), typing: true),
+        (on: const SingleActivator(LogicalKeyboardKey.keyF), run: () => unawaited(showWatchFullscreen(context)), typing: false),
         (on: const SingleActivator(LogicalKeyboardKey.arrowLeft), run: () => unawaited(s.player.rewind()), typing: false),
         (on: const SingleActivator(LogicalKeyboardKey.arrowRight), run: () => unawaited(s.player.fastForward()), typing: false),
       ],
@@ -603,7 +627,7 @@ final class NowPlaying extends StatelessWidget {
         body: brand.inkSurface(
           child: SafeArea(
             child: ListenableBuilder(
-              listenable: Listenable.merge([s.player, s.library]),
+              listenable: Listenable.merge([s.player, s.library, s.watch, s.podcasts]),
               builder: (context, _) {
                 final e = s.player.current;
                 if (e == null) {
@@ -658,10 +682,11 @@ final class NowPlaying extends StatelessWidget {
 
   // The top bar is the page's handle, for any pointer, and holds what's done
   // to the episode rather than to its sound: keep it, share it, Up Next, more.
-  Widget _topBar(BuildContext context, Services s, PodcastEpisode e) => _grip(
+  Widget _topBar(BuildContext context, Services s, PodcastEpisode e, {bool tabs = false}) => _grip(
     Padding(
     padding: const EdgeInsets.fromLTRB(8, 4, 8, 0),
-    child: Row(children: [
+    child: Stack(alignment: Alignment.center, children: [
+    Row(children: [
       IconButton(
         tooltip: 'Close (Esc)',
         onPressed: () => Navigator.of(context).maybePop(),
@@ -682,7 +707,14 @@ final class NowPlaying extends StatelessWidget {
         ),
       EpisodeMenu(episode: e, showLink: true, tone: MenuTone.ink),
     ]),
+    if (tabs && s.player.canWatch(e)) _tabs(s, e),
+    ]),
     ),
+  );
+
+  Widget _tabs(Services s, PodcastEpisode e) => WatchTabs(
+    watching: s.player.watches(e),
+    onChanged: (watch) => unawaited(s.player.setWatch(e, watch)),
   );
 
   /// The title and the show, flush left like the rows they came from.
@@ -709,15 +741,15 @@ final class NowPlaying extends StatelessWidget {
     final player = s.player;
     final settings = s.library.settings;
     return Column(mainAxisSize: MainAxisSize.min, children: [
-      _Scrubber(player: player),
+      Scrubber(player: player),
       const SizedBox(height: 8),
       Row(children: [
-        Expanded(child: Align(alignment: Alignment.centerLeft, child: _SpeedButton(player: player, inline: true))),
-        _inkIcon(_skipIcon(settings.skipBack, forward: false), 'Back ${settings.skipBack.inSeconds} seconds', player.rewind, size: 34),
+        Expanded(child: Align(alignment: Alignment.centerLeft, child: SpeedButton(player: player, inline: true))),
+        inkIcon(skipIcon(settings.skipBack, forward: false), 'Back ${settings.skipBack.inSeconds} seconds', player.rewind, size: 34),
         const SizedBox(width: 14),
-        _InkPlay(player: player, size: 68),
+        InkPlay(player: player, size: 68),
         const SizedBox(width: 14),
-        _inkIcon(_skipIcon(settings.skipForward, forward: true), 'Forward ${settings.skipForward.inSeconds} seconds', player.fastForward, size: 34),
+        inkIcon(skipIcon(settings.skipForward, forward: true), 'Forward ${settings.skipForward.inSeconds} seconds', player.fastForward, size: 34),
         Expanded(child: Align(alignment: Alignment.centerRight, child: _SleepButton(player: player, inline: true))),
       ]),
       if (player.problem case final problem?) ...[
@@ -727,9 +759,17 @@ final class NowPlaying extends StatelessWidget {
     ]);
   }
 
-  /// The cover, [width] wide: square, or a video's 16:9 frame.
-  Widget _cover(PodcastEpisode e, double width) =>
-    Artwork(url: e.cover, fallbackUrl: e.coverFallback, title: e.podcastTitle, size: width, height: e.widescreen ? width * 9 / 16 : null, radius: 24);
+  /// The shape of the video, on its tab; else of the cover: square, or a
+  /// video's 16:9 frame.
+  double _aspect(Services s, PodcastEpisode e) => s.watch.offered ? s.watch.aspect : e.widescreen ? 16 / 9 : 1;
+
+  /// The cover, [width] wide, or the video on its tab.
+  Widget _cover(Services s, PodcastEpisode e, double width) {
+    final height = width / _aspect(s, e);
+    Widget art(double radius) => Artwork(url: e.cover, fallbackUrl: e.coverFallback, title: e.podcastTitle, size: width, height: height, radius: radius);
+    if (!s.watch.offered) return art(24);
+    return SizedBox(width: width, height: height, child: WatchFrame(cover: art(0)));
+  }
 
   Widget _notes(BuildContext context, Services s, PodcastEpisode e) => ShowNotes(html: s.library.description(e.id), episode: e, onInk: true);
 
@@ -740,18 +780,20 @@ final class NowPlaying extends StatelessWidget {
   Widget _narrow(BuildContext context, Services s, PodcastEpisode e, BoxConstraints box) {
     // The cover as wide as the page, but no taller than what the player
     // leaves of the window, so the controls stay in the first screenful.
-    final tallest = (box.maxHeight - 56 - _underCover).clamp(120.0, 420.0);
-    final aspect = e.widescreen ? 16 / 9 : 1.0;
-    final cover = (box.maxWidth - 48).clamp(160.0, tallest * aspect).toDouble();
+    final tabs = s.player.canWatch(e);
+    final tallest = (box.maxHeight - 56 - _underCover - (tabs ? 60 : 0)).clamp(120.0, s.watch.offered ? 640.0 : 420.0);
+    final aspect = _aspect(s, e);
+    final cover = (box.maxWidth - 48).clamp(0.0, tallest * aspect).clamp(160.0, double.infinity).toDouble();
     return Column(children: [
       _topBar(context, s, e),
       Expanded(
         child: ListView(physics: _physics(context), padding: const EdgeInsets.fromLTRB(24, 8, 24, 40), children: [
           _mouseGrip(Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            if (tabs) ...[Center(child: _tabs(s, e)), const SizedBox(height: 16)],
             Center(
               child: DecoratedBox(
                 decoration: BoxDecoration(borderRadius: BorderRadius.circular(24), boxShadow: const [brand.shadowFloat]),
-                child: _cover(e, cover),
+                child: _cover(s, e, cover),
               ),
             ),
             const SizedBox(height: 24),
@@ -775,21 +817,23 @@ final class NowPlaying extends StatelessWidget {
   }
 
   Widget _wide(BuildContext context, Services s, PodcastEpisode e, BoxConstraints box) {
+    final video = s.watch.offered;
+    final aspect = _aspect(s, e);
     return Column(children: [
-      _topBar(context, s, e),
+      _topBar(context, s, e, tabs: true),
       Expanded(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(56, 8, 56, 32),
           child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Expanded(
-              flex: 5,
+              flex: video ? 8 : 5,
               child: Center(
                 child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 480),
+                  constraints: BoxConstraints(maxWidth: video ? 1200 : 480),
                   child: LayoutBuilder(builder: (context, column) {
                     // The cover takes what the title and every control
                     // leave, so all of them fit without scrolling.
-                    final cover = (column.maxHeight - _underCover - 24).clamp(140.0, 480.0).toDouble();
+                    final cover = (column.maxHeight - _underCover - 24).clamp(140.0, video ? 900.0 : 480.0).toDouble();
                     return SingleChildScrollView(
                       physics: _physics(context),
                       child: _mouseGrip(ConstrainedBox(
@@ -798,7 +842,7 @@ final class NowPlaying extends StatelessWidget {
                           Center(
                             child: DecoratedBox(
                               decoration: BoxDecoration(borderRadius: BorderRadius.circular(24), boxShadow: const [brand.shadowFloat]),
-                              child: _cover(e, e.widescreen ? (cover * 16 / 9).clamp(0, column.maxWidth).toDouble() : cover.clamp(0, column.maxWidth).toDouble()),
+                              child: _cover(s, e, (cover * aspect).clamp(0, column.maxWidth).toDouble()),
                             ),
                           ),
                           const SizedBox(height: 24),
@@ -831,15 +875,15 @@ final class NowPlaying extends StatelessWidget {
 }
 
 /// The scrubber: drag to seek, the time gone and the time left.
-final class _Scrubber extends StatefulWidget {
-  const _Scrubber({required this.player});
+final class Scrubber extends StatefulWidget {
+  const Scrubber({super.key, required this.player});
   final Player player;
 
   @override
-  State<_Scrubber> createState() => _ScrubberState();
+  State<Scrubber> createState() => _ScrubberState();
 }
 
-final class _ScrubberState extends State<_Scrubber> {
+final class _ScrubberState extends State<Scrubber> {
   double? _dragging;
 
   @override
@@ -1257,8 +1301,8 @@ Widget _barButton(BuildContext context, {required Glyph icon, required String ti
   );
 }
 
-final class _SpeedButton extends StatelessWidget {
-  const _SpeedButton({required this.player, this.inline = false});
+final class SpeedButton extends StatelessWidget {
+  const SpeedButton({super.key, required this.player, this.inline = false});
   final Player player;
 
   /// In Now Playing's transport row: the speed alone, no icon.

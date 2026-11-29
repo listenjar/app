@@ -9,7 +9,8 @@ Free, and you don't need an account.
 
 - **Mac, Windows, Linux and Android:** download it from the [latest release](https://github.com/listenjar/app/releases/latest).
   - Mac: the `.dmg`.
-  - Windows: the `x64` installer for most PCs, the `arm64` one for Windows on Arm.
+  - Windows: the `x64` installer for most PCs, the `arm64` one for Windows on Arm (no video there
+    yet: the `x64` one has it).
   - Linux: the `.tar.gz`. It needs mpv's library to play: `libmpv2` on Debian and Ubuntu,
     `mpv-libs` on Fedora, `mpv` on Arch.
   - Android: the `arm64-v8a` APK for most phones.
@@ -25,7 +26,10 @@ On Mac, Windows and Android the app updates itself; on iPhone and iPad, TestFlig
   and on a computer the shows you follow sit in the sidebar, a click away.
 - **Listening.** Up Next, playback speed, a sleep timer, and skipping back and forward. Your
   keyboard's media keys, your headphones' buttons and the lock screen control it too.
-- **Downloads.** Download episodes to listen offline. See which shows take the most space, cap
+- **Video.** Video podcasts and YouTube videos play with their picture, in Now Playing, full screen or
+  the mini player, as sharp as your screen and network allow. Each show remembers whether you watch or
+  listen; close the window or lock your phone, and the sound plays on.
+- **Downloads.** Download episodes to listen offline, with their video if you like. See which shows take the most space, cap
   downloads at a size you pick, and have finished episodes deleted on their own.
 - **YouTube videos as episodes.** Paste a YouTube video's link and it plays like any episode.
   Channels and playlists open at once too, to play from; downloading from YouTube, and following

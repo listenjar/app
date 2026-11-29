@@ -1,14 +1,18 @@
 // Episodes kept on the device to play offline, in `episodes/` under the app's
-// support directory. A feed's audio downloads through background_downloader,
-// which goes on while the app is in the background (URLSession on iOS,
-// WorkManager on Android) and resumes after a restart. A YouTube video's
-// audio downloads in the app, in the 1 MiB ranges YouTube's media servers
-// expect (transfer.dart, the sync's own downloader), and resumes the same
-// way. The library (library.dart) keeps each episode's state; this file only
-// moves bytes, and deletes them again when the listener's storage rules say
-// so ([tidyDownloads]). No widgets here.
+// support directory: the sound, and the picture too when the listener wants
+// it. A feed's video has both in one file; a YouTube video's picture is a
+// file of its own, which never leaves the device. A feed's file downloads
+// through background_downloader, which goes on while the app is in the
+// background (URLSession on iOS, WorkManager on Android) and resumes after a
+// restart. A YouTube video downloads in the app, in the 1 MiB ranges
+// YouTube's media servers expect (transfer.dart, the sync's own downloader),
+// and resumes the same way. The library (library.dart) keeps each episode's
+// state; this file only moves bytes, and deletes them again when the
+// listener's storage rules say so ([tidyDownloads]). No widgets here.
 import 'dart:async';
 import 'dart:io';
+import 'dart:math';
+import 'dart:ui' show PlatformDispatcher;
 
 import 'package:background_downloader/background_downloader.dart';
 import 'package:cancellation_token/cancellation_token.dart';
@@ -30,6 +34,12 @@ const _tidyEvery = Duration(hours: 1);
 const _group = 'episodes';
 const _folder = 'episodes';
 
+/// What its sound takes of a download with the picture, about.
+const _soundShare = 0.1;
+
+/// Ends the name of a file that has a picture.
+const _videoMark = '-video';
+
 final class Downloads {
   Downloads(this._library, this._youtube);
 
@@ -38,7 +48,7 @@ final class Downloads {
 
   /// Whether the listener's plan downloads an episode (podcasts.dart's
   /// mayDownload), once it's known. Set where the account is.
-  Future<bool> Function(PodcastEpisode episode) mayDownload = (_) async => true;
+  Future<bool> Function(PodcastEpisode episode, {required bool video}) mayDownload = (_, {required video}) async => true;
 
   final _http = HttpClient()..connectionTimeout = const Duration(seconds: 30);
   final _life = CancellationToken();
@@ -60,35 +70,73 @@ final class Downloads {
     _updates = FileDownloader().updates.listen(_update);
     await FileDownloader().start(autoCleanDatabase: true);
     for (final episode in _library.unfinishedDownloads()) {
-      if (episode.youtubeId != null) unawaited(_resume(episode));
+      unawaited(_resume(episode));
     }
     _tidyTimer ??= Timer.periodic(_tidyEvery, (_) => unawaited(tidyDownloads(_library, this)));
     await tidyDownloads(_library, this);
   }
 
-  /// Goes on with a YouTube download the app left running, unless there's
-  /// no plan any more.
+  /// Whether downloading [episode] gets its picture too, unless the listener
+  /// says otherwise.
+  bool withVideo(PodcastEpisode episode) =>
+    episode.videoDownloads && (episode.downloadVideo || _library.settings.downloadVideo);
+
+  /// Goes on with a download the app left running, unless the system has it
+  /// or there's no plan for it any more.
   Future<void> _resume(PodcastEpisode episode) async {
-    if (await mayDownload(episode)) return _youtubeDownload(episode);
+    if ((episode.downloaded ? episode.pictureVideoId : episode.youtubeId) == null) {
+      // A feed's: the system's own, unless what came finished and the
+      // picture after it hadn't started.
+      if (!episode.downloaded) return;
+      if (await FileDownloader().taskForId(_taskId(episode.id, video: true)) != null) return;
+    }
+    if (await mayDownload(episode, video: episode.downloadVideo)) return _next(episode.id);
     _library.setDownload(episode.id, DownloadState.failed, error: 'Downloading from YouTube takes a plan');
   }
 
-  /// Downloads [episode]; [automatic] ones wait for Wi-Fi on a phone when
-  /// the listener asked.
-  Future<void> download(PodcastEpisode episode, {bool automatic = false}) async {
-    if (episode.downloaded || episode.downloadState == DownloadState.downloading) return;
-    if (episode.youtubeId != null && !await mayDownload(episode)) return;
-    _library.setDownload(episode.id, DownloadState.queued, progress: 0);
-    if (episode.youtubeId != null) {
-      unawaited(_youtubeDownload(episode));
+  /// Downloads [episode], or the picture of one that has its sound already,
+  /// with the picture as [video] says or the listener has it in Settings;
+  /// [automatic] ones wait for Wi-Fi on a phone when the listener asked.
+  Future<void> download(PodcastEpisode episode, {bool? video, bool automatic = false}) async {
+    final picture = (video ?? withVideo(episode)) && episode.videoDownloads;
+    if (!await mayDownload(episode, video: picture)) return;
+    episode = _library.episode(episode.id) ?? episode;
+    if (_running(episode)) {
+      // Its sound is on the way: the picture comes after it.
+      if (picture) _library.setDownload(episode.id, episode.downloadState, video: true);
       return;
     }
-    final url = episode.audioUrl;
-    if (url == null) return;
+    if (episode.downloaded && (!picture || episode.videoPath != null)) return;
+    _library.setDownload(episode.id, DownloadState.queued, progress: 0, video: picture);
+    await _next(episode.id, automatic: automatic);
+  }
+
+  bool _running(PodcastEpisode episode) =>
+    episode.downloadState == DownloadState.downloading || episode.downloadState == DownloadState.queued;
+
+  /// Downloads what [id] still lacks: its sound, then its picture if it's to
+  /// have one.
+  Future<void> _next(int id, {bool automatic = false}) async {
+    final episode = _library.episode(id);
+    if (episode == null) return;
+    final picture = episode.downloadVideo && episode.videoPath == null && episode.videoDownloads;
+    if (episode.downloaded && !picture) {
+      _library.setDownload(id, DownloadState.done, progress: 1);
+      unawaited(tidyDownloads(_library, this));
+      return;
+    }
+    if (!episode.downloaded && episode.youtubeId != null) return _fromYouTube(episode, _youtubeSound);
+    if (picture && episode.pictureVideoId != null && episode.downloaded) return _fromYouTube(episode, _youtubePicture);
+    // A video has the sound too.
+    final file = picture && episode.pictureVideoId == null ? episode.pictureFile : episode.soundFile;
+    if (file == null) {
+      _library.setDownload(id, DownloadState.failed, error: 'This episode only streams: there’s no file to download');
+      return;
+    }
     final task = DownloadTask(
-      taskId: _taskId(episode.id),
-      url: url,
-      filename: '${episode.id}${_extension(url, episode.audioType)}',
+      taskId: _taskId(id, video: file.isVideo),
+      url: file.url,
+      filename: '$id${file.isVideo ? _videoMark : ''}${_extension(file.url, file.type)}',
       directory: _folder,
       baseDirectory: BaseDirectory.applicationSupport,
       group: _group,
@@ -98,10 +146,10 @@ final class Downloads {
       retries: 3,
       allowPause: true,
       displayName: episode.title,
-      metaData: '${episode.id}',
+      metaData: '$id',
     );
     if (!await FileDownloader().enqueue(task)) {
-      _library.setDownload(episode.id, DownloadState.failed, error: 'Couldn’t start the download');
+      _library.setDownload(id, DownloadState.failed, error: 'Couldn’t start the download');
     }
   }
 
@@ -114,15 +162,28 @@ final class Downloads {
     }
   }
 
+  /// Stops [episode]'s download; the sound stays, if what was still coming
+  /// is its picture.
+  Future<void> cancel(PodcastEpisode episode) async {
+    final now = _library.episode(episode.id);
+    if (now == null || !now.downloaded) return delete(episode);
+    await _stop(now);
+    _library.setDownload(now.id, DownloadState.done, video: false, progress: 1);
+  }
+
   /// Stops [episode]'s download, if running, and deletes what it saved.
   Future<void> delete(PodcastEpisode episode) async {
-    _youtubeRunning.remove(episode.id)?.cancel();
-    await FileDownloader().cancelTaskWithId(_taskId(episode.id));
-    final file = _library.downloadFile(episode);
-    if (file != null && await file.exists()) await file.delete();
-    final journal = _journal;
-    if (journal != null) await journal.forget(_youtubeKey(episode.id));
+    await _stop(episode);
+    await deleteFiles(_library.downloadPaths(_library.episode(episode.id) ?? episode));
     _library.setDownload(episode.id, DownloadState.none);
+  }
+
+  Future<void> _stop(PodcastEpisode episode) async {
+    _youtubeRunning.remove(episode.id)?.cancel();
+    for (final video in const [false, true]) {
+      if (episode.youtubeId == null) await FileDownloader().cancelTaskWithId(_taskId(episode.id, video: video));
+      await _journal?.forget(_youtubeKey(episode.id, video: video));
+    }
   }
 
   /// Deletes files left behind by a show the listener stopped following.
@@ -133,7 +194,7 @@ final class Downloads {
     }
   }
 
-  String _taskId(int episode) => 'episode-$episode';
+  String _taskId(int episode, {required bool video}) => 'episode-$episode${video ? _videoMark : ''}';
 
   String _extension(String url, String? type) {
     final path = Uri.tryParse(url)?.path.toLowerCase() ?? '';
@@ -142,7 +203,7 @@ final class Downloads {
     return switch (type) {
       'audio/mp4' || 'audio/x-m4a' || 'audio/m4a' || 'audio/aac' => '.m4a',
       'audio/ogg' || 'audio/opus' => '.ogg',
-      'video/mp4' => '.mp4',
+      final type? when type.startsWith('video/') => '.mp4',
       _ => '.mp3',
     };
   }
@@ -150,6 +211,7 @@ final class Downloads {
   void _update(TaskUpdate update) {
     final id = int.tryParse(update.task.metaData);
     if (id == null) return;
+    final video = update.task.filename.contains('$_videoMark.');
     switch (update) {
       case TaskStatusUpdate(:final status, :final exception):
         switch (status) {
@@ -158,14 +220,21 @@ final class Downloads {
           case TaskStatus.running:
             _library.setDownload(id, DownloadState.downloading);
           case TaskStatus.complete:
-            _library.setDownload(id, DownloadState.done, path: '$_folder/${update.task.filename}', progress: 1);
-            unawaited(tidyDownloads(_library, this));
+            final path = '$_folder/${update.task.filename}';
+            _library.setDownload(
+              id,
+              DownloadState.downloading,
+              path: _library.episode(id)?.downloaded ?? false ? null : path,
+              videoPath: video ? path : null,
+            );
+            unawaited(_next(id));
           case TaskStatus.notFound:
-            _library.setDownload(id, DownloadState.failed, error: 'The episode’s audio is gone (HTTP 404)');
+            _library.setDownload(id, DownloadState.failed, error: 'The episode’s ${video ? 'video' : 'audio'} is gone (HTTP 404)');
           case TaskStatus.failed:
             _library.setDownload(id, DownloadState.failed, error: exception?.description ?? 'The download failed');
           case TaskStatus.canceled:
-            _library.setDownload(id, DownloadState.none);
+            final kept = _library.episode(id)?.downloaded ?? false;
+            _library.setDownload(id, kept ? DownloadState.done : DownloadState.none);
         }
       case TaskProgressUpdate(:final progress) when progress >= 0:
         _progress(id, progress);
@@ -183,70 +252,125 @@ final class Downloads {
     _library.setDownload(episode, DownloadState.downloading, progress: progress, notify: show);
   }
 
-  String _youtubeKey(int episode) => 'episode-$episode';
+  String _youtubeKey(int episode, {required bool video}) => 'episode-$episode${video ? _videoMark : ''}';
 
   Future<transfer.Journal> _openJournal() =>
     _opening ??= transfer.Journal.open(Directory('${_library.directory.path}/offline')).then((journal) => _journal = journal);
 
-  Future<void> _youtubeDownload(PodcastEpisode episode) async {
-    final id = episode.youtubeId;
-    if (id == null || _youtubeRunning.containsKey(episode.id)) return;
+  /// Runs [part] of [episode]'s download from YouTube, here in the app, and
+  /// then what's left of it. It goes into this device's files and nowhere
+  /// else.
+  Future<void> _fromYouTube(
+    PodcastEpisode episode,
+    Future<void> Function(PodcastEpisode episode, transfer.Journal journal, CancellationToken token) part,
+  ) async {
+    if (_youtubeRunning.containsKey(episode.id)) return;
     final token = CancellationToken();
     _youtubeRunning[episode.id] = token;
-    final merged = _life.merge(token);
     try {
       final journal = await _openJournal();
-      final session = await _youtube.session(merged);
-      // With its chapters, unless kept already, so the download has them
-      // offline.
-      final (media, reason) = await session.media(id, channel: false, chapters: _library.youtubeChapters(id) == null, token: merged);
-      if (media == null) throw StateError(reason ?? 'YouTube won’t give this video’s audio');
-      _library.fillVideoDetails(episode.id, description: media.description, publishedAt: media.publishedAt);
-      if (media.chapters case final found?) _library.keepYouTubeChapters(id, found);
-      _library.setDownload(episode.id, DownloadState.downloading);
-      final key = _youtubeKey(episode.id);
-      File part;
-      while (true) {
-        try {
-          part = await transfer.download(
-            _http,
-            journal,
-            key,
-            media.audio,
-            (done, total) => _progress(episode.id, total == 0 ? 0 : done / total),
-            merged,
-          );
-          break;
-        } on MediaUnavailable {
-          if (!await session.fallback(media, merged)) rethrow;
-        }
-      }
-      final name = '${episode.id}${media.contentType == 'audio/webm' ? '.webm' : '.m4a'}';
       await Directory('${_library.directory.path}/$_folder').create(recursive: true);
-      // A regular M4A rather than YouTube's fragments, which AVPlayer plays
-      // at twice the length, the second half silent (faststart.dart).
-      // Elsewhere the players read fragments as well.
-      File? rewritten;
-      if (media.contentType == 'audio/mp4') {
-        try {
-          rewritten = await faststart(part, merged);
-        } on NotRewritable {
-          if (Platform.isMacOS || Platform.isIOS) rethrow;
-        }
-      }
-      await (rewritten ?? part).rename('${_library.directory.path}/$_folder/$name');
-      await journal.forget(key);
-      _library.setDownload(episode.id, DownloadState.done, path: '$_folder/$name', progress: 1);
-      unawaited(tidyDownloads(_library, this));
+      await part(episode, journal, _life.merge(token));
     } on CancelledException {
       // Deleted, or the app is closing; a restart resumes the latter.
+      return;
     } catch (e, stack) {
       _log.warning('YouTube download of ${episode.id} failed', e, stack);
       _library.setDownload(episode.id, DownloadState.failed, error: '$e');
+      return;
     } finally {
-      _youtubeRunning.remove(episode.id);
+      if (identical(_youtubeRunning[episode.id], token)) _youtubeRunning.remove(episode.id);
+    }
+    unawaited(_next(episode.id));
+  }
+
+  Future<void> _youtubeSound(PodcastEpisode episode, transfer.Journal journal, CancellationToken token) async {
+    final id = episode.youtubeId!;
+    final session = await _youtube.session(token);
+    // With its chapters, unless kept already, so the download has them
+    // offline.
+    final (media, reason) = await session.media(id, channel: false, chapters: _library.youtubeChapters(id) == null, token: token);
+    if (media == null) throw StateError(reason ?? 'YouTube won’t give this video’s audio');
+    _library.fillVideoDetails(episode.id, description: media.description, publishedAt: media.publishedAt);
+    if (media.chapters case final found?) _library.keepYouTubeChapters(id, found);
+    _library.setDownload(episode.id, DownloadState.downloading);
+    final key = _youtubeKey(episode.id, video: false);
+    File part;
+    while (true) {
+      try {
+        part = await transfer.download(_http, journal, key, media.audio, _share(episode.id, 0, _soundShare), token);
+        break;
+      } on MediaUnavailable {
+        if (!await session.fallback(media, token)) rethrow;
+      }
+    }
+    final name = '${episode.id}${media.contentType == 'audio/webm' ? '.webm' : '.m4a'}';
+    // A regular M4A rather than YouTube's fragments (faststart.dart), which
+    // other apps and the system's players play at twice the length.
+    File? rewritten;
+    if (media.contentType == 'audio/mp4') {
+      try {
+        rewritten = await faststart(part, token);
+      } on NotRewritable {
+        // libmpv plays the fragments as well.
+      }
+    }
+    await (rewritten ?? part).rename('${_library.directory.path}/$_folder/$name');
+    await journal.forget(key);
+    _library.setDownload(episode.id, DownloadState.downloading, path: '$_folder/$name');
+  }
+
+  /// The picture alone, in a file next to the sound's: that of as many lines
+  /// as this device's screen shows, up to 1080, that the hardware decodes.
+  Future<void> _youtubePicture(PodcastEpisode episode, transfer.Journal journal, CancellationToken token) async {
+    final id = episode.pictureVideoId!;
+    final session = await _youtube.session(token);
+    _library.setDownload(episode.id, DownloadState.downloading);
+    final key = _youtubeKey(episode.id, video: true);
+    PictureFormat? format;
+    for (var attempt = 0; ; attempt++) {
+      final (playback, reason) = await session.playback(id, token, fresh: attempt > 0);
+      if (playback == null) throw StateError(reason ?? 'YouTube won’t give this video');
+      final chosen = format = switch (format) {
+        null => _pictureFor(playback.pictures),
+        final f => YouTube.samePicture(playback, f) ?? _pictureFor(playback.pictures),
+      };
+      if (chosen == null) throw StateError('YouTube has no picture of this video that plays here');
+      try {
+        final part = await transfer.download(
+          _http,
+          journal,
+          key,
+          await session.picture(playback, chosen, token),
+          _share(episode.id, _soundShare, 1),
+          token,
+        );
+        final name = '${episode.id}$_videoMark${chosen.codec == PictureCodec.vp9 ? '.webm' : '.mp4'}';
+        await part.rename('${_library.directory.path}/$_folder/$name');
+        await journal.forget(key);
+        _library.setDownload(episode.id, DownloadState.downloading, videoPath: '$_folder/$name');
+        return;
+      } on MediaUnavailable {
+        if (attempt == 2) rethrow;
+      }
     }
   }
+
+  PictureFormat? _pictureFor(List<PictureFormat> pictures) {
+    final display = PlatformDispatcher.instance.displays.firstOrNull?.size.shortestSide ?? 1080;
+    final usual = pictures.where((p) => min(p.width, p.height) <= 1080).toList();
+    final h264 = usual.where((p) => p.codec == PictureCodec.h264).toList();
+    // Sharpest first: the last that's enough.
+    final usable = h264.isNotEmpty ? h264 : usual;
+    return usable.where((p) => min(p.width, p.height) >= display).lastOrNull ?? usable.firstOrNull;
+  }
+
+  /// Reports a part of [episode]'s download, if it has two, as that much of
+  /// the whole.
+  transfer.Progress _share(int episode, double from, double to) => (done, total) {
+    final part = total == 0 ? 0.0 : done / total;
+    _progress(episode, _library.episode(episode)?.downloadVideo ?? false ? from + (to - from) * part : part);
+  };
 
   Future<void> close() async {
     _tidyTimer?.cancel();
@@ -254,17 +378,6 @@ final class Downloads {
     await _updates?.cancel();
     _journal?.close();
     _http.close(force: true);
-  }
-}
-
-/// The bytes [download]'s file takes; zero when it's gone.
-Future<int> _downloadBytes(Library library, PodcastEpisode download) async {
-  final file = library.downloadFile(download);
-  if (file == null) return 0;
-  try {
-    return await file.length();
-  } on FileSystemException {
-    return 0;
   }
 }
 
@@ -332,7 +445,7 @@ Future<void> _tidy(Library library, Downloads downloads) async {
   final limit = settings.storageLimit;
   if (limit == null) return;
   final left = [for (final d in stored) if (!gone.contains(d.episode.id)) d];
-  final sizes = [for (final d in left) await _downloadBytes(library, d.episode)];
+  final sizes = [for (final d in left) library.downloadBytes(d.episode)];
   var total = sizes.fold(0, (a, b) => a + b);
   for (final (i, d) in left.indexed) {
     if (total <= limit) break;

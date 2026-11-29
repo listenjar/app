@@ -19,6 +19,7 @@ import 'links.dart';
 import 'migrations.dart';
 
 import 'rss.dart';
+import 'video.dart' show showsPictures;
 
 /// What a show in the library is.
 enum PodcastKind {
@@ -65,6 +66,7 @@ final class Podcast {
     required this.serial,
     required this.appleId,
     required this.appleCheckedAt,
+    required this.watch,
   });
 
   final int id;
@@ -103,6 +105,9 @@ final class Podcast {
 
   /// When Apple was last asked about the show.
   final DateTime? appleCheckedAt;
+
+  /// Its tab in Now Playing, as the listener last left it: video, or audio.
+  final bool watch;
 
   /// A single YouTube video kept as a show of its own.
   bool get isYouTube => kind == PodcastKind.youtube;
@@ -151,6 +156,10 @@ final class PodcastEpisode {
     required this.podcastTitle,
     required this.podcastAuthor,
     required this.podcastArtworkUrl,
+    required this.alternates,
+    required this.videoPath,
+    required this.downloadVideo,
+    required this.hosted,
   });
 
   final int id;
@@ -185,11 +194,70 @@ final class PodcastEpisode {
   final String podcastAuthor;
   final String? podcastArtworkUrl;
 
+  /// What else its feed has it as, in other formats.
+  final List<Enclosure> alternates;
+
+  /// Its picture's file on this device: [downloadPath]'s own when one file
+  /// has both.
+  final String? videoPath;
+
+  /// Its download is to have the picture.
+  final bool downloadVideo;
+
+  /// In a show that Listenjar hosts for this listener.
+  final bool hosted;
+
   /// Where the episode comes from, as a line under its title: its show, or
   /// for a YouTube video that is a show of its own, the channel.
   String get from => podcastTitle == title && podcastAuthor.isNotEmpty ? podcastAuthor : podcastTitle;
 
-  bool get downloaded => downloadState == DownloadState.done && downloadPath != null;
+  /// Its sound is on this device. A picture may still be downloading to it.
+  bool get downloaded => downloadPath != null;
+
+  /// Its feed's main file, whichever kind it is.
+  Enclosure? get enclosure => switch (audioUrl) {
+    final url? => Enclosure(url: url, type: audioType, bytes: audioBytes),
+    null => null,
+  };
+
+  /// What its feed has to listen to: its main file, unless that's a video
+  /// and there is one without the picture.
+  Enclosure? get audio {
+    final main = enclosure;
+    if (main == null || !main.isVideo) return main;
+    return alternates.where((a) => !a.isVideo).firstOrNull ?? main;
+  }
+
+  /// What its feed has to watch.
+  List<Enclosure> get videos => [
+    if (enclosure case final main? when main.isVideo) main,
+    ...alternates.where((a) => a.isVideo),
+  ];
+
+  /// The YouTube video that has the episode's picture, in step with its
+  /// sound. Another podcast's episode may link to a video of it too, cut
+  /// differently: not that.
+  String? get pictureVideoId => youtubeId ?? (hosted ? videoId : null);
+
+  bool get hasVideo => showsPictures && (pictureVideoId != null || videoPath != null || videos.isNotEmpty);
+
+  /// What of its feed downloads as its sound: a file, so not a stream in
+  /// parts (HLS), and without the picture where there's one.
+  Enclosure? get soundFile {
+    final files = [?enclosure, ...alternates].where((f) => !f.isHls).toList();
+    return files.where((f) => !f.isVideo).firstOrNull ?? files.firstOrNull;
+  }
+
+  /// What of its feed downloads as its picture, which has the sound too: the
+  /// sharpest of 1080 lines or less.
+  Enclosure? get pictureFile {
+    final files = videos.where((v) => !v.isHls).toList();
+    final usual = files.where((v) => (v.height ?? 0) <= 1080).toList();
+    return (usual.isEmpty ? files : usual).fold(null, (best, v) => (v.height ?? 0) > (best?.height ?? -1) ? v : best);
+  }
+
+  /// Whether its picture can download.
+  bool get videoDownloads => showsPictures && (pictureVideoId != null || pictureFile != null);
   bool get started => position > Duration.zero && !played;
 
   /// The YouTube video the episode is: a video added on its own, or a feed
@@ -248,6 +316,7 @@ final class PlayerSettings {
     this.removePlayedAfter = Duration.zero,
     this.removeUnplayedAfter,
     this.storageLimit,
+    this.downloadVideo = false,
   });
 
   /// Playback speed, 0.5 to 3.
@@ -277,6 +346,9 @@ final class PlayerSettings {
   /// no limit.
   final int? storageLimit;
 
+  /// Downloads come with the picture, where there is one.
+  final bool downloadVideo;
+
   PlayerSettings copyWith({
     double? speed,
     Duration? skipBack,
@@ -287,6 +359,7 @@ final class PlayerSettings {
     Object? removePlayedAfter = _same,
     Object? removeUnplayedAfter = _same,
     Object? storageLimit = _same,
+    bool? downloadVideo,
   }) => PlayerSettings(
     speed: speed ?? this.speed,
     skipBack: skipBack ?? this.skipBack,
@@ -297,6 +370,7 @@ final class PlayerSettings {
     removePlayedAfter: identical(removePlayedAfter, _same) ? this.removePlayedAfter : removePlayedAfter as Duration?,
     removeUnplayedAfter: identical(removeUnplayedAfter, _same) ? this.removeUnplayedAfter : removeUnplayedAfter as Duration?,
     storageLimit: identical(storageLimit, _same) ? this.storageLimit : storageLimit as int?,
+    downloadVideo: downloadVideo ?? this.downloadVideo,
   );
 }
 
@@ -346,7 +420,7 @@ final class Library extends ChangeNotifier {
   /// that went, to delete. Run inside a transaction.
   static List<String> _keySources(Database db, int podcast) {
     final rows = db.select('''
-      select e.id, e.youtube_id, e.link, e.audio_url, e.download_state, e.download_path, e.played, e.position_ms,
+      select e.id, e.youtube_id, e.link, e.audio_url, e.download_state, e.download_path, e.video_path, e.played, e.position_ms,
         e.played_at, e.id in (select episode_id from queue) as queued,
         e.id in (select episode_id from now_playing where episode_id is not null) as playing
       from episodes e where e.podcast_id = ?
@@ -379,7 +453,9 @@ final class Library extends ChangeNotifier {
           final id = r['id'] as int;
           if (r['queued'] == 1) db.execute('update or ignore queue set episode_id = ? where episode_id = ?', [keep, id]);
           if (r['playing'] == 1) db.execute('update now_playing set episode_id = ? where id = 1', [keep]);
-          if (r['download_path'] case final String path when path != same.first['download_path']) dropped.add(path);
+          for (final column in const ['download_path', 'video_path']) {
+            if (r[column] case final String path when path != same.first[column]) dropped.add(path);
+          }
           db.execute('delete from episodes where id = ?', [id]);
         }
       }
@@ -429,6 +505,7 @@ final class Library extends ChangeNotifier {
         final b? when b > 0 => b,
         _ => d.storageLimit,
       },
+      downloadVideo: (kv['download_video'] ?? '${d.downloadVideo}') == 'true',
     );
   }
 
@@ -462,6 +539,7 @@ final class Library extends ChangeNotifier {
     serial: r['serial'] == 1,
     appleId: r['apple_id'] as int?,
     appleCheckedAt: _time(r['apple_checked_at']),
+    watch: r['watch'] != 0,
   );
 
   /// A stored duration: whole seconds, negative for none.
@@ -476,7 +554,9 @@ final class Library extends ChangeNotifier {
     e.id, e.podcast_id, e.guid, e.title, e.published_at, e.duration_ms, e.audio_url, e.audio_type,
     e.audio_bytes, e.artwork_url, e.apple_artwork_url, e.link, e.youtube_id, e.season, e.number, e.position_ms, e.played,
     e.download_path, e.download_state, e.download_progress, e.download_error,
-    p.title as podcast_title, p.author as podcast_author, p.artwork_url as podcast_artwork_url
+    e.alternates, e.video_path, e.download_video,
+    p.title as podcast_title, p.author as podcast_author, p.artwork_url as podcast_artwork_url,
+    p.cloud_feed_id is not null as hosted
   ''';
 
   static PodcastEpisode _episode(Row r) => PodcastEpisode(
@@ -507,6 +587,13 @@ final class Library extends ChangeNotifier {
     podcastTitle: r['podcast_title'] as String,
     podcastAuthor: r['podcast_author'] as String? ?? '',
     podcastArtworkUrl: r['podcast_artwork_url'] as String?,
+    alternates: switch (r['alternates']) {
+      final String json => [for (final e in jsonDecode(json) as List) Enclosure.fromJson(e as Map<String, Object?>)],
+      _ => const [],
+    },
+    videoPath: r['video_path'] as String?,
+    downloadVideo: r['download_video'] == 1,
+    hosted: r['hosted'] == 1,
   );
 
   List<PodcastEpisode> _episodes(String where, [List<Object?> args = const [], String order = 'e.published_at desc, e.id desc', int? limit]) =>
@@ -681,15 +768,15 @@ final class Library extends ChangeNotifier {
     // Of two the feed lists from one source, the first stays.
     final insert = _db.prepare('''
       insert into episodes (podcast_id, guid, title, description, published_at, duration_ms, audio_url, audio_type,
-        audio_bytes, artwork_url, link, season, number, played, added_at, source_url)
-      values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        audio_bytes, artwork_url, link, season, number, played, added_at, source_url, alternates)
+      values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       on conflict do nothing
       returning id
     ''');
     final update = _db.prepare('''
       update or ignore episodes set title = ?, description = ?, published_at = ?, duration_ms = coalesce(?, duration_ms),
         audio_url = ?, audio_type = ?, audio_bytes = ?, artwork_url = ?, link = ?, season = ?, number = ?,
-        source_url = ?, youtube_id = iif(? is null, youtube_id, null)
+        source_url = ?, alternates = ?, youtube_id = iif(? is null, youtube_id, null)
       where podcast_id = ? and guid = ?
     ''');
     _db.execute('begin');
@@ -708,14 +795,14 @@ final class Library extends ChangeNotifier {
         if (known.contains(e.guid)) {
           update.execute([
             e.title, e.description, e.publishedAt?.millisecondsSinceEpoch, e.duration?.inMilliseconds, e.audioUrl,
-            e.audioType, e.audioBytes, e.artworkUrl, e.link, e.season, e.number, source, e.audioUrl, podcast, e.guid,
+            e.audioType, e.audioBytes, e.artworkUrl, e.link, e.season, e.number, source, _alternates(e), e.audioUrl, podcast, e.guid,
           ]);
           continue;
         }
         final rows = insert.select([
           podcast, e.guid, e.title, e.description, e.publishedAt?.millisecondsSinceEpoch, e.duration?.inMilliseconds,
           e.audioUrl, e.audioType, e.audioBytes, e.artworkUrl, e.link, e.season, e.number,
-          playedBefore != null && i >= playedBefore ? 1 : 0, now, source,
+          playedBefore != null && i >= playedBefore ? 1 : 0, now, source, _alternates(e),
         ]);
         if (rows.firstOrNull case final row?) {
           added.add(row['id'] as int);
@@ -734,6 +821,8 @@ final class Library extends ChangeNotifier {
     }
     return added;
   }
+
+  static String? _alternates(ParsedEpisode e) => e.alternates.isEmpty ? null : jsonEncode(e.alternates);
 
   /// Whether any of [podcast]'s latest 200 episodes, as many as Apple's
   /// directory lists, lacks Apple's copy of its artwork.
@@ -1112,7 +1201,7 @@ final class Library extends ChangeNotifier {
         // As a playlist's refresh and an own podcast's videos have them, so
         // neither adds it again.
         _db.execute(
-          'update episodes set guid = ?, youtube_id = ?, link = ?, source_url = ?, audio_url = null, audio_type = null, audio_bytes = null where id = ?',
+          'update episodes set guid = ?, youtube_id = ?, link = ?, source_url = ?, audio_url = null, audio_type = null, audio_bytes = null, alternates = null where id = ?',
           ['yt:$id', id, _watchUrl(id), _watchUrl(id), e.id],
         );
       }
@@ -1130,8 +1219,10 @@ final class Library extends ChangeNotifier {
   /// Stops following [podcast]; returns its downloads' files to delete.
   List<String> unsubscribe(int podcast) {
     final files = [
-      for (final row in _db.select('select download_path from episodes where podcast_id = ? and download_path is not null', [podcast]))
-        row['download_path'] as String,
+      for (final row in _db.select('select download_path, video_path from episodes where podcast_id = ?', [podcast])) ...{
+        ?row['download_path'] as String?,
+        ?row['video_path'] as String?,
+      },
     ];
     _db.execute('delete from podcasts where id = ?', [podcast]);
     _changed();
@@ -1140,6 +1231,12 @@ final class Library extends ChangeNotifier {
 
   void setAutoDownload(int podcast, bool on) {
     _db.execute('update podcasts set auto_download = ? where id = ?', [on ? 1 : 0, podcast]);
+    _changed();
+  }
+
+  /// Its tab in Now Playing ([Podcast.watch]).
+  void setWatch(int podcast, bool watch) {
+    _db.execute('update podcasts set watch = ? where id = ?', [watch ? 1 : 0, podcast]);
     _changed();
   }
 
@@ -1253,17 +1350,39 @@ final class Library extends ChangeNotifier {
 
   // Downloads.
 
-  void setDownload(int episode, DownloadState state, {String? path, double? progress, String? error, bool notify = true}) {
+  void setDownload(
+    int episode,
+    DownloadState state, {
+    String? path,
+    String? videoPath,
+    bool? video,
+    double? progress,
+    String? error,
+    bool notify = true,
+  }) {
     _db.execute('''
       update episodes set download_state = ?, download_path = coalesce(?, download_path),
+        video_path = coalesce(?, video_path), download_video = coalesce(?, download_video),
         download_progress = coalesce(?, download_progress), download_error = ?,
         downloaded_at = case when ? = 'done' and download_state != 'done' then ? else downloaded_at end
       where id = ?
-    ''', [state.name, path, progress, error, state.name, DateTime.now().millisecondsSinceEpoch, episode]);
+    ''', [
+      state.name, path, videoPath, switch (video) { null => null, true => 1, false => 0 }, progress, error, state.name,
+      DateTime.now().millisecondsSinceEpoch, episode,
+    ]);
     if (state == DownloadState.none) {
-      _db.execute('update episodes set download_path = null, download_progress = 0 where id = ?', [episode]);
+      _db.execute(
+        'update episodes set download_path = null, video_path = null, download_video = 0, download_progress = 0 where id = ?',
+        [episode],
+      );
     }
     if (notify) _changed();
+  }
+
+  /// [episode]'s picture is no longer on this device.
+  void forgetVideo(int episode) {
+    _db.execute('update episodes set video_path = null, download_video = 0 where id = ?', [episode]);
+    _changed();
   }
 
   /// Where [episode]'s download is on this device. Paths are kept relative
@@ -1273,13 +1392,31 @@ final class Library extends ChangeNotifier {
     null => null,
   };
 
+  /// Where [episode]'s picture is on this device.
+  File? videoFile(PodcastEpisode episode) => switch (episode.videoPath) {
+    final path? => File('${directory.path}/$path'),
+    null => null,
+  };
+
+  /// [episode]'s files on this device.
+  Set<String> downloadPaths(PodcastEpisode episode) => {?episode.downloadPath, ?episode.videoPath};
+
+  /// The bytes [episode]'s files take on this device.
+  int downloadBytes(PodcastEpisode episode) => downloadPaths(episode).fold(0, (sum, path) {
+    try {
+      return sum + File('${directory.path}/$path').lengthSync();
+    } on FileSystemException {
+      return sum;
+    }
+  });
+
   /// Finished downloads, the longest unused first.
   List<StoredDownload> storedDownloads() => [
     for (final r in _db.select('''
       select $_episodeColumns, e.played_at,
         max(coalesce(e.played_at, 0), coalesce(e.downloaded_at, e.added_at)) as last_used
       from episodes e join podcasts p on p.id = e.podcast_id
-      where e.download_state = 'done' and e.download_path is not null
+      where e.download_state in ('done', 'failed') and (e.download_path is not null or e.video_path is not null)
       order by last_used, e.id
     '''))
       (episode: _episode(r), playedAt: _time(r['played_at']), lastUsed: _time(r['last_used'])!),
@@ -1302,6 +1439,7 @@ final class Library extends ChangeNotifier {
       'remove_played_after': '${s.removePlayedAfter?.inSeconds ?? -1}',
       'remove_unplayed_after': '${s.removeUnplayedAfter?.inSeconds ?? -1}',
       'storage_limit_bytes': '${s.storageLimit ?? 0}',
+      'download_video': '${s.downloadVideo}',
     };
     for (final MapEntry(:key, :value) in kv.entries) {
       _set(key, value);

@@ -51,7 +51,7 @@ final class ParsedFeed {
   final bool serial;
 }
 
-/// An episode, as its feed describes it. Items without audio are left out.
+/// An episode, as its feed describes it. Items without a file are left out.
 final class ParsedEpisode {
   const ParsedEpisode({
     required this.guid,
@@ -66,6 +66,7 @@ final class ParsedEpisode {
     required this.link,
     required this.season,
     required this.number,
+    this.alternates = const [],
   });
   final String guid;
   final String title;
@@ -81,6 +82,52 @@ final class ParsedEpisode {
   final String? link;
   final int? season;
   final int? number;
+
+  /// What else the feed has it as (`podcast:alternateEnclosure`).
+  final List<Enclosure> alternates;
+}
+
+/// A file, or a stream in parts (HLS), a feed has of an episode.
+final class Enclosure {
+  const Enclosure({required this.url, this.type, this.bytes, this.height, this.bitrate});
+  Enclosure.fromJson(Map<String, Object?> json) : this(
+    url: json['url']! as String,
+    type: json['type'] as String?,
+    bytes: json['bytes'] as int?,
+    height: json['height'] as int?,
+    bitrate: (json['bitrate'] as num?)?.toDouble(),
+  );
+
+  final String url;
+  final String? type;
+  final int? bytes;
+
+  /// The picture's lines, when the feed says.
+  final int? height;
+
+  /// Bits a second, when the feed says.
+  final double? bitrate;
+
+  String get _extension {
+    final path = Uri.tryParse(url)?.path.toLowerCase() ?? '';
+    final dot = path.lastIndexOf('.');
+    return dot < 0 ? '' : path.substring(dot);
+  }
+
+  bool get isHls => switch (type?.toLowerCase().split(';').first.trim()) {
+    'application/x-mpegurl' || 'application/vnd.apple.mpegurl' || 'audio/mpegurl' || 'audio/x-mpegurl' => true,
+    _ => _extension == '.m3u8',
+  };
+
+  /// Has a picture, as far as the feed says: podcasts put it in HLS for one.
+  bool get isVideo {
+    final type = this.type?.toLowerCase() ?? '';
+    if (isHls) return !type.startsWith('audio/');
+    if (type.startsWith('video/')) return true;
+    return !type.startsWith('audio/') && const {'.mp4', '.m4v', '.mov', '.webm', '.mkv'}.contains(_extension);
+  }
+
+  Map<String, Object?> toJson() => {'url': url, 'type': ?type, 'bytes': ?bytes, 'height': ?height, 'bitrate': ?bitrate};
 }
 
 /// A fetch's answer: the feed, or that it hasn't changed since [etag] and
@@ -242,6 +289,7 @@ ParsedFeed _rss(XmlElement root) {
       link: link,
       season: int.tryParse(_text(_child(item, 'season')) ?? ''),
       number: int.tryParse(_text(_child(item, 'episode')) ?? ''),
+      alternates: _alternates(item, url),
     ));
   }
   return ParsedFeed(
@@ -313,7 +361,8 @@ String? _itunesImage(XmlElement parent) {
   return null;
 }
 
-/// The item's audio: its enclosure, else an audio `media:content`.
+/// The item's main file, audio or video: its enclosure, else a
+/// `media:content`.
 (String, String?, int?)? _audio(XmlElement item) {
   for (final e in item.childElements) {
     if (e.localName != 'enclosure') continue;
@@ -327,12 +376,42 @@ String? _itunesImage(XmlElement parent) {
     if (e.localName != 'content') continue;
     final url = e.getAttribute('url');
     final type = e.getAttribute('type') ?? '';
-    if (url != null && (type.startsWith('audio/') || e.getAttribute('medium') == 'audio')) {
+    if (url != null && (type.startsWith('audio/') || type.startsWith('video/') || e.getAttribute('medium') == 'audio')) {
       return (url, type.isEmpty ? null : type, int.tryParse(e.getAttribute('fileSize') ?? ''));
     }
   }
   return null;
 }
+
+/// The item's other formats that play here, besides [main]. Those only a
+/// torrent or IPFS has don't.
+List<Enclosure> _alternates(XmlElement item, String main) {
+  final found = <String, Enclosure>{};
+  for (final e in item.childElements) {
+    if (e.localName != 'alternateEnclosure') continue;
+    final type = e.getAttribute('type')?.trim().toLowerCase() ?? '';
+    if (!_plays(type)) continue;
+    for (final source in e.childElements) {
+      if (source.localName != 'source') continue;
+      final url = source.getAttribute('uri')?.trim() ?? '';
+      if (url == main || !(url.startsWith('https://') || url.startsWith('http://'))) continue;
+      final contentType = source.getAttribute('contentType')?.trim().toLowerCase();
+      found[url] ??= Enclosure(
+        url: url,
+        type: contentType != null && _plays(contentType) ? contentType : type,
+        bytes: int.tryParse(e.getAttribute('length') ?? ''),
+        height: int.tryParse(e.getAttribute('height') ?? ''),
+        bitrate: double.tryParse(e.getAttribute('bitrate') ?? ''),
+      );
+      // The rest are the same file elsewhere.
+      break;
+    }
+  }
+  return [...found.values];
+}
+
+bool _plays(String type) =>
+  type.startsWith('audio/') || type.startsWith('video/') || type == 'application/x-mpegurl' || type == 'application/vnd.apple.mpegurl';
 
 /// `itunes:duration`: `H:MM:SS`, `MM:SS` or seconds.
 Duration? _duration(String? value) {

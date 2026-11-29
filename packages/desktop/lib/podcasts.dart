@@ -98,9 +98,10 @@ final class Podcasts extends ChangeNotifier {
     _ => false,
   };
 
-  /// Whether [episode] may be downloaded: on Free, podcasts only, nothing
-  /// from YouTube.
-  bool mayDownload(PodcastEpisode episode) => paid() != false || episode.youtubeId == null;
+  /// Whether [episode] may be downloaded, with its picture when [video]: on
+  /// Free, podcasts only, nothing from YouTube.
+  bool mayDownload(PodcastEpisode episode, {bool video = false}) =>
+    paid() != false || (video ? episode.pictureVideoId : episode.youtubeId) == null;
 
   /// The plan is known, or came back: playlists and channels on this
   /// device catch up on what they missed while paused.

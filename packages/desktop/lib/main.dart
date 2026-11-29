@@ -35,6 +35,7 @@ import 'theme.dart' as brand;
 import 'tray.dart';
 import 'ui.dart';
 import 'updates.dart';
+import 'watch.dart';
 import 'youtube.dart';
 
 /// [arguments] carry a link on Linux and Windows when one opened the app
@@ -51,6 +52,7 @@ Future<void> main([List<String> arguments = const []]) async {
     ..watchReleases();
   final s = await startServices(youtube);
   Tray.start(s.account, s.feeds);
+  s.watch.windowOpen = windowOpen;
   unawaited(SyncSchedule().start(s.feeds, s.podcasts));
   unawaited(startUpdates());
   services = s;
@@ -66,9 +68,9 @@ Future<AppServices> startServices(YouTubeService youtube) async {
   final library = await Library.open();
   final downloads = Downloads(library, youtube);
   final podcasts = Podcasts(library, downloads, youtube)..paid = () => account.restoring ? null : account.user?.plan == Plan.paid;
-  downloads.mayDownload = (episode) async {
+  downloads.mayDownload = (episode, {required video}) async {
     await account.restored();
-    return podcasts.mayDownload(episode);
+    return podcasts.mayDownload(episode, video: video);
   };
   var wasPaid = podcasts.paid();
   account.addListener(() {
@@ -77,7 +79,9 @@ Future<AppServices> startServices(YouTubeService youtube) async {
     podcasts.planChanged();
   });
   final player = await Player.start(library, youtube, downloads)
-    ..playsOn = ((episode) => !podcasts.playsAlone(episode));
+    ..playsOn = ((episode) => !podcasts.playsAlone(episode))
+    ..offline = () => podcasts.offline;
+  final watch = Watch(player, library);
   unawaited(downloads.start());
   CloudShows(account, feeds, podcasts);
   librarySync = LibrarySync(account, podcasts);
@@ -96,6 +100,7 @@ Future<AppServices> startServices(YouTubeService youtube) async {
     library: library,
     podcasts: podcasts,
     player: player,
+    watch: watch,
     downloads: downloads,
     directory: PodcastDirectory(),
   );
@@ -137,6 +142,7 @@ Map<String, Object?> appState(AppServices? s, IncomingLinks? links) {
       'error': player.error?.toString(),
       'chapters': [for (final c in player.chapters) '${c.start} ${c.title}'],
     },
+    'watch': s.watch.state,
     'upNext': [for (final e in library.queue) e.title],
     // What plays after the episode when Up Next is empty.
     'then': player.following?.title,
@@ -261,9 +267,19 @@ void control(AppServices? s, Map<String, String> parameters) {
         default:
           throw ArgumentError('open what? feed, show, settings, nowPlaying, plans, newPodcast or search');
       }
+    case 'watch':
+      // The episode's show on its Video tab, or with `to` audio, on Audio;
+      // `quality` (lines, or auto) chosen. The F key in Now Playing fills the
+      // screen.
+      final episode = player.current ?? (throw StateError('nothing is playing'));
+      if (parameters['to'] case final to?) unawaited(player.setWatch(episode, to != 'audio'));
+      if (parameters['quality'] case final lines?) s.watch.pin(int.tryParse(lines));
     case 'download':
       final episode = s.library.episode(int.tryParse(parameters['episode'] ?? '') ?? -1);
-      unawaited(s.downloads.download(episode ?? (throw ArgumentError('no episode ${parameters['episode']}'))));
+      unawaited(s.downloads.download(
+        episode ?? (throw ArgumentError('no episode ${parameters['episode']}')),
+        video: bool.tryParse(parameters['video'] ?? ''),
+      ));
     case 'drag':
       // A pointer of `kind` (touch, the default, mouse or trackpad) from
       // `x`,`y` by `dx`,`dy` logical pixels over `ms` (default 300).
@@ -282,6 +298,7 @@ void control(AppServices? s, Map<String, String> parameters) {
         'right' => (PhysicalKeyboardKey.arrowRight, LogicalKeyboardKey.arrowRight),
         'space' => (PhysicalKeyboardKey.space, LogicalKeyboardKey.space),
         'enter' => (PhysicalKeyboardKey.enter, LogicalKeyboardKey.enter),
+        'f' => (PhysicalKeyboardKey.keyF, LogicalKeyboardKey.keyF),
         'escape' => (PhysicalKeyboardKey.escape, LogicalKeyboardKey.escape),
         'tab' => (PhysicalKeyboardKey.tab, LogicalKeyboardKey.tab),
         final key => throw ArgumentError('key $key? up, down, left, right, space, enter, escape or tab'),
@@ -299,6 +316,12 @@ void control(AppServices? s, Map<String, String> parameters) {
     case final action:
       throw ArgumentError('unknown action $action; play, pause, stop, seek, refresh, add, follow, unfollow, move, open, download, drag, key or window');
   }
+}
+
+/// Whether the app's window is open and not minimized, covered or not.
+bool windowOpen() {
+  final window = Application.instance.getPrimaryWindow() ?? WindowManager.instance.getCurrent();
+  return window != null && window.isVisible && !window.isMinimized;
 }
 
 /// [keys] down and then up, last first, through the focus tree as a
@@ -351,6 +374,7 @@ typedef AppServices = ({
   Library library,
   Podcasts podcasts,
   Player player,
+  Watch watch,
   Downloads downloads,
   PodcastDirectory directory,
 });
@@ -380,6 +404,7 @@ class _AppState extends State<App> {
       library: s.library,
       podcasts: s.podcasts,
       player: s.player,
+      watch: s.watch,
       downloads: s.downloads,
       directory: s.directory,
       child: NavigationScope(

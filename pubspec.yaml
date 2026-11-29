@@ -7,13 +7,46 @@ workspace:
   - packages/desktop
 
 dependency_overrides:
-  # Windows arm64: pub.dev's 1.0.9 bundles only an x86_64 libmpv, which an
-  # arm64 app can't load. media-kit's main picks its audio-only aarch64 (or
-  # x86_64) libmpv from libmpv-win32-audio-cmake by FLUTTER_TARGET_PLATFORM.
-  # The last commit before its pubspec joined media-kit's workspace; drop this
-  # once 1.0.10 is on pub.dev.
-  media_kit_libs_windows_audio:
+  # media-kit's main: Swift packages for macOS and iOS (this app has no
+  # Podfile), a libmpv for Windows on Arm, and the leak and black-video fixes
+  # since pub.dev's releases. Drop these once those are on pub.dev.
+  media_kit:
     git:
       url: https://github.com/media-kit/media-kit.git
-      path: libs/windows/media_kit_libs_windows_audio
-      ref: 7102e7da96f39c718487a8f7a59b6a034aae7f45
+      path: media_kit
+      ref: 16ea5564
+  media_kit_video:
+    git:
+      url: https://github.com/media-kit/media-kit.git
+      path: media_kit_video
+      ref: 16ea5564
+  media_kit_libs_video:
+    git:
+      url: https://github.com/media-kit/media-kit.git
+      path: libs/universal/media_kit_libs_video
+      ref: 16ea5564
+  media_kit_libs_macos_video:
+    git:
+      url: https://github.com/media-kit/media-kit.git
+      path: libs/macos/media_kit_libs_macos_video
+      ref: 16ea5564
+  media_kit_libs_ios_video:
+    git:
+      url: https://github.com/media-kit/media-kit.git
+      path: libs/ios/media_kit_libs_ios_video
+      ref: 16ea5564
+  media_kit_libs_android_video:
+    git:
+      url: https://github.com/media-kit/media-kit.git
+      path: libs/android/media_kit_libs_android_video
+      ref: 16ea5564
+  media_kit_libs_windows_video:
+    git:
+      url: https://github.com/media-kit/media-kit.git
+      path: libs/windows/media_kit_libs_windows_video
+      ref: 16ea5564
+  media_kit_libs_linux:
+    git:
+      url: https://github.com/media-kit/media-kit.git
+      path: libs/linux/media_kit_libs_linux
+      ref: 16ea5564

@@ -122,9 +122,9 @@ final class SearchResult {
   final DateTime? publishedAt;
 }
 
-/// A stream to download, with what to send YouTube's media servers.
-final class MediaStream {
-  const MediaStream({required this.url, required this.userAgent, required this.identity, required this.format});
+/// A stream YouTube's media servers have, with what to send them.
+sealed class RemoteStream {
+  const RemoteStream({required this.url, required this.userAgent, required this.identity, required this.format});
   final Uri url;
   final String userAgent;
 
@@ -132,6 +132,36 @@ final class MediaStream {
   /// same one.
   final String identity;
   final Misc.Format format;
+}
+
+/// A video's sound: the only thing of YouTube's that ever leaves the device,
+/// on a Cloud plan (sync.dart).
+final class MediaStream extends RemoteStream {
+  const MediaStream({required super.url, required super.userAgent, required super.identity, required super.format});
+}
+
+/// A video's picture, without its sound. It's watched and kept on this
+/// device; nothing uploads it (uploads.dart refuses a file with a picture).
+final class PictureStream extends RemoteStream {
+  const PictureStream({required super.url, required super.userAgent, required super.identity, required super.format});
+}
+
+/// How a picture is coded.
+enum PictureCodec { h264, vp9, av1 }
+
+/// One of the pictures YouTube has of a video.
+final class PictureFormat {
+  const PictureFormat._(this.codec, this._format);
+  final PictureCodec codec;
+  final Misc.Format _format;
+
+  int get width => _format.width!;
+  int get height => _format.height!;
+  double get fps => (_format.fps ?? 30).toDouble();
+
+  /// Bits a second.
+  int get bitrate => (_format.average_bitrate ?? _format.bitrate).round();
+  int? get bytes => _format.content_length;
 }
 
 /// A video ready to download: its metadata and its audio stream.
@@ -167,8 +197,18 @@ final class Media {
   final List<InnerTubeClient> _fallback;
 }
 
-/// What plays a video: its audio alone, from one player response.
-typedef Playback = ({MediaStream audio, String contentType});
+/// What plays a video, from one player response: its sound, and the pictures
+/// there are of it ([YouTube.picture]).
+final class Playback {
+  Playback._(this.audio, this.contentType, this.pictures, this._cpn, this._client);
+  final MediaStream audio;
+  final String contentType;
+
+  /// Sharpest first.
+  final List<PictureFormat> pictures;
+  final String _cpn;
+  final InnerTubeClient _client;
+}
 
 /// What a video's page says of it.
 typedef VideoDetails = ({String description, DateTime publishedAt, List<Chapter> chapters});
@@ -628,8 +668,18 @@ final class YouTube {
     }
     final audio = _preferredAudio(_formats(info!));
     if (audio == null) throw StateError('YouTube returned no downloadable audio for $id');
-    return ((audio: await _stream(audio, info.cpn, client, token), contentType: _contentType(audio)), null);
+    return (Playback._(await _stream(audio, info.cpn, client, token), _contentType(audio), _pictures(_formats(info)), info.cpn, client), null);
   }
+
+  /// The stream of [format], one of [playback]'s pictures.
+  Future<PictureStream> picture(Playback playback, PictureFormat format, CancellationToken token) async {
+    final (:url, :userAgent, :identity) = await _locate(format._format, playback._cpn, playback._client, token);
+    return PictureStream(url: url, userAgent: userAgent, identity: identity, format: format._format);
+  }
+
+  /// The same picture as [of], looked up afresh.
+  static PictureFormat? samePicture(Playback playback, PictureFormat of) =>
+    playback.pictures.where((p) => _sameRendition(p._format, of._format)).firstOrNull;
 
   /// What the video's page says of it; null when YouTube won't say (the
   /// video is unavailable).
@@ -712,7 +762,11 @@ final class YouTube {
         describe: (info) => info.playability_status?.status ?? 'no status',
       );
     } on InnertubeError catch (e) {
-      final status = YT.IPlayabilityStatus.fromJson(e.info) ?? YT.IPlayabilityStatus.fromJson((e.info as Map?)?['playability_status']);
+      // A failed request's is its body.
+      final status = switch (e.info) {
+        final Map<Object?, Object?> info => YT.IPlayabilityStatus.fromJson(info) ?? YT.IPlayabilityStatus.fromJson(info['playability_status']),
+        _ => null,
+      };
       if (status != null && status.status == 'ERROR') return (null, _unavailable(status));
       rethrow;
     }
@@ -740,6 +794,11 @@ final class YouTube {
   }
 
   Future<MediaStream> _stream(Misc.Format format, String cpn, InnerTubeClient client, CancellationToken token) async {
+    final (:url, :userAgent, :identity) = await _locate(format, cpn, client, token);
+    return MediaStream(url: url, userAgent: userAgent, identity: identity, format: format);
+  }
+
+  Future<({Uri url, String userAgent, String identity})> _locate(Misc.Format format, String cpn, InnerTubeClient client, CancellationToken token) async {
     if (_scrambled(format)) await _withPlayer(token);
     final player = _innertube.session.player;
     final resolved = Uri.parse(await traced(_log, 'decipher itag ${format.itag}', () => format.decipher(player, token: token)));
@@ -756,7 +815,7 @@ final class YouTube {
       length?.toString() ?? 'None',
       ?url.queryParameters['xtags'],
     ].join(':');
-    return MediaStream(url: url, userAgent: agent, identity: identity, format: format);
+    return (url: url, userAgent: agent, identity: identity);
   }
 }
 
@@ -1060,6 +1119,35 @@ Misc.Format? _preferredAudio(List<Misc.Format> formats) {
     }
   }
   return audio;
+}
+
+/// The pictures this app plays: without sound in them, a size known, and not
+/// HDR, which would need the display's help. The sharpest first, and of one
+/// size the one that takes fewest bytes last.
+List<PictureFormat> _pictures(List<Misc.Format> formats) {
+  final pictures = [
+    for (final f in formats)
+      if (_usable(f) && f.has_video && !f.has_audio && (f.width ?? 0) > 0 && (f.height ?? 0) > 0)
+        if (_pictureCodec(f.mime_type) case final codec?) PictureFormat._(codec, f),
+  ];
+  pictures.sort((a, b) => switch (b.height.compareTo(a.height)) {
+    0 => b.bitrate.compareTo(a.bitrate),
+    final c => c,
+  });
+  return pictures;
+}
+
+final _pictureMime = RegExp(r'^video/(mp4|webm); codecs="(avc1|vp9|vp09\.00|av01\.0\.\w+\.08)');
+
+PictureCodec? _pictureCodec(String mime) {
+  final m = _pictureMime.firstMatch(mime);
+  // VP9's second profile is HDR.
+  if (m == null || mime.contains('vp9.2')) return null;
+  return switch (m[2]!) {
+    'avc1' => PictureCodec.h264,
+    'vp9' || 'vp09.00' => PictureCodec.vp9,
+    _ => PictureCodec.av1,
+  };
 }
 
 String _contentType(Misc.Format f) => _isAAC(f) ? 'audio/mp4' : 'audio/webm';

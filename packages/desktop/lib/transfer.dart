@@ -96,7 +96,7 @@ Future<File> download(
   HttpClient http,
   Journal journal,
   String key,
-  MediaStream stream,
+  RemoteStream stream,
   Progress progress,
   CancellationToken token,
 ) async {
@@ -163,19 +163,19 @@ Future<File> download(
 }
 
 /// The size of [stream] in bytes, from the player response or else from the media server.
-Future<int> mediaLength(HttpClient http, MediaStream stream, CancellationToken token) async =>
+Future<int> mediaLength(HttpClient http, RemoteStream stream, CancellationToken token) async =>
   stream.format.content_length ?? (await _probe(http, stream, token)).$1;
 
 /// The bytes of [stream] from [start] up to [end], in one request: for a
 /// small range, such as the segment index.
-Future<Uint8List> fetchRange(HttpClient http, MediaStream stream, int start, int end, int total, CancellationToken token) =>
+Future<Uint8List> fetchRange(HttpClient http, RemoteStream stream, int start, int end, int total, CancellationToken token) =>
   _range(http, stream, start, end - 1, total, null, (_) {}, token);
 
 /// The first [end] bytes of [stream] in one request, and the first [first] of
 /// them as soon as they're here; a failure of either may go unread.
 (Future<Uint8List> first, Future<Uint8List> all) fetchHead(
   HttpClient http,
-  MediaStream stream,
+  RemoteStream stream,
   int first,
   int end,
   int total,
@@ -203,7 +203,7 @@ const _finishBytes = 256 << 10;
 /// 10 MB at a trickle (~32 KB/s), so like [download] this asks for
 /// [rangeBytes] at a time: the first alone, so nothing slows the bytes the
 /// player waits for, and once it's here four in flight.
-Stream<List<int>> streamRange(HttpClient http, MediaStream stream, int start, int end, int total, CancellationToken token) async* {
+Stream<List<int>> streamRange(HttpClient http, RemoteStream stream, int start, int end, int total, CancellationToken token) async* {
   // Ending the stream (the player seeked or stopped) cancels the ranges
   // still in flight.
   final ended = CancellationToken();
@@ -232,13 +232,13 @@ Stream<List<int>> streamRange(HttpClient http, MediaStream stream, int start, in
   }
 }
 
-Map<String, String> _mediaHeaders(MediaStream stream) => {
+Map<String, String> _mediaHeaders(RemoteStream stream) => {
   'Origin': 'https://www.youtube.com',
   'User-Agent': stream.userAgent,
 };
 
 /// The stream's size and validator, from its first byte.
-Future<(int, String?)> _probe(HttpClient http, MediaStream stream, CancellationToken token) async {
+Future<(int, String?)> _probe(HttpClient http, RemoteStream stream, CancellationToken token) async {
   final request = await http.getUrl(stream.url).asCancellable(token);
   _mediaHeaders(stream).forEach(request.headers.set);
   request.headers.set(HttpHeaders.rangeHeader, 'bytes=0-0');
@@ -254,9 +254,71 @@ Future<(int, String?)> _probe(HttpClient http, MediaStream stream, CancellationT
   return (total, validator);
 }
 
+/// How fast the network gave what was fetched to play, lately.
+final network = NetworkMeter._();
+
+final class NetworkMeter {
+  NetworkMeter._();
+  final _busy = Stopwatch();
+  int _running = 0;
+  int _bytes = 0;
+
+  /// Bits a second; null until enough was fetched to tell.
+  double? get bitsPerSecond => _bits;
+  double? _bits;
+
+  /// Enough to tell: less says more of the wait for it than of the network.
+  static const _enoughBytes = 192 << 10;
+  static const _enoughTime = Duration(milliseconds: 1500);
+
+  void begin() {
+    if (_running++ == 0) _busy.start();
+  }
+
+  void received(int bytes) {
+    _bytes += bytes;
+    if (_bytes >= _enoughBytes || (_bytes > 0 && _busy.elapsed >= _enoughTime)) _count();
+  }
+
+  void end() {
+    if (--_running == 0) _busy.stop();
+  }
+
+  void _count() {
+    final us = _busy.elapsedMicroseconds;
+    if (us <= 0) return;
+    final bits = _bytes * 8 * 1e6 / us;
+    final before = _bits;
+    _bits = before == null ? bits : before * 0.7 + bits * 0.3;
+    _bytes = 0;
+    _busy.reset();
+  }
+}
+
 Future<Uint8List> _range(
   HttpClient http,
-  MediaStream stream,
+  RemoteStream stream,
+  int start,
+  int end,
+  int total,
+  String? validator,
+  void Function(List<int> chunk) received,
+  CancellationToken token,
+) async {
+  network.begin();
+  try {
+    return await _fetch(http, stream, start, end, total, validator, (chunk) {
+      network.received(chunk.length);
+      received(chunk);
+    }, token);
+  } finally {
+    network.end();
+  }
+}
+
+Future<Uint8List> _fetch(
+  HttpClient http,
+  RemoteStream stream,
   int start,
   int end,
   int total,

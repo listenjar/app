@@ -308,7 +308,7 @@ final class Feeds extends ChangeNotifier {
     try {
       updated = (await uploadThrough(
         _http,
-        UploadFile.bytes(artwork, 'image/jpeg'),
+        UploadFile.image(artwork, 'image/jpeg'),
         presign: (request) => _account.api.createImageUpload(feedId: feed.id, body: request),
         complete: () => _account.api.completeImage(feedId: feed.id),
         progress: (done, total) => progress?.call(done / total),

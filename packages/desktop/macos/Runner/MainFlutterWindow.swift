@@ -33,6 +33,17 @@ class MainFlutterWindow: NSWindow {
     self.toolbar = toolbar
     toolbarStyle = .unified
 
+    // In full screen AppKit puts the toolbar in a window of its own, opaque,
+    // over the top of the content: there's none then. The titlebar comes down
+    // with the menu bar, at the top of the screen.
+    let center = NotificationCenter.default
+    center.addObserver(forName: NSWindow.willEnterFullScreenNotification, object: self, queue: .main) { [weak self] _ in
+      self?.toolbar = nil
+    }
+    center.addObserver(forName: NSWindow.willExitFullScreenNotification, object: self, queue: .main) { [weak self] _ in
+      self?.toolbar = toolbar
+    }
+
     // Flutter's bar can't move the window itself: it asks, on a drag.
     FlutterMethodChannel(name: "listenjar/window", binaryMessenger: flutterViewController.engine.binaryMessenger)
       .setMethodCallHandler { [weak self] call, result in

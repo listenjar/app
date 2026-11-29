@@ -39,11 +39,15 @@ Future<void> queueEpisodes(BuildContext context, List<PodcastEpisode> episodes, 
   }
 }
 
-/// Downloads [episode], or offers the plans.
-Future<void> downloadEpisode(BuildContext context, PodcastEpisode episode) async {
+/// Downloads [episode], with its picture or without as [video] says, or else
+/// as the listener has it in Settings; or offers the plans.
+Future<void> downloadEpisode(BuildContext context, PodcastEpisode episode, {bool? video}) async {
   final s = Services.of(context);
-  if (!s.podcasts.mayDownload(episode)) return showPlans(context, title: 'Listen to YouTube offline');
-  await s.downloads.download(episode);
+  final picture = video ?? s.downloads.withVideo(episode);
+  if (!s.podcasts.mayDownload(episode, video: picture)) {
+    return showPlans(context, title: picture ? 'Watch YouTube offline' : 'Listen to YouTube offline');
+  }
+  await s.downloads.download(episode, video: video);
 }
 
 const _planAdds = [

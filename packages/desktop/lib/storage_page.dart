@@ -38,15 +38,9 @@ const _unplayed = <Duration?>[null, Duration(days: 7), Duration(days: 30), Durat
 int storedBytes(Library library) {
   var bytes = 0;
   for (final d in library.storedDownloads()) {
-    bytes += _bytes(library, d.episode);
+    bytes += library.downloadBytes(d.episode);
   }
   return bytes;
-}
-
-int _bytes(Library library, PodcastEpisode episode) {
-  final file = library.downloadFile(episode);
-  if (file == null || !file.existsSync()) return 0;
-  return file.lengthSync();
 }
 
 /// A part of the ring: one show, or the shows past the fifth.
@@ -60,7 +54,7 @@ List<_Part> _parts(Library library) {
     final was = byShow[e.podcastId];
     byShow[e.podcastId] = (
       title: was?.title ?? e.podcastTitle,
-      bytes: (was?.bytes ?? 0) + _bytes(library, e),
+      bytes: (was?.bytes ?? 0) + library.downloadBytes(e),
       episodes: [...?was?.episodes, e],
     );
   }

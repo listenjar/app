@@ -1,8 +1,8 @@
 // Runs the app under a UI test, headless (flutter_tester: no window, no app)
 // in the test env (env/main.dart): its library, settings and token in a
 // temporary directory, Listenjar's API, YouTube and the podcast's host the
-// env's, no other host reachable, and audio that plays to nobody
-// (silent_player.dart). Everything else is the app's own, SQLite included.
+// env's, no other host reachable, audio that plays to nobody
+// (silent_player.dart) and video that draws nothing (silent_picture.dart). Everything else is the app's own, SQLite included.
 //
 // Waits are for what they wait for, never for a time. One uiTest a file.
 import 'dart:convert';
@@ -15,11 +15,12 @@ import 'package:audio_service_platform_interface/no_op_audio_service.dart';
 import 'package:desktop/backend/models.dart' show Feed, Plan, User;
 import 'package:desktop/config.dart';
 import 'package:desktop/main.dart' as app;
+import 'package:desktop/player.dart' show Player;
 import 'package:desktop/shared_links.dart' show IncomingLinks;
+import 'package:desktop/watch.dart' show Watch;
 import 'package:desktop/youtube.dart' show YouTubeService;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:just_audio_platform_interface/just_audio_platform_interface.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart' show databaseFactory, databaseFactoryFfiNoIsolate;
@@ -27,6 +28,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart' show databaseFactory, datab
 import '../env/addresses.dart' as env;
 import '../env/mock_backend.dart';
 import '../env/podcast_host.dart';
+import 'silent_picture.dart';
 import 'silent_player.dart';
 
 export 'package:desktop/backend/models.dart' show Feed, FeedVisibility, Plan, Source, SourceKind;
@@ -53,7 +55,8 @@ void uiTest(String description, Future<void> Function(Ui ui) body, {Future<void>
       databaseFactory = databaseFactoryFfiNoIsolate;
       await databaseFactory.setDatabasesPath('${home.path}/databases');
       AudioServicePlatform.instance = NoOpAudioService();
-      JustAudioPlatform.instance = SilentAudio();
+      Player.makeSound = SilentSound.new;
+      Watch.makePicture = SilentPicture.new;
       HttpOverrides.global = _Network();
       await before?.call(const Backend._());
 
@@ -111,6 +114,14 @@ final class Ui {
   Future<void> sidebar(String label) async {
     final row = find.ancestor(of: find.text(label), matching: find.byWidgetPredicate((w) => '${w.runtimeType}' == '_RailItem'));
     await tester.tap(row);
+    await _still();
+  }
+
+  /// Opens Now Playing from the mini player.
+  Future<void> nowPlaying() async {
+    final open = find.byTooltip('Now Playing').hitTestable();
+    await until('the mini player', () => open.evaluate().isNotEmpty);
+    await tester.tap(open);
     await _still();
   }
 
@@ -243,8 +254,12 @@ final class Podcasts {
 
   Uri get feed => feedOf(show);
 
-  /// The feed of a show titled [title], whose page is [link].
-  Uri feedOf(String title, {String? link}) => feedAt(env.Address.podcasts.port, title, link: link);
+  /// The feed of a show titled [title], whose page is [link]; its episode
+  /// has [video] too, if so.
+  Uri feedOf(String title, {String? link, bool video = false}) => feedAt(env.Address.podcasts.port, title, link: link, video: video);
+
+  /// The episode's audio.
+  Uri get audio => audioAt(env.Address.podcasts.port);
 }
 
 /// The app's API and YouTube are the env's, other servers on this machine

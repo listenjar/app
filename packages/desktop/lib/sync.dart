@@ -616,7 +616,7 @@ final class SyncEngine {
             show('Uploading');
             await uploadThrough(
               _mediaHttp,
-              await UploadFile.fromFile(rewritten ?? file, media.contentType),
+              await UploadFile.audio(rewritten ?? file, media.contentType),
               presign: (request) async {
                 try {
                   return await _api.createUpload(feedId: feed.id, episodeId: episode.id, body: request);

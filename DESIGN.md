@@ -257,6 +257,14 @@ The phone's navigation: Home, Library, Search, Up Next, as today.
 ### Mini player to Now Playing (morph)
 The mini player becomes Now Playing, not a sheet that covers it. On opening, the accessory's pill grows into the full screen (its corners easing from full to the sheet's 22px, then to the screen's own), its artwork flies to Now Playing's cover, and its title and buttons crossfade into Now Playing's. 420ms, ease-out-expo. Dragging Now Playing down follows the finger and shrinks it back toward the mini player; let go past halfway or on a flick (400px/s, as today) and it lands there, otherwise it springs back open.
 
+### Video in Now Playing
+Where the cover is, an episode with video shows its picture, in its own shape, with the cover's 24px corners and shadow. It takes the room a square cover doesn't: the player's column grows to two thirds of a wide window (8:4 against the notes), the picture no taller than leaves the title, scrubber and controls in the first screenful.
+- **Tabs:** Video and Audio as one ink-tile pill, like Search's source switch: icon and label, the chosen one snow on a thumb of white at 12% that slides between them (300ms, ease-out-expo; instant with reduced motion), the other soft. Centred in the top bar on a wide window, over the cover on a phone; not there at all for an episode without video. Switching never interrupts the sound.
+- **Frame:** a mouse's click plays or pauses, two go full screen. The pointer over it, or a tap, brings up one dark-glass pill at its bottom right (a tap's is gone 3 seconds later): how sharp it is (a menu: Auto, or any resolution) and full screen.
+- **On its way, or refused:** the cover stays in the frame until the first picture, which fades in over it (200ms); a wait long enough to notice gets a small spinner. A picture that doesn't come says so on a small dark-glass notice over the cover, with Try again; the player goes on as ever.
+- **Full screen:** black, nothing but the picture. The pointer or a tap brings up the title, scrubber, transport and sharpness over black scrims at the top and bottom, which fade after 3 seconds of rest, and the pointer with them. F and Esc, the window's own button, or back leave it. Phones turn to landscape for it.
+- **Mini player:** once Now Playing has shown a picture, the mini player shows it too in place of the artwork, until playback stops.
+
 ### Artwork flight (morph)
 When a show or episode opens from a list or a shelf, its artwork flies from there into the sleeve hero, its corners easing to none, while the page arrives under it; going back flies it home. 420ms, ease-out-expo, and on an edge-swipe back it follows the finger (`Hero` with `transitionOnUserGestures`). Every section's navigator gets its own hero controller for this; the shell currently turns heroes off.
 

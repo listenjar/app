@@ -28,11 +28,7 @@ final class DownloadsPage extends StatelessWidget {
         final all = s.library.downloads();
         final done = all.where((e) => e.downloaded).toList();
         final going = all.where((e) => !e.downloaded).toList();
-        var bytes = 0;
-        for (final e in done) {
-          final file = s.library.downloadFile(e);
-          if (file != null && file.existsSync()) bytes += file.lengthSync();
-        }
+        final bytes = done.fold(0, (sum, e) => sum + s.library.downloadBytes(e));
         return PageBody(children: [
           if (pushed) backButton(context, 'Library'),
           pageTitle(context, 'Downloads', actions: [

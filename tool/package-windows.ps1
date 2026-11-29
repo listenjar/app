@@ -26,7 +26,7 @@ if ($LASTEXITCODE -ne 0) { throw 'flutter build windows failed.' }
 Pop-Location
 
 $payload = (Resolve-Path packages/desktop/build/windows/$arch/runner/Release).Path
-foreach ($file in 'listenjar.exe', 'WinSparkle.dll') {
+foreach ($file in 'listenjar.exe', 'WinSparkle.dll', 'libmpv-2.dll') {
     if (-not (Test-Path (Join-Path $payload $file))) { throw "The build has no $file." }
 }
 $compiler = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6/ISCC.exe'

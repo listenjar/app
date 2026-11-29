@@ -6,6 +6,9 @@
 // API makes the file live. An episode's audio (sync.dart) and a podcast's
 // artwork (feeds.dart) both come through here.
 //
+// Never a video: a YouTube video's picture stays on this device, so a file
+// with a picture in it isn't uploaded, whatever says it's audio.
+//
 // The PUT only creates (`If-None-Match: *`, among the headers the API signs):
 // when another device's upload of the same audio landed first, the bucket
 // answers 412 and keeps that one, and confirming publishes it.
@@ -21,20 +24,135 @@ import 'transfer.dart';
 /// A file to upload: its type, its exact size, and its bytes, read afresh
 /// each time an upload starts.
 final class UploadFile {
-  UploadFile.file(File file, this.contentType, this.byteLength) : _open = file.openRead;
+  UploadFile._audio(File file, this.contentType, this.byteLength) : _open = file.openRead;
 
-  UploadFile.bytes(Uint8List bytes, this.contentType)
+  UploadFile.image(Uint8List bytes, this.contentType)
     : byteLength = bytes.length,
       _open = (() => Stream.value(bytes));
 
-  static Future<UploadFile> fromFile(File file, String contentType) async =>
-    UploadFile.file(file, contentType, await file.length());
+  /// [file], an episode's audio. Throws [NotAudio] unless sound is all it
+  /// has.
+  static Future<UploadFile> audio(File file, String contentType) async {
+    if (!await _onlySound(file)) throw const NotAudio();
+    return UploadFile._audio(file, contentType, await file.length());
+  }
 
   final String contentType;
   final int byteLength;
   final Stream<List<int>> Function() _open;
 
   NewUpload get request => NewUpload(contentType: NewUploadContentType.fromJson(contentType), byteLength: byteLength);
+}
+
+/// A file that was to be uploaded as audio has a picture, or isn't a kind of
+/// file this can tell from one that does.
+final class NotAudio implements Exception {
+  const NotAudio();
+
+  @override
+  String toString() => 'Only audio is uploaded, and this isn’t audio';
+}
+
+/// Whether [file], as YouTube makes audio (an MP4 or a WebM), has sound and
+/// no picture.
+Future<bool> _onlySound(File file) async {
+  final input = await file.open();
+  try {
+    final start = await input.read(16);
+    if (start.length < 16) return false;
+    if (ByteData.sublistView(start).getUint32(0) == 0x1A45DFA3) {
+      // A WebM's tracks come before its media.
+      await input.setPosition(0);
+      final types = _trackTypes(await input.read(256 << 10)).toList();
+      return types.isNotEmpty && types.every((type) => type == _audioTrack);
+    }
+    if (String.fromCharCodes(start, 4, 8) != 'ftyp') return false;
+    final tracks = await _handlers(input);
+    // A chapter's titles are a text track.
+    return tracks.contains('soun') && tracks.every(const {'soun', 'text', 'sbtl'}.contains);
+  } finally {
+    await input.close();
+  }
+}
+
+/// A WebM track's TrackType, when it's sound.
+const _audioTrack = 2;
+
+/// Every track's type in a WebM's [start] (RFC 9559: Segment, Tracks,
+/// TrackEntry, TrackType).
+Iterable<int> _trackTypes(Uint8List start, [int at = 0, int? to]) sync* {
+  final end = to ?? start.length;
+  while (at < end) {
+    final (id, idAt) = _vint(start, at, marked: true);
+    final (size, dataAt) = _vint(start, idAt, marked: false);
+    if (id == null || size == null) return;
+    // An unknown size goes on to the end, as one past what was read does.
+    final next = size == -1 || dataAt + size > end ? end : dataAt + size;
+    switch (id) {
+      case 0x18538067 || 0x1654AE6B || 0xAE:
+        yield* _trackTypes(start, dataAt, next);
+      case 0x83 when next > dataAt:
+        yield start[next - 1];
+    }
+    at = next;
+  }
+}
+
+/// The EBML number at [at] and where it ends, with its length's marker when
+/// [marked] (an ID); -1 for a size that's unknown, null past the end.
+(int?, int) _vint(Uint8List bytes, int at, {required bool marked}) {
+  if (at >= bytes.length || bytes[at] == 0) return (null, at);
+  final length = 9 - bytes[at].bitLength;
+  if (at + length > bytes.length) return (null, at);
+  var value = marked ? bytes[at] : bytes[at] & ((1 << (8 - length)) - 1);
+  var ones = !marked && value == (1 << (8 - length)) - 1;
+  for (var i = 1; i < length; i++) {
+    value = value << 8 | bytes[at + i];
+    ones &= bytes[at + i] == 0xFF;
+  }
+  return (ones ? -1 : value, at + length);
+}
+
+/// What each track of an MP4 holds (ISO/IEC 14496-12, hdlr).
+Future<List<String>> _handlers(RandomAccessFile mp4) async {
+  final length = await mp4.length();
+  var at = 0;
+  while (at + 16 <= length) {
+    await mp4.setPosition(at);
+    final header = await mp4.read(16);
+    final data = ByteData.sublistView(header);
+    final size = switch (data.getUint32(0)) {
+      0 => length - at,
+      1 => data.getUint64(8),
+      final size => size,
+    };
+    if (size < 8) break;
+    if (String.fromCharCodes(header, 4, 8) == 'moov') {
+      await mp4.setPosition(at);
+      return _handlersIn(await mp4.read(size)).toList();
+    }
+    at += size;
+  }
+  return const [];
+}
+
+Iterable<String> _handlersIn(Uint8List moov) sync* {
+  final data = ByteData.sublistView(moov);
+  Iterable<String> walk(int at, int end) sync* {
+    while (at + 8 <= end) {
+      final size = data.getUint32(at);
+      if (size < 8 || at + size > end) return;
+      switch (String.fromCharCodes(moov, at + 4, at + 8)) {
+        case 'trak' || 'mdia':
+          yield* walk(at + 8, at + size);
+        case 'hdlr' when size >= 20:
+          yield String.fromCharCodes(moov, at + 16, at + 20);
+      }
+      at += size;
+    }
+  }
+
+  yield* walk(8, moov.length);
 }
 
 /// Uploads [file]: [presign] asks the API where to (its createUpload or

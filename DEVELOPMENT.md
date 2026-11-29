@@ -35,14 +35,39 @@ release older than the bundle in use, or one that fails to evaluate, is never ru
 | [youtube_listing.dart](packages/desktop/lib/youtube_listing.dart) | A YouTube playlist or channel looked at and not followed: its videos, a page at a time as the listener scrolls |
 | [free_plan.dart](packages/desktop/lib/free_plan.dart) | What Free may do with YouTube: the one-episode question, and the plans for queueing and downloading |
 | [directory.dart](packages/desktop/lib/directory.dart) | Search and top charts from Apple's podcast directory, as AntennaPod uses |
-| [player.dart](packages/desktop/lib/player.dart) | [just_audio](https://pub.dev/packages/just_audio) behind [audio_service](https://pub.dev/packages/audio_service): the lock screen, notification, headphones and media keys |
-| [downloads.dart](packages/desktop/lib/downloads.dart) | Episode downloads ([background_downloader](https://pub.dev/packages/background_downloader)), YouTube's through youtubei, and the storage rules (`tidyDownloads`) |
+| [player.dart](packages/desktop/lib/player.dart) | What plays and what's next, behind [audio_service](https://pub.dev/packages/audio_service): the lock screen, notification, headphones and media keys |
+| [sound.dart](packages/desktop/lib/sound.dart) | The sound: one libmpv ([media_kit](https://pub.dev/packages/media_kit)) for the app's life, with no picture |
+| [watch.dart](packages/desktop/lib/watch.dart) | The picture: which one, how sharp, when, and in step with the sound; [picture.dart](packages/desktop/lib/picture.dart) is the libmpv that draws it, [watch_view.dart](packages/desktop/lib/watch_view.dart) its widgets and the whole screen of it |
+| [video.dart](packages/desktop/lib/video.dart) | What there is to watch of an episode: YouTube's formats, a feed's files, an HLS stream's variants |
+| [stream_server.dart](packages/desktop/lib/stream_server.dart) | The loopback server libmpv reads YouTube's streams and feeds' video files from |
+| [downloads.dart](packages/desktop/lib/downloads.dart) | Episode downloads ([background_downloader](https://pub.dev/packages/background_downloader)), YouTube's through youtubei, its sound and picture as a file each, and the storage rules (`tidyDownloads`) |
 | [storage_page.dart](packages/desktop/lib/storage_page.dart) | Settings → Storage: the space downloads take, show by show, and the rules for it |
 
 The media session is the platform's own: Android's and iOS's through audio_service, macOS's
 Now Playing, MPRIS on Linux ([audio_service_mpris](https://pub.dev/packages/audio_service_mpris))
 and the System Media Transport Controls on Windows ([windows_media.dart](packages/desktop/lib/windows_media.dart)).
-Windows and Linux play through libmpv ([just_audio_media_kit](https://pub.dev/packages/just_audio_media_kit)).
+Everything plays through libmpv, on every platform, from media_kit's packages: prebuilt on macOS,
+iOS, Android and Windows, the system's on Linux.
+
+Video is two players. Turning a picture on or off in one libmpv stops its sound for up to seconds, so
+the sound has one that never hears of the picture, and the picture another, with no sound, that
+`Watch` keeps in step: it nudges its speed up to 20% when it's off by a little, and seeks when it's off by
+more. The picture exists only while someone can see it. With the window closed or minimized, the
+phone locked, or on the Audio tab, nothing of it is fetched or decoded. The Video and Audio tabs
+are remembered per show. Offline, only a downloaded picture counts.
+
+Auto picks by what the picture covers on the display and by the network, and changes while it plays;
+the menu can pin any resolution. Auto takes only what the hardware decodes: on Apple's, media-kit's
+libmpv has that for H.264 alone, which YouTube has up to 1080p, so 1440p and 4K there are the
+menu's, decoded in software. Windows on Arm shows no pictures: media_kit's renderer there is for x64
+only ([video.dart](packages/desktop/lib/video.dart)'s `showsPictures`,
+[windows/CMakeLists.txt](packages/desktop/windows/CMakeLists.txt)). The x64 app does, emulated.
+
+YouTube's video stays on the device: it's never uploaded, hosted or put in a feed. A YouTube picture
+is a `PictureStream`, which no upload takes, where sound is a `MediaStream`; and the uploader
+([uploads.dart](packages/desktop/lib/uploads.dart)) reads what it's given, and refuses any file with a
+picture in it. A hosted episode made from YouTube plays its hosted audio with YouTube's picture;
+where YouTube refuses the picture, the audio goes on.
 
 Storage works like Telegram's Storage Usage. A ring shows the shows whose downloads take the
 most space (the five largest, then the rest as one part); untick shows to delete only the rest.
@@ -83,12 +108,13 @@ app:scripts`, then `flutter run -d windows|linux|ios|<android device>` in `packa
   controls (smtc_windows) build with [Rust](https://rustup.rs). Flutter builds for the machine it
   runs on, so build and run arm64 on Windows on Arm (a Windows 11 Arm VM on an Apple silicon Mac
   works), with Flutter cloned at mise.toml's tag (Flutter publishes no arm64 Windows SDK), Visual
-  Studio's ARM64 C++ tools, Rust and MSYS2 with `pacman -S mingw-w64-clang-aarch64-clang`. Its
-  libmpv is media-kit's audio-only aarch64 build (pubspec.yaml's override). Windows on Arm also
-  installs and runs the x64 installer, emulated.
+  Studio's ARM64 C++ tools, Rust and MSYS2 with `pacman -S mingw-w64-clang-aarch64-clang`. It
+  plays video's sound only (see [Player](#player)). Windows on Arm also installs and runs the x64
+  installer, emulated.
 - Linux needs libmpv: `libmpv-dev` to build and `libmpv2` to run on Debian and Ubuntu (`mpv-libs`
-  on Fedora, `mpv` on Arch). Without it the app opens but can't play.
-- iOS needs Xcode.
+  on Fedora, `mpv` on Arch), and libepoxy, which GTK brings. Without libmpv the app opens but can't play.
+- iOS needs Xcode. In the Simulator the app plays without sound: media-kit's libmpv for it has no
+  audio output.
 
 Off their platforms, two checks type-check the native runners:
 
@@ -134,8 +160,9 @@ Test files run side by side against the same mocks, each with what it names its 
 email, a show's title, a playlist's id. The
 [harness](packages/desktop/ui_test/harness/harness.dart) runs the app's own services and widgets in a
 temporary directory, with a [player](packages/desktop/ui_test/harness/silent_player.dart) that plays to
-nobody, and refuses any other host. A test waits for what it waits for, never for a time. The native
-runners, AVPlayer, the tray and the system's media controls aren't in it: look at those in `app:dev`.
+nobody and a [picture](packages/desktop/ui_test/harness/silent_picture.dart) that draws nothing, and
+refuses any other host. A test waits for what it waits for, never for a time. The native
+runners, libmpv, the tray and the system's media controls aren't in it: look at those in `app:dev`.
 Each `*_test.dart` holds one `uiTest`; run one with
 `moon run app:ui-test -- ui_test/space_test.dart`. A run waits for another in the same checkout, which
 would replace the native libraries under it, recompiles no native code that didn't change, whichever

@@ -1,0 +1,584 @@
+// Watching: keeps the picture of the episode playing in step with its sound,
+// as sharp as the window and the network allow, and only while someone can
+// see it. The sound never waits for it and never hears of it: closed,
+// minimized, locked or on the Audio tab, there is no picture, and nothing of
+// it is fetched or decoded. Widgets that show it are in watch_view.dart.
+import 'dart:async';
+import 'dart:io';
+import 'dart:math';
+
+import 'package:cancellation_token/cancellation_token.dart';
+import 'package:flutter/widgets.dart';
+
+import 'library.dart';
+import 'log.dart';
+import 'picture.dart';
+import 'player.dart';
+import 'transfer.dart' show network;
+import 'video.dart';
+import 'youtube.dart';
+
+final _log = Logger('watch');
+
+const _tick = Duration(milliseconds: 100);
+
+/// How long after the last viewer goes its picture stays, for the next: Now
+/// Playing closing into the mini player.
+const _linger = Duration(milliseconds: 800);
+
+/// The buffer a sharper picture needs, and how long it must have lasted; and
+/// the buffer below which a lesser one is chosen, if the network is why.
+const _plenty = Duration(seconds: 15);
+const _steady = Duration(seconds: 10);
+const _scarce = Duration(seconds: 4);
+
+/// How long one that was too much for the network isn't tried again.
+const _retrying = Duration(minutes: 2);
+
+/// What even the mini player gets, if the network does: it's one click from
+/// being large, and less hardly saves anything.
+const _floor = 360.0;
+
+/// Until the network has been measured.
+const _unmeasured = 720;
+
+/// Sharper than this needs a decoder in the hardware.
+const _softwareLines = 1080;
+
+/// A picture and how it follows.
+final class _Shown {
+  _Shown(this.rendition, this.picture);
+  final Rendition rendition;
+  final Picture picture;
+  final token = CancellationToken();
+  bool running = false;
+  bool paused = false;
+  int seeks = 0;
+  double speed = 0;
+  DateTime? soughtAt;
+  final since = DateTime.now();
+
+  Future<void> dispose() {
+    token.cancel();
+    return picture.dispose();
+  }
+}
+
+final class Watch extends ChangeNotifier with WidgetsBindingObserver {
+  Watch(this._player, this._library) {
+    WidgetsBinding.instance.addObserver(this);
+    _player.addListener(_update);
+    _library.addListener(_update);
+  }
+
+  final Player _player;
+  final Library _library;
+
+  /// What draws a picture; in UI tests, nothing does.
+  static Picture Function() makePicture = MpvPicture.new;
+
+  /// Whether the app's window is on screen, as far as the system says
+  /// (tray.dart): a computer's says hidden of one that's merely covered.
+  bool Function() windowOpen = () => true;
+
+  final _viewers = <Object, Size>{};
+  Timer? _timer;
+  Timer? _leaving;
+  Timer? _shrinking;
+  Timer? _growing;
+
+  /// The load's source that [_renditions] are of.
+  Source? _source;
+  Future<void>? _finding;
+  List<Rendition> _renditions = const [];
+  _Shown? _current;
+  _Shown? _incoming;
+  Object? _failure;
+  int _failures = 0;
+  DateTime? _retryAt;
+
+  /// The lines asked for in the quality menu, until the app closes; null for
+  /// as many as fit.
+  int? get pinned => _pinned;
+  int? _pinned;
+
+  /// Bits a second the network gives; null until measured.
+  double? get _measured => (_renditions.firstOrNull?.metered ?? false) ? network.bitsPerSecond : _seenSpeed;
+
+  /// What libmpv says of one it fetches itself.
+  double? _seenSpeed;
+
+  /// Until when nothing sharper is tried, the network having given too little.
+  DateTime? _notTill;
+
+  /// Since when there has been room for a sharper picture.
+  DateTime? _plentySince;
+  DateTime? _changedAt;
+
+  /// Decoded in software here, as a picture that played said, or as known of
+  /// libmpv on this platform.
+  static final _software = <PictureCodec>{if (appleDecoders) ...{PictureCodec.vp9, PictureCodec.av1}};
+
+  /// Once Now Playing has shown a picture, the mini player does too, until
+  /// playback stops.
+  bool get opened => _opened;
+  bool _opened = false;
+
+  /// The episode loaded has a picture to show, on the tab it's on.
+  bool get offered => switch (_player.current) {
+    final e? => _player.canWatch(e) && _player.watches(e) && (_player.source == null || _player.source!.pictures != null),
+    null => false,
+  };
+
+  /// Its frame to show, if there is one yet.
+  Picture? get picture => switch (_current?.picture) {
+    final p? when p.ready => p,
+    _ => null,
+  };
+
+  /// The picture's shape.
+  double get aspect {
+    final size = _current?.picture.size;
+    if (size != null && size.height > 0) return size.width / size.height;
+    final r = _renditions.where((r) => r.height > 0 && r.width > 0).firstOrNull;
+    return r == null ? 16 / 9 : r.width / r.height;
+  }
+
+  /// Why there's no picture, as the listener reads it.
+  String? get problem => _failure == null || !offered ? null : switch (_failure) {
+    SignInRequired() => 'YouTube wants to confirm you’re not a bot before it shows this. The sound plays on.',
+    StateError(:final message) => '$message. The sound plays on.',
+    _ => 'Couldn’t load the video. The sound plays on.',
+  };
+
+  /// The picture on screen now.
+  Rendition? get rendition => _current?.rendition;
+
+  /// The choices of sharpness, sharpest first: one of each.
+  List<Rendition> get choices {
+    final byName = <String, Rendition>{};
+    for (final r in _renditions) {
+      final had = byName[r.name];
+      if (had == null || _rank(r) < _rank(had)) byName[r.name] = r;
+    }
+    return [...byName.values]..sort((a, b) => b.lines.compareTo(a.lines));
+  }
+
+  /// Easier to decode comes first.
+  static int _rank(Rendition r) => switch (r.codec) {
+    null => 0,
+    final c when _software.contains(c) => 10 + c.index,
+    final c => c.index,
+  };
+
+  /// What it's doing, for `ext.listenjar.state`.
+  Map<String, Object?> get state {
+    Map<String, Object?>? of(_Shown? s) => s == null ? null : {
+      'quality': s.rendition.name,
+      'codec': s.rendition.codec?.name,
+      'bitrate': s.rendition.bitrate,
+      'size': s.picture.size?.toString(),
+      'ready': s.picture.ready,
+      'loaded': s.picture.loaded,
+      'running': s.running,
+      'behindMs': (_player.position - s.picture.position).inMilliseconds,
+      'ahead': '${s.picture.ahead}',
+      'hardware': s.picture.hardware,
+      'dropped': s.picture.dropped,
+    };
+    return {
+      'offered': offered,
+      'opened': opened,
+      'on': _on,
+      'visible': _visible,
+      'viewers': [for (final v in _viewers.values) '$v'],
+      'choices': [for (final c in choices) '${c.name} ${c.codec?.name ?? ''}'.trim()],
+      'pinned': pinned,
+      'measured': _measured?.round(),
+      'current': of(_current),
+      'incoming': of(_incoming),
+      'problem': problem,
+    };
+  }
+
+  void pin(int? lines) {
+    _pinned = lines;
+    _failure = null;
+    _failures = 0;
+    _retryAt = null;
+    notifyListeners();
+    _choose();
+  }
+
+  /// Tries again for a picture that failed.
+  void retry() {
+    _failure = null;
+    _failures = 0;
+    _retryAt = null;
+    _source = null;
+    _update();
+  }
+
+  /// [viewer] shows the picture, at [pixels] of the screen.
+  void show(Object viewer, Size pixels, {bool opens = true}) {
+    if (opens) _opened = true;
+    if (_viewers[viewer] == pixels) return;
+    final had = _want;
+    _viewers[viewer] = pixels;
+    _leaving?.cancel();
+    _leaving = null;
+    if (_want < had) {
+      _shrunk();
+    } else {
+      _shrinking?.cancel();
+      _shrinking = null;
+      // Larger: sharper at once, or once a window stops being dragged.
+      if (_want > had && _current != null) {
+        _growing?.cancel();
+        _growing = Timer(const Duration(milliseconds: 300), _choose);
+      }
+    }
+    _update();
+  }
+
+  /// The mini player's, perhaps only for a moment.
+  void _shrunk() => _shrinking ??= Timer(_steady, () {
+    _shrinking = null;
+    _choose();
+  });
+
+  void hide(Object viewer) {
+    final had = _want;
+    if (_viewers.remove(viewer) == null) return;
+    if (_viewers.isNotEmpty) {
+      if (_want < had) _shrunk();
+      return;
+    }
+    _leaving ??= Timer(_linger, () {
+      _leaving = null;
+      _update();
+    });
+  }
+
+  /// The lines of the largest viewer, in pixels.
+  double get _want => _viewers.values.fold(0.0, (most, s) => max(most, min(s.width, s.height)));
+
+  bool get _seen => _visible && (_viewers.isNotEmpty || _leaving != null);
+  bool get _on => offered && _seen && _player.source != null && _player.source!.pictures != null && _player.prepared;
+
+  /// What the system last said of the window, or the app.
+  AppLifecycleState _lifecycle = WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed;
+
+  bool get _visible {
+    final computer = Platform.isMacOS || Platform.isWindows || Platform.isLinux;
+    return switch (_lifecycle) {
+      AppLifecycleState.resumed => true,
+      // iOS ends an app that draws in the background.
+      AppLifecycleState.inactive => !Platform.isIOS,
+      AppLifecycleState.hidden || AppLifecycleState.paused || AppLifecycleState.detached => computer && windowOpen(),
+    };
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _lifecycle = state;
+    if (state == AppLifecycleState.inactive && Platform.isIOS) {
+      // A call, or the app switcher: it may be back at once.
+      for (final s in [_current, _incoming]) {
+        s?.running = false;
+        unawaited(s?.picture.pause());
+      }
+      return;
+    }
+    _update();
+  }
+
+  void _update() {
+    final source = _player.source;
+    if (_player.current == null) _opened = false;
+    if (!identical(source, _source)) {
+      _drop();
+      _source = source;
+      _renditions = const [];
+      _finding = null;
+      _failure = null;
+      _failures = 0;
+      _retryAt = null;
+    }
+    if (!_on) {
+      _growing?.cancel();
+      if (_current != null || _incoming != null) _drop();
+      _timer?.cancel();
+      _timer = null;
+    } else {
+      _timer ??= Timer.periodic(_tick, (_) => _ticked());
+      if (_failure != null || _retryAt != null) {
+        // Until it's tried again.
+      } else if (_renditions.isEmpty) {
+        _finding ??= _find(source!);
+      } else if (_current == null && _incoming == null) {
+        _choose();
+      }
+    }
+    notifyListeners();
+  }
+
+  Future<void> _find(Source source) async {
+    try {
+      final found = await traced(_log, 'pictures of ${source.id}', source.pictures!, describe: (r) => '${r.length}');
+      if (!identical(source, _source)) return;
+      if (found.isEmpty) throw StateError('This video has no picture that plays here');
+      _renditions = found;
+      _choose();
+    } on CancelledException {
+      // Another episode.
+    } catch (e, stack) {
+      if (!identical(source, _source)) return;
+      _failed(e, stack);
+      _finding = null;
+    }
+    notifyListeners();
+  }
+
+  void _failed(Object e, StackTrace stack) {
+    _failures++;
+    _log.info('No picture (try $_failures)', e, stack);
+    if (_failures >= 4) {
+      _failure = e;
+      _log.warning('No picture', e, stack);
+      return;
+    }
+    // A file that's gone: there may be others.
+    if (_renditions.any((r) => r.local)) {
+      _renditions = const [];
+      _finding = null;
+    }
+    _retryAt = DateTime.now().add(Duration(seconds: 1 << _failures));
+  }
+
+  /// The picture there should be, of a network that gives [measured].
+  Rendition? _wanted(double? measured) {
+    if (_renditions.isEmpty) return null;
+    final choices = this.choices;
+    if (_pinned case final lines?) {
+      return choices.where((r) => r.lines <= lines).firstOrNull ?? choices.last;
+    }
+    // Only what the hardware decodes, or little enough that it needn't.
+    bool easy(Rendition r) => r.lines <= _softwareLines ? r.codec != PictureCodec.av1 || !_software.contains(r.codec) : !_software.contains(r.codec);
+    final usable = choices.where(easy).toList();
+    if (usable.isEmpty) return choices.last;
+    final want = max(_want, _floor) * 0.9;
+    // Sharpest first: the last that's sharp enough.
+    final fits = usable.where((r) => r.lines >= want).lastOrNull ?? usable.first;
+    return usable.where((r) {
+      if (r.lines > fits.lines) return false;
+      if (r.local || r.bitrate == 0) return true;
+      return measured == null ? r.lines <= max(_unmeasured, usable.last.lines) : r.bitrate <= measured * 0.8;
+    }).firstOrNull ?? usable.last;
+  }
+
+  /// Loads the picture there should be, beside the one there is.
+  void _choose() {
+    if (!_on || _failure != null) return;
+    final wanted = _wanted(_measured);
+    final have = (_incoming ?? _current)?.rendition;
+    if (wanted == null || identical(wanted, have)) return;
+    if (identical(wanted, _current?.rendition)) {
+      // Back to the one on screen.
+      unawaited(_incoming?.dispose());
+      _incoming = null;
+      return;
+    }
+    unawaited(_incoming?.dispose());
+    final shown = _Shown(wanted, makePicture());
+    _changedAt = DateTime.now();
+    _plentySince = null;
+    if (_current == null) {
+      _current = shown;
+    } else {
+      _incoming = shown;
+    }
+    shown.picture.changes.addListener(_pictureChanged);
+    unawaited(_load(shown));
+  }
+
+  Future<void> _load(_Shown shown) async {
+    final running = _player.advancing;
+    final from = _player.position + (running ? const Duration(milliseconds: 300) : Duration.zero);
+    try {
+      final url = await shown.rendition.open(shown.token, from);
+      if (shown.token.isCancelled) return;
+      _log.fine('Picture ${shown.rendition.name} ${shown.rendition.codec?.name ?? ''} from $from');
+      await shown.picture.load(url, from: from);
+      if (shown.token.isCancelled) return;
+      _failures = 0;
+    } catch (e, stack) {
+      if (shown.token.isCancelled) return;
+      if (identical(_incoming, shown)) _incoming = null;
+      if (identical(_current, shown)) _current = null;
+      unawaited(shown.dispose());
+      _failed(e, stack);
+    }
+    notifyListeners();
+  }
+
+  void _pictureChanged() {
+    final incoming = _incoming;
+    if (incoming != null && incoming.picture.ready && (incoming.running || !_player.advancing)) {
+      final old = _current;
+      _current = incoming;
+      _incoming = null;
+      notifyListeners();
+      // Once the new one is on screen.
+      WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(old?.dispose()));
+      WidgetsBinding.instance.scheduleFrame();
+    } else {
+      notifyListeners();
+    }
+    final current = _current;
+    if (current == null || current.picture.hardware != false) return;
+    final codec = current.rendition.codec;
+    if (codec == null || current.rendition.lines <= _softwareLines || !_software.add(codec)) return;
+    _log.info('${codec.name} is decoded in software here');
+    _choose();
+  }
+
+  void _ticked() {
+    if (_lifecycle == AppLifecycleState.inactive && Platform.isIOS) return;
+    if (!_on) return _update();
+    if (_retryAt case final at? when DateTime.now().isAfter(at)) {
+      _retryAt = null;
+      _update();
+    }
+    final (current, incoming) = (_current, _incoming);
+    if (current != null) _follow(current);
+    if (incoming != null) {
+      _follow(incoming);
+      _pictureChangedIfReady(incoming);
+    }
+    if (current != null && incoming == null) _adapt(current);
+  }
+
+  void _pictureChangedIfReady(_Shown incoming) {
+    if (incoming.picture.ready && incoming.running) _pictureChanged();
+  }
+
+  /// Keeps [s] in step with the sound: never the other way around.
+  void _follow(_Shown s) {
+    final p = s.picture;
+    if (!p.loaded || p.seeking) return;
+    final running = _player.advancing;
+    final at = _player.position;
+    final behind = (at - p.position).inMicroseconds / Duration.microsecondsPerSecond;
+    void seek(Duration to) {
+      s.soughtAt = DateTime.now();
+      unawaited(p.seek(to));
+    }
+
+    if (!running || !s.running) {
+      if (s.running) {
+        s.running = false;
+        unawaited(p.pause());
+        return;
+      }
+      if (!running) {
+        // Paused: the frame there.
+        if (behind.abs() > 0.15 && !(p.ended && behind > 0)) seek(at);
+        s.seeks = 0;
+        return;
+      }
+      // Waiting, at a frame a little on, for the sound to get there.
+      if (p.ended) {
+        if (behind < -1) seek(at);
+      } else if (behind >= 0.6 || behind < -5) {
+        s.seeks++;
+        seek(at + Duration(milliseconds: (500 + min(2000, s.seeks * 500)) * _player.speed ~/ 1));
+      } else if (behind >= -0.02) {
+        s.running = true;
+        s.seeks = 0;
+        _speed(s, _player.speed);
+        unawaited(p.play());
+      }
+      return;
+    }
+    if (p.ended) {
+      if (behind < -1) {
+        s.running = false;
+        unawaited(p.pause());
+        seek(at);
+      }
+      return;
+    }
+    if (behind.abs() > 0.7) {
+      // Out of data, or a seek: meets the sound a little on.
+      if (s.soughtAt != null && DateTime.now().difference(s.soughtAt!) < const Duration(seconds: 1) && behind > 0) return;
+      s.running = false;
+      unawaited(p.pause());
+      seek(at + const Duration(milliseconds: 400));
+      return;
+    }
+    _speed(s, _player.speed * (behind.abs() > 0.012 ? 1 + (behind * 1.2).clamp(-0.2, 0.2) : 1));
+  }
+
+  void _speed(_Shown s, double speed) {
+    if ((s.speed - speed).abs() < 0.002) return;
+    s.speed = speed;
+    unawaited(s.picture.setSpeed(speed));
+  }
+
+  /// Less sharp before it would stall, and sharper once there's room.
+  void _adapt(_Shown s) {
+    final p = s.picture;
+    if (!p.loaded || _pinned != null || s.rendition.local || _renditions.length < 2) return;
+    if (p.fetching case final bytes? when bytes > 0 && DateTime.now().difference(s.since) > const Duration(seconds: 1)) {
+      final bits = bytes * 8;
+      _seenSpeed = _seenSpeed == null ? bits : _seenSpeed! * 0.97 + bits * 0.03;
+    }
+    final now = DateTime.now();
+    if (_changedAt != null && now.difference(_changedAt!) < const Duration(seconds: 5)) return;
+    final need = s.rendition.bitrate * _player.speed;
+    if (p.ahead < _scarce && p.fetching != null && (_measured ?? 0) < need * 1.1) {
+      _notTill = now.add(_retrying);
+      final wanted = _wanted(_measured);
+      if (wanted != null && wanted.lines < s.rendition.lines) {
+        _log.info('${s.rendition.name} is more than the network’s ${((_measured ?? 0) / 1e6).toStringAsFixed(1)} Mbit/s; to ${wanted.name}');
+        _choose();
+      }
+      return;
+    }
+    // What libmpv fetches itself comes as it's needed once there's plenty, so
+    // its speed says little of what the network could give: tried a step at
+    // a time.
+    if (!s.rendition.metered && p.ahead >= _plenty && (_notTill == null || now.isAfter(_notTill!))) {
+      final best = _wanted(double.infinity)?.lines ?? 0;
+      final next = choices.where((r) => r.lines > s.rendition.lines && r.lines <= best).lastOrNull;
+      if (next != null) _seenSpeed = max(_seenSpeed ?? 0, next.bitrate * _player.speed * 1.6);
+    }
+    final wanted = _wanted(_measured);
+    if (p.ahead < (p.fetching == null ? Duration.zero : _plenty) || wanted == null || wanted.lines <= s.rendition.lines || (_measured ?? 0) < wanted.bitrate * _player.speed * 1.5) {
+      _plentySince = null;
+      return;
+    }
+    if (now.difference(_plentySince ??= now) > _steady) _choose();
+  }
+
+  void _drop() {
+    for (final s in [_current, _incoming]) {
+      unawaited(s?.dispose());
+    }
+    _current = _incoming = null;
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _player.removeListener(_update);
+    _library.removeListener(_update);
+    _timer?.cancel();
+    _leaving?.cancel();
+    _shrinking?.cancel();
+    _growing?.cancel();
+    _drop();
+    super.dispose();
+  }
+}

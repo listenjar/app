@@ -29,6 +29,7 @@ import 'player.dart';
 import 'shared_links.dart' show openWebLink;
 import 'podcasts.dart';
 import 'theme.dart' as brand;
+import 'watch.dart';
 import 'youtube.dart';
 
 /// Everything the screens use, made once in main.dart.
@@ -41,6 +42,7 @@ final class Services extends InheritedWidget {
     required this.library,
     required this.podcasts,
     required this.player,
+    required this.watch,
     required this.downloads,
     required this.directory,
     required super.child,
@@ -52,6 +54,7 @@ final class Services extends InheritedWidget {
   final Library library;
   final Podcasts podcasts;
   final Player player;
+  final Watch watch;
   final Downloads downloads;
   final PodcastDirectory directory;
 
@@ -350,7 +353,7 @@ final class DownloadButton extends StatelessWidget {
       DownloadState.queued => (
         'Waiting to download · Cancel',
         SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2, color: p.fgFaint)),
-        () => downloads.delete(episode),
+        () => downloads.cancel(episode),
       ),
       DownloadState.downloading => (
         'Downloading ${(episode.downloadProgress * 100).round()}% · Cancel',
@@ -363,7 +366,7 @@ final class DownloadButton extends StatelessWidget {
             backgroundColor: p.track,
           ),
         ),
-        () => downloads.delete(episode),
+        () => downloads.cancel(episode),
       ),
       DownloadState.done => (
         'Downloaded · Delete download',
@@ -411,10 +414,7 @@ List<Widget> episodeActions(BuildContext context, PodcastEpisode e, {bool showLi
           s.library.setPlayed([e.id], true);
         }
       }),
-    if (e.downloadState == DownloadState.none || e.downloadState == DownloadState.failed)
-      MenuEntry('Download', icon: Glyphs.download, onPressed: () => unawaited(downloadEpisode(context, e)))
-    else
-      MenuEntry('Delete download', icon: Glyphs.trash, danger: true, onPressed: () => unawaited(s.downloads.delete(e))),
+    ..._downloadActions(context, e),
     if (showLink) MenuEntry('Go to show', icon: Glyphs.podcast, onPressed: () => Navigation.of(context).openShow(e.podcastId)),
     if (episodeUrl(e) case final url?) MenuEntry('Share…', icon: Glyphs.share, onPressed: () => unawaited(shareLink(context, url, title: e.title))),
     if (e.link case final link? when Uri.tryParse(link)?.hasScheme ?? false)
@@ -424,6 +424,37 @@ List<Widget> episodeActions(BuildContext context, PodcastEpisode e, {bool showLi
         onPressed: () => unawaited(launchUrl(Uri.parse(link), mode: LaunchMode.externalApplication)),
       ),
   ];
+}
+
+List<Widget> _downloadActions(BuildContext context, PodcastEpisode e) {
+  final downloads = Services.of(context).downloads;
+  MenuEntry download(String label, {bool? video}) => MenuEntry(
+    label,
+    icon: video ?? false ? Glyphs.video : Glyphs.download,
+    onPressed: () => unawaited(downloadEpisode(context, e, video: video)),
+  );
+  final video = e.videoDownloads && e.videoPath == null;
+  return switch (e.downloadState) {
+    DownloadState.queued || DownloadState.downloading => [
+      MenuEntry('Cancel download', icon: Glyphs.close, onPressed: () => unawaited(downloads.cancel(e))),
+    ],
+    DownloadState.none || DownloadState.failed || DownloadState.done => [
+      if (!e.downloaded)
+        if (!video)
+          download('Download')
+        else if (downloads.withVideo(e)) ...[
+          download('Download video', video: true),
+          download('Download audio', video: false),
+        ] else ...[
+          download('Download', video: false),
+          download('Download video', video: true),
+        ]
+      else if (video)
+        download('Download video', video: true),
+      if (e.downloaded || e.videoPath != null)
+        MenuEntry('Delete download', icon: Glyphs.trash, danger: true, onPressed: () => unawaited(downloads.delete(e))),
+    ],
+  };
 }
 
 /// The page that stands for [e] when it's shared: a YouTube video's watch

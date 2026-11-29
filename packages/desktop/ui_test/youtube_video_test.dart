@@ -1,0 +1,122 @@
+// A YouTube video's picture stays on this device: watched and downloaded, all
+// that goes to the Cloud is its sound.
+import 'dart:io';
+
+import 'package:desktop/library.dart' show DownloadState;
+import 'package:desktop/now_playing.dart' show NowPlaying;
+import 'package:desktop/shell.dart' show Section;
+import 'package:desktop/uploads.dart' show NotAudio, UploadFile;
+import 'package:flutter/foundation.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'harness/harness.dart';
+import 'harness/silent_picture.dart';
+
+const _email = 'youtube-video@example.com';
+const _password = 'correct horse';
+/// The mock's videos with a picture start with d.
+const _video = 'dvideo00001';
+const _playlist = 'PLyoutubevideoaaa';
+
+final _feed = Feed(
+  id: 'youtube-video-feed',
+  title: 'Seen here',
+  createdAt: '2026-11-25T00:00:00Z',
+  source: const Source(kind: SourceKind.playlist, url: 'https://www.youtube.com/playlist?list=$_playlist'),
+  episodeCount: 1,
+  rssUrl: '${const Podcasts().feedOf('Seen here', link: 'https://www.youtube.com/playlist?list=$_playlist')}',
+);
+
+void main() => uiTest(
+  'a YouTube video is watched and downloaded here, and only its sound is uploaded',
+  before: (backend) async {
+    await const YouTube().playlist(_playlist, const [(id: _video, title: 'Two seconds')]);
+    await backend.account(email: _email, password: _password, plan: Plan.paid, storageLimitBytes: 10000000000, feeds: [_feed]);
+  },
+  (ui) async {
+    final field = find.byType(TextField).hitTestable();
+    await ui.sidebar(Section.settings.label);
+    await ui.until('the form', () => field.evaluate().length == 2);
+    await ui.tester.enterText(field.first, _email);
+    await ui.tester.enterText(field.last, _password);
+    await ui.tester.pump();
+    await ui.click(find.widgetWithText(TextButton, 'Sign in'));
+    await ui.until('the plan', () => ui.services.podcasts.paid() ?? false);
+
+    await ui.sidebar(Section.search.label);
+    await ui.tester.enterText(field, 'https://www.youtube.com/watch?v=$_video');
+    final add = find.byTooltip('Add to Library or a podcast').hitTestable();
+    await ui.until('the video', () => add.evaluate().isNotEmpty);
+    await ui.click(add);
+    final row = find.widgetWithText(MenuItemButton, 'Add to Library');
+    await ui.until('the menu', () => row.evaluate().isNotEmpty);
+    await ui.click(row);
+
+    final library = ui.services.library;
+    final player = ui.services.player;
+    Iterable<int> ids() => [
+      for (final show in library.podcasts)
+        for (final e in library.episodes(show.id)) if (e.youtubeId == _video) e.id,
+    ];
+    await ui.until('the video in the library', () => ids().isNotEmpty);
+    final id = ids().first;
+    // Here already, so the download doesn't ask for them: the mock has none.
+    library.keepYouTubeChapters(_video, const []);
+
+    await player.playEpisode(library.episode(id)!);
+    await ui.until('the video playing', () => player.playing && !player.loading);
+    await ui.nowPlaying();
+    await ui.until('the picture', () => ui.services.watch.picture != null);
+    expect(ui.services.watch.choices.map((c) => c.lines), [1080, 720]);
+
+    await ui.click(find.descendant(of: find.byType(NowPlaying), matching: find.byTooltip('More')).hitTestable());
+    final download = find.widgetWithText(MenuItemButton, 'Download video');
+    await ui.until('the menu', () => download.evaluate().isNotEmpty);
+    await ui.click(download);
+    await ui.until('the download', () {
+      final episode = library.episode(id)!;
+      if (episode.downloadState == DownloadState.failed) fail('${episode.downloadError}');
+      return episode.downloadState == DownloadState.done;
+    });
+    final episode = library.episode(id)!;
+    final picture = library.videoFile(episode)!;
+    final sound = library.downloadFile(episode)!;
+    expect(_tracks(picture.readAsBytesSync()), ['vide']);
+    expect(_tracks(sound.readAsBytesSync()), ['soun']);
+    expect(library.downloadBytes(episode), picture.lengthSync() + sound.lengthSync(), reason: 'both count as storage');
+
+    // Played from here from now on.
+    await player.stop();
+    await player.playEpisode(library.episode(id)!);
+    await ui.until('the download playing', () => player.playing && !player.loading);
+    await ui.until('its picture', () => SilentPicture.shown.lastOrNull?.url == picture.uri);
+
+    final feeds = ui.services.feeds;
+    await ui.until('the sync to end', () {
+      final status = feeds.feeds.isEmpty ? null : feeds.statusOf(feeds.feeds.single);
+      if (status?.failed case final failed? when failed > 0) fail('The sync failed: ${status!.error}');
+      return status?.added == 1;
+    });
+    expect(_tracks((await ui.backend.audio(_feed))!), ['soun']);
+    await expectLater(UploadFile.audio(picture, 'audio/mp4'), throwsA(isA<NotAudio>()), reason: 'not even as audio');
+
+    await ui.services.downloads.delete(library.episode(id)!);
+    expect(picture.existsSync() || sound.existsSync(), isFalse);
+    expect(library.episode(id)!.videoPath, isNull);
+    expect(Directory('${library.directory.path}/episodes').listSync(), isEmpty);
+  },
+);
+
+/// What each track of an MP4 holds (`soun`, `vide`).
+List<String> _tracks(Uint8List file) {
+  final data = ByteData.sublistView(file);
+  List<String> walk(int at, int end) => [
+    for (; at + 8 <= end; at += data.getUint32(at))
+      ...switch (String.fromCharCodes(file, at + 4, at + 8)) {
+        'moov' || 'trak' || 'mdia' => walk(at + 8, at + data.getUint32(at)),
+        'hdlr' => [String.fromCharCodes(file, at + 16, at + 20)],
+        _ => const <String>[],
+      },
+  ];
+  return walk(0, file.length);
+}

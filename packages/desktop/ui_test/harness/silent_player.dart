@@ -1,72 +1,96 @@
-// What plays audio, for UI tests: just_audio's platform half, which loads
-// anything at once as ten minutes long and plays it to nobody.
+// What plays sound, for UI tests: it loads anything at once as ten minutes
+// long and plays it to nobody. What it was told to load is in [loaded].
 import 'dart:async';
 
-import 'package:just_audio_platform_interface/just_audio_platform_interface.dart';
+import 'package:desktop/sound.dart';
 
-final class SilentAudio extends JustAudioPlatform {
-  @override
-  Future<AudioPlayerPlatform> init(InitRequest request) async => _SilentPlayer(request.id);
-  @override
-  Future<DisposePlayerResponse> disposePlayer(DisposePlayerRequest request) async => DisposePlayerResponse();
-  @override
-  Future<DisposeAllPlayersResponse> disposeAllPlayers(DisposeAllPlayersRequest request) async => DisposeAllPlayersResponse();
-}
-
-final class _SilentPlayer extends AudioPlayerPlatform {
-  _SilentPlayer(super.id);
-
+final class SilentSound implements Sound {
   static const _length = Duration(minutes: 10);
-  final _events = StreamController<PlaybackEventMessage>.broadcast();
+
+  /// What was loaded, in order.
+  static final loaded = <Uri>[];
+
+  final _changes = StreamController<void>.broadcast();
+  final _playing = StreamController<bool>.broadcast();
+  final _states = StreamController<SoundState>.broadcast();
+  final _durations = StreamController<Duration>.broadcast();
+  final _positions = StreamController<Duration>.broadcast();
+  final _buffers = StreamController<Duration>.broadcast();
 
   @override
-  Stream<PlaybackEventMessage> get playbackEventMessageStream => _events.stream;
-
-  void _at(Duration position) => _events.add(PlaybackEventMessage(
-    processingState: ProcessingStateMessage.ready,
-    updateTime: DateTime.now(),
-    updatePosition: position,
-    bufferedPosition: _length,
-    duration: _length,
-    icyMetadata: null,
-    currentIndex: 0,
-    androidAudioSessionId: null,
-  ));
+  bool playing = false;
+  @override
+  double speed = 1;
+  @override
+  SoundState state = SoundState.idle;
+  @override
+  Duration position = Duration.zero;
+  @override
+  Duration get buffered => _length;
+  @override
+  Duration? duration;
 
   @override
-  Future<LoadResponse> load(LoadRequest request) async {
-    _at(request.initialPosition ?? Duration.zero);
-    return LoadResponse(duration: _length);
+  Stream<void> get changes => _changes.stream;
+  @override
+  Stream<bool> get playingStream => _playing.stream;
+  @override
+  Stream<SoundState> get stateStream => _states.stream;
+  @override
+  Stream<Duration> get durationStream => _durations.stream;
+  @override
+  Stream<Duration> get positionStream => _positions.stream;
+  @override
+  Stream<Duration> get bufferedStream => _buffers.stream;
+  @override
+  Stream<Object> get errors => const Stream.empty();
+
+  void _to(SoundState to) {
+    state = to;
+    _states.add(to);
+    _changes.add(null);
   }
 
   @override
-  Future<SeekResponse> seek(SeekRequest request) async {
-    _at(request.position ?? Duration.zero);
-    return SeekResponse();
+  Future<void> load(Uri url, {required Duration from}) async {
+    loaded.add(url);
+    duration = _length;
+    _durations.add(_length);
+    await seek(from);
+    _to(SoundState.ready);
+  }
+
+  void _play(bool play) {
+    if (playing == play) return;
+    playing = play;
+    _playing.add(play);
+    _changes.add(null);
   }
 
   @override
-  Future<PlayResponse> play(PlayRequest request) async => PlayResponse();
+  Future<void> play() async => _play(true);
   @override
-  Future<PauseResponse> pause(PauseRequest request) async => PauseResponse();
+  Future<void> pause() async => _play(false);
   @override
-  Future<SetVolumeResponse> setVolume(SetVolumeRequest request) async => SetVolumeResponse();
+  Future<void> stop() async {
+    _play(false);
+    _to(SoundState.idle);
+  }
+
   @override
-  Future<SetSpeedResponse> setSpeed(SetSpeedRequest request) async => SetSpeedResponse();
+  Future<void> seek(Duration position) async {
+    this.position = position;
+    _positions.add(position);
+  }
+
   @override
-  Future<SetPitchResponse> setPitch(SetPitchRequest request) async => SetPitchResponse();
+  Future<void> setSpeed(double speed) async {
+    this.speed = speed;
+    _changes.add(null);
+  }
+
   @override
-  Future<SetSkipSilenceResponse> setSkipSilence(SetSkipSilenceRequest request) async => SetSkipSilenceResponse();
+  Future<void> setVolume(double volume) async {}
   @override
-  Future<SetLoopModeResponse> setLoopMode(SetLoopModeRequest request) async => SetLoopModeResponse();
-  @override
-  Future<SetShuffleModeResponse> setShuffleMode(SetShuffleModeRequest request) async => SetShuffleModeResponse();
-  @override
-  Future<SetShuffleOrderResponse> setShuffleOrder(SetShuffleOrderRequest request) async => SetShuffleOrderResponse();
-  @override
-  Future<SetAutomaticallyWaitsToMinimizeStallingResponse> setAutomaticallyWaitsToMinimizeStalling(
-    SetAutomaticallyWaitsToMinimizeStallingRequest request,
-  ) async => SetAutomaticallyWaitsToMinimizeStallingResponse();
-  @override
-  Future<DisposeResponse> dispose(DisposeRequest request) async => DisposeResponse();
+  Future<void> dispose() async {}
 }

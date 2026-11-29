@@ -20,6 +20,7 @@ import 'storage_page.dart';
 import 'theme.dart' as brand;
 import 'ui.dart';
 import 'updates.dart';
+import 'video.dart' show showsPictures;
 
 final class SettingsPage extends StatelessWidget {
   const SettingsPage({super.key, this.pushed = false});
@@ -82,6 +83,14 @@ final class SettingsPage extends StatelessWidget {
               settings.autoDownload,
               (v) => set(settings.copyWith(autoDownload: v)),
             ),
+            if (showsPictures)
+              _toggle(
+                context,
+                'Download video',
+                'Episodes with a picture download with it, to watch offline. It takes far more storage than the sound.',
+                settings.downloadVideo,
+                (v) => set(settings.copyWith(downloadVideo: v)),
+              ),
             if (mobile)
               _toggle(
                 context,
