@@ -14,6 +14,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'backend/models.dart' show Feed;
 import 'cloud.dart';
 import 'downloads_page.dart';
 import 'home_page.dart';
@@ -109,6 +110,16 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
 
   /// What the page in front is, for the sidebar's glass.
   final _showing = Showing();
+
+  final _railScroll = ScrollController();
+
+  /// The sidebar's rows, where they've been built.
+  final _railKeys = <_RailRow, GlobalKey>{};
+
+  /// The row the keyboard last walked to, and the page it opened, null until
+  /// that has arrived. While that page is in front the walk goes on from
+  /// there: a section may come back with a show on top, which takes the pill.
+  ({_RailRow row, Route<Object?>? page})? _walked;
 
   /// Search asked for from elsewhere, for the search page to pick up.
   final search = SearchRequest();
@@ -221,6 +232,7 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
     _lifecycle.dispose();
     search.dispose();
     _showing.dispose();
+    _railScroll.dispose();
     super.dispose();
   }
 
@@ -261,6 +273,58 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
       _sidebarShow = show.id;
       _showNavigator = GlobalKey();
     });
+  }
+
+  /// The sidebar's row the listener is at: the one walked to while its page
+  /// is in front, otherwise the one with the pill.
+  _RailRow _railAt(List<_RailRow> rows) {
+    if (_walked case (:final row, :final page)?) {
+      final front = _front;
+      if (rows.contains(row) && (page == null || front != null && _top(front) == page)) return row;
+    }
+    return rows.where((row) => switch (row) {
+      (section: _, show: final show?, feed: _) => show == _showing.show,
+      (section: _, show: _, feed: final feed?) => feed == _showing.feed,
+      _ => false,
+    }).firstOrNull ?? switch (_sidebarShow) {
+      final show? when rows.contains(_showRow(show)) => _showRow(show),
+      _ => _sectionRow(_section),
+    };
+  }
+
+  /// Opens the sidebar's row [by] rows below the listener's, around its ends.
+  void _walk(int by) {
+    final s = Services.of(context);
+    final shows = s.library.podcasts;
+    final rows = [
+      for (final section in _railSections) _sectionRow(section),
+      for (final show in shows) _showRow(show.id),
+      for (final feed in _pendingFeeds(shows, s.feeds.feeds)) _feedRow(feed.id),
+      _sectionRow(Section.settings),
+    ];
+    final to = (rows.indexOf(_railAt(rows)) + by) % rows.length;
+    final row = rows[to];
+    switch (row) {
+      case (section: final section?, show: _, feed: _):
+        _go(section);
+      case (section: _, show: final show?, feed: _):
+        _goShow(shows.firstWhere((p) => p.id == show));
+      case (section: _, show: _, feed: final feed?):
+        openFeed(feed);
+    }
+    _walked = (row: row, page: null);
+    // Around an end, the list may not have built the row yet: near enough
+    // to it first.
+    if (row.section != Section.settings && _railKeys[row]?.currentContext == null && _railScroll.hasClients) {
+      _railScroll.jumpTo(_railScroll.position.maxScrollExtent * to / (rows.length - 2));
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _walked?.row != row) return;
+      final front = _front;
+      if (front != null) _walked = (row: row, page: _top(front));
+      _railKeys[row]?.currentContext?.findRenderObject()?.showOnScreen();
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   /// The sidebar show's first page: a podcast of the listener's own on
@@ -398,8 +462,14 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
         SingleActivator(LogicalKeyboardKey.keyF, meta: mac, control: !mac): () => openSearch(),
         SingleActivator(LogicalKeyboardKey.keyL, meta: mac, control: !mac): () => openSearch(),
         SingleActivator(LogicalKeyboardKey.bracketLeft, meta: mac, control: !mac): () => _front?.maybePop(),
-        for (final (i, section) in [Section.home, Section.library, Section.search, Section.queue, Section.downloads].indexed)
+        for (final (i, section) in _railSections.indexed)
           SingleActivator(LogicalKeyboardKey(LogicalKeyboardKey.digit1.keyId + i), meta: mac, control: !mac): () => _go(section),
+        // In a text field too: Search's takes focus as it opens, and the walk
+        // goes on through it.
+        if (wide) ...{
+          const SingleActivator(LogicalKeyboardKey.arrowUp, alt: true): () => _walk(-1),
+          const SingleActivator(LogicalKeyboardKey.arrowDown, alt: true): () => _walk(1),
+        },
       },
       child: playerKeys(
         player: s.player,
@@ -451,6 +521,8 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
                     child: _Sidebar(
                       section: _sidebarShow == null ? _section : null,
                       showing: _showing,
+                      scroll: _railScroll,
+                      rowKey: (row) => _railKeys.putIfAbsent(row, GlobalKey.new),
                       onGo: _go,
                       onShow: _goShow,
                       width: railWidth,
@@ -504,6 +576,26 @@ final class SearchRequest extends ChangeNotifier {
   /// Puts the caret in search's field, and the keyboard up, keeping what
   /// it searches.
   void focus() => notifyListeners();
+}
+
+/// A row of the sidebar, as [Showing] knows pages: a section, a show by its
+/// id or a Listenjar feed by its.
+typedef _RailRow = ({Section? section, int? show, String? feed});
+
+_RailRow _sectionRow(Section section) => (section: section, show: null, feed: null);
+_RailRow _showRow(int id) => (section: null, show: id, feed: null);
+_RailRow _feedRow(String id) => (section: null, show: null, feed: id);
+
+/// The sections over the sidebar's shows; Settings is under them.
+const _railSections = [Section.home, Section.library, Section.search, Section.queue, Section.downloads];
+
+/// The listener's podcasts in Listenjar Cloud that aren't a show here yet.
+/// As in the Library: one is a show once its first episode is up, and until
+/// then it's its feed, so it never goes missing, made on another device or
+/// not.
+List<Feed> _pendingFeeds(List<Podcast> shows, List<Feed> feeds) {
+  final linked = {for (final p in shows) ?p.cloudFeedId};
+  return [for (final f in feeds) if (!linked.contains(f.id)) f];
 }
 
 // The sidebar: a glass panel floating over the page's left, inset from the
@@ -615,6 +707,8 @@ final class _Sidebar extends StatelessWidget {
   const _Sidebar({
     required this.section,
     required this.showing,
+    required this.scroll,
+    required this.rowKey,
     required this.onGo,
     required this.onShow,
     required this.width,
@@ -625,6 +719,8 @@ final class _Sidebar extends StatelessWidget {
   /// The section in front; null while a show the sidebar opened is.
   final Section? section;
   final Showing showing;
+  final ScrollController scroll;
+  final Key Function(_RailRow) rowKey;
   final void Function(Section) onGo;
   final void Function(Podcast) onShow;
 
@@ -694,15 +790,11 @@ final class _Sidebar extends StatelessWidget {
                 final queued = s.library.queue.length;
                 final downloading = s.library.unfinishedDownloads().length;
                 final shows = s.library.podcasts;
-                // As in the Library: a podcast of the listener's in
-                // Listenjar Cloud is a show here once its first episode is
-                // up, and until then it's its feed, so it never goes
-                // missing, made on another device or not.
-                final linked = {for (final p in shows) ?p.cloudFeedId};
-                final pending = [for (final f in s.feeds.feeds) if (!linked.contains(f.id)) f];
-                return ListView(padding: const EdgeInsets.fromLTRB(8, 0, 8, 8), children: [
-                  for (final item in [Section.home, Section.library, Section.search, Section.queue, Section.downloads])
+                final pending = _pendingFeeds(shows, s.feeds.feeds);
+                return ListView(controller: scroll, padding: const EdgeInsets.fromLTRB(8, 0, 8, 8), children: [
+                  for (final item in _railSections)
                     _RailItem(
+                      key: rowKey(_sectionRow(item)),
                       tone: tone,
                       // A show in front takes the pill; its section keeps
                       // its accent.
@@ -726,6 +818,7 @@ final class _Sidebar extends StatelessWidget {
                     ),
                     for (final show in shows)
                       _RailItem(
+                        key: rowKey(_showRow(show.id)),
                         tone: tone,
                         selected: show.id == showing.show,
                         icon: Artwork(url: show.artworkUrl, title: show.title, size: 22, radius: 5),
@@ -734,6 +827,7 @@ final class _Sidebar extends StatelessWidget {
                       ),
                     for (final feed in pending)
                       _RailItem(
+                        key: rowKey(_feedRow(feed.id)),
                         tone: tone,
                         selected: feed.id == showing.feed,
                         icon: Artwork(url: feed.imageUrl, title: feed.title, size: 22, radius: 5),
@@ -845,7 +939,7 @@ final class _RailEdgeState extends State<_RailEdge> {
 
 /// A row of the sidebar: a section, or a show by its artwork.
 final class _RailItem extends StatefulWidget {
-  const _RailItem({required this.tone, required this.selected, required this.icon, required this.label, required this.onTap, this.count});
+  const _RailItem({super.key, required this.tone, required this.selected, required this.icon, required this.label, required this.onTap, this.count});
   final _RailTone tone;
   final bool selected;
   final Widget icon;

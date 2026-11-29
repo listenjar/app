@@ -41,7 +41,8 @@
 //                          YouTube if `youtube` is true), download
 //                          (`episode`) or key (`key` up, down, left,
 //                          right, space, enter, escape or tab, to
-//                          whatever has focus)
+//                          whatever has focus, with Option held if
+//                          `alt` is true)
 //   ext.listenjar.screenshot  the window as it's drawn now, a PNG at
 //                          `path` (default one in the app's temp
 //                          directory, which a sandbox allows), at `scale`

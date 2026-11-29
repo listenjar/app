@@ -268,6 +268,7 @@ Wide windows only. A glass panel 216px wide until the listener makes it wider or
 - **Rows.** 34px rows with 10px corners: an 18px icon (or the show's artwork at 22px with 5px corners) and a 13.5px label in the primary colour, weight 500. The row in front gets a soft held pill (ink at 7% on paper, white at 12% on ink), weight 600 and a periwinkle icon; hover is half that pill. No white tile, no shadow. Counts (Up Next, Downloads) are plain tabular numbers in the faint colour, never a chip.
 - **Following.** Under the sections, a quiet "Following" label and every followed show by its artwork. A row opens its show the way a section opens: in place of the page in front, on no stack, so there's no Back and no section stays lit. A show opened from inside a section (Library's grid, search) is that section's page: it takes the pill, and its section keeps only its periwinkle icon, so one row is ever held.
 - **Rows replace, never stack.** Picking a sidebar row swaps the middle of the window; it never pushes a page. Picking the row already in front goes back to its first page.
+- **Keyboard.** ⌥↑ and ⌥↓ (Alt elsewhere) open the row above or below, sections, shows and Settings alike, around the ends and from a text field too. The list scrolls just enough to show the row, at once.
 - **Settings** is the panel's last row.
 
 ### Paper pages

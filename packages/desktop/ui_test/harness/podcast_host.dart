@@ -1,5 +1,5 @@
-// A podcast's host for UI tests: one show of one episode, whose audio nobody
-// fetches (silent_player.dart).
+// A podcast's host for UI tests: shows of one episode each, whose audio
+// nobody fetches (silent_player.dart).
 import 'dart:io';
 
 final class PodcastHost {
@@ -10,7 +10,10 @@ final class PodcastHost {
 
   final HttpServer _server;
 
-  Uri get feed => Uri.parse('http://localhost:${_server.port}/feed.xml');
+  Uri get feed => feedOf(show);
+
+  /// The feed of a show titled [title].
+  Uri feedOf(String title) => Uri.http('localhost:${_server.port}', '/feed.xml', {'title': title});
 
   static Future<PodcastHost> start() async {
     final host = PodcastHost._(await HttpServer.bind(InternetAddress.loopbackIPv4, 0));
@@ -29,7 +32,7 @@ final class PodcastHost {
     response.headers.contentType = ContentType('application', 'rss+xml', charset: 'utf-8');
     response.write('''
 <?xml version="1.0" encoding="UTF-8"?>
-<rss version="2.0"><channel><title>$show</title><description>Silence.</description>
+<rss version="2.0"><channel><title>${request.uri.queryParameters['title']}</title><description>Silence.</description>
 <item><title>$episode</title><guid>1</guid><pubDate>Sat, 28 Nov 2026 12:00:00 GMT</pubDate>
 <enclosure url="http://localhost:${_server.port}/silence.mp3" type="audio/mpeg" length="1"/></item>
 </channel></rss>'''.trim());

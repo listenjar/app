@@ -123,8 +123,11 @@ final class Ui {
     await _still();
   }
 
-  Future<void> press(LogicalKeyboardKey key) async {
+  /// Presses [key], with Option held if [alt], and waits for what it opens.
+  Future<void> press(LogicalKeyboardKey key, {bool alt = false}) async {
+    if (alt) await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
     await tester.sendKeyEvent(key);
+    if (alt) await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
     await _still();
   }
 

@@ -272,7 +272,8 @@ void control(AppServices? s, Map<String, String> parameters) {
       unawaited(_drag(Offset(at('x'), at('y')), Offset(at('dx'), at('dy')), Duration(milliseconds: ms), kind));
     case 'key':
       // A `key` (up, down, left, right, space, enter, escape or tab) pressed
-      // and let go, to whatever has focus.
+      // and let go, to whatever has focus, with Option held when `alt` is
+      // true.
       final (physical, logical) = switch (parameters['key']) {
         'up' => (PhysicalKeyboardKey.arrowUp, LogicalKeyboardKey.arrowUp),
         'down' => (PhysicalKeyboardKey.arrowDown, LogicalKeyboardKey.arrowDown),
@@ -284,7 +285,10 @@ void control(AppServices? s, Map<String, String> parameters) {
         'tab' => (PhysicalKeyboardKey.tab, LogicalKeyboardKey.tab),
         final key => throw ArgumentError('key $key? up, down, left, right, space, enter, escape or tab'),
       };
-      _press(physical, logical);
+      _press([
+        if (parameters['alt'] == 'true') (PhysicalKeyboardKey.altLeft, LogicalKeyboardKey.altLeft),
+        (physical, logical),
+      ]);
     case 'window':
       // The window resized to `width` × `height` logical pixels, to see the
       // narrow (phone) layout on a computer; macOS stops it at 520 wide.
@@ -296,15 +300,16 @@ void control(AppServices? s, Map<String, String> parameters) {
   }
 }
 
-/// [logical] down and up, through the focus tree as a keyboard's would go.
-void _press(PhysicalKeyboardKey physical, LogicalKeyboardKey logical) {
+/// [keys] down and then up, last first, through the focus tree as a
+/// keyboard's would go.
+void _press(List<(PhysicalKeyboardKey, LogicalKeyboardKey)> keys) {
   // The key message handler is what still routes a key through the focus tree.
   // ignore: deprecated_member_use
   final handler = ServicesBinding.instance.keyEventManager.keyMessageHandler ?? (throw StateError('no key handler'));
   final keyboard = HardwareKeyboard.instance;
   for (final event in <KeyEvent>[
-    KeyDownEvent(physicalKey: physical, logicalKey: logical, timeStamp: Duration.zero),
-    KeyUpEvent(physicalKey: physical, logicalKey: logical, timeStamp: Duration.zero),
+    for (final (physical, logical) in keys) KeyDownEvent(physicalKey: physical, logicalKey: logical, timeStamp: Duration.zero),
+    for (final (physical, logical) in keys.reversed) KeyUpEvent(physicalKey: physical, logicalKey: logical, timeStamp: Duration.zero),
   ]) {
     keyboard.handleKeyEvent(event);
     // ignore: deprecated_member_use
