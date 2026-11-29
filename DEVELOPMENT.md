@@ -94,6 +94,7 @@ for the YouTube.js bundle, all pinned in [mise.toml](mise.toml). Initialize subm
 moon run app:dev       # macOS against backend:dev on :8787, hot reloads on save (tool/dev.dart)
 moon run app:build     # release macOS app in packages/desktop/build/macos
 moon run app:reinstall # it, Developer ID signed, into /Applications
+moon run app:diagnose  # what the installed app is doing, and its log
 moon run app:check     # flutter analyze, then the UI tests
 moon run app:ui-test   # the UI tests alone
 ```
@@ -270,7 +271,20 @@ A Windows share target (which needs MSIX packaging) is still to come.
 Each part of the app logs through a `Logger` of its own ([log.dart](packages/desktop/lib/log.dart)):
 `youtube`, `youtube.http`, `youtube.js` (YouTube.js's own log), `youtube.bundle` (YouTube.js releases), `podcasts`, `rss`, `player`,
 `downloads`, `storage`, `links`. Outside release builds, records of level FINE and up print to
-`flutter run`'s console and go to DevTools' Logging view; warnings and up go there in release.
+`flutter run`'s console and go to DevTools' Logging view.
+
+Release builds can be asked too. Every build keeps records of level FINER and up on the device, in
+`logs/listenjar.log` in the app's support directory (2 MB, and the 2 MB before it in
+`listenjar.1.log`), with links' queries cut off. `moon run app:diagnose` has the installed macOS app
+write what it's doing (the answer of `ext.listenjar.state`, and traced work not finished) and prints
+that and the end of the log; `-- dev` asks the debug app, and `LINES=1000` prints more. It asks with
+SIGUSR1, which any app on macOS or Linux answers in `logs/state.json`. On a phone, Settings → Privacy →
+Save a diagnostic log shares both.
+
+What fails to play says why there: the stream server logs each try at what the network failed to
+bring (`stream`), a refused link logs which IP version it was for and went over (`transfer`), and the
+player logs the cause behind libmpv's "loading failed".
+
 `traced()` wraps slow work (each YouTube request, resolving a video, a feed refresh): it logs how
 long the work took and how it ended, shows it as a task in DevTools' Performance view and the
 VM timeline (Chrome trace JSON), and warns every 10 s while it waits.
@@ -330,4 +344,4 @@ forgets it.
 Feeds and episode files come from each podcast's own host. Podcast search and the charts go to
 Apple's directory (`itunes.apple.com`, `rss.marketingtools.apple.com`), and YouTube search and
 videos to YouTube. The Listenjar API only when you're signed in. Nothing else: no telemetry,
-tracing or crash reports. The [README](README.md#privacy) says the same for listeners.
+tracing or crash reports; the log stays on the device. The [README](README.md#privacy) says the same for listeners.

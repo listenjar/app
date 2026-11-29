@@ -48,7 +48,8 @@ app you use. The [paid plans](https://listenjar.com) pay for their storage.
 
 The app fetches each show's feed and episodes from the show's own host, searches Apple's podcast
 directory and YouTube, and talks to Listenjar only when you're signed in. Nothing else: no
-tracking, analytics or crash reports.
+tracking, analytics or crash reports. A log of what it did lately stays on your device, and leaves
+it only if you save it from Settings and send it to someone.
 
 ## For developers
 

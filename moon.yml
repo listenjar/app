@@ -198,6 +198,17 @@ tasks:
       runInCI: false
       outputStyle: stream
       os: macos
+  diagnose:
+    description: >-
+      Print what the installed macOS app is doing and the end of its log, release builds included
+      (tool/diagnose-macos.sh); `-- dev` asks the debug app.
+    command: tool/diagnose-macos.sh
+    inputs: []
+    options:
+      cache: false
+      runInCI: false
+      outputStyle: stream
+      os: macos
   package-macos:
     description: >-
       Build the release macOS app with Sparkle's update key and package it as a DMG

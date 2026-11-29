@@ -45,6 +45,7 @@ Future<void> main([List<String> arguments = const []]) async {
   IncomingLinks? links;
   startLogging(state: () => appState(services, links), control: (parameters) => control(services, parameters));
   WidgetsFlutterBinding.ensureInitialized();
+  unawaited(keepLog());
   links = IncomingLinks(arguments);
   // The YouTube session starts now, so the first search doesn't wait for it.
   final youtube = YouTubeService()

@@ -10,6 +10,7 @@ import 'package:share_plus/share_plus.dart';
 
 import 'cloud.dart' show AccountPanel;
 import 'library.dart';
+import 'log.dart' show diagnosticLog;
 import 'marks.dart';
 import 'menu.dart';
 import 'now_playing.dart' show speedLabel;
@@ -123,6 +124,15 @@ final class SettingsPage extends StatelessWidget {
             'No telemetry, tracing or crash reports.',
             style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: brand.fgSoft),
           ),
+          const SizedBox(height: 14),
+          _group([
+            _action(
+              context,
+              'Save a diagnostic log',
+              'What the app did lately, searches and episode titles included, for when something doesn’t play. It stays on this device unless you send it to someone.',
+              () => unawaited(exportLog(context)),
+            ),
+          ]),
         ]);
       },
     );
@@ -289,20 +299,37 @@ Future<void> importOpml(BuildContext context) async {
 
 Future<void> exportOpml(BuildContext context) async {
   final podcasts = Services.of(context).podcasts;
-  final data = XFile.fromData(utf8.encode(podcasts.exportOpml()), mimeType: 'text/x-opml', name: 'Listenjar.opml');
+  await _save(context, podcasts.exportOpml(), 'Listenjar.opml', 'text/x-opml', _opml, 'Exported your shows.');
+}
+
+const _text = XTypeGroup(label: 'Text', extensions: ['txt'], uniformTypeIdentifiers: ['public.plain-text'], mimeTypes: ['text/plain']);
+
+Future<void> exportLog(BuildContext context) async {
+  final log = await diagnosticLog();
+  if (!context.mounted) return;
+  await _save(context, log, 'Listenjar log.txt', 'text/plain', _text, 'Saved the log.');
+}
+
+/// Saves [text] where the listener says.
+Future<void> _save(BuildContext context, String text, String name, String mimeType, XTypeGroup type, String saved) async {
+  final data = XFile.fromData(utf8.encode(text), mimeType: mimeType, name: name);
   // Phones have no save dialog: the share sheet saves to Files or Drive,
-  // or hands the file to another podcast app.
+  // or hands the file to another app.
   if (Platform.isAndroid || Platform.isIOS) {
     final box = context.findRenderObject() as RenderBox?;
     await SharePlus.instance.share(ShareParams(
       files: [data],
-      fileNameOverrides: const ['Listenjar.opml'],
+      fileNameOverrides: [name],
       sharePositionOrigin: box == null ? null : box.localToGlobal(Offset.zero) & box.size,
     ));
     return;
   }
-  final where = await getSaveLocation(suggestedName: 'Listenjar.opml', acceptedTypeGroups: const [_opml]);
+  final where = await getSaveLocation(suggestedName: name, acceptedTypeGroups: [type]);
   if (where == null) return;
-  await data.saveTo(where.path);
-  if (context.mounted) tell(context, 'Exported your shows.');
+  try {
+    await data.saveTo(where.path);
+    if (context.mounted) tell(context, saved);
+  } on FileSystemException catch (e) {
+    if (context.mounted) tell(context, 'Couldn’t save that file: ${e.osError?.message ?? e.message}');
+  }
 }
