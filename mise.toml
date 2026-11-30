@@ -9,10 +9,10 @@ shorebird = "./tool/mise-shorebird"
 # Flutter: the app, on macOS, Windows, Linux and Android.
 flutter = "3.50.1"
 # Shorebird: the release builds, and the patches they take (DEVELOPMENT.md's
-# Patches), with Shorebird's own copy of the Flutter above. `commit` is what its
-# version's tag is at (tool/mise-shorebird). Its servers stop taking old
-# versions over time.
-shorebird = { version = "1.6.149", commit = "eff09353ee106500fb520d516e129b35c42c6fed" }
+# Patches), with Shorebird's own copy of the Flutter above. Another version
+# needs its commit in tool/mise-shorebird. Its servers stop taking old versions
+# over time.
+shorebird = "1.6.149"
 # Node and aube: the YouTube.js fork's bundle (app:bundle, app:scripts)
 # and the pricing codegen (tool/pricing-dart.ts).
 node = "26"
