@@ -23,6 +23,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'artwork.dart' show UnreadablePicture, artworkExtensions;
 import 'backend/api.dart' show Episode, Feed, FeedVisibility, Plan, SourceKind;
 import 'cloud.dart' show StorageFullNotice, failure, listenIn, podcastApps, removeCloudFeed;
+import 'features.dart';
 import 'free_plan.dart';
 import 'hosted_feed.dart';
 import 'keys.dart';
@@ -97,9 +98,11 @@ final class _ShowPageState extends State<ShowPage> {
   @override
   void initState() {
     super.initState();
-    unawaited(podcastApps.then((apps) {
-      if (mounted) setState(() => _apps = apps);
-    }));
+    if (listenInOtherApps) {
+      unawaited(podcastApps.then((apps) {
+        if (mounted) setState(() => _apps = apps);
+      }));
+    }
     if (widget.link case final link?) unawaited(_open(link));
     _youtubeFocus.addListener(_changed);
   }

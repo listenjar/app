@@ -331,12 +331,14 @@ the corners itself.
 
 ## Configuration
 
-There are two configurations, in [config.dart](packages/desktop/lib/config.dart), and nothing
-else to set:
+There are two configurations, in [config.dart](packages/desktop/lib/config.dart), and no
+settings besides them:
 
 - Debug builds call a local backend on `http://localhost:8787` and sign in through the local
   website on `http://localhost:3000`.
 - Release builds call `https://api.listenjar.com` and sign in through `https://listenjar.com`.
+
+What is built but not offered is behind a flag in [features.dart](packages/desktop/lib/features.dart).
 
 ## Design
 

@@ -16,6 +16,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'account.dart';
 import 'backend/api.dart';
+import 'features.dart';
 import 'feeds.dart';
 import 'marks.dart';
 import 'menu.dart';
@@ -99,8 +100,9 @@ Future<void> removeCloudFeed(BuildContext context, Feed feed) async {
 final podcastApps = installedPodcastApps();
 
 /// "Listen in", a group in a show's More menu: the podcast apps on this
-/// device in [apps], then copying the link. Until the feed's first episode
-/// is uploaded it has no RSS, so the group says it waits.
+/// device in [apps], then copying the link. Without [listenInOtherApps] it is
+/// "Feed link", and only copies it. Until the feed's first episode is
+/// uploaded it has no RSS, so the group says it waits.
 List<Widget> listenIn(BuildContext context, Feed feed, List<PodcastApp> apps) {
   Widget icon(String asset) => ClipRRect(
     borderRadius: BorderRadius.circular(5),
@@ -108,11 +110,11 @@ List<Widget> listenIn(BuildContext context, Feed feed, List<PodcastApp> apps) {
   );
   final rss = feed.rssUrl;
   return [
-    const MenuHeader('Listen in'),
+    const MenuHeader(listenInOtherApps ? 'Listen in' : 'Feed link'),
     if (rss == null)
       const MenuEntry('Ready once the first episode is uploaded')
     else ...[
-      for (final app in apps)
+      if (listenInOtherApps) for (final app in apps)
         MenuEntry(app.web ? '${app.title} (web)' : app.title, leading: icon(app.icon), onPressed: () => openInPodcastApp(app, rss)),
       MenuEntry('Copy feed link', leading: icon(podcastAppIcon('rss')), onPressed: () async {
         await Clipboard.setData(ClipboardData(text: rss));
