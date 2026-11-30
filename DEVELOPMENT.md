@@ -370,6 +370,13 @@ person went for a code listens on the port again. The token lives in the system 
 (Keychain, Credential Manager, Secret Service or the Android Keystore); "Sign out" revokes and
 forgets it.
 
+The macOS app runs on macOS 13.0, the oldest Flutter compiles native code for, but the passkeys
+plugin needs 13.5: below it the runner registers none
+([AppDelegate.swift](packages/desktop/macos/Runner/AppDelegate.swift)) and the app offers the
+other two. A new minimum goes in three places: `MACOSX_DEPLOYMENT_TARGET` in the Xcode project,
+`minimumSystem` in [release.ts](tool/release.ts), which Sparkle reads, and the website's
+download page (`apps/web/src/lib/downloads.ts` in the monorepo).
+
 ## What the app talks to
 
 Feeds and episode files come from each podcast's own host. Podcast search and the charts go to

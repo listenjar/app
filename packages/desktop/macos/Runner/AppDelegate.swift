@@ -1,6 +1,7 @@
 import Cocoa
 import FlutterMacOS
 import Sparkle
+import passkeys_darwin
 
 @main
 class AppDelegate: FlutterAppDelegate {
@@ -35,8 +36,9 @@ class AppDelegate: FlutterAppDelegate {
   // lib/shared_links.dart.
   //
   // The link comes from the browser or the Share menu, which is in front and
-  // never yields to us, so NSApp.activate()'s cooperative activation leaves
-  // the window behind it: the listener sent it here, so take the front.
+  // never yields to us, so NSApp.activate()'s cooperative activation (macOS
+  // 14 on) leaves the window behind it: the listener sent it here, so take
+  // the front.
   override func application(_ application: NSApplication, open urls: [URL]) {
     super.application(application, open: urls)
     urls.filter { $0.host == "open" }.forEach { SharedLinks.shared?.open($0.absoluteString) }
@@ -66,7 +68,13 @@ class AppDelegate: FlutterAppDelegate {
       window.deminiaturize(nil)
       window.makeKeyAndOrderFront(nil)
     }
-    let activate = { takeFront ? NSApp.activate(ignoringOtherApps: true) : NSApp.activate() }
+    let activate = {
+      if !takeFront, #available(macOS 14, *) {
+        NSApp.activate()
+      } else {
+        NSApp.activate(ignoringOtherApps: true)
+      }
+    }
     activate()
     // Back from the menu bar only (lib/tray.dart), the Dock icon's return
     // lands on the next turn of the run loop, and activating before it
@@ -197,5 +205,17 @@ final class Updates: NSObject {
     let item = NSMenuItem(title: "Check for Updates…", action: controller == nil ? nil : NSSelectorFromString("checkForUpdates:"), keyEquivalent: "")
     item.target = controller
     menu.insertItem(item, at: min(1, menu.numberOfItems))
+  }
+}
+
+/// The passkeys plugin for GeneratedPluginRegistrant.swift, which Flutter
+/// writes with no version check: in this module the name is this one's, not
+/// the import's. The real one needs macOS 13.5; below it nothing is
+/// registered, and lib/signin.dart's passkeysAvailable offers no passkey.
+enum PasskeysPlugin {
+  static func register(with registrar: FlutterPluginRegistrar) {
+    if #available(macOS 13.5, *) {
+      passkeys_darwin.PasskeysPlugin.register(with: registrar)
+    }
   }
 }

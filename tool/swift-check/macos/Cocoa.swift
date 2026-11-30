@@ -11,7 +11,9 @@ open class NSWindow: NSResponder {
 open class NSApplication: NSResponder {
   public enum ActivationPolicy { case regular, accessory, prohibited }
   @discardableResult open func setActivationPolicy(_ policy: ActivationPolicy) -> Bool { true }
+  open func activationPolicy() -> ActivationPolicy { .regular }
   open func activate() {}
+  open func activate(ignoringOtherApps flag: Bool) {}
 }
 
 public let NSApp = NSApplication()

@@ -15,6 +15,7 @@ open class FlutterMethodCall: NSObject {
 }
 
 public protocol FlutterBinaryMessenger: AnyObject {}
+public protocol FlutterPluginRegistrar: AnyObject {}
 
 open class FlutterMethodChannel: NSObject {
   public init(name: String, binaryMessenger messenger: FlutterBinaryMessenger) {}

@@ -373,16 +373,18 @@ Future<String> turnstileInBrowser(Future<void> Function(Uri) open, CancellationT
   }
 }
 
-/// Whether this device has a passkey prompt the app can use. The app's
-/// minimums (macOS 15, iOS 18, Android 9 / API 28) all have one, but there
-/// it serves only listenjar.com, and only to a build listenjar.com vouches
-/// for (/.well-known/apple-app-site-association, assetlinks.json): a debug
-/// build signs in to localhost, which none of them will. Windows needs
-/// Windows Hello's WebAuthn.
+/// Whether this device has a passkey prompt the app can use. iOS and Android
+/// have one at the app's minimums (iOS 18, Android 9 / API 28). macOS has one
+/// from 13.5, above the app's 13.0: below it the runner registers no plugin
+/// (macos/Runner/AppDelegate.swift), so asking throws. On all three it serves
+/// only listenjar.com, and only to a build listenjar.com vouches for
+/// (/.well-known/apple-app-site-association, assetlinks.json): a debug build
+/// signs in to localhost, which none of them will. Windows needs Windows
+/// Hello's WebAuthn.
 Future<bool> passkeysAvailable() async {
-  if (kIsWeb) return false;
-  if (Platform.isMacOS || Platform.isIOS || Platform.isAndroid) return !kDebugMode;
-  if (!Platform.isWindows) return false;
+  if (kIsWeb || Platform.isLinux) return false;
+  if (kDebugMode && !Platform.isWindows) return false;
+  if (Platform.isIOS || Platform.isAndroid) return true;
   try {
     return (await PasskeysPlatform.instance.getAvailability()).hasPasskeySupport;
   } on PlatformException {

@@ -57,7 +57,7 @@ const windowsUpdater: Updater = { seed: "WINDOWS_UPDATE_SEED_BASE64", key: "WIND
 const platforms: Record<string, { suffix: string; updater?: Updater }> = {
   macos: {
     suffix: ".dmg",
-    updater: { seed: "MACOS_UPDATE_SEED_BASE64", key: "MACOS_UPDATE_PUBLIC_KEY", minimumSystem: "12.0" },
+    updater: { seed: "MACOS_UPDATE_SEED_BASE64", key: "MACOS_UPDATE_PUBLIC_KEY", minimumSystem: "13.0" },
   },
   "windows-x64": { suffix: "-setup.exe", updater: windowsUpdater },
   "windows-arm64": { suffix: "-setup.exe", updater: windowsUpdater },
