@@ -23,13 +23,18 @@
 //
 // Release notes: a commit that changes something a listener sees or does
 // carries a `Release-note:` trailer, one line per change, written for
-// listeners. A release's notes are those trailers from the
-// commits since the previous release; the GitHub release and TestFlight's
-// What to Test both show them. Commit subjects are written for developers and
-// never reach listeners.
+// listeners. A release's notes are those trailers from the commits since the
+// newest release published on GitHub before it, so a release cancelled before
+// it was published leaves its notes to the next one; the GitHub release and
+// TestFlight's What to Test both show them. Commit subjects are written for
+// developers and never reach listeners. `minor-notes` is null but for the first
+// release published of a minor version, whose What to Test covers all of it
+// (testflight.ts). `notes`, `minor-notes` and `publish` ask `gh`, which takes
+// GH_TOKEN in Actions, what was published.
 //
 //   node tool/release.ts identity [tag]
 //   node tool/release.ts notes [tag]
+//   node tool/release.ts minor-notes [tag]
 //   node tool/release.ts prepare <platform> <payload> <directory>
 //   node tool/release.ts verify <directory>
 //   node tool/release.ts publish <directory>
@@ -86,14 +91,14 @@ async function identity(tag?: string): Promise<Release> {
 const git = (...args: string[]) => execFileSync("git", args, { encoding: "utf8" }).trim()
 
 /**
- * What changed for listeners in [release]: the `Release-note:` trailers of the
- * commits since the previous release, oldest first. Each tag sits on its own
- * "Release vX.Y.Z" commit, whose parent is the source commit it released, so
- * the previous release is the newest other tag whose source commit [release]
- * contains.
+ * The tags of the published releases before [release], newest first. Each tag
+ * sits on its own "Release vX.Y.Z" commit, whose parent is the source commit it
+ * released, so they are the other tags with a published GitHub release whose
+ * source commit [release] contains. A tag alone only reserves its version: a
+ * newer push cancels a release still building.
  */
-function releaseNotes(release: Release): string[] {
-  const contains = (tag: string) => {
+function* publishedBefore(release: Release): Generator<string> {
+  function contains(tag: string) {
     try {
       execFileSync("git", ["merge-base", "--is-ancestor", `${tag}^`, release.commit])
       return true
@@ -101,14 +106,50 @@ function releaseNotes(release: Release): string[] {
       return false
     }
   }
-  const previous = git("tag", "--list", "v*", "--sort=-v:refname")
-    .split("\n")
-    .find(tag => /^v\d+\.\d+\.\d+$/.test(tag) && git("rev-parse", `${tag}^{commit}`) !== release.commit && contains(tag))
-  const range = previous ? `${previous}..${release.commit}` : release.commit
-  return git("log", "--reverse", "--no-merges", "--format=%(trailers:key=Release-note,valueonly,unfold)", range)
+  const published = new Set(
+    String(gh("release", "list", "--exclude-drafts", "--limit", "10000", "--json", "tagName", "--jq", ".[].tagName")).split("\n"),
+  )
+  for (const tag of git("tag", "--list", "v*", "--sort=-v:refname").split("\n")) {
+    if (!/^v\d+\.\d+\.\d+$/.test(tag) || !published.has(tag)) continue
+    if (git("rev-parse", `${tag}^{commit}`) !== release.commit && contains(tag)) yield tag
+  }
+}
+
+/** The `Release-note:` trailers of [release]'s commits since the tag [previous], oldest first. */
+const notesSince = (previous: string | undefined, release: Release): string[] =>
+  git(
+    "log",
+    "--reverse",
+    "--no-merges",
+    "--format=%(trailers:key=Release-note,valueonly,unfold)",
+    previous ? `${previous}..${release.commit}` : release.commit,
+  )
     .split("\n")
     .map(line => line.trim())
     .filter(Boolean)
+
+/** What changed for listeners in [release]: its notes since the previous published release. */
+function releaseNotes(release: Release): string[] {
+  const [previous] = publishedBefore(release)
+  return notesSince(previous, release)
+}
+
+const minorOf = (tag: string) => tag.split(".", 2).join(".")
+
+/**
+ * What changed for listeners in the minor (or major) version [release] starts:
+ * its notes since the release that started the previous one. Null when a
+ * release of this minor version was published before. Usually X.Y.0 starts it,
+ * or the next patch when X.Y.0 was cancelled.
+ */
+function minorNotes(release: Release): string[] | null {
+  let start: string | undefined
+  for (const tag of publishedBefore(release)) {
+    if (minorOf(tag) === minorOf(release.tag)) return null
+    if (start && minorOf(tag) !== minorOf(start)) break
+    start = tag
+  }
+  return [...new Set(notesSince(start, release))]
 }
 
 const assetName = (release: Release, platform: Platform) =>
@@ -352,6 +393,8 @@ if (command === "identity") {
   }
 } else if (command === "notes") {
   console.log(JSON.stringify(releaseNotes(await identity(args[0]))))
+} else if (command === "minor-notes") {
+  console.log(JSON.stringify(minorNotes(await identity(args[0]))))
 } else if (command === "prepare" && args.length === 3) {
   await prepare(args[0], args[1], args[2])
 } else if (command === "verify" && args.length === 1) {
@@ -359,5 +402,5 @@ if (command === "identity") {
 } else if (command === "publish" && args.length === 1) {
   await publish(args[0])
 } else {
-  throw new Error("Usage: release.ts identity [tag] | notes [tag] | prepare PLATFORM PAYLOAD DIRECTORY | verify DIRECTORY | publish DIRECTORY")
+  throw new Error("Usage: release.ts identity [tag] | notes [tag] | minor-notes [tag] | prepare PLATFORM PAYLOAD DIRECTORY | verify DIRECTORY | publish DIRECTORY")
 }

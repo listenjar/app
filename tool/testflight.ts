@@ -1,11 +1,11 @@
 // Sends a release's iOS build to TestFlight: uploads the .ipa that
 // tool/package-ios.sh exported, waits for App Store Connect to process it,
-// sets its What to Test to the release's notes (`tool/release.ts notes`), or to
-// everything since the last minor version on a new one (X.Y.0), adds
-// it to the external "Public" group, whose public link takes up to 10,000
-// testers, and submits it to Beta App Review, after which that group can
-// install it. Each step it finds already done it skips, so a rerun picks up
-// where a failed one stopped.
+// sets its What to Test to the release's notes (`tool/release.ts notes`), or on
+// the first release of a minor version to everything since the one that started
+// the last (`tool/release.ts minor-notes`), adds it to the external "Public"
+// group, whose public link takes up to 10,000 testers, and submits it to Beta
+// App Review, after which that group can install it. Each step it finds already
+// done it skips, so a rerun picks up where a failed one stopped.
 //
 //   node tool/testflight.ts <ipa>
 //
@@ -66,30 +66,17 @@ async function once404sClear<T>(step: () => Promise<T>): Promise<T> {
 
 const ipa = process.argv[2] ?? (() => { throw new Error("Usage: node tool/testflight.ts <ipa>") })()
 const node = (...args: string[]) => JSON.parse(execFileSync("node", ["tool/release.ts", ...args], { encoding: "utf8" }))
-const git = (...args: string[]) => execFileSync("git", args, { encoding: "utf8" }).trim()
 const { version, build } = node("identity")
 
 // Every push to master is a release, several a day, so TestFlight would email
 // and push every tester (customers, and you) for each. Only a new minor or
-// major version tells them: X.Y.0, started by raising the base in
-// pubspec.yaml (tool/release.dart). Every other build still reaches TestFlight
-// and its automatic updates, silently.
-const minor = /^\d+\.\d+\.0$/.test(version)
-
-/** The Release-note lines of the commits since the newest older X.Y.0 tag. */
-function sinceLastMinor(): string[] | undefined {
-  const older = (tag: string) => {
-    const [a, b] = [tag.slice(1), version].map(v => v.split(".").map(Number))
-    return a[0]! < b[0]! || (a[0] === b[0] && a[1]! < b[1]!)
-  }
-  const previous = git("tag", "--list", "v*", "--sort=-v:refname").split("\n")
-    .find(tag => /^v\d+\.\d+\.0$/.test(tag) && older(tag))
-  if (!previous) return undefined
-  return git("log", "--reverse", "--no-merges", "--format=%(trailers:key=Release-note,valueonly,unfold)", `${previous}..HEAD`)
-    .split("\n").map(line => line.trim()).filter(Boolean)
-    .filter((line, i, lines) => lines.indexOf(line) === i)
-}
-const changes: string[] = (minor && sinceLastMinor()) || node("notes")
+// major version tells them, with the first release of it to be published:
+// X.Y.0, started by raising the base in pubspec.yaml (tool/release-tag.sh), or
+// the next one when that was cancelled. Every other build still reaches
+// TestFlight and its automatic updates, silently.
+const minorNotes: string[] | null = node("minor-notes")
+const minor = minorNotes !== null
+const changes: string[] = minorNotes ?? node("notes")
 
 // TestFlight shows the version and build above What to Test, which takes 4,000
 // characters: a minor version's long list keeps its newest lines.

@@ -220,11 +220,16 @@ Every push to master releases the app:
    Connect's TestFlight tab. The GitHub release doesn't wait for the ios job. macOS stays on
    the DMG above, one download link and Sparkle updates.
 
-A release's notes are the `Release-note:` trailers of the commits since the previous release
-(`node tool/release.ts notes`), written for listeners: a commit that changes what they see or do
-ends with one per change, and other commits carry none. The GitHub release lists them, and
-TestFlight shows them as What to Test. Commit subjects are written for developers and never
-reach listeners.
+A release's notes are the `Release-note:` trailers of the commits since the newest release published
+on GitHub before it (`node tool/release.ts notes`, which asks `gh`), written for listeners: a commit
+that changes what they see or do ends with one per change, and other commits carry none. A release
+cancelled before it was published leaves its notes to the next one. The GitHub release lists them,
+and TestFlight shows them as What to Test, where a build whose GitHub release was cancelled may have
+shown some of them already. Commit subjects are written for developers and never reach listeners.
+
+TestFlight tells testers only of the first release published of a minor or major version: X.Y.0, or
+the next one when that was cancelled. Its What to Test lists the notes since the first release
+published of the version before (`node tool/release.ts minor-notes`).
 
 Secrets live only in GitHub and, on a Mac, in `~/.secrets/listenjar`; never in this repo. On
 GitHub they are in the `desktop-release` environment, which only `v*` tags can use, so the
