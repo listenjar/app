@@ -289,17 +289,10 @@ tasks:
       os: macos
       shell: false
   # Releases (DEVELOPMENT.md's Releases): .github/workflows/version.yaml runs
-  # release-prepare on every push to master, which tags the next version, then
+  # tool/release-tag.sh on every push to master, which tags the next version, then
   # dispatches release.yaml on that tag, which runs package-<platform> on each
   # platform's runner into build/release/ (Windows runs tool/package-windows.ps1
   # itself: moon's bash task scripts don't run there).
-  release-prepare:
-    description: Reserve the next version tag for the pushed master commit (GitHub Actions only).
-    command: dart tool/release.dart prepare
-    inputs: []
-    options:
-      cache: false
-      runInCI: true
   package-linux:
     description: Build and package build/release/Listenjar-<version>-linux-x64.tar.gz.
     deps: [~:codegen, ~:scripts, ~:engine-linux]

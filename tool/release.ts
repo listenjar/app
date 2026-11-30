@@ -13,7 +13,7 @@
 //
 // pubspec.yaml's `version: X.Y.Z+N` is the release: tag vX.Y.Z, shown as
 // X.Y.Z, and N is the build number both updaters compare, so N only grows
-// (`dart tool/release.dart prepare` reserves each). macOS and Windows sign
+// (tool/release-tag.sh reserves each). macOS and Windows sign
 // their payload with their own Ed25519 seed, and the apps carry the matching
 // public key (macos/Runner/Info.plist, windows/runner/updates.h). Android
 // needs no key of its own: Android installs an update only when it is signed

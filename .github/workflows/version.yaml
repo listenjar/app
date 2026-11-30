@@ -1,10 +1,10 @@
 # Every push to master: reserve the next version and release it.
 #
-# `dart tool/release.dart prepare` commits the version bump on top of the
-# pushed commit as "Release vX.Y.Z" and pushes only its tag (master never
-# moves), then this dispatches release.yaml on that tag, which builds every
-# platform and publishes the release. A tag pushed with the workflow's token
-# starts no workflow, hence the dispatch.
+# tool/release-tag.sh commits the version bump on top of the pushed commit as
+# "Release vX.Y.Z" and pushes only its tag (master never moves), then this
+# dispatches release.yaml on that tag, which builds every platform and
+# publishes the release. A tag pushed with the workflow's token starts no
+# workflow, hence the dispatch.
 name: Version
 
 on:
@@ -29,21 +29,9 @@ jobs:
       actions: write
     steps:
       - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-          filter: blob:none
-      - uses: actions/cache@v6
-        with:
-          path: ~/.cache/mise/downloads-cas
-          key: mise-downloads-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mise.lock') }}
-      - uses: jdx/mise-action@v5
-        with:
-          version: '2026.11.11'
-          install_args: flutter
-          cache: false
       - name: Tag the next version
         id: version
-        run: dart tool/release.dart prepare
+        run: tool/release-tag.sh
       # Still dispatches a tag already pushed when a newer push cancels this,
       # so the newer push's release is what cancels it, as with any other.
       - name: Release the tag

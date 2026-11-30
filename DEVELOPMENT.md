@@ -186,8 +186,8 @@ shell runs it ([tool/flutter-macos.sh](tool/flutter-macos.sh)), and runs nothing
 
 Every push to master releases the app:
 
-1. [version.yaml](.github/workflows/version.yaml) runs `app:release-prepare`
-   ([tool/release.dart](tool/release.dart)), which takes the next version: the next patch above
+1. [version.yaml](.github/workflows/version.yaml) runs
+   [tool/release-tag.sh](tool/release-tag.sh), which takes the next version: the next patch above
    the newest `vX.Y.Z` tag, or the `version:` in [packages/desktop/pubspec.yaml](packages/desktop/pubspec.yaml)
    when that is newer, with the next build number (Android's versionCode, and what the updaters
    compare). It commits the bump as `Release vX.Y.Z` on top of the pushed commit, with a
