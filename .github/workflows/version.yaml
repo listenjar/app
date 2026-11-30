@@ -1,36 +1,43 @@
-# Every push to master: reserve the next version and release it.
+# Every push to master: patch the release that's out, or make the next one.
 #
-# tool/release-tag.sh commits the version bump on top of the pushed commit as
-# "Release vX.Y.Z" and pushes only its tag (master never moves), then this
-# dispatches release.yaml on that tag, which builds every platform and
-# publishes the release. A tag pushed with the workflow's token starts no
-# workflow, hence the dispatch.
+# tool/release-tag.sh decides which, commits the version on top of the pushed
+# commit as "Release vX.Y.Z" or "Patch vX.Y.Z-patch.N" and pushes only its tag
+# (master never moves), then this dispatches release.yaml on that tag, which
+# builds every platform and publishes the release or the patch. A tag pushed
+# with the workflow's token starts no workflow, hence the dispatch.
+#
+# Dispatched, by hand or by a patch that failed (release.yaml), it makes a
+# release of master.
 name: Version
 
 on:
   push:
     branches: [master]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 # One at a time, and a newer push cancels the one before it: only the newest
-# master commit gets a release.
+# master commit gets a release or a patch, with all the cancelled ones' changes.
 concurrency:
   group: version
   cancel-in-progress: true
 
 jobs:
   prepare:
-    name: Reserve the next version
+    name: Reserve the next version or patch
     runs-on: ubuntu-24.04
     permissions:
       contents: write
       actions: write
     steps:
       - uses: actions/checkout@v7
-      - name: Tag the next version
+      - name: Tag the next version or patch
         id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE: ${{ github.event_name == 'workflow_dispatch' }}
         run: tool/release-tag.sh
       # Still dispatches a tag already pushed when a newer push cancels this,
       # so the newer push's release is what cancels it, as with any other.

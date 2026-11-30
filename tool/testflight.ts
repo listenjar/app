@@ -8,6 +8,10 @@
 // done it skips, so a rerun picks up where a failed one stopped.
 //
 //   node tool/testflight.ts <ipa>
+//   node tool/testflight.ts reaches
+//
+// `reaches` fails unless pubspec.yaml's release reaches that group, or will once
+// Apple has reviewed it: a patch of it (tool/build.ts) reaches no one otherwise.
 //
 //   APP_STORE_CONNECT_KEY_ID, APP_STORE_CONNECT_ISSUER_ID  an App Store Connect
 //   APP_STORE_CONNECT_KEY_PATH                             API key (Admin) and its .p8
@@ -64,9 +68,26 @@ async function once404sClear<T>(step: () => Promise<T>): Promise<T> {
   }
 }
 
-const ipa = process.argv[2] ?? (() => { throw new Error("Usage: node tool/testflight.ts <ipa>") })()
+const ipa = process.argv[2] ?? (() => { throw new Error("Usage: node tool/testflight.ts <ipa>|reaches") })()
 const node = (...args: string[]) => JSON.parse(execFileSync("node", ["tool/release.ts", ...args], { encoding: "utf8" }))
 const { version, build } = node("identity")
+
+const [app] = await list(`/v1/apps?filter[bundleId]=${bundleId}&fields[apps]=bundleId`)
+if (!app) throw new Error(`No App Store Connect app for ${bundleId}`)
+
+const find = async () => (await list(`/v1/builds?filter[app]=${app.id}&filter[version]=${build}`
+  + `&filter[preReleaseVersion.version]=${version}&fields[builds]=processingState,version,expired`))[0]
+
+if (ipa === "reaches") {
+  const released = await find()
+  const submitted = released && (await api("GET", `/v1/builds/${released.id}/betaAppReviewSubmission`))?.data as Resource | null | undefined
+  const state = submitted?.attributes.betaReviewState
+  if (released?.attributes.expired !== false || !state || state === "REJECTED") {
+    throw new Error(`${version} (${build}) doesn't reach testers: ${released?.attributes.expired ? "expired" : state ?? "not in Beta App Review"}`)
+  }
+  console.log(`${version} (${build}) on TestFlight: ${state}`)
+  process.exit()
+}
 
 // Every push to master is a release, several a day, so TestFlight would email
 // and push every tester (customers, and you) for each. Only a new minor or
@@ -86,12 +107,6 @@ const whatsNewOf = (lines: string[]) =>
 let kept = changes
 while (kept.length > 1 && whatsNewOf(kept).length > 4000) kept = kept.slice(1)
 const whatsNew = whatsNewOf(kept).slice(0, 4000)
-
-const [app] = await list(`/v1/apps?filter[bundleId]=${bundleId}&fields[apps]=bundleId`)
-if (!app) throw new Error(`No App Store Connect app for ${bundleId}`)
-
-const find = async () => (await list(`/v1/builds?filter[app]=${app.id}&filter[version]=${build}`
-  + `&filter[preReleaseVersion.version]=${version}&fields[builds]=processingState,version`))[0]
 
 let uploaded = await find()
 if (uploaded) {

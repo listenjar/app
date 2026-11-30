@@ -81,7 +81,8 @@ async function identity(tag?: string): Promise<Release> {
   if (!match) throw new Error("pubspec.yaml needs version: X.Y.Z+N")
   const [, version, build] = match
   const commit = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim()
-  if (tag && tag !== `v${version}`) throw new Error(`${tag} does not match pubspec.yaml's ${version}`)
+  // A patch's tag is its release's, and which patch of it (tool/release-tag.sh).
+  if (tag && tag.replace(/-patch\.[1-9]\d*$/, "") !== `v${version}`) throw new Error(`${tag} does not match pubspec.yaml's ${version}`)
   if (tag && execFileSync("git", ["rev-parse", `${tag}^{commit}`], { encoding: "utf8" }).trim() !== commit) {
     throw new Error(`${tag} does not point at the built commit`)
   }

@@ -4,7 +4,8 @@
 # both. Flutter builds for the machine it runs on, so build arm64 on Windows
 # on Arm. LISTENJAR_UPDATE_PUBLIC_KEY is the Ed25519 public key updates are
 # signed with; packages/youtubei's MinGW-w64 compiler for this architecture
-# must be installed (its README).
+# must be installed (its README). With SHOREBIRD_TOKEN, Shorebird builds it, to
+# take patches (tool/build.ts).
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 Set-Location (Split-Path $PSScriptRoot -Parent)
@@ -20,10 +21,8 @@ if (-not $env:LISTENJAR_UPDATE_PUBLIC_KEY) { throw 'Set LISTENJAR_UPDATE_PUBLIC_
 $release = node tool/release.ts identity | ConvertFrom-Json
 if ($LASTEXITCODE -ne 0) { throw 'pubspec.yaml has no release version.' }
 
-Push-Location packages/desktop
-flutter build windows --release "--dart-define=LISTENJAR_ANALYTICS=$env:LISTENJAR_ANALYTICS"
-if ($LASTEXITCODE -ne 0) { throw 'flutter build windows failed.' }
-Pop-Location
+node tool/build.ts release windows
+if ($LASTEXITCODE -ne 0) { throw 'The build failed.' }
 
 $payload = (Resolve-Path packages/desktop/build/windows/$arch/runner/Release).Path
 foreach ($file in 'listenjar.exe', 'WinSparkle.dll', 'libmpv-2.dll') {

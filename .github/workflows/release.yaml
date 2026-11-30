@@ -12,10 +12,20 @@
 # against passkeys.ts), which is also what lets Android install them over the
 # installed app.
 #
+# A vX.Y.Z-patch.N tag patches the release X.Y.Z with Shorebird instead: each
+# job builds as it would the release, on the same image with the same tools, and
+# sends the Dart that changed (`node tool/build.ts patch`). Every platform's
+# patch waits on the staging track until all of them are built, then promote
+# gives them to the installs; if any can't be built, the next version is released
+# in their place. A newer tag, of either kind, cancels this one's builds: what
+# it builds has their changes too (tool/release-tag.sh).
+#
 # Each build is given who to count its use as (LISTENJAR_ANALYTICS; lib/config.dart).
 # That, the signing secrets and the variables live in the desktop-release environment,
 # which only v* tags can use (apps/desktop-signing in listenjar/listenjar
 # fills it from ~/.secrets/listenjar/desktop-signing; DEVELOPMENT.md's "Releases").
+# SHOREBIRD_TOKEN is there too, given only to the steps that build: with it
+# they build what takes patches (tool/build.ts). Anyone can read these logs.
 name: Release
 on:
   push:
@@ -23,9 +33,9 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-# Only the newest release builds: version.yaml dispatches one per push to
-# master, in order, and each cancels the one before it. A publish already
-# under way finishes instead (see publish), and the newer run waits for it.
+# Only the newest release or patch builds: version.yaml dispatches one per push
+# to master, in order, and each cancels the one before it. A publish or promote
+# already under way finishes instead (see publish), and the newer run waits for it.
 # Branch dispatches, test builds that publish nothing, keep to their own group.
 concurrency:
   group: release-${{ github.ref_type }}
@@ -39,6 +49,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.identity.outputs.version }}
+      patch: ${{ github.ref_type == 'tag' && contains(github.ref_name, '-patch.') }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -68,6 +79,8 @@ jobs:
     needs: generate
     runs-on: macos-26
     environment: desktop-release
+    outputs:
+      patch: ${{ steps.patch.outputs.number }}
     env:
       LISTENJAR_UPDATE_PUBLIC_KEY: ${{ vars.MACOS_UPDATE_PUBLIC_KEY }}
       LISTENJAR_ANALYTICS: ${{ secrets.LISTENJAR_ANALYTICS }}
@@ -79,8 +92,15 @@ jobs:
       - uses: jdx/mise-action@v5
         with:
           version: ${{ env.MISE_VERSION }}
-          install_args: flutter node aube github:responsibleapi/oasmith aqua:moonrepo/moon
+          install_args: flutter shorebird node aube github:responsibleapi/oasmith aqua:moonrepo/moon
+      - name: Patch
+        id: patch
+        if: needs.generate.outputs.patch == 'true'
+        env:
+          SHOREBIRD_TOKEN: ${{ secrets.SHOREBIRD_TOKEN }}
+        run: moon run app:codegen app:scripts app:engine-macos && node tool/build.ts patch macos
       - name: Import the Developer ID certificate and notary key
+        if: needs.generate.outputs.patch != 'true'
         env:
           MACOS_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
           MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
@@ -93,12 +113,17 @@ jobs:
         run: bash tool/macos-signing.sh setup
       # https://github.com/actions/runner-images/issues/14924
       - name: Fetch notarization tickets over TCP
+        if: needs.generate.outputs.patch != 'true'
         run: |
           echo 'block return out quick proto udp from any to any port 443' | sudo pfctl -f -
           sudo pfctl -E
       - name: Build, sign, notarize and package the DMG
+        if: needs.generate.outputs.patch != 'true'
+        env:
+          SHOREBIRD_TOKEN: ${{ secrets.SHOREBIRD_TOKEN }}
         run: moon run app:package-macos
       - name: Sign the DMG for Sparkle and write its appcast
+        if: needs.generate.outputs.patch != 'true'
         env:
           MACOS_UPDATE_PUBLIC_KEY: ${{ vars.MACOS_UPDATE_PUBLIC_KEY }}
           MACOS_UPDATE_SEED_BASE64: ${{ secrets.MACOS_UPDATE_SEED_BASE64 }}
@@ -106,12 +131,13 @@ jobs:
           node tool/release.ts prepare macos
           "build/release/Listenjar-${{ needs.generate.outputs.version }}-macos.dmg" release-macos
       - uses: actions/upload-artifact@v7
+        if: needs.generate.outputs.patch != 'true'
         with:
           name: release-macos
           path: release-macos/*
           if-no-files-found: error
       - name: Remove the keychain and credentials
-        if: always()
+        if: always() && needs.generate.outputs.patch != 'true'
         run: bash tool/macos-signing.sh cleanup
 
   # x64 and arm64, each on its own architecture: Flutter builds Windows only
@@ -121,6 +147,10 @@ jobs:
     needs: generate
     runs-on: ${{ matrix.runner }}
     environment: desktop-release
+    # A patch number each: a device takes the newest for its own architecture.
+    outputs:
+      patch-x64: ${{ matrix.arch == 'x64' && steps.patch.outputs.number || '' }}
+      patch-arm64: ${{ matrix.arch == 'arm64' && steps.patch.outputs.number || '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -159,7 +189,7 @@ jobs:
       - uses: jdx/mise-action@v5
         with:
           version: ${{ env.MISE_VERSION }}
-          install_args: ${{ matrix.arch == 'x64' && 'flutter node' || 'node' }}
+          install_args: ${{ matrix.arch == 'x64' && 'flutter shorebird node' || 'shorebird node' }}
       # Flutter publishes no arm64 Windows SDK; its checkout fetches the arm64
       # Dart SDK on first run. The same version mise.toml pins.
       - name: Install Flutter from its tag
@@ -181,7 +211,14 @@ jobs:
       # The compiler's own programs and DLLs live in its environment's bin.
       - name: Put the MinGW-w64 compiler on PATH
         run: Add-Content $env:GITHUB_PATH "C:\msys64\$('${{ matrix.msystem }}'.ToLower())\bin"
+      - name: Patch
+        id: patch
+        if: needs.generate.outputs.patch == 'true'
+        env:
+          SHOREBIRD_TOKEN: ${{ secrets.SHOREBIRD_TOKEN }}
+        run: node tool/build.ts patch windows
       - name: Install Inno Setup 6.7.3, checked
+        if: needs.generate.outputs.patch != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -194,6 +231,9 @@ jobs:
           $process = Start-Process $installer -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
           if ($process.ExitCode -ne 0) { throw 'Inno Setup installation failed.' }
       - name: Build and package the installer
+        if: needs.generate.outputs.patch != 'true'
+        env:
+          SHOREBIRD_TOKEN: ${{ secrets.SHOREBIRD_TOKEN }}
         run: ./tool/package-windows.ps1
       # MSBuild only says "Building native assets failed".
       - name: Show the build hooks' output
@@ -202,6 +242,7 @@ jobs:
           Get-ChildItem -Recurse -Include stdout.txt,stderr.txt -Path .dart_tool/hooks_runner -ErrorAction SilentlyContinue |
             ForEach-Object { "==== $($_.FullName)"; Get-Content $_.FullName -Tail 80 }
       - name: Sign the installer for WinSparkle and write its appcast
+        if: needs.generate.outputs.patch != 'true'
         env:
           WINDOWS_UPDATE_PUBLIC_KEY: ${{ vars.WINDOWS_UPDATE_PUBLIC_KEY }}
           WINDOWS_UPDATE_SEED_BASE64: ${{ secrets.WINDOWS_UPDATE_SEED_BASE64 }}
@@ -209,6 +250,7 @@ jobs:
           node tool/release.ts prepare windows-${{ matrix.arch }}
           "build/release/Listenjar-${{ needs.generate.outputs.version }}-windows-${{ matrix.arch }}-setup.exe" release-windows-${{ matrix.arch }}
       - uses: actions/upload-artifact@v7
+        if: needs.generate.outputs.patch != 'true'
         with:
           name: release-windows-${{ matrix.arch }}
           path: release-windows-${{ matrix.arch }}/*
@@ -220,6 +262,8 @@ jobs:
     environment: desktop-release
     env:
       LISTENJAR_ANALYTICS: ${{ secrets.LISTENJAR_ANALYTICS }}
+    outputs:
+      patch: ${{ steps.patch.outputs.number }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -232,14 +276,26 @@ jobs:
       - uses: jdx/mise-action@v5
         with:
           version: ${{ env.MISE_VERSION }}
-          install_args: flutter node aube github:responsibleapi/oasmith aqua:moonrepo/moon
+          install_args: flutter shorebird node aube github:responsibleapi/oasmith aqua:moonrepo/moon
       - run: flutter pub get --enforce-lockfile
-      - run: moon run app:package-linux
+      - name: Patch
+        id: patch
+        if: needs.generate.outputs.patch == 'true'
+        env:
+          SHOREBIRD_TOKEN: ${{ secrets.SHOREBIRD_TOKEN }}
+        run: moon run app:codegen app:scripts app:engine-linux && node tool/build.ts patch linux
+      - name: Build and package the tarball
+        if: needs.generate.outputs.patch != 'true'
+        env:
+          SHOREBIRD_TOKEN: ${{ secrets.SHOREBIRD_TOKEN }}
+        run: moon run app:package-linux
       - name: Write its manifest
+        if: needs.generate.outputs.patch != 'true'
         run: >-
           node tool/release.ts prepare linux-x64
           "build/release/Listenjar-${{ needs.generate.outputs.version }}-linux-x64.tar.gz" release-linux-x64
       - uses: actions/upload-artifact@v7
+        if: needs.generate.outputs.patch != 'true'
         with:
           name: release-linux-x64
           path: release-linux-x64/*
@@ -249,6 +305,8 @@ jobs:
     needs: generate
     runs-on: ubuntu-24.04
     environment: desktop-release
+    outputs:
+      patch: ${{ steps.patch.outputs.number }}
     env:
       ANDROID_KEY_ALIAS: ${{ vars.ANDROID_KEY_ALIAS }}
       LISTENJAR_ANALYTICS: ${{ secrets.LISTENJAR_ANALYTICS }}
@@ -264,7 +322,7 @@ jobs:
       - uses: jdx/mise-action@v5
         with:
           version: ${{ env.MISE_VERSION }}
-          install_args: flutter node aube github:responsibleapi/oasmith aqua:moonrepo/moon java android-sdk
+          install_args: flutter shorebird node aube github:responsibleapi/oasmith aqua:moonrepo/moon java android-sdk
       - run: flutter pub get --enforce-lockfile
       # settings.gradle.kts resolves the app from Google's repositories; this
       # covers the Gradle builds it includes too, such as Flutter's plugin.
@@ -276,15 +334,25 @@ jobs:
         run: |
           printenv ANDROID_KEYSTORE_BASE64 | base64 --decode > "$RUNNER_TEMP/release.p12"
           echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/release.p12" >> "$GITHUB_ENV"
-      - name: Build, sign with the release key and package an APK per ABI
+      - name: Patch
+        id: patch
+        if: needs.generate.outputs.patch == 'true'
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          SHOREBIRD_TOKEN: ${{ secrets.SHOREBIRD_TOKEN }}
+        run: moon run app:codegen app:scripts && node tool/build.ts patch android
+      - name: Build, sign with the release key and package an APK per ABI
+        if: needs.generate.outputs.patch != 'true'
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          SHOREBIRD_TOKEN: ${{ secrets.SHOREBIRD_TOKEN }}
         run: moon run app:package-android
       - name: Remove the keystore
         if: always()
         run: rm -f "$RUNNER_TEMP/release.p12"
       # The manifests are also the in-app updater's feeds (lib/apk_updates.dart).
       - name: Write their manifests
+        if: needs.generate.outputs.patch != 'true'
         env:
           VERSION: ${{ needs.generate.outputs.version }}
         run: |
@@ -292,6 +360,7 @@ jobs:
             node tool/release.ts prepare "android-$abi" "build/release/Listenjar-$VERSION-android-$abi.apk" release-android
           done
       - uses: actions/upload-artifact@v7
+        if: needs.generate.outputs.patch != 'true'
         with:
           name: release-android
           path: release-android/*
@@ -307,6 +376,8 @@ jobs:
     needs: generate
     runs-on: xcode-27
     environment: desktop-release
+    outputs:
+      patch: ${{ steps.patch.outputs.number }}
     env:
       APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
       APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
@@ -319,7 +390,7 @@ jobs:
       - uses: jdx/mise-action@v5
         with:
           version: ${{ env.MISE_VERSION }}
-          install_args: flutter node aube github:responsibleapi/oasmith aqua:moonrepo/moon
+          install_args: flutter shorebird node aube github:responsibleapi/oasmith aqua:moonrepo/moon
       - name: Import the Apple Distribution certificate, App Store profiles and API key
         env:
           IOS_DISTRIBUTION_P12_BASE64: ${{ secrets.IOS_DISTRIBUTION_P12_BASE64 }}
@@ -328,9 +399,19 @@ jobs:
           IOS_SHARE_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_SHARE_PROVISIONING_PROFILE_BASE64 }}
           APP_STORE_CONNECT_KEY_P8_BASE64: ${{ secrets.APP_STORE_CONNECT_KEY_P8_BASE64 }}
         run: bash tool/ios-signing.sh setup
+      - name: Patch
+        id: patch
+        if: needs.generate.outputs.patch == 'true'
+        env:
+          SHOREBIRD_TOKEN: ${{ secrets.SHOREBIRD_TOKEN }}
+        run: node tool/testflight.ts reaches && moon run app:codegen app:scripts app:engine-ios && tool/package-ios.sh patch
       - name: Build, sign and export the IPA
+        if: needs.generate.outputs.patch != 'true'
+        env:
+          SHOREBIRD_TOKEN: ${{ secrets.SHOREBIRD_TOKEN }}
         run: moon run app:package-ios
       - name: Upload to TestFlight, add to the public group and submit for review
+        if: needs.generate.outputs.patch != 'true'
         env:
           # What to Test starts at the last published release (tool/release.ts).
           GH_TOKEN: ${{ github.token }}
@@ -345,11 +426,11 @@ jobs:
   # the default success() before it starts.
   publish:
     if: >-
-      always() && github.ref_type == 'tag'
+      always() && github.ref_type == 'tag' && needs.generate.outputs.patch != 'true'
       && !contains(needs.*.result, 'failure')
       && !contains(needs.*.result, 'cancelled')
       && !contains(needs.*.result, 'skipped')
-    needs: [macos, windows, linux, android]
+    needs: [generate, macos, windows, linux, android]
     runs-on: ubuntu-24.04
     environment: desktop-release
     concurrency:
@@ -387,3 +468,44 @@ jobs:
           subject-path: artifacts/Listenjar-*
       - name: Upload and make it the latest release
         run: node tool/release.ts publish artifacts
+
+  # Every platform's patch to its installs at once, or none. As publish is, not
+  # cancelled once started.
+  promote:
+    if: >-
+      always() && needs.generate.outputs.patch == 'true'
+      && !contains(needs.*.result, 'failure')
+      && !contains(needs.*.result, 'cancelled')
+      && !contains(needs.*.result, 'skipped')
+    needs: [generate, macos, windows, linux, android, ios]
+    runs-on: ubuntu-24.04
+    environment: desktop-release
+    concurrency:
+      group: release-publish
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
+        with:
+          version: ${{ env.MISE_VERSION }}
+          install_args: shorebird node
+      - name: Give the patch to every platform's installs
+        env:
+          SHOREBIRD_TOKEN: ${{ secrets.SHOREBIRD_TOKEN }}
+        run: >-
+          node tool/build.ts promote ${{ needs.macos.outputs.patch }}
+          ${{ needs.windows.outputs.patch-x64 }} ${{ needs.windows.outputs.patch-arm64 }}
+          ${{ needs.linux.outputs.patch }} ${{ needs.android.outputs.patch }} ${{ needs.ios.outputs.patch }}
+
+  # A change no patch can carry after all: the next version takes it, from
+  # master as it is by now.
+  release-instead:
+    if: failure() && github.ref_type == 'tag' && contains(github.ref_name, '-patch.')
+    needs: [generate, macos, windows, linux, android, ios, promote]
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run version.yaml --repo "$GITHUB_REPOSITORY" --ref master

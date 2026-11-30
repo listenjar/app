@@ -12,6 +12,8 @@
 #   LISTENJAR_SIGNING_KEYCHAIN   the keychain holding both (tool/macos-signing.sh)
 #   LISTENJAR_PROVISIONING_PROFILE  embedded for listenjar.com's passkeys
 #                                (tool/sign-macos.sh)
+#   SHOREBIRD_TOKEN              build with Shorebird, to take patches
+#                                (tool/build.ts)
 #
 # Without an identity the app keeps its ad-hoc signature: enough to try the
 # DMG and updates on this Mac, not to hand out.
@@ -26,7 +28,7 @@ app=packages/desktop/build/macos/Build/Products/Release/Listenjar.app
 out=build/release
 dmg="$out/Listenjar-$version-macos.dmg"
 
-(cd packages/desktop && flutter build macos --release --dart-define=LISTENJAR_ANALYTICS="${LISTENJAR_ANALYTICS:-}")
+node tool/build.ts release macos
 if [[ "$(/usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' "$app/Contents/Info.plist")" != "$key" ]]; then
   echo "The built app does not carry LISTENJAR_UPDATE_PUBLIC_KEY: run flutter clean and package again." >&2
   exit 1

@@ -16,7 +16,8 @@ Free, and you don't need an account.
   - Android: the `arm64-v8a` APK for most phones.
 - **iPhone and iPad:** join the beta on [TestFlight](https://testflight.apple.com/join/HHHDHV2a).
 
-On Mac, Windows and Android the app updates itself; on iPhone and iPad, TestFlight does.
+On Mac, Windows and Android the app updates itself; on iPhone and iPad, TestFlight does. Small fixes
+arrive by themselves on all of them, and on Linux.
 
 ## What it does
 
@@ -51,9 +52,11 @@ directory and YouTube, and talks to Listenjar when you're signed in. The release
 also count use, on Listenjar's own server: that the app was opened and something played, under a
 random ID of the install. Never what: no titles, links or searches. They ask first where the law wants
 a yes (the EU, the EEA and the UK), and Settings → Share usage turns it off anywhere and deletes what
-was sent ([what we count](https://listenjar.com/privacy#use)). Builds from source count nothing. No ads, other
-trackers or crash reports. A log of what the app did lately stays on your device, and leaves it only
-if you save it from Settings and send it to someone.
+was sent ([what we count](https://listenjar.com/privacy#use)). They get small fixes from
+[Shorebird](https://shorebird.dev/privacy), which sees a random ID of the install, its version and
+platform, and whether each fix works. Builds from source do neither. No ads, other trackers or crash
+reports. A log of what the app did lately stays on your device, and leaves it only if you save it from
+Settings and send it to someone.
 
 ## Support
 

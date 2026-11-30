@@ -29,6 +29,7 @@ import 'keys.dart';
 import 'library.dart';
 import 'links.dart' show parseYouTubeLink;
 import 'log.dart';
+import 'patches.dart';
 import 'player.dart';
 import 'podcasts.dart';
 import 'schedule.dart';
@@ -59,6 +60,7 @@ Future<void> main([List<String> arguments = const []]) async {
   s.watch.windowOpen = windowOpen;
   unawaited(SyncSchedule().start(s.feeds, s.podcasts));
   unawaited(startUpdates());
+  unawaited(startPatches());
   services = s;
   runApp(App(links: links, services: s));
 }
@@ -170,6 +172,7 @@ Map<String, Object?> appState(AppServices? s, IncomingLinks? links) {
     'linksWaiting': [for (final link in links?.waiting ?? const <Uri>[]) '$link'],
     'updates': updatesState(),
     'analytics': s.analytics.state,
+    'patches': patchesState(),
     'youtubejs': s.youtube.bundles.state,
   };
 }

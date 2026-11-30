@@ -16,6 +16,7 @@ import 'log.dart' show diagnosticLog;
 import 'marks.dart';
 import 'menu.dart';
 import 'now_playing.dart' show speedLabel;
+import 'patches.dart';
 import 'player.dart' show speeds;
 import 'plans.dart' show formatBytes;
 import 'shell.dart';
@@ -169,8 +170,17 @@ final class SettingsPage extends StatelessWidget {
             'The app fetches feeds and audio from each podcast’s host, searches podcasts through Apple’s directory, '
             'and reaches YouTube for YouTube search and videos. '
             '${s.analytics.available
-              ? 'It talks to Listenjar when you’re signed in, and while Share usage is on. No ads or crash reports.'
-              : 'It talks to Listenjar only when you’re signed in. No telemetry, tracing or crash reports.'}',
+              ? 'It talks to Listenjar when you’re signed in, and while Share usage is on. '
+              : 'It talks to Listenjar only when you’re signed in. '}'
+            '${patches.value == null
+              ? ''
+              : 'It gets fixes to itself from Shorebird, which sees a random ID of this install, its version and '
+                'whether each fix works. '}'
+            '${s.analytics.available
+              ? 'No ads or crash reports.'
+              : patches.value == null
+              ? 'No telemetry, tracing or crash reports.'
+              : 'No other telemetry, tracing or crash reports.'}',
             style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: brand.fgSoft),
           ),
         ]);
@@ -220,7 +230,7 @@ final class _Updates extends StatelessWidget {
     valueListenable: updates,
     builder: (context, state, _) {
       if (state == null) return const SizedBox.shrink();
-      final version = state.version.isEmpty ? '' : 'This is version ${state.version}. ';
+      final version = state.version.isEmpty ? '' : 'This is version ${state.version}$patchLabel. ';
       if (!state.available) {
         return Text(
           '${version}This build doesn’t update itself: the ones from listenjar.com do.',

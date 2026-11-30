@@ -3,8 +3,8 @@ import 'package:flutter/foundation.dart';
 /// Everything the app needs to know about its environment: where the
 /// Listenjar API (public.yaml) is, and the website it signs in through.
 /// Besides these the app reaches only podcast hosts, Apple's podcast
-/// directory, YouTube and, to count its use, [currentAnalytics] (README.md): no
-/// tracing or crash reports.
+/// directory, YouTube, to count its use [currentAnalytics], and for its own
+/// patches Shorebird (patches.dart; README.md): no tracing or crash reports.
 typedef Config = ({Uri api, Uri web});
 
 /// Release and profile builds.

@@ -1,0 +1,6 @@
+# Where a release finds its patches (DEVELOPMENT.md's Patches): the app's ID at
+# Shorebird. It ships in every release, and is no secret.
+app_id: 95327919-e573-43cb-9d00-5e4ac6069698
+# The signature of a patch is checked at every start, not only as it's downloaded:
+# on a desktop, other programs can change the file since.
+patch_verification: strict

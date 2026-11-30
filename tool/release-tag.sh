@@ -1,18 +1,41 @@
 #!/bin/sh
-# Reserves the next version for the pushed master commit, and tags it:
+# Decides how the pushed master commit reaches listeners, and tags it for that:
 # .github/workflows/version.yaml runs this on every push to master, then
-# dispatches release.yaml on the tag. Plain sh and git, in a checkout of
+# dispatches release.yaml on the tag. Plain sh, git and gh, in a checkout of
 # nothing but that commit, so the runner installs nothing.
 #
-# packages/desktop/pubspec.yaml holds the base version, X.Y.Z+BUILD. Each push
-# gets the next patch above the newest vX.Y.Z tag (or the base, if it is newer)
-# and the next build number (Android's versionCode and the updaters' build),
-# committed on top of the pushed commit as "Release vX.Y.Z" with a
-# Source-commit trailer. Only the tag points at that commit; master never
-# moves. Raise the base in pubspec.yaml to start a new minor or major.
+# A release is the next version. packages/desktop/pubspec.yaml holds the base,
+# X.Y.Z+BUILD. Each gets the next patch number above the newest vX.Y.Z tag (or
+# the base, if it is newer) and the next build number (Android's versionCode
+# and the updaters' build), committed on top of the pushed commit as "Release
+# vX.Y.Z" with a Source-commit trailer. Only the tag points at that commit;
+# master never moves. Raise the base in pubspec.yaml to start a new minor or
+# major.
+#
+# A Shorebird patch (DEVELOPMENT.md's Patches) changes the newest release where
+# it is installed, so it takes one that is out, and no change since but to
+# Dart that isn't hot. It is tagged vX.Y.Z-patch.N, on a commit with that release's version.
+# Everything is compared with that release, not with the push before, whose
+# patch or release this push may be cancelling: a patch carries all the Dart
+# since the release, and one change that needs a release makes one of the
+# pushes after it too, until a release is out. With no change that ships,
+# nothing is tagged.
+#
+# RELEASE=true always releases: how version.yaml runs when a patch failed.
 set -eu
 cd "$(dirname "$0")/.."
 manifest=packages/desktop/pubspec.yaml
+hot='
+  packages/desktop/lib/faststart.dart
+  packages/desktop/lib/library.dart
+  packages/desktop/lib/media_chapters.dart
+  packages/desktop/lib/rss.dart
+  packages/desktop/lib/sleeve.dart
+  packages/desktop/lib/stream_server.dart
+  packages/desktop/lib/transfer.dart
+  packages/desktop/lib/zoom.dart
+  packages/youtubei/lib/src/engine.dart
+'
 
 fail() {
   echo "$1" >&2
@@ -32,7 +55,7 @@ version() {
 
 case "${GITHUB_ACTIONS-} ${GITHUB_REPOSITORY-} ${GITHUB_REF-}" in
   'true listenjar/app refs/heads/master') ;;
-  *) fail 'This runs in GitHub Actions, on a push to master of listenjar/app' ;;
+  *) fail 'This runs in GitHub Actions, on master of listenjar/app' ;;
 esac
 pushed=${GITHUB_SHA:?}
 output=${GITHUB_OUTPUT:?}
@@ -40,6 +63,93 @@ head=$(git rev-parse HEAD)
 [ "$head" = "$pushed" ] || fail "HEAD is not $pushed"
 changes=$(git status --porcelain --untracked-files=normal)
 [ -z "$changes" ] || fail 'This needs a clean checkout'
+
+# Commits $1 on top of the pushed commit, with its pubspec's version $2, and
+# tags it $3.
+tag_commit() {
+  sed -i.bak "s/^version: .*/version: $2/" "$manifest"
+  rm "$manifest.bak"
+  date=$(git show -s --format=%cI "$pushed")
+  # Empty for the first release, which keeps the base version.
+  GIT_AUTHOR_DATE=$date GIT_COMMITTER_DATE=$date git \
+    -c user.name='github-actions[bot]' \
+    -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+    -c commit.gpgsign=false \
+    commit --quiet --allow-empty --only "$manifest" -m "$1" -m "Source-commit: $pushed"
+  git tag "$3"
+  git push origin "refs/tags/$3"
+  echo "tag=$3" >>"$output"
+}
+
+# Whether the pushed commit differs from $1 in the paths after it.
+differs() {
+  from=$1
+  shift
+  ! git diff --quiet "$from" "$pushed" -- "$@"
+}
+
+# Whether all that changed since the release $1 is Dart, or ships in no build:
+# what isn't named here takes a release. pricing/, public.yaml and duckfunnel.yaml
+# are in the app as the Dart generated from them. So does Dart that is hot: iOS runs what a
+# patch changed in an interpreter, and these work through a byte, a sample, a
+# pixel, a row or an XML element at a time, or on every frame of a gesture.
+patchable() {
+  # shellcheck disable=SC2086
+  differs "$1" $hot && return 1
+  differs "$1" . ":(exclude)$manifest" \
+    ':(exclude)packages/desktop/lib' ':(exclude)packages/youtubei/lib' \
+    ':(exclude)pricing' ':(exclude)public.yaml' ':(exclude)duckfunnel.yaml' \
+    ':(exclude,glob)**/*.md' ':(exclude)LICENSE' ':(exclude).impeccable' ':(exclude)resources' \
+    ':(exclude)packages/desktop/ui_test' ':(exclude)packages/desktop/test_driver' \
+    ':(exclude)tool/dev.dart' ':(exclude)tool/diagnose-macos.sh' ':(exclude)tool/reinstall-macos.sh' \
+    ':(exclude)tool/swift-check' ':(exclude)tool/windows-check' && return 1
+  [ -z "$(git diff -I'^version: ' "$1" "$pushed" -- "$manifest")" ]
+}
+dart_differs() {
+  differs "$1" packages/desktop/lib packages/youtubei/lib pricing public.yaml duckfunnel.yaml
+}
+
+# How the last release.yaml run on the tag $1 ended, or "running".
+run_of() {
+  gh run list --repo "$GITHUB_REPOSITORY" --workflow release.yaml --branch "$1" --limit 1 \
+    --json status,conclusion --jq '.[] | if .status == "completed" then .conclusion else "running" end'
+}
+
+# Patches the release $1, whose version is $2, and exits, unless this push takes
+# a release. A release that isn't the one out is on its way or failed: the
+# pushes after it release too. So do they until all of its run has succeeded, as
+# what's published doesn't wait for iOS, whose build a patch would cancel on its
+# way to TestFlight. After 60 days one is due anyway, as TestFlight's builds
+# last 90.
+patch_release() {
+  out=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName,publishedAt \
+    --jq '"\(.tagName) \((now - (.publishedAt | fromdate)) / 86400 | floor)"') || return 0
+  [ "${out% *}" = "$1" ] && [ "${out#* }" -lt 60 ] && patchable "$1" || return 0
+  run=$(run_of "$1") && [ "$run" = success ] || return 0
+
+  last=$(printf '%s\n' "$refs" | sed -nE "s#^.*refs/tags/$1-patch\\.([1-9][0-9]*)\$#\\1#p" | sort -n | tail -n 1)
+  if [ -z "$last" ]; then
+    if ! dart_differs "$1"; then
+      echo "Nothing that ships has changed since $1."
+      exit
+    fi
+  else
+    # The last patch, unless it was cancelled or failed, has this already.
+    git fetch --quiet --no-tags --depth=1 origin "refs/tags/$1-patch.$last:refs/tags/$1-patch.$last"
+    if ! dart_differs "$1-patch.$last"; then
+      run=$(run_of "$1-patch.$last") || run=
+      case $run in
+        success | running)
+          echo "Nothing that ships has changed since $1-patch.$last."
+          exit
+          ;;
+      esac
+    fi
+  fi
+  tag_commit "Patch $1-patch.$((${last:-0} + 1))" "$2" "$1-patch.$((${last:-0} + 1))"
+  echo "Reserved $1-patch.$((${last:-0} + 1)) for $pushed."
+  exit
+}
 
 refs=$(git ls-remote origin refs/heads/master 'refs/tags/v*')
 if ! printf '%s\n' "$refs" | grep -q "^${pushed}[[:blank:]]refs/heads/master\$"; then
@@ -74,22 +184,12 @@ EOF
   fi
 
   if [ $((major != x ? major > x : minor != y ? minor > y : patch > z)) -eq 0 ]; then
+    [ "${RELEASE-}" = true ] || patch_release "$newest" "$x.$y.$z+$n"
     major=$x minor=$y patch=$((z + 1))
   fi
   [ "$build" -gt "$n" ] || build=$((n + 1))
 fi
 
 tag=v$major.$minor.$patch
-sed -i.bak "s/^version: .*/version: $major.$minor.$patch+$build/" "$manifest"
-rm "$manifest.bak"
-date=$(git show -s --format=%cI "$pushed")
-# Empty for the first release, which keeps the base version.
-GIT_AUTHOR_DATE=$date GIT_COMMITTER_DATE=$date git \
-  -c user.name='github-actions[bot]' \
-  -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
-  -c commit.gpgsign=false \
-  commit --quiet --allow-empty --only "$manifest" -m "Release $tag" -m "Source-commit: $pushed"
-git tag "$tag"
-git push origin "refs/tags/$tag"
-echo "tag=$tag" >>"$output"
+tag_commit "Release $tag" "$major.$minor.$patch+$build" "$tag"
 echo "Reserved $tag ($major.$minor.$patch+$build) for $pushed."

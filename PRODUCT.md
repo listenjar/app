@@ -60,7 +60,7 @@ whole YouTube channels (Local YouTube) and feeds for any podcast app (Cloud) are
 for. Downloads from
 YouTube happen on the listener's own device, not on a server. The app is
 open source and sends no crash reports; it counts use, never what anyone listens to, and asks
-first where the law wants that.
+first where the law wants that. It asks Shorebird for its own patches.
 
 ## Operating Context
 

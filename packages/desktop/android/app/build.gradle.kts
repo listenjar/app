@@ -21,10 +21,8 @@ android {
         // (lib/signin.dart).
         minSdk = 28
         targetSdk = flutter.targetSdkVersion
-        // Uses the version code from pubspec.yaml. When using split APKs, 1000 * ABI_VERSION
-        // is added automatically by Flutter. (https://developer.android.com/studio/build/configure-apk-splits#configure-APK-versions)
-        // You can force using the value of versionCode by specifying the `-P force-version-code-ignoring-abi=true`
-        // flag during build.
+        // pubspec.yaml's build number, the same in every ABI's APK (tool/release.dart): the
+        // updater (lib/apk_updates.dart) compares it with the manifest's build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
         // The URL scheme the sign-in page opens the app with (appScheme in
@@ -68,8 +66,8 @@ android {
 // Compressed native libraries in the release APKs, over half of each
 // download: they are sideloaded from GitHub (lib/apk_updates.dart), which
 // serves them as is, where Play would compress them. Android extracts them on
-// install instead of mapping them from the APK. tool/release.dart splits the
-// release per ABI, so each APK carries one set of them (15 MB for arm64).
+// install instead of mapping them from the APK. tool/release.dart makes an APK
+// per ABI of it, so each carries one set of them (15 MB for arm64).
 androidComponents {
     onVariants(selector().withBuildType("release")) {
         it.packaging.jniLibs.useLegacyPackaging.set(true)

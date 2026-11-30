@@ -11,15 +11,17 @@
 //
 // Android: `build android` refuses an APK not signed with the release key
 // whose certificate passkeys.ts lists (android/app/build.gradle.kts signs
-// with it): Android updates an app only with the key it was installed with.
+// with it, and _split again): Android updates an app only with the key it was
+// installed with.
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
 const _manifest = 'packages/desktop/pubspec.yaml';
 const _platforms = ['linux', 'android'];
 
-/// Android's release APKs, one per ABI (`flutter build apk --split-per-abi`),
-/// as tool/release.ts and lib/apk_updates.dart name them.
+/// Android's release APKs, one per ABI, as tool/release.ts and
+/// lib/apk_updates.dart name them.
 const _abis = ['arm64-v8a', 'armeabi-v7a', 'x86_64'];
 
 final _root = File.fromUri(Platform.script).absolute.parent.parent;
@@ -52,15 +54,7 @@ String _version() {
 Future<void> _build(String platform) async {
   final version = _version();
   final name = 'Listenjar-$version-$platform';
-  final target = switch (platform) {
-    // One APK per ABI, each with the build number as its versionCode
-    // (android/gradle.properties).
-    'android' => ['apk', '--split-per-abi'],
-    _ => [platform],
-  };
-  // Who a release counts its use as (lib/config.dart), none if not given.
-  final analytics = Platform.environment['LISTENJAR_ANALYTICS'] ?? '';
-  await _stream('flutter', ['build', ...target, '--release', '--dart-define=LISTENJAR_ANALYTICS=$analytics'], workingDirectory: _app.path);
+  await _stream('node', ['tool/build.ts', 'release', platform]);
   _out.createSync(recursive: true);
 
   switch (platform) {
@@ -74,10 +68,12 @@ Future<void> _build(String platform) async {
         staged.deleteSync(recursive: true);
       }
     case 'android':
+      final universal = '${_app.path}/build/app/outputs/flutter-apk/app-release.apk';
+      _checkSigner(universal);
       for (final abi in _abis) {
-        final apk = '${_app.path}/build/app/outputs/flutter-apk/app-$abi-release.apk';
+        final apk = '${_out.path}/$name-$abi.apk';
+        _split(universal, abi, apk);
         _checkSigner(apk);
-        File(apk).copySync('${_out.path}/$name-$abi.apk');
       }
   }
   for (final file in _out.listSync().whereType<File>()) {
@@ -85,7 +81,43 @@ Future<void> _build(String platform) async {
   }
 }
 
-// Android signing ------------------------------------------------------------
+// Android APKs ---------------------------------------------------------------
+
+/// Writes [apk], the [universal] one with only [abi]'s native libraries, signed
+/// with the same key: under half the download. Shorebird builds no APK per ABI.
+void _split(String universal, String abi, String apk) {
+  final work = Directory.systemTemp.createTempSync('listenjar-apk');
+  try {
+    final one = File(universal).copySync('${work.path}/one.apk').path;
+    final others = [
+      for (final entry in const LineSplitter().convert(_run(_buildTool('aapt'), ['list', one])))
+        if (entry.startsWith('lib/') && !entry.startsWith('lib/$abi/')) entry,
+    ];
+    if (others.isEmpty) throw StateError('$universal has no libraries but $abi\'s');
+    _run(_buildTool('aapt'), ['remove', one, ...others]);
+    final aligned = '${work.path}/aligned.apk';
+    _run(_buildTool('zipalign'), ['-P', '16', '4', one, aligned]);
+    _run(_buildTool('apksigner'), [
+      'sign', '--v4-signing-enabled', 'false', ..._releaseKey(), '--out', apk, aligned,
+    ]);
+  } finally {
+    work.deleteSync(recursive: true);
+  }
+}
+
+/// The release key, from where android/app/build.gradle.kts takes it. Its
+/// password stays out of the arguments, which any process can read.
+List<String> _releaseKey() {
+  final env = Platform.environment;
+  String? given(String name) => (env[name] ?? '').isEmpty ? null : env[name];
+  final secrets = '${env['HOME'] ?? env['USERPROFILE']}/.secrets/listenjar/desktop-signing/android';
+  return [
+    '--ks', given('ANDROID_KEYSTORE_PATH') ?? '$secrets/release.p12',
+    '--ks-type', 'pkcs12',
+    '--ks-key-alias', given('ANDROID_KEY_ALIAS') ?? 'listenjar',
+    '--ks-pass', given('ANDROID_KEYSTORE_PASSWORD') == null ? 'file:$secrets/keystore-password' : 'env:ANDROID_KEYSTORE_PASSWORD',
+  ];
+}
 
 /// The release certificate's SHA-256 as lowercase hex, from passkeys.ts,
 /// which also lets the app's passkeys through.
@@ -99,19 +131,23 @@ String _releaseCertificate() {
 /// Fails unless [apk] verifies and its only signer is the release certificate.
 void _checkSigner(String apk) {
   final certificate = _releaseCertificate();
-  final sdk = Platform.environment['ANDROID_HOME'] ?? Platform.environment['ANDROID_SDK_ROOT'];
-  final tools = sdk == null ? null : Directory('$sdk/build-tools');
-  final versions = tools != null && tools.existsSync() ? tools.listSync().whereType<Directory>().toList() : <Directory>[];
-  if (versions.isEmpty) throw StateError('No Android build-tools (apksigner) under ANDROID_HOME');
-  String name(Directory d) => d.path.split(Platform.pathSeparator).last;
-  versions.sort((a, b) => _compareVersions(name(a), name(b)));
-  final apksigner = '${versions.last.path}/apksigner';
-  final output = _run(apksigner, ['verify', '--print-certs', apk]);
+  final output = _run(_buildTool('apksigner'), ['verify', '--print-certs', apk]);
   final signers = RegExp(r'certificate SHA-256 digest: ([0-9a-f]{64})').allMatches(output).map((m) => m.group(1)).toSet();
   if (signers.length != 1 || signers.single != certificate) {
     throw StateError('$apk is signed by ${signers.join(', ')}, not the release certificate $certificate');
   }
   stdout.writeln('Signed with the release certificate $certificate');
+}
+
+/// [tool] of the newest Android build-tools.
+String _buildTool(String tool) {
+  final sdk = Platform.environment['ANDROID_HOME'] ?? Platform.environment['ANDROID_SDK_ROOT'];
+  final tools = sdk == null ? null : Directory('$sdk/build-tools');
+  final versions = tools != null && tools.existsSync() ? tools.listSync().whereType<Directory>().toList() : <Directory>[];
+  if (versions.isEmpty) throw StateError('No Android build-tools ($tool) under ANDROID_HOME');
+  String name(Directory d) => d.path.split(Platform.pathSeparator).last;
+  versions.sort((a, b) => _compareVersions(name(a), name(b)));
+  return '${versions.last.path}/$tool';
 }
 
 int _compareVersions(String a, String b) {

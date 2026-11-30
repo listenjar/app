@@ -184,10 +184,11 @@ shell runs it ([tool/flutter-macos.sh](tool/flutter-macos.sh)), and runs nothing
 
 ## Releases
 
-Every push to master releases the app:
+Every push to master that changes what ships reaches listeners: as a [patch](#patches) of the release
+they have, if that can carry it, or as the next release:
 
 1. [version.yaml](.github/workflows/version.yaml) runs
-   [tool/release-tag.sh](tool/release-tag.sh), which takes the next version: the next patch above
+   [tool/release-tag.sh](tool/release-tag.sh), which decides, and for a release takes the next version: the next patch above
    the newest `vX.Y.Z` tag, or the `version:` in [packages/desktop/pubspec.yaml](packages/desktop/pubspec.yaml)
    when that is newer, with the next build number (Android's versionCode, and what the updaters
    compare). It commits the bump as `Release vX.Y.Z` on top of the pushed commit, with a
@@ -199,8 +200,9 @@ Every push to master releases the app:
    [tool/package-windows.ps1](tool/package-windows.ps1) (an Inno Setup installer each for x64
    and arm64, on a runner of that architecture),
    `app:package-linux` (a tar.gz) and `app:package-android` (an APK per ABI, arm64-v8a,
-   armeabi-v7a and x86_64, each signed with the permanent release key, which
-   [tool/release.dart](tool/release.dart) checks).
+   armeabi-v7a and x86_64, cut from one of all three and each signed with the permanent release
+   key, which [tool/release.dart](tool/release.dart) checks). [tool/build.ts](tool/build.ts) has
+   Shorebird build each, so that it takes patches.
 3. [tool/release.ts](tool/release.ts) signs the DMG and the installers for the updaters
    (Ed25519), writes `appcast-macos.xml`, `appcast-windows-x64.xml` and `appcast-windows-arm64.xml`,
    attests each package's build provenance (`gh attestation verify <file> --repo
@@ -233,7 +235,7 @@ published of the version before (`node tool/release.ts minor-notes`).
 
 Secrets live only in GitHub and, on a Mac, in `~/.secrets/listenjar`; never in this repo. On
 GitHub they are in the `desktop-release` environment, which only `v*` tags can use, so the
-macos, windows, android, ios and publish jobs run only on a release tag; `moon run desktop-signing:restore`
+jobs that build and publish run only on a release's or a patch's tag; `moon run desktop-signing:restore`
 in the listenjar monorepo fills it from `~/.secrets/listenjar/desktop-signing`.
 
 - Secrets: `MACOS_CERTIFICATE_P12_BASE64`, `MACOS_CERTIFICATE_PASSWORD`, `MACOS_NOTARY_KEY_P8_BASE64`,
@@ -245,7 +247,8 @@ in the listenjar monorepo fills it from `~/.secrets/listenjar/desktop-signing`.
   `IOS_SHARE_PROVISIONING_PROFILE_BASE64` (the Apple Distribution certificate and the App Store
   profiles of the app and its share extension, renewed yearly), `APP_STORE_CONNECT_KEY_P8_BASE64`,
   `APP_STORE_CONNECT_KEY_ID`, `APP_STORE_CONNECT_ISSUER_ID` (an Admin App Store Connect API
-  key, for TestFlight).
+  key, for TestFlight), and `SHOREBIRD_TOKEN` (a Shorebird API key, given only to the steps that
+  build; without it releases are built by Flutter alone, and take no patches).
 - Variables: `MACOS_SIGNING_IDENTITY`, `MACOS_TEAM_ID`, `MACOS_UPDATE_PUBLIC_KEY`,
   `WINDOWS_UPDATE_PUBLIC_KEY` (the matching public keys, which the builds compile in), and
   `ANDROID_KEY_ALIAS` (the APK release key's alias).
@@ -385,6 +388,68 @@ other two. A new minimum goes in three places: `MACOSX_DEPLOYMENT_TARGET` in the
 `minimumSystem` in [release.ts](tool/release.ts), which Sparkle reads, and the website's
 download page (`apps/web/src/lib/downloads.ts` in the monorepo).
 
+## Patches
+
+[Shorebird](https://docs.shorebird.dev/code-push/) changes the Dart of the release that's out where
+it's installed, on every platform: Mac, Windows, Linux, Android, and iPhone and iPad by TestFlight. A push
+to master patches it when all that changed since that release is Dart (`packages/*/lib`,
+`public.yaml`, `duckfunnel.yaml`, `pricing/`) or ships in no build (docs, UI tests); tool/release-tag.sh names the paths.
+Anything else takes the next release: native code, an asset (a SQL migration is one, and an icon of
+Material's the release doesn't use), a package, a tool, the YouTube.js or QuickJS submodule, and the
+Dart that is hot, which that script lists too. iOS runs no code Apple hasn't signed, so there what a patch
+changed runs in an interpreter, many times slower: slow enough to notice where a byte, a sample, a
+pixel or a row at a time is worked through, or every frame of a gesture. New code like that joins the
+list. A push makes a release, too, until all of the newest version's run has succeeded (published, and
+sent to TestFlight, which the GitHub release doesn't wait for), and 60 days after the last release.
+
+iPhone and iPad run the version Apple has approved last, often an older one than is out, and a patch
+is of one version. So testers get the patches of a release once Apple has approved it: they update to
+it, and its patch runs from its second start. A patch made before that waits for them. The ios job
+makes none of a release that Apple rejected or whose build has expired (`node tool/testflight.ts
+reaches`): the next release is made instead. The builds from before Shorebird take none.
+
+What to compare with is always the release that's out, never the push before. A patch is all the Dart
+since it, on top of nothing else, and takes the place of the patch before. So when pushes cancel each
+other's builds, the last one's patch has all of their changes, or its release has.
+
+1. tool/release-tag.sh tags `vX.Y.Z-patch.N`, on a commit that has the release's own version, and
+   dispatches [release.yaml](.github/workflows/release.yaml) on it as for a release.
+2. Each platform's job builds with `node tool/build.ts patch`, on the same image and with the same tools as
+   its release. Shorebird sends the difference to its staging track, where no install looks. It
+   refuses one with native code or assets that differ, which the paths miss when an image's Xcode has
+   moved on, say, and an iOS one that leaves more than 5% of the app to the interpreter
+   ([tool/build.ts](tool/build.ts)).
+3. Once every platform's is there, the promote job puts them on the stable track. If any was refused,
+   none is, and version.yaml makes the next release instead.
+
+The app's engine looks for a patch as it starts, and downloads it beside whatever else it does; the
+app runs it from its next start. [patches.dart](packages/desktop/lib/patches.dart) looks every hour
+too, as the app stays open for weeks in the tray. Settings' updates and a support email say which patch runs,
+as `0.2.33 (patch 4)`, and `ext.listenjar.state` which is next. The Settings switches for new
+versions don't stop patches. An engine that can't start a patch goes back to the one before.
+
+Undo one with `mise exec -- shorebird patches rollback --release-version X.Y.Z+N --patch-number P`
+in `packages/desktop`, once per platform's patch: installs drop it as they would take one. Then fix
+master: the next patch carries all of it again. `shorebird patches list` and the
+[console](https://console.shorebird.dev) show what is out.
+
+A release is built by Shorebird's own copy of the Flutter that mise.toml pins, so a new Flutter needs
+one Shorebird has (`shorebird flutter versions list`). mise installs Shorebird
+([tool/mise-shorebird](tool/mise-shorebird)). Only GitHub Actions' tagged builds use it: what
+`moon run` builds on your machine takes no patches. Shorebird takes a version once on each platform, so a
+release that failed after its build isn't rerun: push again, an empty commit will do.
+
+The app's ID at Shorebird ([shorebird.yaml](packages/desktop/shorebird.yaml)) is in every release, and no
+secret. The API key is (`SHOREBIRD_TOKEN`, above): who has it can change every install's code. Shorebird signs
+patches with a key it keeps, and the app checks that signature as it downloads one and at every start: one
+changed on disk since, which other programs on a desktop can do, isn't run.
+
+On a Mac that takes the entitlement to run code no signature of Apple's covers
+([Release.entitlements](packages/desktop/macos/Runner/Release.entitlements)), as Shorebird's engine maps
+the patch itself: without it macOS kills the app that starts one, and `allow-jit` or
+`disable-library-validation` don't do instead. Only the app's own executable has it, and it stays in the
+sandbox, with library validation.
+
 ## What the app talks to
 
 Feeds and episode files come from each podcast's own host. Podcast search and the charts go to
@@ -396,5 +461,8 @@ copied by `moon run root:analytics-sync`. GitHub Actions builds its client in (t
 secret, `https://<id>:<secret>@<host>`); a build without one counts nothing, asks nothing and has no
 switch. To try it, give a build a duckfunnel of your own:
 `LISTENJAR_ANALYTICS=http://<id>:<secret>@localhost:8080 moon run app:dev`. An event says no more than
-the website's privacy page does. Nothing else: no tracing or crash reports; the log stays on the
-device. The [README](README.md#privacy) says the same for listeners.
+the website's privacy page does. A release also asks Shorebird for its [patches](#patches)
+(`api.shorebird.dev`, `cdn.shorebird.cloud`) as it starts and every hour, sending its version, platform
+and patch and a random ID of the install, and tells it whether a patch it downloaded works. Nothing
+else: no tracing or crash reports; the log stays on the device. The [README](README.md#privacy) says
+the same for listeners.

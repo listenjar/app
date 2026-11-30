@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'patches.dart';
 import 'ui.dart';
 
 /// Where listeners write to us, as listenjar.com says too (CONTACT_EMAIL in
@@ -18,7 +19,7 @@ const supportEmail = 'hello@listenjar.com';
 /// they send it. Copies the address when no mail app opens.
 Future<void> contactSupport(BuildContext context) async {
   final info = await PackageInfo.fromPlatform();
-  final body = '\r\n\r\n\r\nListenjar ${info.version}\r\n$_system';
+  final body = '\r\n\r\n\r\nListenjar ${info.version}$patchLabel\r\n$_system';
   // Not Uri's queryParameters: they write spaces as `+`, which mail apps show.
   final email = Uri(
     scheme: 'mailto',

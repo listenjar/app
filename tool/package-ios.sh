@@ -9,6 +9,11 @@
 #                                in the keychain search list (tool/ios-signing.sh)
 #   LISTENJAR_IOS_SHARE_PROFILE  with it, one for the share extension,
 #                                com.listenjar.desktop.ShareExtension
+#   SHOREBIRD_TOKEN              build with Shorebird, to take patches
+#                                (tool/build.ts)
+#
+# `tool/package-ios.sh patch` sends a patch of the release instead
+# (tool/build.ts), signed as it was: Shorebird compares the two.
 #
 # Without a profile Xcode signs automatically, with this Mac's team account.
 set -euo pipefail
@@ -71,7 +76,8 @@ else
 fi
 
 rm -rf packages/desktop/build/ios/ipa
-(cd packages/desktop && flutter build ipa --release --export-options-plist="$options" --dart-define=LISTENJAR_ANALYTICS="${LISTENJAR_ANALYTICS:-}")
+node tool/build.ts "${1:-release}" ios --export-options-plist="$options"
+if [[ "${1:-}" == patch ]]; then exit; fi
 built=(packages/desktop/build/ios/ipa/*.ipa)
 [[ ${#built[@]} -eq 1 && -f "${built[0]}" ]] || { echo "Expected one .ipa in packages/desktop/build/ios/ipa" >&2; exit 1; }
 mkdir -p "$out"
