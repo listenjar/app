@@ -2,9 +2,10 @@
 // every episode their feeds list, where they stopped in each, what is
 // downloaded, the Up Next queue and the player's settings. One SQLite file
 // (library.sqlite) in the app's support directory; no account needed, and
-// nothing in it leaves the device. Queries are synchronous (package:sqlite3
-// over FFI) and small, so widgets read straight from it on build; every
-// change notifies once. No widgets here.
+// only a Cloud plan's sync (backend_sync.dart) sends any of it anywhere.
+// Queries are synchronous (package:sqlite3 over FFI) and small, so widgets
+// read straight from it on build; every change notifies once. No widgets
+// here.
 import 'dart:convert';
 import 'dart:io';
 
@@ -57,6 +58,7 @@ final class Podcast {
     required this.link,
     required this.subscribedAt,
     required this.refreshedAt,
+    required this.changedAt,
     required this.refreshError,
     required this.cloudFeedId,
     required this.autoDownload,
@@ -78,7 +80,12 @@ final class Podcast {
   final String? artworkUrl;
   final String? link;
   final DateTime subscribedAt;
+
+  /// When a refresh last looked, whether or not anything changed.
   final DateTime? refreshedAt;
+
+  /// When a refresh last found its episodes changed.
+  final DateTime? changedAt;
 
   /// Why the last refresh failed, until one succeeds.
   final String? refreshError;
@@ -519,7 +526,7 @@ final class Library extends ChangeNotifier {
   }
 
   /// The library's database, for keeping it in step with Listenjar Cloud
-  /// (library_sync.dart), which calls [reload] after changing it.
+  /// (backend_sync.dart), which calls [reload] after changing it.
   Database get database => _db;
   void reload() => _changed();
 
@@ -534,6 +541,7 @@ final class Library extends ChangeNotifier {
     link: r['link'] as String?,
     subscribedAt: DateTime.fromMillisecondsSinceEpoch(r['subscribed_at'] as int),
     refreshedAt: _time(r['refreshed_at']),
+    changedAt: _time(r['changed_at']),
     refreshError: r['refresh_error'] as String?,
     cloudFeedId: r['cloud_feed_id'] as String?,
     autoDownload: r['auto_download'] == 1,
@@ -775,7 +783,8 @@ final class Library extends ChangeNotifier {
         for (final row in _db.select('select guid, source_url from episodes where podcast_id = ? and source_url is not null', [podcast]))
           row['source_url'] as String: row['guid'] as String,
     };
-    final handOver = _db.prepare('update episodes set guid = ? where podcast_id = ? and guid = ?');
+    // The Cloud knows nothing of it under its new guid.
+    final handOver = _db.prepare('update episodes set guid = ?, cloud_played_at = null where podcast_id = ? and guid = ?');
     final added = <int>[];
     // Of two the feed lists from one source, the first stays.
     final insert = _db.prepare('''
@@ -887,12 +896,18 @@ final class Library extends ChangeNotifier {
       'update podcasts set refreshed_at = ?, refresh_error = null, etag = ?, last_modified = ? where id = ?',
       [now, fetch.etag, fetch.lastModified, podcast],
     );
+    if (added.isNotEmpty) _changedNow(podcast, now);
     if (moved != podcastFeedUrl(podcast) && podcastByUrl(moved) == null) {
-      _db.execute('update podcasts set feed_url = ? where id = ?', [moved, podcast]);
+      _db
+        ..execute('update podcasts set feed_url = ? where id = ?', [moved, podcast])
+        // Nor does the Cloud know its episodes there.
+        ..execute('update episodes set cloud_played_at = null where podcast_id = ?', [podcast]);
     }
     _changed();
     return [for (final id in added) ?episode(id)];
   }
+
+  void _changedNow(int podcast, int now) => _db.execute('update podcasts set changed_at = ? where id = ?', [now, podcast]);
 
   String? podcastFeedUrl(int podcast) =>
     _db.select('select feed_url from podcasts where id = ?', [podcast]).firstOrNull?['feed_url'] as String?;
@@ -1068,6 +1083,7 @@ final class Library extends ChangeNotifier {
   List<PodcastEpisode> youtubeFeedRefreshed(int podcast, {required String? title, required String? artworkUrl, required List<YouTubeVideo> videos, required bool dated, required bool numbered}) {
     final now = DateTime.now().millisecondsSinceEpoch;
     final added = <int>[];
+    var moved = false;
     _db.execute('begin');
     try {
       _db.execute(
@@ -1099,8 +1115,10 @@ final class Library extends ChangeNotifier {
         } else if (numbered) {
           // Moved in the playlist.
           _db.execute('update episodes set number = ? where podcast_id = ? and source_url = ? and number is not ?', [i + 1, podcast, url, i + 1]);
+          moved |= _db.updatedRows > 0;
         }
       }
+      if (added.isNotEmpty || moved) _changedNow(podcast, now);
       _db.execute('commit');
     } catch (_) {
       _db.execute('rollback');
@@ -1157,7 +1175,7 @@ final class Library extends ChangeNotifier {
   /// [podcast], a YouTube playlist or channel or a podcast of the
   /// listener's own, now that Listenjar hosts it at [rssUrl]: a classic
   /// podcast of that feed from here on, which syncs between the listener's
-  /// devices like any other (library_sync.dart). Its episodes stay as they
+  /// devices like any other (backend_sync.dart). Its episodes stay as they
   /// are, streaming from their source, until the feed's refresh hands each
   /// its upload ([_store]). False, and nothing changes, when the feed is
   /// followed here already, as another show.
@@ -1171,6 +1189,7 @@ final class Library extends ChangeNotifier {
         "update podcasts set kind = 'rss', feed_url = ?, etag = null, last_modified = null, refresh_error = null where id = ?",
         [rssUrl, podcast],
       );
+      _db.execute('update episodes set cloud_played_at = null where podcast_id = ?', [podcast]);
       _db.execute('commit');
     } catch (_) {
       _db.execute('rollback');
@@ -1273,16 +1292,19 @@ final class Library extends ChangeNotifier {
 
   // Listening.
 
-  /// Saves where the listener is in [episode], quietly: the position moves
-  /// every few seconds while playing and nothing on screen lists by it.
   /// The length the player found, when the feed didn't say or was wrong.
   void setDuration(int episode, Duration duration) =>
     _db.execute('update episodes set duration_ms = ? where id = ?', [duration.inMilliseconds, episode]);
 
+  /// Saves where the listener is in [episode], quietly: the position moves
+  /// every few seconds while playing and nothing on screen lists by it.
+  /// Where they were already isn't a play: an episode left loaded for days
+  /// mustn't take the place they got to on another device since. Each play is
+  /// later than the last, whatever this device's clock says.
   void savePosition(int episode, Duration position, {bool notify = false}) {
     _db.execute(
-      'update episodes set position_ms = ?, played_at = ? where id = ?',
-      [position.inMilliseconds, DateTime.now().millisecondsSinceEpoch, episode],
+      'update episodes set position_ms = ?, played_at = max(?, coalesce(played_at, 0) + 1) where id = ? and position_ms is not ?',
+      [position.inMilliseconds, DateTime.now().millisecondsSinceEpoch, episode, position.inMilliseconds],
     );
     if (notify) _changed();
   }
@@ -1290,9 +1312,11 @@ final class Library extends ChangeNotifier {
   void setPlayed(Iterable<int> episodes, bool played) {
     final ids = episodes.toList();
     if (ids.isEmpty) return;
+    final mark = played ? 1 : 0;
     _db.execute(
-      'update episodes set played = ?, position_ms = 0, played_at = ? where id in (${List.filled(ids.length, '?').join(',')})',
-      [played ? 1 : 0, DateTime.now().millisecondsSinceEpoch, ...ids],
+      'update episodes set played = ?, position_ms = 0, played_at = max(?, coalesce(played_at, 0) + 1) '
+      'where (played is not ? or position_ms is not 0) and id in (${List.filled(ids.length, '?').join(',')})',
+      [mark, DateTime.now().millisecondsSinceEpoch, mark, ...ids],
     );
     if (played) _db.execute('delete from queue where episode_id in (${List.filled(ids.length, '?').join(',')})', ids);
     _changed();

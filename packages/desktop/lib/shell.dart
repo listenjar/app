@@ -126,13 +126,12 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
   final search = SearchRequest();
 
   late final _lifecycle = AppLifecycleListener(
-    // Often back from checkout in the browser: the plan and storage may
-    // have changed too.
     onResume: () {
       final s = Services.of(context);
       unawaited(s.podcasts.refreshAll());
-      if (s.account.user != null) unawaited(s.account.refresh());
+      s.sync.cameToFront();
     },
+    onHide: () => Services.of(context).sync.leftFront(),
     // A phone's, back from the background.
     onRestart: () {
       final s = Services.of(context);
@@ -155,6 +154,7 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
       _railWidth = library.sidebarWidth;
     }
     _lifecycle;
+    if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.hidden) Services.of(context).sync.cameToFront();
   }
 
   /// A sidebar show unfollowed leaves for the Library, where it was.

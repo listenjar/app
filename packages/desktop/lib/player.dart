@@ -431,6 +431,8 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
     if (current == null) return;
     final fresh = _library.episode(current.id);
     if (fresh == null) {
+      // Its place went with it: saving that would change the library again.
+      _current = null;
       unawaited(stop());
       return;
     }

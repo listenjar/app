@@ -21,7 +21,7 @@ import 'podcasts.dart';
 import 'shared_links.dart' show addVideoToOwnPodcast, ownPodcasts;
 import 'sync.dart';
 import 'theme.dart' as brand;
-import 'ui.dart' show Artwork, Services, rowsPanel;
+import 'ui.dart' show Artwork, EveryMinute, Services, rowsPanel;
 
 /// The episodes Listenjar has for the feed [feedId], uploaded or on their
 /// way, loaded again whenever its sync moves on; progress alone doesn't
@@ -153,17 +153,21 @@ final class FeedSyncLine extends StatelessWidget {
   final Feed feed;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => EveryMinute(builder: _line);
+
+  Widget _line(BuildContext context) {
     final text = Theme.of(context).textTheme;
     final p = brand.Surface.of(context);
     final sync = Services.of(context).feeds.statusOf(feed);
     final (status, failed) = feedStatus(feed, sync);
     final phase = sync?.phase ?? FeedPhase.waiting;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-      Row(children: [
+      Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Container(
           width: 7,
           height: 7,
+          // Beside the first line of two.
+          margin: EdgeInsets.only(top: (MediaQuery.textScalerOf(context).scale(text.bodySmall!.fontSize!) * (text.bodySmall!.height ?? 1.2) - 7) / 2),
           decoration: BoxDecoration(
             shape: BoxShape.circle,
             color: switch (phase) {

@@ -16,6 +16,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'account.dart';
+import 'backend_sync.dart';
 import 'directory.dart';
 import 'downloads.dart';
 import 'feeds.dart';
@@ -39,6 +40,7 @@ final class Services extends InheritedWidget {
     required this.youtube,
     required this.account,
     required this.feeds,
+    required this.sync,
     required this.library,
     required this.podcasts,
     required this.player,
@@ -51,6 +53,7 @@ final class Services extends InheritedWidget {
   final YouTubeService youtube;
   final Account account;
   final Feeds feeds;
+  final BackendSync sync;
   final Library library;
   final Podcasts podcasts;
   final Player player;
@@ -778,6 +781,51 @@ final class OfflineLine extends StatelessWidget {
       Flexible(child: Text(message, style: Theme.of(context).textTheme.bodySmall!.copyWith(color: p.fgSoft))),
     ]);
   }
+}
+
+/// How long ago [when] was.
+String ago(DateTime when) {
+  final past = DateTime.now().difference(when);
+  String many(int n, String unit) => '$n ${n == 1 ? unit : '${unit}s'} ago';
+  if (past.inMinutes < 1) return 'just now';
+  if (past.inHours < 1) return '${past.inMinutes} min ago';
+  return past.inDays < 1 ? many(past.inHours, 'hour') : many(past.inDays, 'day');
+}
+
+/// When a show's episodes last changed, and when YouTube last answered for
+/// new ones, whether or not there were any.
+List<String> syncStamps({DateTime? changed, DateTime? checked}) => [
+  if (changed != null) 'updated ${ago(changed)}',
+  if (checked != null) 'checked ${ago(checked)}',
+];
+
+/// Builds again every minute: a line that says how long ago something was
+/// moves on by itself.
+final class EveryMinute extends StatefulWidget {
+  const EveryMinute({super.key, required this.builder});
+  final WidgetBuilder builder;
+
+  @override
+  State<EveryMinute> createState() => _EveryMinuteState();
+}
+
+final class _EveryMinuteState extends State<EveryMinute> {
+  late final _timer = Timer.periodic(const Duration(minutes: 1), (_) => setState(() {}));
+
+  @override
+  void initState() {
+    super.initState();
+    _timer;
+  }
+
+  @override
+  void dispose() {
+    _timer.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(context);
 }
 
 /// Says what happened, at the bottom of the window.

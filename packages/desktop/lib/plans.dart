@@ -84,7 +84,7 @@ String? _hours(pricing.Plan plan) => RegExp(r'\((about [^)]+)\)').firstMatch(pla
 
 /// Where Stripe sends the browser back, whether the listener paid, left or
 /// changed their plan: this app's own address, which brings it to the front,
-/// and coming back refreshes the plan (shell.dart).
+/// and coming back asks for the plan (backend_sync.dart).
 String get _stripeReturn => Uri(scheme: appScheme, host: 'plans').toString();
 
 /// Stripe Checkout for [price], made by the API for the signed-in listener.
@@ -105,7 +105,8 @@ Future<Uri> _portalUrl(Account account) async {
 }
 
 /// Opens [url], one of Stripe's pages, in the browser.
-Future<void> _openStripe(ScaffoldMessengerState? messenger, Uri url) async {
+Future<void> _openStripe(Account account, ScaffoldMessengerState? messenger, Uri url) async {
+  account.stripeOpenedAt = DateTime.now();
   final opened = await launchUrl(url, mode: LaunchMode.externalApplication);
   messenger
     ?..hideCurrentSnackBar()
@@ -119,8 +120,9 @@ Future<void> _openStripe(ScaffoldMessengerState? messenger, Uri url) async {
 /// Opens the billing portal in the browser, to change or cancel the plan.
 Future<void> manageBilling(BuildContext context) async {
   final messenger = ScaffoldMessenger.maybeOf(context);
+  final account = Services.of(context).account;
   try {
-    await _openStripe(messenger, await _portalUrl(Services.of(context).account));
+    await _openStripe(account, messenger, await _portalUrl(account));
   } catch (e) {
     messenger
       ?..hideCurrentSnackBar()
@@ -318,7 +320,7 @@ final class _PlansSheetState extends State<_PlansSheet> {
           );
       if (!mounted) return;
       Navigator.pop(context);
-      await _openStripe(messenger, url);
+      await _openStripe(_account, messenger, url);
     } catch (e) {
       if (mounted) {
         setState(() {

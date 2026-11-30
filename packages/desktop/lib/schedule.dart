@@ -66,7 +66,8 @@ Future<void> runSyncJob() async {
     if (await _handOff(app)) return;
     IsolateNameServer.removePortNameMapping(_portName);
   }
-  // Android started the process for this job.
+  // Android started the process for this job: the account and its feeds are
+  // as they were kept, and nothing is asked of the backend but by the sync.
   final youtube = YouTubeService();
   final account = Account();
   final feeds = Feeds(account, youtube);
@@ -79,7 +80,7 @@ Future<void> runSyncJob() async {
   };
   try {
     await downloads.start();
-    await account.restore();
+    await account.restoreKept();
     await Future.wait([feeds.sync(), podcasts.refreshAll(force: true)]);
   } finally {
     podcasts.dispose();

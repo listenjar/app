@@ -6,7 +6,7 @@
 // fetches its videos from YouTube and uploads their audio (sync.dart), and
 // once the feed has an RSS address the show becomes that RSS show in place
 // ([Podcasts.followCloud]), a classic podcast that syncs between the
-// listener's devices like any other (library_sync.dart). Shows and feeds
+// listener's devices like any other (backend_sync.dart). Shows and feeds
 // match by source URL ([canonicalSourceUrl]), whatever the source.
 import 'dart:async';
 import 'dart:io';
@@ -43,30 +43,26 @@ final class CloudShows {
   final Podcasts _podcasts;
   Library get _library => _podcasts.library;
 
-  /// Each feed's RSS address and episode count as last seen.
-  Map<String, (String?, int?)> _seen = const {};
-  bool _wasLoading = false;
-  bool _loaded = false;
+  /// Each feed's RSS address, and when its episodes last changed, as last
+  /// seen.
+  Map<String, (String?, String?)> _seen = const {};
 
   void _changed() {
     if (_account.user == null) {
       _seen = const {};
-      _loaded = false;
       return;
     }
-    if (_wasLoading && !_feeds.loading && _feeds.feedsError == null) _loaded = true;
-    _wasLoading = _feeds.loading;
-    // Until the list has loaded, an empty one says nothing.
-    if (!_loaded && _feeds.feeds.isEmpty) return;
+    // What this device kept may be out of date: a show isn't let go over it.
+    if (!_feeds.loaded) return;
     _hostSoon();
-    final now = {for (final f in _feeds.feeds) f.id: (f.rssUrl, f.episodeCount)};
+    final now = {for (final f in _feeds.feeds) f.id: (f.rssUrl, f.changedAt)};
     if (mapEquals(now, _seen)) return;
     final before = _seen;
     _seen = now;
     unawaited(_podcasts.followCloud(_feeds.feeds, removed: _feeds.removed).then((_) async {
-      for (final MapEntry(key: id, value: (_, count)) in now.entries) {
+      for (final MapEntry(key: id, value: (_, changedAt)) in now.entries) {
         final was = before[id];
-        if (was != null && was.$2 != count) await _podcasts.cloudPublished(id);
+        if (was != null && was.$2 != changedAt) await _podcasts.cloudPublished(id);
       }
     }));
   }
@@ -84,7 +80,7 @@ final class CloudShows {
 
   /// Whether the plan uploads: signed in, on Listenjar Cloud, with the
   /// feeds loaded so a show isn't given a second one.
-  bool get _uploads => _account.user?.storageLimitBytes != null && _account.user?.plan == Plan.paid && _loaded;
+  bool get _uploads => _account.user?.storageLimitBytes != null && _account.user?.plan == Plan.paid && _feeds.loaded;
 
   /// Gives each YouTube playlist, channel and podcast of the listener's own
   /// followed here, but not hosted yet, its Listenjar feed, and each
@@ -160,12 +156,15 @@ final class CloudShows {
         if (e.guid.startsWith('yt:') && e.link != null && !_inFeed.contains((feed.id, canonicalSourceUrl(e.link!)))) e.link!,
     ];
     if (here.isEmpty) return;
-    final there = {for (final e in await _feeds.episodes(feed)) canonicalSourceUrl(e.sourceUrl)};
+    final there = {for (final e in await _feeds.episodes(feed)) canonicalSourceUrl(e.sourceUrl): e};
     final token = CancellationToken();
     Object? failed;
     for (final link in here) {
       final source = canonicalSourceUrl(link);
-      if (!there.contains(source)) {
+      if (there[source] case final episode?) {
+        // Its upload never landed, and this is the device that has it.
+        if (episode.uploadedAt == null) await _feeds.upload(feed, episode);
+      } else {
         try {
           _log.info('Adding $source of show ${show.id} to Listenjar feed ${feed.id}');
           await _feeds.addVideo(feed, link, token);

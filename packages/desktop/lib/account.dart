@@ -72,6 +72,10 @@ final class Account extends ChangeNotifier {
   /// first time.
   SignInMethod? lastSignIn;
 
+  /// When Stripe's checkout or billing portal was last opened, until the plan
+  /// changed: it may change any moment (backend_sync.dart).
+  DateTime? stripeOpenedAt;
+
   /// Cancelled with the account, and after [callTimeout].
   CancellationToken timeout() => _life.merge(TimeoutCancellationToken(callTimeout));
 
@@ -103,6 +107,19 @@ final class Account extends ChangeNotifier {
       }
     } on CancelledException {
       if (_life.isCancelled) return;
+    } catch (e) {
+      authError = e;
+    }
+    restoring = false;
+    notifyListeners();
+  }
+
+  /// Who a previous run kept, as it kept them, without asking the API: for a
+  /// job with no window, which asks it only for what it has to say.
+  Future<void> restoreKept() async {
+    try {
+      _token = await loadToken();
+      user = _token == null ? null : await loadKeptUser();
     } catch (e) {
       authError = e;
     }
@@ -155,10 +172,9 @@ final class Account extends ChangeNotifier {
     await forgetToken();
   }
 
-  /// Asks the API for the listener again: their plan and storage change
-  /// on Stripe (checkout, the billing portal) and as uploads land. At most every few
-  /// seconds unless [force]d; failures keep what is shown, and a token the
-  /// API no longer takes signs out.
+  /// Asks the API for the listener again, where nothing else does
+  /// (backend_sync.dart): at most every few seconds unless [force]d; failures
+  /// keep what is shown, and a token the API no longer takes signs out.
   Future<void> refresh({bool force = false}) async {
     final now = DateTime.now();
     if (_token == null || _refreshing || (!force && now.difference(_refreshed) < _refreshEvery)) return;
@@ -182,6 +198,18 @@ final class Account extends ChangeNotifier {
     } finally {
       _refreshing = false;
     }
+  }
+
+  /// The listener as the API has them now, in an answer to something else
+  /// (backend_sync.dart).
+  void take(User fresh) {
+    final was = user;
+    if (was == null || was.id != fresh.id) return;
+    _stopRetrying();
+    if (mapEquals(was.toJson(), fresh.toJson())) return;
+    user = fresh;
+    unawaited(keepUser(fresh));
+    notifyListeners();
   }
 
   static const _refreshEvery = Duration(seconds: 5);

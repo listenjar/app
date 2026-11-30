@@ -47,23 +47,39 @@ info:
     it.
 
 
-    Syncing: the app keeps each feed in step with its source. It lists what the
-    feed has (`listEpisodes`) and adds each missing video (`createEpisode`).
-    An episode is keyed by its source, the canonical URL of what it was made
-    from (`Episode.sourceUrl`, a YouTube video's watch URL), and each source's
-    audio is stored once, shared by every feed that has it, under a key that
-    is a hash of that URL, so an episode whose source someone already
-    uploaded is live at once. For the
-    rest, the app downloads the audio on the listener's computer, asks for an
-    upload address (`createUpload`, a presigned S3 `PUT` straight to the R2
-    media bucket), uploads, and confirms (`completeEpisode`), which puts the
-    episode in the RSS of every feed that has the source. Videos gone from a
-    playlist or channel leave the feed through `deleteEpisode`; a podcast of
-    the listener's own changes only when they add or remove videos. A
-    playlist's RSS is a serial show: the app numbers its episodes in the
-    playlist's order (`NewEpisode.number`), and numbers them again when the
-    playlist is reordered (`numberEpisodes`), so podcast apps list them as
-    the playlist does.
+    Two syncs, both the app's own doing: nothing is pushed to it, and the
+    server keeps no connection open.
+
+
+    - `sync` keeps the listener's devices in step, in one call: it sends what
+      the listener changed on this device and answers the account, the feeds
+      and what their other devices changed. The app calls it when it starts,
+      comes to the front or goes away from it, is back online, and when the
+      listener changes what they follow, pauses or finishes an episode; every
+      hour while it is in front; and every five minutes while it plays.
+
+    - The YouTube sync, hourly, window or none, keeps each feed in step with
+      its source, and makes no call here while nothing changed. It compares
+      what YouTube lists with the feed's RSS (`Feed.rssUrl`, straight from its
+      bucket), which has every live episode's source, its `<link>`, and its
+      number. It adds each missing video (`createEpisode`). An episode is
+      keyed by its source, the canonical URL of what it was made from
+      (`Episode.sourceUrl`, a YouTube video's watch URL), and each source's
+      audio is stored once, shared by every feed that has it, under a key that
+      is a hash of that URL, so an episode whose source someone already
+      uploaded is live at once. For the rest, the app downloads the audio on
+      the listener's computer, asks for an upload address (`createUpload`, a
+      presigned S3 `PUT` straight to the R2 media bucket), uploads, and
+      confirms (`completeEpisode`), which puts the episode in the RSS of every
+      feed that has the source. Videos gone from a playlist or channel leave
+      the feed through `deleteEpisode`; a podcast of the listener's own
+      changes only when they add or remove videos, and the device they added
+      one on uploads it. A playlist's RSS is a serial show: the app numbers
+      its episodes in the playlist's order (`NewEpisode.number`), and numbers
+      them again when the playlist is reordered (`numberEpisodes`), so podcast
+      apps list them as the playlist does. Each round ends with one
+      `reportChecked`, which says when each feed was looked at and answers the
+      feeds as they are now, with those added elsewhere.
 
 
     One fetch per source: a source's audio is fetched from YouTube and stored
@@ -71,12 +87,12 @@ info:
     device syncs, and nothing is locked; they race, and compare-and-set
     decides each step. The first call of anyone's to add a source asks for
     its audio, and its device fetches it at once; every other device, the
-    listener's own and everyone else's, waits until the episode's
-    `fetchAfter`, then races for it too. The upload is create-only
-    (`If-None-Match: *`), so the first audio to land in the bucket stays and
-    a later `PUT` gets 412; whoever gets 412 calls `completeEpisode` all the
-    same, which publishes whatever landed first. A device still fetching
-    stops once `watchMyFeeds` shows the episode live.
+    listener's own and everyone else's, leaves it until the episode's
+    `fetchAfter`, and fetches it on its first round after that if the RSS
+    still lacks it. The upload is create-only (`If-None-Match: *`), so the
+    first audio to land in the bucket stays and a later `PUT` gets 412;
+    whoever gets 412 calls `completeEpisode` all the same, which publishes
+    whatever landed first.
 
 
     Ids: a source is its canonical URL, and where a URL can't go its id is
@@ -109,15 +125,15 @@ info:
     artwork or the library.
 
 
-    Library: with Listenjar Cloud, the app keeps the listener's library the
-    same on every device the classic way (`pullLibrary`, `pushLibrary`,
-    `watchLibrary`): the RSS shows they follow, where they are in each
-    episode, and Up Next. Nothing in it is about YouTube: a playlist, channel
-    or podcast of the listener's own joins it as the RSS feed Listenjar
-    hosts for it (`Feed.rssUrl`). The server stores each
-    `LibraryRecord` as the app sends it and never reads its `data`; the
-    newest `updatedAt` wins, and a removed record stays, `deleted`, so every
-    device learns it went. Feeds under `/me/feeds` sync on their own.
+    Library: with Listenjar Cloud, `sync` keeps the listener's library the
+    same on every device: the RSS shows they follow (`Follow`), and where they
+    are in each episode and whether they played it (`EpisodeState`). What
+    plays and what's up next is each device's own. Nothing in it is about
+    YouTube: a playlist, channel or podcast of the listener's own comes to
+    every device as its feed, not as a follow, and its episodes are its
+    RSS's (`Feed.rssUrl`). The newest change of each record wins, by the clock
+    of the device it was made on, or the server's where that one is ahead; an
+    unfollowed show stays, `removed`, so every device learns it went.
 servers:
   - url: https://api.listenjar.com
     description: Production.
@@ -131,8 +147,8 @@ paths:
       operationId: listFeeds
       summary: List feeds that belong to no listener
       description: >-
-        Listeners' own feeds are never listed here; the app reads those from
-        `/me/feeds`.
+        Listeners' own feeds are never listed here; the app gets those from
+        `sync`.
       security: []
       responses:
         "200":
@@ -164,20 +180,6 @@ paths:
         "404":
           description: No feed with that id, or a podcast of a listener's own that is private.
   /me/feeds:
-    get:
-      operationId: listMyFeeds
-      summary: The signed-in listener's feeds
-      responses:
-        "200":
-          description: The listener's feeds, newest first.
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  $ref: "#/components/schemas/Feed"
-        "401":
-          description: The token is missing, revoked or expired.
     post:
       operationId: addFeed
       summary: Add a YouTube video, playlist or channel as a feed, or a podcast of the listener's own
@@ -214,25 +216,34 @@ paths:
           description: The token is missing, revoked or expired.
         "402":
           description: Only listeners with Listenjar Cloud (Cloud 10 GB, Cloud 100 GB) add feeds; not Free or Local YouTube.
-  /me/feeds/events:
-    get:
-      operationId: watchMyFeeds
-      summary: The signed-in listener's feeds, live
+  /me/feeds/checked:
+    post:
+      operationId: reportChecked
+      summary: Say when the app last looked at each feed's source on YouTube
       description: >-
-        Server-sent events. The first event is the whole list, as
-        `listMyFeeds` returns it; another follows whenever it changes: a feed
-        added or removed on any device, an episode uploaded, a plan started or
-        ended. Each event's `data` is a `FeedList`. A `: ping` comment every 25
-        seconds keeps proxies from closing it. The stream ends when the
-        session does (signed out, expired) or after about 15 minutes, when a
-        client reconnects and gets the list afresh.
+        Call it once at the end of each round of the YouTube sync, with every
+        feed YouTube answered for, whether or not anything changed. Sets their
+        `checkedAt`, which the dashboard on listenjar.com shows, and answers
+        all the listener's feeds, so a round with no window open also learns
+        of those added elsewhere. Feeds that aren't the listener's, or have no
+        YouTube source, are passed over.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CheckedFeeds"
       responses:
         "200":
-          description: The listener's feeds, then the list again on every change.
+          description: The listener's feeds, newest first.
           content:
-            text/event-stream:
-              itemSchema:
-                $ref: "#/components/schemas/FeedList"
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Feed"
+        "400":
+          description: A check is malformed, or there are more than 1000.
         "401":
           description: The token is missing, revoked or expired.
   /me/feeds/{feedId}:
@@ -248,25 +259,6 @@ paths:
       responses:
         "204":
           description: Removed.
-        "401":
-          description: The token is missing, revoked or expired.
-        "404":
-          description: The listener has no feed with that id.
-  /me/feeds/{feedId}/synced:
-    post:
-      operationId: markFeedSynced
-      summary: Say the app just finished checking a feed's source on YouTube
-      description: >-
-        Call it after each pass over a YouTube feed that ended up to date:
-        every new video added, nothing left failing. Sets the feed's
-        `syncedAt`, which the dashboard on listenjar.com shows.
-      parameters:
-        - $ref: "#/components/parameters/feedId"
-      responses:
-        "204":
-          description: Noted.
-        "400":
-          description: The feed is a podcast of the listener's own, with no YouTube source.
         "401":
           description: The token is missing, revoked or expired.
         "404":
@@ -368,8 +360,9 @@ paths:
       operationId: listEpisodes
       summary: Every episode of a feed, uploaded or not
       description: >-
-        The sync inventory: an episode without `uploadedAt` has no audio yet,
-        so the app downloads and uploads it.
+        For the listener to look at: an episode without `uploadedAt` has no
+        audio yet. One that still has none a week after it was added leaves
+        the feed. The YouTube sync reads the feed's RSS instead.
       parameters:
         - $ref: "#/components/parameters/feedId"
       responses:
@@ -463,7 +456,8 @@ paths:
       description: >-
         The listener's storage goes down by its audio unless another feed of
         theirs has the video, and the audio is deleted when nobody else holds
-        it.
+        it. Removing one the feed no longer has republishes the RSS too, in
+        case it was left behind.
       parameters:
         - $ref: "#/components/parameters/feedId"
         - $ref: "#/components/parameters/episodeId"
@@ -473,7 +467,7 @@ paths:
         "401":
           description: The token is missing, revoked or expired.
         "404":
-          description: The listener has no such episode.
+          description: The listener has no feed with that id.
   /me/feeds/{feedId}/episodes/{episodeId}/upload:
     post:
       operationId: createUpload
@@ -804,77 +798,39 @@ paths:
           description: The token is missing, revoked or expired.
         "404":
           description: The user never subscribed.
-  /me/library:
-    get:
-      operationId: pullLibrary
-      summary: What changed in the listener's library since a version
-      description: >-
-        The records whose version is above `since`, oldest change first, a
-        page at a time: up to about a thousand, never splitting one push. A
-        device keeps the answer's `version` and asks again from there while
-        `more` is true. `since` 0 is the whole library.
-      parameters:
-        - name: since
-          in: query
-          required: true
-          schema:
-            type: integer
-            minimum: 0
-      responses:
-        "200":
-          description: The records above `since`.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/LibraryChanges"
-        "400":
-          description: "`since` isn't a whole number."
-        "401":
-          description: The token is missing, revoked or expired.
-        "402":
-          description: The listener's plan has no Listenjar Cloud (Free, Local YouTube).
+  /me/sync:
     post:
-      operationId: pushLibrary
-      summary: Record changes the listener made on this device
+      operationId: sync
+      summary: Bring this device and the listener's others in step
       description: >-
-        Each record replaces the one stored for its `kind`, `show` and `item`
-        unless that one's `updatedAt` is as new or newer. The ones that land
-        take the listener's next version, which other devices pull.
+        Sends what the listener changed on this device and answers what they
+        changed on the others since version `since`, with the account and its
+        feeds. Each change replaces the stored one for its show or episode
+        unless that one is as new or newer; a change that lost is answered
+        with the one that won, so the device takes everything in the answer.
+        What the call itself stored isn't answered back. A long answer comes a
+        page at a time, up to about a thousand records and never splitting one
+        call's changes: while `more` is true the device asks again from
+        `version`. `since` 0 is the whole library. Without Listenjar Cloud
+        (Free, Local YouTube) nothing sent is stored, and the answer has no
+        follows or episodes.
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/LibraryPush"
-      responses:
-        "204":
-          description: Recorded.
-        "400":
-          description: A record is malformed, or there are more than 500, or the body is over 1 MB.
-        "401":
-          description: The token is missing, revoked or expired.
-        "402":
-          description: The listener's plan has no Listenjar Cloud (Free, Local YouTube).
-  /me/library/events:
-    get:
-      operationId: watchLibrary
-      summary: The listener's library version, live
-      description: >-
-        Server-sent events. The first event is the library's version now;
-        another follows whenever a push moves it, from any device. Each
-        event's `data` is a `LibraryVersion`: a device pulls when it is above
-        what it has. Pings and the stream's end are as for `watchMyFeeds`.
+              $ref: "#/components/schemas/SyncRequest"
       responses:
         "200":
-          description: The library's version, then again on every change.
+          description: The account, its feeds, and what changed elsewhere.
           content:
-            text/event-stream:
-              itemSchema:
-                $ref: "#/components/schemas/LibraryVersion"
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SyncResponse"
+        "400":
+          description: A record is malformed, there are more than 500 of a kind, or the body is over 1 MB.
         "401":
           description: The token is missing, revoked or expired.
-        "402":
-          description: The listener's plan has no Listenjar Cloud (Free, Local YouTube).
   /me:
     get:
       operationId: getMe
@@ -1006,13 +962,20 @@ components:
           description: >-
             The feed's artwork: its source's, as YouTube serves it, or what the
             listener uploaded for a podcast of their own (`completeImage`).
-        syncedAt:
+        checkedAt:
           type: string
           format: date-time
           description: >-
-            When the Listenjar app last finished checking the feed's YouTube
-            source for new videos (`markFeedSynced`). Only on the listener's
-            own YouTube feeds, once the app has checked.
+            When the Listenjar app last looked at the feed's YouTube source,
+            whether or not anything changed (`reportChecked`). Only on the
+            listener's own YouTube feeds, once the app has.
+        changedAt:
+          type: string
+          format: date-time
+          description: >-
+            When the feed's episodes last changed: one went live, was removed
+            or got another number. Only on the listener's own feeds, once
+            something has.
         episodeCount:
           type: integer
           minimum: 0
@@ -1057,16 +1020,25 @@ components:
           type: string
           format: uri
           description: Canonical YouTube URL of the video, playlist or channel (`/channel/UC…`).
-    FeedList:
+    CheckedFeeds:
       type: object
-      description: One `watchMyFeeds` event.
       required: [feeds]
       properties:
         feeds:
           type: array
-          description: The listener's feeds, newest first.
+          maxItems: 1000
           items:
-            $ref: "#/components/schemas/Feed"
+            $ref: "#/components/schemas/CheckedFeed"
+    CheckedFeed:
+      type: object
+      required: [feedId, checkedAt]
+      properties:
+        feedId:
+          type: string
+        checkedAt:
+          type: integer
+          minimum: 0
+          description: When YouTube answered for it, in milliseconds since the epoch, by the device's clock.
     NewFeed:
       type: object
       required: [title]
@@ -1088,9 +1060,8 @@ components:
           type: string
           description: >-
             Its source's id, the base64url SHA-256 of `sourceUrl`, the same in
-            every feed. An episode added before ids were hashes has a UUID
-            until the server's daily cleanup gives it its hash; its RSS
-            `<guid>` stays that UUID.
+            every feed. An episode added before ids were hashes keeps the UUID
+            it had as its RSS `<guid>`.
         sourceUrl:
           type: string
           format: uri
@@ -1128,7 +1099,7 @@ components:
           type: string
           format: date-time
           description: >-
-            Until the audio is uploaded: when the device asking should start
+            Until the audio is uploaded: when the device asking may start
             fetching it from YouTube. Now or past for the device whose call
             first asked for the source, anyone's; a while after that for every
             other, which leaves it to that one first. Advice, not a lock: past
@@ -1216,114 +1187,93 @@ components:
         expiresAt:
           type: string
           format: date-time
-    LibraryKind:
-      type: string
-      enum: [show, listen, queue]
-      description: >-
-        `show`: an RSS show the listener follows, its feed URL `show`.
-        `listen`: where they are in the episode `item` (its guid) of `show`.
-        `queue`: Up Next, `show` and `item` empty.
-    LibraryRecord:
+    Follow:
       type: object
-      required: [kind, show, item, updatedAt]
+      description: An RSS show the listener follows, or followed.
+      required: [url, changedAt]
       properties:
-        kind:
-          $ref: "#/components/schemas/LibraryKind"
-        show:
+        url:
           type: string
+          minLength: 1
           maxLength: 2000
-          description: The show's RSS feed URL; empty for the queue.
-        item:
-          type: string
-          maxLength: 2000
-          description: An episode's guid; empty for a show and the queue.
-        updatedAt:
+          description: The show's RSS feed URL.
+        changedAt:
           type: integer
           minimum: 0
-          description: When the listener changed it, in milliseconds since the epoch, by the device's clock.
-        deleted:
+          description: When the listener followed or unfollowed it, in milliseconds since the epoch, by the device's clock.
+        removed:
           type: boolean
-          description: The listener removed it. Absent otherwise.
-        data:
-          $ref: "#/components/schemas/LibraryData"
-          description: What it is now; absent once deleted.
-        version:
-          type: integer
-          minimum: 1
-          description: The push that stored it. Only from `pullLibrary`.
-    LibraryData:
+          description: They unfollowed it. Absent otherwise.
+    EpisodeState:
       type: object
-      description: >-
-        A record's contents, which only the app reads; each kind uses some of
-        these. Up to 256 KB.
+      description: Where the listener is in an episode of an RSS show.
+      required: [show, guid, positionMs, played, playedAt]
       properties:
-        title:
+        show:
           type: string
-        author:
+          minLength: 1
+          maxLength: 2000
+          description: The show's RSS feed URL.
+        guid:
           type: string
-        artworkUrl:
-          type: string
-          format: uri
-        subscribedAt:
-          type: integer
-          description: "`show`: when the listener followed it, in ms."
+          minLength: 1
+          maxLength: 2000
         positionMs:
           type: integer
           minimum: 0
-          description: "`listen`: where they stopped; 0 when they haven't started or finished."
+          description: Where they stopped; 0 when they haven't started or finished.
         played:
           type: boolean
-          description: "`listen`"
         playedAt:
           type: integer
-          description: "`listen`: when they last played it or marked it, in ms."
-        queue:
-          type: array
-          description: "`queue`: Up Next, in order."
-          items:
-            $ref: "#/components/schemas/LibraryEpisodeRef"
-    LibraryEpisodeRef:
+          minimum: 0
+          description: When they last played it or marked it, in milliseconds since the epoch, by the device's clock.
+    SyncRequest:
       type: object
-      required: [show, item]
+      required: [since]
       properties:
-        show:
-          type: string
-          description: The episode's show's feed URL.
-        item:
-          type: string
-          description: The episode's guid.
-    LibraryPush:
-      type: object
-      required: [records]
-      properties:
-        records:
+        since:
+          type: integer
+          minimum: 0
+          description: The last answer's `version`; 0 the first time.
+        follows:
           type: array
           maxItems: 500
+          description: Shows followed or unfollowed on this device since it last synced.
           items:
-            $ref: "#/components/schemas/LibraryRecord"
-    LibraryChanges:
+            $ref: "#/components/schemas/Follow"
+        episodes:
+          type: array
+          maxItems: 500
+          description: Episodes played or marked on this device since it last synced.
+          items:
+            $ref: "#/components/schemas/EpisodeState"
+    SyncResponse:
       type: object
-      required: [records, version, more]
+      required: [user, feeds, follows, episodes, version, more]
       properties:
-        records:
+        user:
+          $ref: "#/components/schemas/User"
+        feeds:
+          type: array
+          description: The listener's feeds, newest first.
+          items:
+            $ref: "#/components/schemas/Feed"
+        follows:
           type: array
           items:
-            $ref: "#/components/schemas/LibraryRecord"
+            $ref: "#/components/schemas/Follow"
+        episodes:
+          type: array
+          items:
+            $ref: "#/components/schemas/EpisodeState"
         version:
           type: integer
           minimum: 0
-          description: The highest version in `records`, or `since` when there are none; ask from here next.
+          description: Send it as `since` next time.
         more:
           type: boolean
-          description: More records are above `version`.
-    LibraryVersion:
-      type: object
-      description: One `watchLibrary` event.
-      required: [version]
-      properties:
-        version:
-          type: integer
-          minimum: 0
+          description: There is more above `version`.
     Plan:
       type: string
       enum: [free, paid]
@@ -1367,7 +1317,7 @@ components:
           description: >-
             What the listener stores, in bytes: each video once, however many
             of their feeds have it, counting uploads in progress. Only from
-            `getMe`.
+            `getMe` and `sync`.
     Session:
       type: object
       required: [token, user]

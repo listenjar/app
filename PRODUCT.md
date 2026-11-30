@@ -42,8 +42,9 @@ list at once and stream from YouTube. The plans differ in what happens next:
 - Local YouTube: that's all. The library stays on this device.
 - Cloud (Cloud 10 GB or Cloud 100 GB): the same device sync also uploads each video's audio to
   Listenjar, and the show becomes a classic podcast: an RSS feed Listenjar hosts, for any podcast
-  app. From there the library syncs between the listener's devices the classic way, RSS shows,
-  places and Up Next, with nothing in it about YouTube. The plan's storage pays for the audio.
+  app. From there the library syncs between the listener's devices the classic way, the shows they
+  follow and where they are in each episode, with nothing in it about YouTube; what plays and Up Next
+  are each device's own. The plan's storage pays for the audio.
 
 Shows, episodes and stored audio all match by source URL, rewritten to one canonical form per
 source (YouTube's short and mobile links become its watch link), so another source than YouTube

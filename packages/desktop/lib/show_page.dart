@@ -512,6 +512,9 @@ final class _ShowPageState extends State<ShowPage> {
       ] else if (feed != null) ...[
         const SizedBox(height: 16),
         FeedSyncLine(feed: feed),
+      ] else if (show != null && show.followed && show.kind == PodcastKind.youtubeFeed && show.refreshedAt != null) ...[
+        const SizedBox(height: 16),
+        _CheckedLine(show: show),
       ],
       if (own && feed != null) ...[
         const SizedBox(height: 10),
@@ -872,4 +875,20 @@ final class _ShowPageState extends State<ShowPage> {
       if (context.mounted) tell(context, failure('Couldn’t change the artwork', e, other: 'Try another picture.'));
     }
   }
+}
+
+/// When a YouTube playlist or channel on this device last changed, and when
+/// YouTube was last asked about it.
+final class _CheckedLine extends StatelessWidget {
+  const _CheckedLine({required this.show});
+  final Podcast show;
+
+  @override
+  Widget build(BuildContext context) => EveryMinute(builder: (context) {
+    final line = syncStamps(changed: show.changedAt, checked: show.refreshedAt).join(' · ');
+    return Text(
+      '${line[0].toUpperCase()}${line.substring(1)}',
+      style: Theme.of(context).textTheme.bodySmall!.copyWith(color: brand.Surface.of(context).fgSoft),
+    );
+  });
 }

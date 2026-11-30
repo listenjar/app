@@ -12,7 +12,8 @@ import 'dart:ui' show AppLifecycleState, ViewFocusDirection, ViewFocusEvent, Vie
 
 import 'package:audio_service_platform_interface/audio_service_platform_interface.dart';
 import 'package:audio_service_platform_interface/no_op_audio_service.dart';
-import 'package:desktop/backend/models.dart' show Feed, Plan, User;
+import 'package:desktop/backend/models.dart'
+    show EpisodeState, Feed, Follow, PasswordSignIn, Plan, PublicJsonValue, Session, SyncRequest, SyncResponse, User;
 import 'package:desktop/config.dart';
 import 'package:desktop/main.dart' as app;
 import 'package:desktop/player.dart' show Player;
@@ -31,7 +32,7 @@ import '../env/podcast_host.dart';
 import 'silent_picture.dart';
 import 'silent_player.dart';
 
-export 'package:desktop/backend/models.dart' show Feed, FeedVisibility, Plan, Source, SourceKind;
+export 'package:desktop/backend/models.dart' show EpisodeState, Feed, FeedVisibility, Follow, Plan, Source, SourceKind, SyncResponse;
 export 'package:flutter/services.dart' show LogicalKeyboardKey;
 export 'package:flutter_test/flutter_test.dart';
 
@@ -191,6 +192,12 @@ final class Backend {
     return user;
   }
 
+  /// Another device of the listener's, signed in.
+  Future<Device> device({required String email, required String password}) async {
+    final session = await _post('/desktop/password', PasswordSignIn(email: email, password: password));
+    return Device._(Session.fromJson(session).token);
+  }
+
   /// The audio uploaded for [feed]'s first episode; null until it is live.
   Future<Uint8List?> audio(Feed feed) async {
     final client = HttpClient();
@@ -201,6 +208,37 @@ final class Backend {
     } finally {
       client.close(force: true);
     }
+  }
+}
+
+/// Another device of the listener's, as Listenjar's backend knows it.
+final class Device {
+  Device._(this._token);
+  final String _token;
+  var _since = 0;
+
+  /// Tells what changed on it, and hears what changed on the others since it
+  /// last did.
+  Future<SyncResponse> sync({List<Follow> follows = const [], List<EpisodeState> episodes = const []}) async {
+    final body = SyncRequest(since: _since, follows: follows, episodes: episodes);
+    final answer = SyncResponse.fromJson(await _post('/me/sync', body, token: _token));
+    _since = answer.version;
+    return answer;
+  }
+}
+
+Future<Object?> _post(String path, PublicJsonValue body, {String? token}) async {
+  final client = HttpClient();
+  try {
+    final request = await client.postUrl(devConfig.api.resolve(path));
+    if (token != null) request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+    request.write(jsonEncode(body.toJson()));
+    final response = await request.close();
+    final said = await utf8.decodeStream(response);
+    if (response.statusCode != HttpStatus.ok) throw StateError('$path ${response.statusCode}: $said');
+    return jsonDecode(said);
+  } finally {
+    client.close(force: true);
   }
 }
 

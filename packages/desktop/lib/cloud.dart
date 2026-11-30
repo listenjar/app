@@ -26,7 +26,7 @@ import 'shared_links.dart' show newOwnPodcast;
 import 'sign_in_form.dart';
 import 'sync.dart';
 import 'theme.dart' as brand;
-import 'ui.dart' show Navigation, Services, tell;
+import 'ui.dart' show Navigation, Services, syncStamps, tell;
 
 /// Makes a podcast of the listener's own, named by them, and opens it to
 /// fill from Search. Asks them to sign in or pick a plan first if they need
@@ -122,6 +122,8 @@ List<Widget> listenIn(BuildContext context, Feed feed, List<PodcastApp> apps) {
   ];
 }
 
+DateTime? _time(String? date) => date == null ? null : DateTime.tryParse(date);
+
 /// What syncing is doing with a feed, in a line, and whether it failed.
 (String, bool) feedStatus(Feed feed, FeedSync? sync) {
   String episodes(int n) => n == 1 ? '1 episode' : '$n episodes';
@@ -151,7 +153,10 @@ List<Widget> listenIn(BuildContext context, Feed feed, List<PodcastApp> apps) {
     FeedPhase.upToDate => (
       [
         episodes(sync!.episodes),
-        'up to date',
+        ...switch (syncStamps(changed: _time(feed.changedAt), checked: sync.checkedAt ?? _time(feed.checkedAt))) {
+          [] => ['up to date'],
+          final stamps => stamps,
+        },
         if (sync.skipped > 0) '${sync.skipped} unavailable',
       ].join(' · '),
       false,

@@ -103,7 +103,38 @@ final class Journal {
     'insert or replace into skips (key, reason, at) values (?, ?, ?)',
     [key, reason, DateTime.now().millisecondsSinceEpoch],
   );
+
+  /// The videos added here to [feed], a podcast of the listener's own, still
+  /// to be uploaded from this device.
+  List<Addition> additions(String feed) => [
+    for (final r in _db.select('select * from additions where feed_id is ? order by source_url', [feed]))
+      (
+        episodeId: r['episode_id'] as String,
+        sourceUrl: r['source_url'] as String,
+        title: r['title'] as String,
+        seconds: r['duration_seconds'] as int?,
+        after: switch (r['fetch_after']) {
+          final int ms => DateTime.fromMillisecondsSinceEpoch(ms),
+          _ => null,
+        },
+      ),
+  ];
+
+  void add(String feed, Addition a) => _db.execute(
+    '''
+      insert or replace into additions (feed_id, episode_id, source_url, title, duration_seconds, fetch_after)
+      values (?, ?, ?, ?, ?, ?)
+    ''',
+    [feed, a.episodeId, a.sourceUrl, a.title, a.seconds, a.after?.millisecondsSinceEpoch],
+  );
+
+  void drop(String feed, String episodeId) =>
+    _db.execute('delete from additions where feed_id is ? and episode_id is ?', [feed, episodeId]);
 }
+
+/// A video the listener added to a podcast of their own, which this device is
+/// to upload, once [after], when another device asked for it first.
+typedef Addition = ({String episodeId, String sourceUrl, String title, int? seconds, DateTime? after});
 
 /// Downloads [stream] to [journal]'s file for [key], resuming saved ranges.
 /// Throws [MediaUnavailable] when the server refuses it.

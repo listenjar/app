@@ -43,6 +43,10 @@ Future<HttpServer> serveBackend(List<String> unknown) {
   /// Each feed's, by the feed's id and the episode's.
   final episodes = <String, Map<String, Episode>>{};
 
+  /// What each listener's devices told of their library, by email, oldest
+  /// first: a [Follow] or an [EpisodeState], and the token that told it.
+  final libraries = <String, List<(String, PublicJsonValue)>>{};
+
   /// What was uploaded, by its episode's id.
   final uploads = <String, ({String contentType, Uint8List bytes})>{};
 
@@ -100,22 +104,18 @@ Future<HttpServer> serveBackend(List<String> unknown) {
     final operation = switch ((request.method, request.uri.pathSegments)) {
       (final method, ['me', 'feeds', _, 'episodes', _, ...final rest]) =>
         '$method /me/feeds/{feedId}/episodes/{episodeId}${rest.map((s) => '/$s').join()}',
-      (final method, ['me', 'feeds', != 'events', ...final rest]) => '$method /me/feeds/{feedId}${rest.map((s) => '/$s').join()}',
+      (final method, ['me', 'feeds', != 'checked', ...final rest]) => '$method /me/feeds/{feedId}${rest.map((s) => '/$s').join()}',
       (final method, _) => '$method $path',
     };
     switch (operation) {
       case 'GET /me' ||
           'POST /logout' ||
-          'GET /me/feeds' ||
-          'GET /me/feeds/events' ||
+          'POST /me/sync' ||
+          'POST /me/feeds/checked' ||
           'GET /me/feeds/{feedId}/episodes' ||
           'POST /me/feeds/{feedId}/episodes' ||
           'POST /me/feeds/{feedId}/episodes/{episodeId}/upload' ||
-          'POST /me/feeds/{feedId}/episodes/{episodeId}/complete' ||
-          'POST /me/feeds/{feedId}/synced' ||
-          'GET /me/library' ||
-          'POST /me/library' ||
-          'GET /me/library/events' when account == null:
+          'POST /me/feeds/{feedId}/episodes/{episodeId}/complete' when account == null:
         return status(request, HttpStatus.unauthorized);
       case 'GET /desktop/google/url':
         final {'redirectUri': back, 'state': state} = request.uri.queryParameters;
@@ -125,16 +125,28 @@ Future<HttpServer> serveBackend(List<String> unknown) {
       case 'POST /logout':
         sessions.remove(token);
         return status(request, HttpStatus.noContent);
-      case 'GET /me/feeds':
-        return json(request, FeedList(feeds: account!.feeds).toJson());
-      case 'GET /me/feeds/events':
-        // The list now; the stream then stays open.
-        _event(request, FeedList(feeds: account!.feeds).toJson());
-        return true;
-      case 'GET /me/feeds/{feedId}/episodes' ||
-              'POST /me/feeds/{feedId}/episodes' ||
-              'POST /me/feeds/{feedId}/synced'
-          when feed == null:
+      // Tells each device what the others told; which change is newer, only
+      // the real backend says.
+      case 'POST /me/sync':
+        final asked = SyncRequest.fromJson(jsonDecode(body));
+        final told = <PublicJsonValue>[...?asked.follows, ...?asked.episodes];
+        // Without the Cloud a library stays on its device.
+        if (account!.user.storageLimitBytes == null && told.isNotEmpty) return false;
+        final library = libraries[account.user.email] ??= [];
+        final others = [for (final (by, change) in library.skip(asked.since)) if (by != token) change];
+        library.addAll([for (final change in told) (token!, change)]);
+        return json(request, SyncResponse(
+          user: account.user,
+          feeds: account.feeds,
+          follows: [...others.whereType<Follow>()],
+          episodes: [...others.whereType<EpisodeState>()],
+          version: library.length,
+          more: false,
+        ).toJson());
+      case 'POST /me/feeds/checked':
+        CheckedFeeds.fromJson(jsonDecode(body));
+        return json(request, [for (final f in account!.feeds) f.toJson()]);
+      case 'GET /me/feeds/{feedId}/episodes' || 'POST /me/feeds/{feedId}/episodes' when feed == null:
       case 'POST /me/feeds/{feedId}/episodes/{episodeId}/upload' ||
               'POST /me/feeds/{feedId}/episodes/{episodeId}/complete'
           when episode == null:
@@ -178,19 +190,6 @@ Future<HttpServer> serveBackend(List<String> unknown) {
         });
         episodes[feed!.id]![live.id] = live;
         return json(request, live.toJson());
-      case 'POST /me/feeds/{feedId}/synced':
-        return status(request, HttpStatus.noContent);
-      // The library of a listener with one device: nothing ever changes
-      // elsewhere.
-      case 'GET /me/library':
-        final since = int.parse(request.uri.queryParameters['since']!);
-        return json(request, LibraryChanges(more: false, records: const [], version: since).toJson());
-      case 'POST /me/library':
-        LibraryPush.fromJson(jsonDecode(body));
-        return status(request, HttpStatus.noContent);
-      case 'GET /me/library/events':
-        _event(request, const LibraryVersion(version: 0).toJson());
-        return true;
       default:
         return false;
     }
@@ -201,9 +200,3 @@ Future<HttpServer> serveBackend(List<String> unknown) {
 /// `code`, which is the email of the account to sign in to.
 String _google(String redirectUri, String state) =>
     '${Uri.parse(redirectUri).replace(queryParameters: {'state': state})}';
-
-/// Starts a stream of events with [data], and leaves it open.
-void _event(HttpRequest request, Object? data) => request.response
-  ..bufferOutput = false
-  ..headers.contentType = ContentType('text', 'event-stream', charset: 'utf-8')
-  ..write('data: ${jsonEncode(data)}\n\n');

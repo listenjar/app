@@ -16,14 +16,14 @@ import 'package:nativeapi/nativeapi.dart' as native show Size;
 import 'package:nativeapi_flutter/nativeapi_flutter.dart' show Application, WindowManager;
 
 import 'account.dart';
-import 'cloud_shows.dart';
 import 'backend/api.dart' show FeedVisibility, Plan;
+import 'backend_sync.dart';
+import 'cloud_shows.dart';
 import 'directory.dart';
 import 'downloads.dart';
 import 'feeds.dart';
 import 'keys.dart';
 import 'library.dart';
-import 'library_sync.dart';
 import 'links.dart' show parseYouTubeLink;
 import 'log.dart';
 import 'player.dart';
@@ -85,9 +85,9 @@ Future<AppServices> startServices(YouTubeService youtube) async {
   final watch = Watch(player, library);
   unawaited(downloads.start());
   CloudShows(account, feeds, podcasts);
-  librarySync = LibrarySync(account, podcasts);
+  final sync = BackendSync(account, feeds, podcasts, player);
   unawaited(podcasts.refreshAll());
-  // Back online: the feeds that couldn't sync while it was gone sync now.
+  // Back online: what couldn't sync while it was gone syncs now.
   var wasOffline = podcasts.offline;
   podcasts.addListener(() {
     if (podcasts.offline == wasOffline) return;
@@ -98,6 +98,7 @@ Future<AppServices> startServices(YouTubeService youtube) async {
     youtube: youtube,
     account: account,
     feeds: feeds,
+    sync: sync,
     library: library,
     podcasts: podcasts,
     player: player,
@@ -106,9 +107,6 @@ Future<AppServices> startServices(YouTubeService youtube) async {
     directory: PodcastDirectory(),
   );
 }
-
-/// The library between the listener's devices, on a Listenjar Cloud plan.
-LibrarySync? librarySync;
 
 /// What the app is doing, for `ext.listenjar.state` (log.dart). Nothing
 /// personal: no email, no names.
@@ -147,10 +145,7 @@ Map<String, Object?> appState(AppServices? s, IncomingLinks? links) {
     'upNext': [for (final e in library.queue) e.title],
     // What plays after the episode when Up Next is empty.
     'then': player.following?.title,
-    'librarySync': switch (librarySync) {
-      final sync? => {'on': sync.on, 'syncedAt': sync.syncedAt?.toIso8601String(), 'error': sync.error?.toString()},
-      null => null,
-    },
+    'sync': {'library': s.sync.library, 'syncedAt': s.sync.syncedAt?.toIso8601String(), 'error': s.sync.error?.toString()},
     'following': [
       for (final p in library.podcasts.where((p) => p.followed))
         {'id': p.id, 'kind': p.kind.name, 'episodes': library.episodes(p.id).length, if (p.refreshError != null) 'error': p.refreshError},
@@ -181,9 +176,9 @@ void control(AppServices? s, Map<String, String> parameters) {
       unawaited(player.stop());
     case 'seek':
       unawaited(player.seek(Duration(milliseconds: ((double.tryParse(parameters['seconds'] ?? '') ?? 0) * 1000).round())));
-    case 'syncLibrary':
-      // A library sync pass with Listenjar Cloud now.
-      unawaited(librarySync?.sync());
+    case 'sync':
+      // The account, its feeds and the library, with the backend, now.
+      unawaited(s.sync.sync());
     case 'refresh':
       unawaited(s.podcasts.refreshAll(force: true));
     case 'add':
@@ -315,7 +310,7 @@ void control(AppServices? s, Map<String, String> parameters) {
       final window = Application.instance.getPrimaryWindow() ?? WindowManager.instance.getCurrent() ?? (throw StateError('no window'));
       window.setSize(native.Size(width: at('width'), height: at('height')), false);
     case final action:
-      throw ArgumentError('unknown action $action; play, pause, stop, seek, refresh, add, follow, unfollow, move, open, download, drag, key or window');
+      throw ArgumentError('unknown action $action; play, pause, stop, seek, sync, refresh, add, follow, unfollow, move, open, download, drag, key or window');
   }
 }
 
@@ -372,6 +367,7 @@ typedef AppServices = ({
   YouTubeService youtube,
   Account account,
   Feeds feeds,
+  BackendSync sync,
   Library library,
   Podcasts podcasts,
   Player player,
@@ -402,6 +398,7 @@ class _AppState extends State<App> {
       youtube: s.youtube,
       account: s.account,
       feeds: s.feeds,
+      sync: s.sync,
       library: s.library,
       podcasts: s.podcasts,
       player: s.player,

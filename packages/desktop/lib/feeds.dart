@@ -1,17 +1,18 @@
-// The signed-in listener's feeds and their sync (sync.dart): fetched from
-// the Listenjar API, added from YouTube links, removed, and kept in step with
-// YouTube. Follows the Account (account.dart): syncs while someone is signed
-// in, stops and forgets the feeds when they sign out. While signed in it
-// watches the list (watchMyFeeds), so a feed added on the web dashboard
-// syncs at once instead of on the next hourly pass. A podcast of the
-// listener's own also takes artwork they pick (artwork.dart), uploaded like
-// every file (uploads.dart). One per process; the
-// window and the tray show it, the schedule (schedule.dart) syncs it. No
+// The signed-in listener's feeds and their sync with YouTube (sync.dart):
+// added from YouTube links, removed, and kept in step with YouTube. Follows
+// the Account (account.dart): syncs while someone is signed in, stops and
+// forgets the feeds when they sign out. Whoever asks the backend hands the
+// list over ([Feeds.take]): the window's sync (backend_sync.dart), and each
+// round of the YouTube sync, which says when it checked what (reportChecked)
+// and hears of feeds added elsewhere in the answer. The list is kept on this
+// device, so a round starts from it without asking, with no window and
+// offline. A podcast of the listener's own also takes artwork they pick
+// (artwork.dart), uploaded like every file (uploads.dart). One per process;
+// the window and the tray show it, the schedule (schedule.dart) syncs it. No
 // widgets here.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math';
 
 import 'package:cancellation_token/cancellation_token.dart';
 import 'package:flutter/foundation.dart';
@@ -30,27 +31,8 @@ final _log = Logger('feeds');
 
 const _addTimeout = Duration(minutes: 2);
 
-/// The server pings a quiet watch every 25 seconds; this long without a
-/// byte, the connection is taken for dead and opened again.
-const _watchIdle = Duration(seconds: 60);
-
-/// Between attempts to watch, doubling from the first to the second.
-const _watchRetry = (Duration(seconds: 2), Duration(minutes: 5));
-
-/// watchMyFeeds' events (public.yaml, `text/event-stream`): each event's
-/// `data` is a FeedList. Comments, the server's pings, carry none.
-Stream<FeedList> _feedLists(Stream<List<int>> body) async* {
-  final data = <String>[];
-  await for (final line in body.transform(utf8.decoder).transform(const LineSplitter())) {
-    if (line.isEmpty) {
-      if (data.isNotEmpty) yield FeedList.fromJson(jsonDecode(data.join('\n')));
-      data.clear();
-    } else if (line.startsWith('data:')) {
-      final value = line.substring(5);
-      data.add(value.startsWith(' ') ? value.substring(1) : value);
-    }
-  }
-}
+/// A list this old may lack the RSS of a feed that had none.
+const _listFresh = Duration(minutes: 5);
 
 final class Feeds extends ChangeNotifier {
   Feeds(this._account, this._youtube) {
@@ -69,9 +51,28 @@ final class Feeds extends ChangeNotifier {
 
   /// Feeds the listener removed here, rather than the cleanup.
   final removed = <String>{};
+
+  /// Why there is no list to show, until there is.
   Object? feedsError;
-  Future<void>? _loading;
-  bool get loading => _loading != null;
+
+  /// The backend answered the list since signing in; until then it is what
+  /// this device kept ([known]), or nothing.
+  bool loaded = false;
+  bool _restored = false;
+  bool get known => loaded || _restored;
+
+  /// The list is on its way, with none to show yet.
+  bool get loading => _sync != null && !known && feedsError == null;
+
+  /// The feeds added or removed here so far. A list the backend was asked for
+  /// before the last of them is out of date.
+  int edits = 0;
+
+  /// Has the window's sync ask the backend, now or in a moment
+  /// (backend_sync.dart); null where there is none, as in a job with no
+  /// window.
+  Future<void> Function()? ask;
+  void Function()? askSoon;
 
   /// Runs while someone is signed in.
   SyncEngine? _sync;
@@ -91,18 +92,20 @@ final class Feeds extends ChangeNotifier {
     if (signedIn && _sync == null) {
       _sync = SyncEngine(_account.api, _youtube, getApplicationSupportDirectory)
         ..addListener(notifyListeners)
-        ..onPublished = _published;
-      unawaited(load());
-      unawaited(_watch(_sync!));
+        ..onPublished = ((_) => askSoon?.call())
+        ..onChecked = _report;
+      _restoring = _restore(_account.user!.id);
     } else if (signedIn && _plan != _planOf(_account.user!)) {
       // Bought, changed or lost a plan: free feeds stop expiring, and what
       // the old plan refused goes again.
-      unawaited(load().then((_) => _sync?.syncNow()));
+      _sync?.syncNow();
     } else if (!signedIn && _sync != null) {
       _closed = _sync!.close();
       _sync = null;
       feeds = const [];
       feedsError = null;
+      loaded = _restored = _failedAlready = false;
+      unawaited(_keep());
     }
     _plan = switch (_account.user) {
       final user? => _planOf(user),
@@ -123,7 +126,7 @@ final class Feeds extends ChangeNotifier {
     await _closed;
     removed.clear();
     final support = await getApplicationSupportDirectory();
-    for (final name in ['sync.sqlite', 'sync.sqlite-wal', 'sync.sqlite-shm', 'downloads']) {
+    for (final name in [_keptName, 'sync.sqlite', 'sync.sqlite-wal', 'sync.sqlite-shm', 'downloads']) {
       final entity = FileSystemEntity.typeSync('${support.path}/$name') == FileSystemEntityType.directory
         ? Directory('${support.path}/$name')
         : File('${support.path}/$name');
@@ -135,87 +138,166 @@ final class Feeds extends ChangeNotifier {
     }
   }
 
-  /// Fetches the feeds and hands them to the sync, which syncs any new one;
-  /// at most once at a time: a second call gets the first's.
-  Future<void> load() {
-    if (_sync == null) return Future.value();
-    return _loading ??= _fetch();
-  }
+  // The list.
 
-  Future<void> _fetch() async {
-    notifyListeners();
+  static const _keptName = 'feeds.json';
+
+  /// Reading what this device kept, since signing in.
+  Future<void> _restoring = Future.value();
+
+  Future<File> _keptFile() async => File('${(await getApplicationSupportDirectory()).path}/$_keptName');
+
+  /// The list this device kept, if it is [user]'s.
+  Future<void> _restore(String user) async {
     try {
-      feeds = await _account.api.listMyFeeds().asCancellable(_timeout());
-      feedsError = null;
-      _sync?.updateFeeds(feeds);
-    } on CancelledException catch (e) {
-      if (!_life.isCancelled) feedsError = e;
-    } catch (e) {
-      feedsError = e;
-    } finally {
-      _loading = null;
-      notifyListeners();
-    }
-  }
-
-  /// Keeps [feeds] live while [sync] runs: watchMyFeeds sends the list on
-  /// connecting and again whenever it changes, whoever changed it (the web
-  /// dashboard, another device, a plan), and the sync takes a new feed at
-  /// once. Signing out revokes the token, which ends the stream.
-  Future<void> _watch(SyncEngine sync) async {
-    final (first, most) = _watchRetry;
-    var wait = first;
-    bool watching() => _sync == sync && !_life.isCancelled;
-    while (watching()) {
-      try {
-        final response = await _account.api.watchMyFeeds();
-        await for (final list in _feedLists(response.stream.timeout(_watchIdle))) {
-          if (!watching()) break;
-          wait = first;
-          feeds = list.feeds;
-          feedsError = null;
-          sync.updateFeeds(feeds);
-          notifyListeners();
-          // A change of plan comes this way too.
-          unawaited(_account.refresh());
-        }
-      } on ApiStatusException catch (e) {
-        // Signed out elsewhere: the account finds out on its next call.
-        if (e.statusCode == 401) return;
-      } catch (_) {
-        // Offline, idle too long, or the server ended it: watch again.
+      final file = await _keptFile();
+      if (!await file.exists()) return;
+      final kept = jsonDecode(await file.readAsString());
+      if (kept case {'user': final String whose, 'feeds': final List<Object?> list} when whose == user && _account.user?.id == user && !loaded) {
+        feeds = [for (final f in list) Feed.fromJson(f)];
+        _restored = true;
+        // The window's sync is on its way with the list as it is now, and
+        // YouTube is asked about that, or about this one when it fails. A job
+        // with no window asks by itself ([sync]).
+        _failedAlready = feedsError != null;
+        feedsError = null;
+        _sync?.updateFeeds(feeds, sync: _failedAlready);
+        notifyListeners();
       }
-      await Future<void>.delayed(wait);
-      wait = Duration(milliseconds: min(wait.inMilliseconds * 2, most.inMilliseconds));
+    } catch (e) {
+      _log.info('Couldn’t read the feeds kept here', e);
     }
   }
 
-  /// A feed's episode went live: storage grew, and a feed's first one is
-  /// when its RSS URL is there to fetch.
-  Future<void> _published(String feedId) async {
-    unawaited(_account.refresh());
-    if (feeds.any((f) => f.id == feedId && f.rssUrl != null)) return;
+  Future<void> _keeping = Future.value();
+
+  /// Keeps the list on this device, or forgets it once signed out.
+  Future<void> _keep() => _keeping = _keeping.then((_) async {
     try {
-      feeds = await _account.api.listMyFeeds().asCancellable(_timeout());
-      _sync?.updateFeeds(feeds);
-      notifyListeners();
-    } catch (_) {
-      // The next load picks it up.
+      final file = await _keptFile();
+      final user = _account.user?.id;
+      if (user == null || _sync == null) {
+        if (await file.exists()) await file.delete();
+        return;
+      }
+      if (!known) return;
+      await file.parent.create(recursive: true);
+      final fresh = File('${file.path}.new');
+      await fresh.writeAsString(jsonEncode({'user': user, 'feeds': [for (final f in feeds) f.toJson()]}), flush: true);
+      await fresh.rename(file.path);
+    } catch (e) {
+      _log.warning('Couldn’t keep the feeds here', e);
+    }
+  });
+
+  /// The listener's feeds, as the backend answered [fresh], asked when there
+  /// had been [edits] here: hands them to the sync, which takes any new one.
+  /// Out of date by now, they are asked for again.
+  void take(List<Feed> fresh, {required int edits}) {
+    final sync = _sync;
+    if (sync == null) return;
+    if (edits != this.edits) {
+      askSoon?.call();
+      return;
+    }
+    final before = {for (final f in feeds) f.id: f};
+    final now = [
+      for (final f in fresh)
+        switch (before[f.id]) {
+          final was? when jsonEncode(was) == jsonEncode(f) => was,
+          _ => f,
+        },
+    ];
+    feedsError = null;
+    _tookAt = DateTime.now();
+    if (loaded && listEquals(now, feeds)) return;
+    final first = !loaded;
+    loaded = true;
+    feeds = now;
+    // The first one: all of them, once.
+    sync.updateFeeds(feeds, sync: !first);
+    if (first && feeds.isNotEmpty) sync.syncNow();
+    unawaited(_keep());
+    notifyListeners();
+  }
+
+  /// When the backend last answered the list.
+  DateTime? _tookAt;
+
+  /// The backend couldn't be asked: the list is what this device kept, if it
+  /// kept one.
+  void failed(Object error) {
+    final sync = _sync;
+    if (sync == null || loaded) return;
+    if (_restored) {
+      if (_failedAlready) return;
+      _failedAlready = true;
+      sync.syncNow();
+      return;
+    }
+    feedsError = error;
+    notifyListeners();
+  }
+
+  /// Since signing in, with the list this device kept.
+  bool _failedAlready = false;
+
+  /// Takes the one feed [feed], changed here.
+  void _changed(Feed feed) {
+    feeds = [for (final f in feeds) f.id == feed.id ? feed : f];
+    unawaited(_keep());
+    notifyListeners();
+  }
+
+  /// Has the list by the time it completes, if the backend answers.
+  Future<void> load() async {
+    await _restoring;
+    if (!known) await ask?.call();
+  }
+
+  /// Says when YouTube answered for the feeds of a round of the sync, by id,
+  /// whether or not anything changed, and takes the feeds as they are now.
+  Future<void> _report(Map<String, DateTime> checked) async {
+    // Feeds take a Cloud plan: without one there are none to hear of.
+    if (_account.user?.storageLimitBytes == null && feeds.isEmpty) return;
+    final at = edits;
+    try {
+      final list = await _account.api
+        .reportChecked(body: CheckedFeeds(feeds: [
+          for (final MapEntry(key: id, value: time) in checked.entries)
+            CheckedFeed(feedId: id, checkedAt: time.millisecondsSinceEpoch),
+        ]))
+        .asCancellable(_timeout());
+      take(list, edits: at);
+    } on CancelledException {
+      // Signed out, or too slow: the next round says.
+    } catch (e) {
+      _log.info('Couldn’t say when the feeds were checked', e);
+      if (e case ApiStatusException(statusCode: 401)) await _account.refresh(force: true);
     }
   }
 
-  /// Reloads the feeds and syncs them all now, completing when that pass is
-  /// done: what the schedule runs.
+  /// Syncs the feeds with YouTube now, completing when that round is done:
+  /// what the schedule runs.
   Future<void> sync() async {
     final sync = _sync;
     if (sync == null) return;
-    await load();
+    await _restoring;
+    // A feed that had no RSS a while ago may have one now, uploaded from
+    // another device: without it, each of its videos would be looked up.
+    final stale = switch (_tookAt) {
+      final at? => DateTime.now().difference(at) > _listFresh,
+      null => true,
+    };
+    if (stale && feeds.any((f) => f.source != null && f.rssUrl == null)) await _report(const {});
     await sync.syncAndWait();
-    unawaited(_account.refresh());
   }
 
   /// Syncs now, from the window or the tray.
-  void syncNow() => unawaited(sync());
+  void syncNow() {
+    unawaited(ask?.call());
+    unawaited(sync());
+  }
 
   /// The whole sync in a few words: the tray's first line.
   String get summary {
@@ -241,9 +323,16 @@ final class Feeds extends ChangeNotifier {
     final sync = _sync;
     if (sync == null) throw StateError('Sign in to add podcasts');
     final feed = await sync.add(link, _life.merge(token).merge(TimeoutCancellationToken(_addTimeout)));
-    feeds = [feed, ...feeds.where((f) => f.id != feed.id)];
-    notifyListeners();
+    _added(feed);
     return feed;
+  }
+
+  void _added(Feed feed) {
+    edits++;
+    feeds = [feed, ...feeds.where((f) => f.id != feed.id)];
+    _sync?.updateFeeds(feeds);
+    unawaited(_keep());
+    notifyListeners();
   }
 
   /// Podcasts of the listener's own: no source, they fill them.
@@ -269,33 +358,36 @@ final class Feeds extends ChangeNotifier {
     } on ApiStatusException catch (e) {
       throw PlanLimit.of(e) ?? e;
     }
-    feeds = [feed, ...feeds.where((f) => f.id != feed.id)];
-    _sync?.updateFeeds(feeds);
-    notifyListeners();
+    _added(feed);
     return feed;
   }
 
   /// Adds the video at [link] to [feed], a podcast of the listener's own;
-  /// the sync uploads its audio.
+  /// this device's sync uploads its audio.
   Future<void> addVideo(Feed feed, String link, CancellationToken token) async {
     final sync = _sync;
     if (sync == null) throw StateError('Sign in to add podcasts');
     await sync.addVideo(feed, link, _life.merge(token).merge(TimeoutCancellationToken(_addTimeout)));
   }
 
-  /// Every episode of [feed], for making room.
+  /// Has this device upload [episode] of [feed], a podcast of the listener's
+  /// own, which was added here and never got its audio.
+  Future<void> upload(Feed feed, Episode episode) async => _sync?.upload(feed, episode);
+
+  /// Every episode of [feed], those still without audio among them.
   Future<List<Episode>> episodes(Feed feed) => _account.api.listEpisodes(feedId: feed.id).asCancellable(_timeout());
 
   /// Removes one episode of a podcast of the listener's own, and its audio
   /// when no other feed has the video.
   Future<void> removeEpisode(Feed feed, Episode episode) async {
     await _account.api.deleteEpisode(feedId: feed.id, episodeId: episode.id).asCancellable(_timeout());
+    await _sync?.forget(feed, episode.id);
     _madeRoom();
   }
 
   /// Storage went down: show it, and retry what was waiting for room.
   void _madeRoom() {
-    unawaited(_account.refresh(force: true));
+    unawaited(ask?.call());
     if (storageFull) _sync?.syncNow();
   }
 
@@ -317,8 +409,8 @@ final class Feeds extends ChangeNotifier {
     } on ApiStatusException catch (e) {
       throw PlanLimit.of(e) ?? e;
     }
-    feeds = [for (final f in feeds) f.id == updated.id ? updated : f];
-    notifyListeners();
+    edits++;
+    _changed(updated);
     return updated;
   }
 
@@ -329,8 +421,8 @@ final class Feeds extends ChangeNotifier {
     final updated = await _account.api
       .setFeedVisibility(feedId: feed.id, body: VisibilityChange(visibility: visibility))
       .asCancellable(_timeout());
-    feeds = [for (final f in feeds) f.id == updated.id ? updated : f];
-    notifyListeners();
+    edits++;
+    _changed(updated);
     return updated;
   }
 
@@ -338,9 +430,11 @@ final class Feeds extends ChangeNotifier {
   /// couldn't, and the feed stays.
   Future<void> remove(Feed feed) async {
     await _account.api.deleteFeed(feedId: feed.id).asCancellable(_timeout());
+    edits++;
     removed.add(feed.id);
     feeds = feeds.where((f) => f.id != feed.id).toList();
     _sync?.updateFeeds(feeds);
+    unawaited(_keep());
     _madeRoom();
     notifyListeners();
   }
