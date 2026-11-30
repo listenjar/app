@@ -51,6 +51,10 @@ directory and YouTube, and talks to Listenjar only when you're signed in. Nothin
 tracking, analytics or crash reports. A log of what it did lately stays on your device, and leaves
 it only if you save it from Settings and send it to someone.
 
+## Support
+
+Write to [hello@listenjar.com](mailto:hello@listenjar.com), or from the app: Settings → Email support.
+
 ## For developers
 
 How to build, run and release it is in [DEVELOPMENT.md](DEVELOPMENT.md). The app is open source

@@ -1,0 +1,48 @@
+// Writing to Listenjar's support, from Settings, Library's menu on phones and
+// the Mac's Help menu.
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:package_info_plus/package_info_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import 'ui.dart';
+
+/// Where listeners write to us, as listenjar.com says too (CONTACT_EMAIL in
+/// apps/web/src/components/SiteChrome.tsx).
+const supportEmail = 'hello@listenjar.com';
+
+/// Opens a new email to support in the listener's mail app, with the version
+/// and the system under what they write: theirs to read, and to delete, before
+/// they send it. Copies the address when no mail app opens.
+Future<void> contactSupport(BuildContext context) async {
+  final info = await PackageInfo.fromPlatform();
+  final body = '\r\n\r\n\r\nListenjar ${info.version}\r\n$_system';
+  // Not Uri's queryParameters: they write spaces as `+`, which mail apps show.
+  final email = Uri(
+    scheme: 'mailto',
+    path: supportEmail,
+    query: 'subject=${Uri.encodeComponent('Listenjar support')}&body=${Uri.encodeComponent(body)}',
+  );
+  bool opened;
+  try {
+    opened = await launchUrl(email, mode: LaunchMode.externalApplication);
+  } on PlatformException {
+    // Android, with no mail app.
+    opened = false;
+  }
+  if (!opened && context.mounted) await copyText(context, supportEmail, 'No mail app opened. Copied $supportEmail instead.');
+}
+
+String get _system {
+  final name = switch (Platform.operatingSystem) {
+    'macos' => 'macOS',
+    'ios' => 'iOS',
+    'android' => 'Android',
+    'windows' => 'Windows',
+    'linux' => 'Linux',
+    final other => other,
+  };
+  return '$name ${Platform.operatingSystemVersion}';
+}

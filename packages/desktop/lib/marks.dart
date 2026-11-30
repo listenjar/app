@@ -181,6 +181,7 @@ abstract final class Glyphs {
   static const chevronDown = Glyph('M6.5 9.5 12 15l5.5-5.5');
   static const copy = Glyph('M9 9h10.5v10.5H9zM15 9V4.5H4.5V15H9');
   static const key = Glyph('M19.5 8.5a4 4 0 1 1-8 0 4 4 0 0 1 8 0zM12.7 11.3 4 20M7 17l2.5 2.5M9.6 14.4l2 2');
+  static const mail = Glyph('M4 6h16v12H4zM4.5 6.5l7.5 6 7.5-6');
   static const eye = Glyph('M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12zM12 14.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z');
   static const eyeOff = Glyph(
     'M3.5 3.5l17 17M10.6 5.6c.5-.1.9-.1 1.4-.1 6 0 9.5 6.5 9.5 6.5a15.8 15.8 0 0 1-2.9 3.6M6.4 6.9C3.9 8.6 2.5 12 2.5 12s3.5 6.5 9.5 6.5c1.6 0 3-.4 4.2-1M10.2 10.3a2.5 2.5 0 0 0 3.5 3.5',

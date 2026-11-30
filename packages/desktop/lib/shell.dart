@@ -31,6 +31,7 @@ import 'settings_page.dart';
 import 'show_page.dart';
 import 'shared_links.dart';
 import 'sleeve.dart' show Glass;
+import 'support.dart';
 import 'theme.dart' as brand;
 import 'ui.dart';
 
@@ -169,12 +170,17 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
     widget.links.addListener(_linksArrived);
     // Links from the launch wait for the first frame.
     WidgetsBinding.instance.addPostFrameCallback((_) => _linksArrived());
-    // The macOS app menu's Settings… (macos/Runner/AppDelegate.swift) closes
-    // Now Playing and any dialog over the shell first.
+    // The macOS menus' items (macos/Runner/AppDelegate.swift). Settings…
+    // closes Now Playing and any dialog over the shell first.
     _menu.setMethodCallHandler((call) async {
-      if (call.method != 'settings' || !mounted) return;
-      Navigator.of(context).popUntil((route) => route.isFirst);
-      openSettings();
+      if (!mounted) return;
+      switch (call.method) {
+        case 'settings':
+          Navigator.of(context).popUntil((route) => route.isFirst);
+          openSettings();
+        case 'support':
+          await contactSupport(context);
+      }
     });
   }
 

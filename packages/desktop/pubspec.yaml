@@ -21,6 +21,7 @@ dependencies:
   youtubei: any
   path_parsing: ^1.1.0
   path_provider: ^2.1.6
+  package_info_plus: ^10.2.2
   nativeapi_flutter: ^0.6.2
   nativeapi: ^0.6.2
   workmanager: ^0.10.10
@@ -59,6 +60,7 @@ dev_dependencies:
   jnigen: ^1.1.0
   ffigen: ^23.0.0
   sqflite_common_ffi: ^2.4.7
+  url_launcher_platform_interface: ^2.3.2
 
 flutter:
   uses-material-design: true

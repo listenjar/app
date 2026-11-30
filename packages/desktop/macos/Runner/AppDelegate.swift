@@ -51,6 +51,14 @@ class AppDelegate: FlutterAppDelegate {
     AppMenu.shared?.openSettings()
   }
 
+  /// Email Support in the Help menu, which Dart answers as Settings' own
+  /// (lib/support.dart): the window, back if hidden, says so if no mail app
+  /// opens.
+  @objc func contactSupport(_ sender: Any?) {
+    showWindow()
+    AppMenu.shared?.contactSupport()
+  }
+
   private func showWindow(takeFront: Bool = false) {
     let wasHidden = NSApp.activationPolicy() != .regular
     NSApp.setActivationPolicy(.regular)
@@ -67,7 +75,7 @@ class AppDelegate: FlutterAppDelegate {
   }
 }
 
-/// The app menu's items that Dart answers, for lib/shell.dart.
+/// The menus' items that Dart answers, for lib/shell.dart.
 final class AppMenu {
   /// Made with the window (MainFlutterWindow.swift).
   static var shared: AppMenu?
@@ -80,6 +88,10 @@ final class AppMenu {
 
   func openSettings() {
     channel.invokeMethod("settings", arguments: nil)
+  }
+
+  func contactSupport() {
+    channel.invokeMethod("support", arguments: nil)
   }
 }
 

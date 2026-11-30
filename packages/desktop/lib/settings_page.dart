@@ -1,5 +1,6 @@
 // Settings: the Listenjar Cloud account (cloud.dart), how the player skips and downloads, the space downloads take
-// (storage_page.dart), moving shows in and out, updates (updates.dart), and what the app sends where.
+// (storage_page.dart), moving shows in and out, updates (updates.dart), support (support.dart), and what the app sends
+// where.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -18,6 +19,7 @@ import 'player.dart' show speeds;
 import 'plans.dart' show formatBytes;
 import 'shell.dart';
 import 'storage_page.dart';
+import 'support.dart';
 import 'theme.dart' as brand;
 import 'ui.dart';
 import 'updates.dart';
@@ -116,6 +118,30 @@ final class SettingsPage extends StatelessWidget {
             sectionHeading(context, 'Updates'),
             const _Updates(),
           ],
+          sectionHeading(context, 'Support'),
+          _group([
+            settingRow(
+              context,
+              'Email support',
+              supportEmail,
+              Row(mainAxisSize: MainAxisSize.min, children: [
+                IconButton(
+                  tooltip: 'Copy address',
+                  onPressed: () => unawaited(copyText(context, supportEmail, 'Copied $supportEmail.')),
+                  icon: const GlyphIcon(Glyphs.copy, size: 20, color: brand.fgSoft),
+                ),
+                const SizedBox(width: 4),
+                const GlyphIcon(Glyphs.external, size: 20, color: brand.fgSoft),
+              ]),
+              onTap: () => unawaited(contactSupport(context)),
+            ),
+            _action(
+              context,
+              'Save a diagnostic log',
+              'What the app did lately, searches and episode titles included, for when something doesn’t play. It stays on this device unless you send it to someone.',
+              () => unawaited(exportLog(context)),
+            ),
+          ]),
           sectionHeading(context, 'Privacy'),
           Text(
             'Your library, your place in each episode and your downloads stay on this device. '
@@ -124,15 +150,6 @@ final class SettingsPage extends StatelessWidget {
             'No telemetry, tracing or crash reports.',
             style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: brand.fgSoft),
           ),
-          const SizedBox(height: 14),
-          _group([
-            _action(
-              context,
-              'Save a diagnostic log',
-              'What the app did lately, searches and episode titles included, for when something doesn’t play. It stays on this device unless you send it to someone.',
-              () => unawaited(exportLog(context)),
-            ),
-          ]),
         ]);
       },
     );

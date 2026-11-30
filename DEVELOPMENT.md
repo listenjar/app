@@ -291,7 +291,7 @@ Release builds can be asked too. Every build keeps records of level FINER and up
 `listenjar.1.log`), with links' queries cut off. `moon run app:diagnose` has the installed macOS app
 write what it's doing (the answer of `ext.listenjar.state`, and traced work not finished) and prints
 that and the end of the log; `-- dev` asks the debug app, and `LINES=1000` prints more. It asks with
-SIGUSR1, which any app on macOS or Linux answers in `logs/state.json`. On a phone, Settings → Privacy →
+SIGUSR1, which any app on macOS or Linux answers in `logs/state.json`. On a phone, Settings → Support →
 Save a diagnostic log shares both.
 
 What fails to play says why there: the stream server logs each try at what the network failed to

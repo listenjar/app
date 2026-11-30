@@ -19,6 +19,7 @@ import 'menu.dart';
 import 'settings_page.dart';
 import 'shell.dart';
 import 'show_page.dart';
+import 'support.dart';
 import 'sync.dart' show FeedPhase;
 import 'theme.dart' as brand;
 import 'ui.dart';
@@ -296,8 +297,8 @@ final class _ShowTileState extends State<_ShowTile> {
 }
 
 /// Library's actions on a phone, where there's no sidebar: one white pill
-/// holding New podcast and More. More holds the ways to Downloads and
-/// Settings (counting downloads under way, as the sidebar does).
+/// holding New podcast and More. More holds the ways to Downloads (counting
+/// those under way, as the sidebar does), Settings and support.
 final class _PhoneActions extends StatelessWidget {
   const _PhoneActions();
 
@@ -327,6 +328,7 @@ final class _PhoneActions extends StatelessWidget {
               items: [
                 MenuEntry('Downloads', icon: Glyphs.download, count: downloading > 0 ? '$downloading' : null, onPressed: () => open(const DownloadsPage(pushed: true))),
                 MenuEntry('Settings', icon: Glyphs.gear, onPressed: () => open(const SettingsPage(pushed: true))),
+                MenuEntry('Email support', icon: Glyphs.mail, onPressed: () => unawaited(contactSupport(context))),
               ],
               builder: (context, menu) => MoreButton(menu: menu, tooltip: 'More', compact: true),
             ),
