@@ -1,7 +1,8 @@
 // Regenerates the JNI bindings Dart calls the app's Java helpers through, one
 // file per class: lib/apk_installer.g.dart (ApkInstaller.java, for
-// lib/apk_updates.dart) and lib/shared_links.g.dart (SharedLinks.java, for
-// lib/shared_links.dart). `moon run app:jnigen` after changing either.
+// lib/apk_updates.dart), lib/shared_links.g.dart (SharedLinks.java, for
+// lib/shared_links.dart) and lib/android_app.g.dart (App.java, for
+// lib/player.dart). `moon run app:jnigen` after changing one.
 // JNIgen reads the Java source and asks the app's Gradle build for the
 // Android SDK's classpath.
 //
@@ -40,6 +41,7 @@ Future<void> main() async {
 const _bindings = [
   ('ApkInstaller', 'apk_installer.g.dart'),
   ('SharedLinks', 'shared_links.g.dart'),
+  ('App', 'android_app.g.dart'),
 ];
 
 Future<void> _buildSummarizer(File jar, Uri mirror) async {

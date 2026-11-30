@@ -8,7 +8,10 @@
 //   schedule, across reboots too, and starts the process just for the job
 //   when it isn't running, on an engine and isolate of its own (dataSync
 //   foreground service, its notification saying so, which may outlast a
-//   plain job's ten minutes for a long video).
+//   plain job's ten minutes for a long video). That engine gets every
+//   plugin, audio_service's too, whose service would start the app's own
+//   engine and all of main() beside the job: Android's App.java holds that
+//   off until the app's engine starts its player.
 //
 // - iOS: the OS suspends the app; it refreshes when opened and on resume
 //   (shell.dart), and while it plays, the hourly timer runs.

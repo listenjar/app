@@ -10,6 +10,7 @@ analyzer:
     - lib/backend/**
     - lib/duckfunnel/**
     # JNIgen's (tool/jnigen.dart) and FFIgen's (tool/ffigen.dart).
+    - lib/android_app.g.dart
     - lib/apk_installer.g.dart
     - lib/shared_links.g.dart
     - lib/runner_ios.g.dart

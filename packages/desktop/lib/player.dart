@@ -15,6 +15,7 @@ import 'package:audio_session/audio_session.dart';
 import 'package:cancellation_token/cancellation_token.dart';
 import 'package:flutter/foundation.dart';
 
+import 'android_app.g.dart' as android;
 import 'chapters.dart';
 import 'downloads.dart';
 import 'library.dart';
@@ -104,6 +105,9 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
     await session.configure(const AudioSessionConfiguration.speech());
     final player = Player._(library, youtube, downloads, makeSound());
     final settings = library.settings;
+    // The hourly sync's engine may have asked for the player's service before
+    // this one; Android's App.java made it wait for this.
+    if (Platform.isAndroid) android.App.playerStarts();
     try {
       await AudioService.init(
         builder: () => player,
