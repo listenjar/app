@@ -149,9 +149,13 @@ final class _WorkManagerSchedule implements SyncSchedule {
       _task,
       frequency: _every,
       constraints: Constraints(networkType: NetworkType.connected),
-      // Launches don't push the next run back.
-      existingWorkPolicy: ExistingPeriodicWorkPolicy.keep,
+      // Launches don't push the next run back, and change the notification of
+      // a task an older version registered.
+      existingWorkPolicy: ExistingPeriodicWorkPolicy.update,
       foregroundServiceConfig: ForegroundServiceConfig(
+        // Android takes 0, workmanager's default, for no notification, and ends
+        // the app for a foreground service without one.
+        notificationId: 1,
         notificationTitle: 'Listenjar',
         notificationText: 'Syncing your podcasts',
         notificationChannelId: 'sync',

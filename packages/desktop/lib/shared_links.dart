@@ -17,7 +17,6 @@
 // show notes open here too (openWebLink): a YouTube video to play, without
 // a question, and the rest as above, or in the browser.
 import 'dart:async';
-import 'dart:ffi';
 import 'dart:io';
 
 import 'package:cancellation_token/cancellation_token.dart';
@@ -34,8 +33,8 @@ import 'links.dart';
 import 'log.dart';
 import 'marks.dart';
 import 'plans.dart' show askNewPodcast, hasCloud, isPaid, showPlans;
+import 'runner_ios.g.dart' as ios;
 import 'shared_links.g.dart' as android;
-import 'shared_links_ios.g.dart' as ios;
 import 'sync.dart' show PlanLimit;
 import 'theme.dart' as brand;
 import 'ui.dart';
@@ -81,15 +80,13 @@ final class IncomingLinks extends ChangeNotifier {
   }
 
   // SharedLinks.swift pings on the main thread, which is the UI thread; the
-  // ping comes here as a message, after the scene callback returns. The
-  // callable lives as long as the app, as SharedLinks keeps it.
+  // ping comes here as a message, after the scene callback returns.
   void _listenIOS() {
-    final arrived = NativeCallable<Void Function()>.listener(() {
+    ios.LJSharedLinks.listen(ios.ObjCBlock_ffiVoid.listener(() {
       for (final link in ios.LJSharedLinks.take().asDart()) {
         _take(objc.NSString.as(link).toDartString());
       }
-    });
-    ios.LJSharedLinks.listen(arrived.nativeFunction);
+    }, keepIsolateAlive: false));
   }
 
   // macOS's runner, and a second launch on Linux and Windows.

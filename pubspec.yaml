@@ -50,3 +50,8 @@ dependency_overrides:
       url: https://github.com/media-kit/media-kit.git
       path: libs/linux/media_kit_libs_linux
       ref: 16ea5564
+  # smtc_windows 1.1.0 (Windows' media keys, windows_media.dart) allows
+  # ^2.11.1, but its Rust half is built with exactly 2.11.1, and the bridge
+  # refuses to start on any other version. Raise this only with a
+  # smtc_windows whose codegenVersion (lib/src/rust/frb_generated.dart) agrees.
+  flutter_rust_bridge: 2.11.1

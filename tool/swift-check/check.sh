@@ -17,7 +17,7 @@ check() { # platform files...
   local platform=$1; shift
   local sources=()
   for file in "$@"; do
-    sed 's/@objc //' "$app/$file" > "$out/$platform-$(basename "$file")"
+    sed -E 's/@objc(\([A-Za-z]+\))? //' "$app/$file" > "$out/$platform-$(basename "$file")"
     sources+=("$out/$platform-$(basename "$file")")
   done
   swiftc -typecheck -parse-as-library -I "$out/$platform" "${sources[@]}"
@@ -31,5 +31,5 @@ module macos Cocoa
 module macos FlutterMacOS
 module macos Sparkle
 module macos passkeys_darwin
-check ios ios/Runner/AppDelegate.swift ios/Runner/SceneDelegate.swift
+check ios ios/Runner/AppDelegate.swift ios/Runner/SceneDelegate.swift ios/Runner/SharedLinks.swift
 check macos macos/Runner/AppDelegate.swift

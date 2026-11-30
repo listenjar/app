@@ -2,11 +2,11 @@
 //
 // libmpv tells Dart of its events from threads of its own, through a callback
 // of this isolate's (media_kit's, in release builds), and plays on when the
-// isolate is gone: iOS takes a scene from an app that plays in the background,
-// and macOS closes the app, and Flutter's engine goes with either. The next
-// event then called a callback that wasn't there, which ends the process. A
-// native finalizer runs before the isolate's callbacks are deleted, so it's
-// what takes the callback from libmpv, and stops it (native/player_end.c).
+// isolate is gone: the system ends Flutter's engine before the process, and a
+// hot restart replaces it. The next event then called a callback that wasn't
+// there, which ends the process. A native finalizer runs before the isolate's
+// callbacks are deleted, so it's what takes the callback from libmpv, and stops
+// it (native/player_end.c).
 import 'dart:ffi';
 
 import 'package:ffi/ffi.dart';

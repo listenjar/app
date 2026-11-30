@@ -167,7 +167,9 @@ final class PasteToast {
 
   private func present(above window: NSRect?) {
     let size = panel.frame.size
-    let screen = window.flatMap { w in NSScreen.screens.first { $0.frame.intersects(w) } } ?? NSScreen.main ?? NSScreen.screens[0]
+    // None with the lid closed and no display.
+    guard let screen = window.flatMap({ w in NSScreen.screens.first { $0.frame.intersects(w) } }) ?? NSScreen.main ?? NSScreen.screens.first
+    else { return }
     let visible = screen.visibleFrame
     var origin: NSPoint
     if let window {

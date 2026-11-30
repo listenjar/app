@@ -6,7 +6,10 @@
 import 'dart:async';
 
 import 'package:audio_service/audio_service.dart';
+import 'package:logging/logging.dart';
 import 'package:smtc_windows/smtc_windows.dart';
+
+final _log = Logger('windows media');
 
 final class WindowsMedia {
   WindowsMedia._(this._smtc, this._subscriptions);
@@ -14,24 +17,29 @@ final class WindowsMedia {
   final SMTCWindows _smtc;
   final List<StreamSubscription<Object?>> _subscriptions;
 
+  /// Null when Windows' controls can't start: the player works without them,
+  /// and the log says why (a flutter_rust_bridge other than the one
+  /// smtc_windows was generated with, see the root pubspec.yaml).
   static Future<WindowsMedia?> start(BaseAudioHandler player) async {
+    final SMTCWindows smtc;
     try {
       await SMTCWindows.initialize();
-    } catch (_) {
+      smtc = SMTCWindows(
+        config: const SMTCConfig(
+          playEnabled: true,
+          pauseEnabled: true,
+          stopEnabled: false,
+          nextEnabled: true,
+          prevEnabled: true,
+          fastForwardEnabled: true,
+          rewindEnabled: true,
+        ),
+        enabled: false,
+      );
+    } catch (e, stack) {
+      _log.severe('Windows media controls unavailable', e, stack);
       return null;
     }
-    final smtc = SMTCWindows(
-      config: const SMTCConfig(
-        playEnabled: true,
-        pauseEnabled: true,
-        stopEnabled: false,
-        nextEnabled: true,
-        prevEnabled: true,
-        fastForwardEnabled: true,
-        rewindEnabled: true,
-      ),
-      enabled: false,
-    );
     final subscriptions = <StreamSubscription<Object?>>[];
     subscriptions
       ..add(smtc.buttonPressStream.listen((button) {

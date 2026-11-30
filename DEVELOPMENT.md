@@ -313,10 +313,10 @@ change, too, and connections over the old one are silent forever: none is waited
 again by itself for five minutes, and when the app comes back in front, unless the listener did
 anything meanwhile.
 
-libmpv's threads outlive Dart when the engine goes first: iOS took the scene of an app playing in the
-background, or macOS is quitting. What each would call next, media_kit's callback, is deleted with its
-isolate and calling it ends the process, so a native finalizer, which runs just before, takes the
-callback from libmpv and stops it ([player_end.dart](packages/desktop/lib/player_end.dart),
+libmpv's threads outlive Dart when the engine goes first: the system is ending the app, or a hot restart
+began. What each would call next, media_kit's callback, is deleted with its isolate and calling it ends
+the process, so a native finalizer, which runs just before, takes the callback from libmpv and stops it
+([player_end.dart](packages/desktop/lib/player_end.dart),
 [native/player_end.c](packages/desktop/native/player_end.c), compiled by
 [hook/build.dart](packages/desktop/hook/build.dart)). Debug builds read events another way: look at
 this in release.
@@ -336,6 +336,30 @@ DevTools can call:
 
 SEVERE records and uncaught async errors are reported as Flutter errors, so they show where
 runtime errors show (the MCP's `get_runtime_errors`).
+
+## Native code
+
+Native code lives as long as the process; Dart lives as long as Flutter's engine, which every platform
+ends before the process as the app quits, and a hot restart replaces. What native code calls after that
+mustn't end the process.
+
+iOS takes the scene of an app in the background, too, and a `FlutterViewController`'s own engine goes
+with it. So the app's one engine is the app delegate's
+([AppDelegate.swift](packages/desktop/ios/Runner/AppDelegate.swift)), and the scene's window only shows
+it ([SceneDelegate.swift](packages/desktop/ios/Runner/SceneDelegate.swift)): the sound, the lock screen
+and the downloads go on without a window, and the next one has the app as it was left.
+
+- It tells Dart something through a Dart port, which does nothing once Dart is gone: FFIgen's
+  `listener` blocks on iOS ([native/runner_ios.g.m](packages/desktop/native/runner_ios.g.m)), JNIgen's
+  `$async` methods on Android, and method channels on the rest.
+- What tells Dart otherwise is taken back as its isolate ends, by a native finalizer
+  ([player_end.dart](packages/desktop/lib/player_end.dart)).
+- What waits for Dart (a shared link) stays in the runner until Dart takes it, and the next Dart does if
+  this one is gone.
+
+`moon run app:callbacks` ([tool/callbacks.dart](tool/callbacks.dart)) refuses the rest, in the app and in
+the packages it ships, and so does every release. A package it names needs its native half read before
+it's added there with what makes it safe.
 
 ## Icons
 

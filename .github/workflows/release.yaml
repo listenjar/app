@@ -64,6 +64,8 @@ jobs:
         run: node tool/release.ts identity "${{ github.ref_type == 'tag' && github.ref_name || '' }}"
       - name: Generate the API client, prices and YouTube.js scripts
         run: moon run app:codegen app:scripts
+      - name: Check the callbacks native code has into Dart
+        run: moon run app:callbacks
       - uses: actions/upload-artifact@v7
         with:
           name: generated

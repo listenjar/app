@@ -107,7 +107,7 @@ Future<YouTubei> startYouTubei(Fetch fetch, {Uint8List? bundle, CancellationToke
   yt._events.listen((message) => _onEvent(yt, message, ready));
   try {
     final source = bundle == null ? null : TransferableTypedData.fromList([bundle]);
-    await Isolate.spawn(_engineMain, (yt._events.sendPort, interrupt.address, source), debugName: 'youtubei');
+    await Isolate.spawn(_engineMain, (Isolate.current, yt._events.sendPort, interrupt.address, source), debugName: 'youtubei');
   } catch (_) {
     _dispose(yt);
     rethrow;
@@ -370,8 +370,8 @@ final class _Engine {
   final random = Random.secure();
 }
 
-void _engineMain((SendPort, int, TransferableTypedData?) args) {
-  final (owner, interruptAddress, bundle) = args;
+void _engineMain((Isolate, SendPort, int, TransferableTypedData?) args) {
+  final (isolate, owner, interruptAddress, bundle) = args;
   final e = _Engine(owner, ReceivePort('youtubei engine'));
   final native = yt_new(_memoryLimit, _stackLimit, Pointer.fromAddress(interruptAddress));
   if (native == nullptr) {
@@ -387,9 +387,21 @@ void _engineMain((SendPort, int, TransferableTypedData?) args) {
     owner.send(const _Exited());
     return;
   }
-  e.commands.listen((message) => _onCommand(e, message));
+  e.commands.listen((message) {
+    if (message != _ownerGone) return _onCommand(e, message);
+    // Nobody is left to answer it, or to close it. It isn't in a call now, and
+    // so in nothing that reads the interrupt.
+    _free(e);
+    yt_interrupt_free(Pointer.fromAddress(interruptAddress));
+  });
+  isolate.addOnExitListener(e.commands.sendPort, response: _ownerGone);
   owner.send(_Ready(e.commands.sendPort));
 }
+
+/// The owner's isolate ended with the engine open: the app's window is gone and
+/// Flutter's engine with it, or a hot restart replaced it, and the next one
+/// opens another.
+const _ownerGone = 'owner gone';
 
 /// Evaluates the scripts with [bundle], zero-terminated as JS_Eval wants,
 /// or the built-in bundle.

@@ -4,3 +4,4 @@
 - [DESIGN.md](DESIGN.md) is the app's layer on the brand core in the listenjar root's DESIGN.md: artwork-led sleeve pages, glass controls, morphs driven by the finger's motion. Where the two differ, this layer wins
 - every key goes through [keys.dart](packages/desktop/lib/keys.dart): give a widget `Keys`, never `Shortcuts`, `CallbackShortcuts` or `Focus.onKeyEvent`
 - verify in the desktop build, for speed; build for mobile and spawn a simulator or emulator only when a check is specific to iOS or Android
+- native code outlives Dart: follow the `dart` skill's FFI rules and DEVELOPMENT.md's Native code; never give it a `NativeCallable` or `Pointer.fromFunction`, and read a package's native half before adding or upgrading it

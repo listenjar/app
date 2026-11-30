@@ -113,11 +113,14 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
       Destroy();
       return 0;
     case WM_FONTCHANGE:
-      flutter_controller_->engine()->ReloadSystemFonts();
+      // A broadcast, which comes to a window being destroyed too.
+      if (flutter_controller_) {
+        flutter_controller_->engine()->ReloadSystemFonts();
+      }
       break;
     case WM_COPYDATA: {
       const auto* data = reinterpret_cast<const COPYDATASTRUCT*>(lparam);
-      if (data && data->dwData == kOpenLink && links_) {
+      if (data && data->lpData && data->dwData == kOpenLink && links_) {
         std::string link(static_cast<const char*>(data->lpData), data->cbData);
         links_->InvokeMethod(
             "open", std::make_unique<flutter::EncodableValue>(link));

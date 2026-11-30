@@ -155,8 +155,9 @@ tasks:
       outputStyle: stream
   ffigen-ios:
     description: >-
-      Regenerate packages/desktop/lib/*_ios.g.dart, the Objective-C bindings lib calls
-      ios/Runner/SharedLinks.swift and SignInPage.swift through, after changing either.
+      Regenerate packages/desktop/lib/runner_ios.g.dart, the Objective-C bindings lib calls
+      ios/Runner/SharedLinks.swift and SignInPage.swift through, and native/runner_ios.g.m, their
+      blocks, after changing either.
     script: cd packages/desktop && dart run tool/ffigen.dart
     inputs: []
     options:
@@ -253,9 +254,17 @@ tasks:
     options:
       cache: false
       runInCI: false
+  callbacks:
+    description: Refuse callbacks from native code that outlive the Dart they call (tool/callbacks.dart).
+    deps: [~:pub]
+    command: dart tool/callbacks.dart
+    inputs: []
+    options:
+      cache: false
+      outputStyle: buffer-only-failure
   analyze:
     description: Analyze the Flutter app and youtubei.
-    deps: [~:codegen, ~:scripts, ~:pub]
+    deps: [~:codegen, ~:scripts, ~:pub, ~:callbacks]
     script: flutter analyze --no-pub packages/desktop packages/youtubei
     inputs: []
     options:

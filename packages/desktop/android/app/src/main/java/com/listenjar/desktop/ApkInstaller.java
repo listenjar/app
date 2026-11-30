@@ -171,14 +171,21 @@ public final class ApkInstaller {
             String message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
             switch (status) {
                 case PackageInstaller.STATUS_PENDING_USER_ACTION: {
-                    Intent confirm = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                    // Android 13's own typed one can throw.
+                    Intent confirm = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
                         ? intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent.class)
                         : intent.getParcelableExtra(Intent.EXTRA_INTENT);
                     if (confirm == null) {
                         report("failed", "Android didn’t ask to confirm.");
                         return;
                     }
-                    context.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                    // Uncaught here, what an installer throws ends the app.
+                    try {
+                        context.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                    } catch (RuntimeException e) {
+                        report("failed", "Android couldn’t ask to confirm.");
+                        return;
+                    }
                     report("confirming", null);
                     return;
                 }

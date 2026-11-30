@@ -2,23 +2,24 @@ import AuthenticationServices
 import UIKit
 
 /// Google's sign-in page over the app, for lib/sign_in_page.dart, which calls
-/// this through the FFIgen bindings in lib/sign_in_page_ios.g.dart
+/// this through the FFIgen bindings in lib/runner_ios.g.dart
 /// (tool/ffigen.dart regenerates them from this file). The system's own
 /// sign-in browser: it has Safari's cookies, and, unlike Safari, leaves the
 /// app in front, where iOS doesn't suspend it.
 ///
-/// Main thread only, as SharedLinks is.
+/// Main thread only, as UIKit is, and Dart, whose UI thread is the main thread:
+/// nothing happens on another.
 @objc(LJSignInPage) public final class SignInPage: NSObject {
   private static var session: ASWebAuthenticationSession?
   private static let window = Window()
 
   /// Opens `url`, until a page there opens a `scheme` link or `close` is
-  /// called. `onCancelled` hears of the listener closing it. False when it
+  /// called. `onCancelled` hears of the listener closing it, as a block, which
+  /// does nothing once its Dart is gone (SharedLinks.swift). False when it
   /// couldn't open.
-  @objc public static func open(_ url: String, scheme: String, onCancelled: @escaping @convention(c) () -> Void) -> Bool {
-    dispatchPrecondition(condition: .onQueue(.main))
+  @objc public static func open(_ url: String, scheme: String, onCancelled: @escaping () -> Void) -> Bool {
+    guard Thread.isMainThread, let url = URL(string: url) else { return false }
     close()
-    guard let url = URL(string: url) else { return false }
     var opened: ASWebAuthenticationSession?
     opened = ASWebAuthenticationSession(url: url, callback: .customScheme(scheme)) { link, _ in
       // One that was closed, or never opened, has no one to tell.
@@ -34,7 +35,7 @@ import UIKit
   }
 
   @objc public static func close() {
-    dispatchPrecondition(condition: .onQueue(.main))
+    guard Thread.isMainThread else { return }
     let closing = session
     session = nil
     closing?.cancel()

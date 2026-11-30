@@ -2,19 +2,26 @@ import Flutter
 import UIKit
 
 @main
-@objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
-  override func application(
-    _ application: UIApplication,
-    didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
-  ) -> Bool {
-    return super.application(application, didFinishLaunchingWithOptions: launchOptions)
-  }
-
-  func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
-    GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
-    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "LinkScenes") {
+@objc class AppDelegate: FlutterAppDelegate {
+  /// The app's one Flutter engine, from the first scene until the process
+  /// ends. iOS takes the scene of an app in the background, and a view
+  /// controller's own engine ends with it: the sound, the lock screen's
+  /// controls and the downloads, with the Dart that native code would still
+  /// call, in the middle of what it plays.
+  private static let engine: FlutterEngine = {
+    let engine = FlutterEngine(name: "listenjar", project: nil, allowHeadlessExecution: true)
+    engine.run()
+    GeneratedPluginRegistrant.register(with: engine)
+    if let registrar = engine.registrar(forPlugin: "LinkScenes") {
       LinkScenes.register(with: registrar)
     }
+    return engine
+  }()
+
+  /// What a scene shows (SceneDelegate.swift): the engine has one at a time.
+  static func viewController() -> FlutterViewController {
+    engine.viewController = nil
+    return FlutterViewController(engine: engine, nibName: nil, bundle: nil)
   }
 }
 

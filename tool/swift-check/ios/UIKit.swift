@@ -20,4 +20,12 @@ open class UIScene: UIResponder {
   }
 }
 
-open class UIWindow: UIResponder {}
+open class UIWindowScene: UIScene {}
+
+open class UIViewController: UIResponder {}
+
+open class UIWindow: UIResponder {
+  public init(windowScene: UIWindowScene) {}
+  open var rootViewController: UIViewController?
+  open func makeKeyAndVisible() {}
+}

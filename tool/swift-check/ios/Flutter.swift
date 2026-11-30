@@ -46,23 +46,29 @@ public protocol FlutterPluginRegistry: AnyObject {
   func registrar(forPlugin pluginKey: String) -> FlutterPluginRegistrar?
 }
 
-public protocol FlutterImplicitEngineBridge: AnyObject {
-  var pluginRegistry: FlutterPluginRegistry { get }
+open class FlutterDartProject: NSObject {}
+
+open class FlutterEngine: NSObject, FlutterPluginRegistry {
+  public init(name: String, project: FlutterDartProject?, allowHeadlessExecution: Bool) {}
+  @discardableResult open func run() -> Bool { true }
+  open weak var viewController: FlutterViewController?
+  open func registrar(forPlugin pluginKey: String) -> FlutterPluginRegistrar? { nil }
 }
 
-public protocol FlutterImplicitEngineDelegate: AnyObject {
-  func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge)
+open class FlutterViewController: UIViewController {
+  public init(engine: FlutterEngine, nibName: String?, bundle: Bundle?) {}
 }
 
 open class FlutterAppDelegate: UIResponder {
   public required override init() {}
-  open func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool { true }
   // @main's entry point, which UIApplicationMain provides on iOS.
   public static func main() {}
 }
 
 open class FlutterSceneDelegate: UIResponder {
   open var window: UIWindow?
+  open func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {}
+  open func sceneDidDisconnect(_ scene: UIScene) {}
 }
 
 // Generated into ios/Runner by flutter.
