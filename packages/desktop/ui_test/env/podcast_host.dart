@@ -1,5 +1,5 @@
-// A podcast's host for UI tests: shows of one episode each, whose audio
-// and video nobody fetches (harness/silent_player.dart, silent_picture.dart).
+// A podcast's host for UI tests: shows of one episode each unless asked for
+// more, whose audio and video nobody fetches (harness/silent_player.dart, silent_picture.dart).
 // It answers for Apple's directory too, which finds those shows and their
 // episodes by what [searchFor] says, and nothing else.
 import 'dart:convert' show HtmlEscape;
@@ -11,13 +11,14 @@ const _path = '/feed.xml';
 const _audio = '/silence.mp3';
 const _video = '/silence';
 
-/// Every show's one episode.
+/// Every show's first episode.
 const episodeTitle = 'Ten minutes of nothing';
 
 /// The feed, at the host on [port], of a show titled [title], whose page is
-/// [link]; its episode has [video] too, if so.
-Uri feedAt(int port, String title, {String? link, bool video = false}) =>
-  Uri.http('localhost:$port', _path, {'title': title, 'link': ?link, if (video) 'video': 'true'});
+/// [link], with as many [episodes], which have [video] too, if so.
+Uri feedAt(int port, String title, {String? link, bool video = false, int episodes = 1}) => Uri.http('localhost:$port', _path, {
+  'title': title, 'link': ?link, if (video) 'video': 'true', if (episodes != 1) 'episodes': '$episodes',
+});
 
 /// Every episode's audio, at the host on [port].
 Uri audioAt(int port) => Uri.http('localhost:$port', _audio);
@@ -61,16 +62,18 @@ Future<HttpServer> servePodcasts(List<String> unknown) => serve('podcasts', unkn
   final title = request.uri.queryParameters['title'];
   if (request.method != 'GET' || request.uri.path != _path || title == null) return false;
   final link = request.uri.queryParameters['link'];
+  final episodes = int.parse(request.uri.queryParameters['episodes'] ?? '1');
   final port = request.connectionInfo!.localPort;
   const escape = HtmlEscape();
   return write(request, ContentType('application', 'rss+xml', charset: 'utf-8'), '''
 <?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0" xmlns:podcast="https://podcastindex.org/namespace/1.0"><channel><title>${escape.convert(title)}</title><description>Silence.</description>
 ${link == null ? '' : '<link>${escape.convert(link)}</link>'}
-<item><title>$episodeTitle</title><guid>1</guid><pubDate>Sat, 28 Nov 2026 12:00:00 GMT</pubDate>
+${[for (var i = 1; i <= episodes; i++) '''
+<item><title>$episodeTitle${i == 1 ? '' : ', again $i'}</title><guid>$i</guid><pubDate>Sat, 28 Nov 2026 12:00:00 GMT</pubDate>
 <enclosure url="${audioAt(port)}" type="audio/mpeg" length="1"/>
 ${[if (request.uri.queryParameters.containsKey('video')) for (final height in const [360, 1080]) '''
 <podcast:alternateEnclosure type="video/mp4" length="1" height="$height">
-<podcast:source uri="http://localhost:$port$_video-$height.mp4"/></podcast:alternateEnclosure>'''].join()}</item>
+<podcast:source uri="http://localhost:$port$_video-$height.mp4"/></podcast:alternateEnclosure>'''].join()}</item>'''].join()}
 </channel></rss>'''.trim());
 });

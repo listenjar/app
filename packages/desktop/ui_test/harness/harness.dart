@@ -293,9 +293,10 @@ final class Podcasts {
 
   Uri get feed => feedOf(show);
 
-  /// The feed of a show titled [title], whose page is [link]; its episode
-  /// has [video] too, if so.
-  Uri feedOf(String title, {String? link, bool video = false}) => feedAt(env.Address.podcasts.port, title, link: link, video: video);
+  /// The feed of a show titled [title], whose page is [link], with as many
+  /// [episodes], which have [video] too, if so.
+  Uri feedOf(String title, {String? link, bool video = false, int episodes = 1}) =>
+    feedAt(env.Address.podcasts.port, title, link: link, video: video, episodes: episodes);
 
   /// What to search Apple's directory for to find the show titled [title]
   /// and its episode; [gone], an episode its feed no longer has.

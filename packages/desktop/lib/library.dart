@@ -1322,8 +1322,13 @@ final class Library extends ChangeNotifier {
     _changed();
   }
 
+  /// Marks [podcast]'s every episode. All unplayed, one the listener is
+  /// partway through keeps their place: it wasn't played.
   void setAllPlayed(int podcast, bool played) => setPlayed(
-    [for (final row in _db.select('select id from episodes where podcast_id = ?', [podcast])) row['id'] as int],
+    [
+      for (final row in _db.select('select id from episodes where podcast_id = ? and (? or played = 1)', [podcast, played ? 1 : 0]))
+        row['id'] as int,
+    ],
     played,
   );
 

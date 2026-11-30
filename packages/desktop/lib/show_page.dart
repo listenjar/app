@@ -600,6 +600,7 @@ final class _ShowPageState extends State<ShowPage> {
       ],
       if (show != null && _listing == null) ...[
         MenuEntry('Mark all as played', icon: Glyphs.checkDouble, onPressed: () => s.library.setAllPlayed(show.id, true)),
+        MenuEntry('Mark all as unplayed', icon: Glyphs.rewind, onPressed: () => s.library.setAllPlayed(show.id, false)),
         MenuEntry('Add unplayed to Up Next', icon: Glyphs.queueAdd, onPressed: () {
           unawaited(queueEpisodes(context, s.library.episodes(show.id, filter: EpisodeFilter.unplayed, oldestFirst: true)));
         }),
