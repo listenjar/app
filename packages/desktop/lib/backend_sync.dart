@@ -3,8 +3,9 @@
 // (account.dart), and its feeds (feeds.dart); and on a Listenjar Cloud plan
 // (10 GB, 100 GB) it keeps the library the same on each of the listener's
 // devices: a classic podcast library, the RSS shows they follow, and where
-// they are in each episode, by feed URL and episode guid. What plays and Up
-// Next are each device's own. Nothing here is YouTube's: a YouTube playlist,
+// they are in each of their episodes, by feed URL and episode guid. A show
+// they only looked at isn't in it, and nothing of one is sent. What plays and
+// Up Next are each device's own. Nothing here is YouTube's: a YouTube playlist,
 // channel or podcast of the listener's own comes to every device as its feed
 // once Listenjar hosts it, an RSS show like any other (cloud_shows.dart);
 // until then, and for a single video, it stays on the device it was made on.
@@ -20,12 +21,15 @@
 //
 // What changed here since the Cloud last had it is sent: an episode whose
 // played_at isn't its cloud_played_at, a show that differs from its
-// cloud_follows (library.dart). The server keeps the newest of each and
+// cloud_follows (library.dart). The server keeps places only in shows it
+// knows as followed or hosts itself: follows go first, and a place goes under
+// the URL the Cloud has for its show. The server keeps the newest of each and
 // answers what others changed and what lost, so a device takes everything
 // answered, but for what the listener changed meanwhile, which goes next.
 // Never the place in the episode loaded in the player: that waits until
 // another is.
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:cancellation_token/cancellation_token.dart';
 import 'package:logging/logging.dart';
@@ -73,8 +77,8 @@ typedef _Changes = ({List<Follow> follows, List<({int id, EpisodeState state})> 
 
 const _Changes _none = (follows: [], episodes: [], unsent: {}, all: true);
 
-/// The RSS shows here: their feeds, and whether Listenjar hosts them.
-typedef _Shows = Map<String, ({String url, int followedAt, bool hosted})>;
+/// The RSS shows followed here: their feeds, and whether Listenjar hosts them.
+typedef _Shows = Map<String, ({int id, String url, int followedAt, bool hosted})>;
 
 final class BackendSync {
   BackendSync(this._account, this._feeds, this._podcasts, this._player) {
@@ -267,7 +271,9 @@ final class BackendSync {
         _startFor(user.id);
         _agree(mine, answer, shows);
         _applyEpisodes();
-        if (!answer.more && mine.all) break;
+        if (answer.more || !mine.all) continue;
+        _forgetGone(answer.feeds);
+        break;
       }
       syncedAt = DateTime.now();
       error = null;
@@ -319,6 +325,7 @@ final class BackendSync {
     for (final p in _library.podcasts)
       if (p.kind == PodcastKind.rss)
         canonicalSourceUrl(p.feedUrl): (
+          id: p.id,
           url: p.feedUrl,
           followedAt: p.subscribedAt.millisecondsSinceEpoch,
           hosted: p.cloudFeedId != null,
@@ -329,18 +336,20 @@ final class BackendSync {
   /// the episode [but] be.
   _Changes _changes(_Shows shows, {int most = _most, int? but}) {
     final follows = _changedFollows(shows);
-    // Episodes of RSS shows, by the guid their feed gives them: not one still
-    // streaming from its source until its upload is in its show's feed
-    // ([Library.hostedAt]). The lengths are what the API takes of a key.
-    final rows = _db.select('''
+    // Episodes of followed RSS shows, by the guid their feed gives them: not
+    // one still streaming from its source until its upload is in its show's
+    // feed ([Library.hostedAt]). The lengths are what the API takes of a key.
+    // While follows are left for another call, they wait for that one.
+    final rows = follows.length > most ? const <Row>[] : _db.select('''
       select e.id, p.feed_url, e.guid, e.position_ms, e.played, e.played_at
       from episodes e join podcasts p on p.id is e.podcast_id
       where e.played_at is not null and e.cloud_played_at is not e.played_at
-        and p.kind is 'rss' and e.audio_url is not null and e.id is not ?
+        and p.followed is 1 and p.kind is 'rss' and e.audio_url is not null and e.id is not ?
         and length(p.feed_url) <= 1000 and length(e.guid) between 1 and 1000
       order by e.played_at desc limit ?
     ''', [but, most + 1]);
     if (follows.isEmpty && rows.isEmpty) return _none;
+    final known = _cloudUrls();
     return (
       follows: follows.take(most).toList(),
       episodes: [
@@ -348,7 +357,7 @@ final class BackendSync {
           (
             id: r['id'] as int,
             state: EpisodeState(
-              show: r['feed_url'] as String,
+              show: known[canonicalSourceUrl(r['feed_url'] as String)] ?? r['feed_url'] as String,
               guid: r['guid'] as String,
               positionMs: r['position_ms'] as int,
               played: r['played'] == 1,
@@ -360,6 +369,14 @@ final class BackendSync {
       all: follows.length <= most && rows.length <= most,
     );
   }
+
+  /// The URL the Cloud has for each show it knows, by its canonical one: the
+  /// feed here may be spelled otherwise, or have moved to `https`.
+  Map<String, String> _cloudUrls() => {
+    for (final r in _db.select('select url from cloud_follows order by removed desc'))
+      canonicalSourceUrl(r['url'] as String): r['url'] as String,
+    for (final url in _feeds.feeds.map((f) => f.rssUrl).nonNulls) canonicalSourceUrl(url): url,
+  };
 
   List<Follow> _changedFollows(_Shows shows) {
     final now = DateTime.now().millisecondsSinceEpoch;
@@ -428,27 +445,44 @@ final class BackendSync {
     _set('sync_version', '${answer.version}');
   });
 
+  /// Forgets the places waiting here for shows that left the library, once the
+  /// Cloud has said all it has: what is followed, and the [feeds] it hosts.
+  void _forgetGone(List<Feed> feeds) => _db.execute(
+    '''
+      delete from cloud_episodes
+      where show not in (select url from cloud_follows where removed is 0) and show not in (select value from json_each(?))
+    ''',
+    [jsonEncode([for (final f in feeds) ?f.rssUrl])],
+  );
+
   /// Puts the places the Cloud has on their episodes, once they are here and
   /// not loaded in the player. Played here since, an episode is sent instead.
   void _applyEpisodes() {
-    if (_db.select('select 1 from cloud_episodes limit 1').isEmpty) return;
+    final waiting = _db.select('select distinct show from cloud_episodes');
+    if (waiting.isEmpty) return;
+    final shows = _shows();
     const loaded = '(select episode_id from now_playing where id is 1)';
-    const here = "p.kind is 'rss' and p.feed_url is w.show and e.podcast_id is p.id and e.guid is w.guid and e.audio_url is not null";
+    const here = 'w.show is ? and e.podcast_id is ? and e.guid is w.guid and e.audio_url is not null';
     var moved = 0;
     _transaction(() {
-      _db.execute('''
-        update episodes as e set
-          position_ms = w.position_ms, played = w.played, played_at = w.played_at, cloud_played_at = w.played_at
-        from cloud_episodes w join podcasts p
-        where $here and e.cloud_played_at is e.played_at and e.id is not $loaded
-      ''');
-      moved = _db.updatedRows;
-      _db.execute('''
-        delete from cloud_episodes as w where exists (
-          select 1 from podcasts p join episodes e
-          where $here and (e.id is not $loaded or e.cloud_played_at is not e.played_at)
-        )
-      ''');
+      for (final r in waiting) {
+        final url = r['show'] as String;
+        final show = shows[canonicalSourceUrl(url)];
+        if (show == null) continue;
+        _db.execute('''
+          update episodes as e set
+            position_ms = w.position_ms, played = w.played, played_at = w.played_at, cloud_played_at = w.played_at
+          from cloud_episodes w
+          where $here and e.cloud_played_at is e.played_at and e.id is not $loaded
+        ''', [url, show.id]);
+        moved += _db.updatedRows;
+        _db.execute('''
+          delete from cloud_episodes as w where exists (
+            select 1 from episodes e
+            where $here and (e.id is not $loaded or e.cloud_played_at is not e.played_at)
+          )
+        ''', [url, show.id]);
+      }
     });
     if (moved > 0) _library.reload();
   }

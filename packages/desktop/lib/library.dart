@@ -645,18 +645,21 @@ final class Library extends ChangeNotifier {
     _changed();
   }
 
-  /// Forgets shows looked at but never followed, once nothing of theirs is
-  /// playing, queued, downloaded or started.
+  /// Forgets shows looked at but never followed, a day after they were, once
+  /// nothing of theirs is playing, queued or downloaded, or was played in the
+  /// last day. Where the listener was in them goes too: that's kept for what
+  /// is in the library.
   void forgetUnfollowed() {
+    final dayAgo = DateTime.now().subtract(const Duration(days: 1)).millisecondsSinceEpoch;
     _db.execute('''
-      delete from podcasts where followed = 0 and subscribed_at < ? and not exists (
-        select 1 from episodes e where e.podcast_id = podcasts.id and (
-          e.download_state != 'none' or e.position_ms > 0
+      delete from podcasts where followed is 0 and subscribed_at < ? and not exists (
+        select 1 from episodes e where e.podcast_id is podcasts.id and (
+          e.download_state is not 'none' or e.played_at >= ?
           or e.id in (select episode_id from queue)
           or e.id in (select episode_id from now_playing where episode_id is not null)
         )
       )
-    ''', [DateTime.now().subtract(const Duration(days: 1)).millisecondsSinceEpoch]);
+    ''', [dayAgo, dayAgo]);
     _changed();
   }
 
@@ -704,21 +707,33 @@ final class Library extends ChangeNotifier {
   }
 
   /// The YouTube video [videoId] as an episode of its own, once it was
-  /// played or kept from search ([addYouTubeVideo]).
-  PodcastEpisode? youtubeVideo(String videoId) => _episodes('p.feed_url = ?', [_watchUrl(videoId)]).firstOrNull;
+  /// played or kept from search ([addYouTubeVideo]), else the one it is in a
+  /// podcast of the listener's own ([addOwnVideo]).
+  PodcastEpisode? youtubeVideo(String videoId) {
+    final url = _watchUrl(videoId);
+    if (_episodes('p.feed_url is ?', [url]).firstOrNull case final alone?) return alone;
+    final own = [for (final p in _followed) if (p.isOwn || p.isHostedOwn) p.id];
+    return _episodes(
+      'e.podcast_id in (select value from json_each(?)) and e.source_url is not null and e.source_url is ?',
+      [jsonEncode(own), url],
+      'e.played_at desc, e.id desc',
+      1,
+    ).firstOrNull;
+  }
 
   /// The show notes of [id], HTML or text.
   String description(int id) =>
     _db.select('select description from episodes where id = ?', [id]).firstOrNull?['description'] as String? ?? '';
 
-  /// Unplayed episodes of every show, newest first: what's new. Not what a
-  /// playlist or channel only looked at lists.
+  /// Unplayed episodes of the shows the listener follows, newest first:
+  /// what's new.
   List<PodcastEpisode> latest({int limit = 100}) =>
-    _episodes("e.played = 0 and (p.followed = 1 or p.kind != 'youtubeFeed')", const [], 'e.published_at desc, e.id desc', limit);
+    _episodes('e.played is 0 and p.followed is 1', const [], 'e.published_at desc, e.id desc', limit);
 
-  /// Episodes the listener stopped partway through, most recent first.
+  /// Episodes of the shows the listener follows that they stopped partway
+  /// through, most recent first. Not a video or a show they only looked at.
   List<PodcastEpisode> inProgress({int limit = 20}) =>
-    _episodes('e.played = 0 and e.position_ms > 0', const [], 'e.played_at desc, e.id desc', limit);
+    _episodes('e.played is 0 and e.position_ms > 0 and p.followed is 1', const [], 'e.played_at desc, e.id desc', limit);
 
   /// Every download, finished or not, newest first.
   List<PodcastEpisode> downloads() => _episodes("e.download_state != 'none'", const [], 'e.added_at desc, e.id desc');
@@ -1148,15 +1163,37 @@ final class Library extends ChangeNotifier {
   /// listener's own, dated [addedAt] (now by default), as Listenjar Cloud
   /// dates what is added to one there. Null when it's already there,
   /// streaming or uploaded to its Listenjar feed: one episode per source.
+  /// Played from search and not in the library until now, it is that same
+  /// episode: where the listener is in it, its download and its place in Up
+  /// Next come along, and it plays on.
   PodcastEpisode? addOwnVideo(int podcast, {required String videoId, required String title, Duration? duration, DateTime? addedAt}) {
     final now = DateTime.now().millisecondsSinceEpoch;
+    final added = addedAt?.millisecondsSinceEpoch ?? now;
     final url = _watchUrl(videoId);
-    final rows = _db.select('''
-      insert into episodes (podcast_id, guid, title, published_at, duration_ms, link, youtube_id, added_at, source_url)
-      values (?, ?, ?, ?, ?, ?, ?, ?, ?)
-      on conflict do nothing
-      returning id
-    ''', [podcast, 'yt:$videoId', title, addedAt?.millisecondsSinceEpoch ?? now, duration?.inMilliseconds, url, videoId, now, url]);
+    const lookedUp = "select id from podcasts where feed_url is ? and kind is 'youtube' and followed is 0";
+    ResultSet rows;
+    _db.execute('begin');
+    try {
+      rows = _db.select('''
+        update or ignore episodes set podcast_id = ?, published_at = ?, added_at = ?, source_url = ?
+        where podcast_id is ($lookedUp)
+        returning id
+      ''', [podcast, added, now, url, url]);
+      if (rows.isNotEmpty) {
+        _db.execute('delete from podcasts where id is ($lookedUp)', [url]);
+      } else {
+        rows = _db.select('''
+          insert into episodes (podcast_id, guid, title, published_at, duration_ms, link, youtube_id, added_at, source_url)
+          values (?, ?, ?, ?, ?, ?, ?, ?, ?)
+          on conflict do nothing
+          returning id
+        ''', [podcast, 'yt:$videoId', title, added, duration?.inMilliseconds, url, videoId, now, url]);
+      }
+      _db.execute('commit');
+    } catch (_) {
+      _db.execute('rollback');
+      rethrow;
+    }
     _changed();
     return rows.isEmpty ? null : episode(rows.first['id'] as int);
   }

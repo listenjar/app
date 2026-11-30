@@ -425,7 +425,8 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
     if (!await _prepare() && playing && _current?.id == episode.id) _tryLater();
   }
 
-  /// Keeps the loaded episode's row fresh (downloaded, renamed, played).
+  /// Keeps the loaded episode's row fresh (downloaded, renamed, played, added
+  /// to a podcast of the listener's own).
   void _libraryChanged() {
     final current = _current;
     if (current == null) return;
@@ -437,6 +438,9 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
       return;
     }
     _current = fresh;
+    if (fresh.podcastId == current.podcastId) return;
+    mediaItem.add(mediaItem.value?.copyWith(album: fresh.podcastTitle, artist: fresh.from));
+    notifyListeners();
   }
 
   void _restore() {

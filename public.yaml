@@ -134,8 +134,15 @@ info:
     YouTube: a playlist, channel or podcast of the listener's own comes to
     every device as its feed, not as a follow, and its episodes are its
     RSS's (`Feed.rssUrl`). The newest change of each record wins, by the clock
-    of the device it was made on, or the server's where that one is ahead; an
-    unfollowed show stays, `removed`, so every device learns it went.
+    of the device it was made on, or the server's where that one is ahead.
+
+
+    Only the library is kept: episodes of the shows the listener follows and
+    of their feeds. A show or video they only looked at or played once isn't
+    in it, so where they are in it is never sent, and isn't stored if it is.
+    Unfollowing a show, or removing a feed, deletes where they were in its
+    episodes; of an unfollowed show the URL alone stays, `removed`, so every
+    device learns it went.
 servers:
   - url: https://api.listenjar.com
     description: Production.
@@ -255,7 +262,7 @@ paths:
       description: >-
         The listener stops holding its videos: their storage goes down by
         those no other feed of theirs has, and audio nobody else holds is
-        deleted with it.
+        deleted with it. Where they were in its episodes goes too.
       parameters:
         - $ref: "#/components/parameters/feedId"
       responses:
@@ -810,7 +817,12 @@ paths:
         feeds. Each change replaces the stored one for its show or episode
         unless that one is as new or newer; a change that lost is answered
         with the one that won, so the device takes everything in the answer.
-        What the call itself stored isn't answered back. A long answer comes a
+        What the call itself stored isn't answered back. An episode is stored
+        only when its show is in the library: followed, by a follow stored
+        before or in the same call, or one of the listener's feeds, by its
+        `rssUrl`; any other is dropped, and not answered. A removed follow
+        deletes the episodes stored of its show, and is itself stored only
+        for a show the server knows. A long answer comes a
         page at a time, up to about a thousand records and never splitting one
         call's changes: while `more` is true the device asks again from
         `version`. `since` 0 is the whole library. Without Listenjar Cloud
@@ -1199,14 +1211,14 @@ components:
           description: They unfollowed it. Absent otherwise.
     EpisodeState:
       type: object
-      description: Where the listener is in an episode of an RSS show.
+      description: Where the listener is in an episode of an RSS show in their library.
       required: [show, guid, positionMs, played, playedAt]
       properties:
         show:
           type: string
           minLength: 1
           maxLength: 2000
-          description: The show's RSS feed URL.
+          description: The show's RSS feed URL, spelled as its `Follow.url` or `Feed.rssUrl`.
         guid:
           type: string
           minLength: 1
@@ -1238,7 +1250,7 @@ components:
         episodes:
           type: array
           maxItems: 500
-          description: Episodes played or marked on this device since it last synced.
+          description: Episodes of the library played or marked on this device since it last synced.
           items:
             $ref: "#/components/schemas/EpisodeState"
     SyncResponse:

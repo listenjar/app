@@ -1,5 +1,6 @@
-// Listen Now: where the listener left off, then what's new from the shows
-// they follow. Before they follow anything, it shows how to start.
+// Listen Now: where the listener left off in the shows they follow, then
+// what's new from them. Nothing they only looked at or played from search is
+// here. Before they follow anything, it shows how to start.
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';

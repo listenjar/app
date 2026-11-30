@@ -1,6 +1,7 @@
 // On a Cloud plan the listener's devices are in step: the shows they follow
-// and where they are in each episode, but for the episode loaded, which stays
-// where it is on each.
+// and where they are in each of their episodes, but for the episode loaded,
+// which stays where it is on each. Nothing is told of a show they only looked
+// at.
 import 'package:cancellation_token/cancellation_token.dart';
 import 'package:desktop/library.dart' show Podcast, PodcastEpisode;
 import 'package:desktop/shell.dart' show Section;
@@ -18,7 +19,8 @@ void main() => uiTest(
     final services = ui.services;
     final (library, player, podcasts, sync) = (services.library, services.player, services.podcasts, services.sync);
     final other = await ui.backend.device(email: _email, password: _password);
-    final feed = '${ui.podcast.feed}';
+    // The show as the other device spells it.
+    final feed = '${ui.podcast.feed}'.replaceFirst('localhost', 'LOCALHOST');
     int now() => DateTime.now().millisecondsSinceEpoch;
     EpisodeState at(Duration place) =>
       EpisodeState(show: feed, guid: '1', positionMs: place.inMilliseconds, played: false, playedAt: now());
@@ -60,7 +62,10 @@ void main() => uiTest(
     expect(player.position, const Duration(minutes: 2));
     await player.seek(const Duration(minutes: 3));
     await player.pause();
-    expect((await heard('the place here')).episodes.map((e) => e.positionMs), [const Duration(minutes: 3).inMilliseconds]);
+    expect(
+      (await heard('the place here')).episodes.map((e) => (e.show, e.positionMs)),
+      [(feed, const Duration(minutes: 3).inMilliseconds)],
+    );
 
     // And there: here the episode is loaded, and stays where it is until
     // another is.
@@ -87,5 +92,21 @@ void main() => uiTest(
     final gone = (await heard('the show unfollowed here')).follows.single;
     expect((gone.url, gone.removed), (here.feedUrl, true));
     [AppLifecycleState.inactive, AppLifecycleState.resumed].forEach(ui.tester.binding.handleAppLifecycleStateChanged);
+
+    // Only looked at, it isn't in the library, nor is where they are in it
+    // until they follow it.
+    final elsewhere = ui.podcast.feedOf('Looked at');
+    final looked = await podcasts.open(elsewhere, CancellationToken());
+    await player.playEpisode(library.episodes(looked.id).single);
+    await ui.until('the show looked at playing', () => player.playing && !player.loading);
+    await player.seek(const Duration(minutes: 4));
+    await player.stop();
+    await sync.sync();
+    final told = await other.sync();
+    expect([...told.follows, ...told.episodes], isEmpty);
+    await podcasts.follow(elsewhere, CancellationToken());
+    final kept = await heard('the show followed since');
+    expect(kept.follows.map((f) => f.url), [looked.feedUrl]);
+    expect(kept.episodes.map((e) => (e.show, e.positionMs)), [(looked.feedUrl, const Duration(minutes: 4).inMilliseconds)]);
   },
 );
