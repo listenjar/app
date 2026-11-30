@@ -193,6 +193,7 @@ abstract final class Glyphs {
   static const gauge = Glyph('M12 14.5l4-4.5M3.5 18a9 9 0 1 1 17 0');
   static const download = Glyph('M12 4v11M7 10.5l5 5 5-5M5 19.5h14');
   static const lock = Glyph('M7 10.5V8a5 5 0 0 1 10 0v2.5M5.5 10.5h13v9.5h-13z');
+  static const shield = Glyph('M12 3.5 19 6v5.5c0 4.4-2.9 7.7-7 9-4.1-1.3-7-4.6-7-9V6zM9 12l2.2 2.2 4.3-4.4');
   static const search = Glyph('M10.5 17.5a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM15.6 15.6 20.5 20.5');
   static const close = Glyph('M6.5 6.5l11 11M17.5 6.5l-11 11');
   static const chevronDown = Glyph('M6.5 9.5 12 15l5.5-5.5');

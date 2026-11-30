@@ -195,6 +195,8 @@ Two widths, split at 760px (`wideWidth` in shell.dart).
 The app has three depths, from the bottom: the page (paper, or a sleeve with its artwork), the glass floating on it, and sheets and menus over both. Glass is the core's three kinds; only the floating controls, the title bar, the tab pill and the mini player accessory use it. Sheets and menus keep the core's solid surfaces and shadows.
 
 ### Named Rules
+**The Paper Sheet Rule.** A sheet is paper: white, 22px corners, whatever page it opens over. The one exception is the plans sheet and its steps (choosing a plan, signing in to get it), which are the core's ink panel with its two glows and a hairline, since ink carries what sells listening and every other sheet is work. A component shown in both, like the sign-in form, draws in its surface's tone (`Surface`), as menus do.
+
 **The One Layer of Glass Rule.** Glass never sits on glass. When the back button and the action cluster become part of the title bar, they lose their own clear glass and the bar's glass carries them. When the mini player folds into the tab pill, they share one glass row, not two stacked.
 
 **The Blur Is For Chrome Rule.** Only floating chrome blurs what's behind it. List rows, cards and sheets are solid. Keep the blur passes few: the pieces of one cluster (the folded tab circles and the mini player) share one blur pass (`BackdropGroup`), and nothing blurs while it is invisible.

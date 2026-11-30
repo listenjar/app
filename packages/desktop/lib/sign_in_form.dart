@@ -57,6 +57,8 @@ String _after(Duration wait) {
   };
 }
 
+/// Draws in the tone of the surface it's on ([brand.Surface]): paper on the
+/// Cloud page, ink in the plans sheet.
 final class SignInForm extends StatefulWidget {
   const SignInForm({super.key, required this.account, required this.describe, this.why});
   final Account account;
@@ -98,6 +100,28 @@ final class _SignInFormState extends State<SignInForm> {
   CancellationToken? _browserCheck;
 
   Account get _account => widget.account;
+  brand.Palette get _p => brand.Surface.of(context);
+
+  /// [brand.button] for the surface: on ink the dark button turns white, the
+  /// quiet one an ink tile, and a disabled one dims instead of turning to paper.
+  ButtonStyle _button(brand.Tone tone, [brand.ButtonSize size = brand.ButtonSize.md]) {
+    if (!_p.onInk) return brand.button(tone, size);
+    final style = brand.button(tone == brand.Tone.quiet ? brand.Tone.quietOnInk : tone, size);
+    final (background, hover, foreground) = switch (tone) {
+      brand.Tone.ink => (brand.snow, brand.white, brand.ink),
+      _ => (style.backgroundColor!.resolve({})!, style.backgroundColor!.resolve({WidgetState.hovered})!, style.foregroundColor!.resolve({})!),
+    };
+    final content = WidgetStateProperty.fromMap({WidgetState.disabled: brand.snowFaint, WidgetState.any: foreground});
+    return style.copyWith(
+      backgroundColor: WidgetStateProperty.fromMap({
+        WidgetState.disabled: const Color(0x1FFFFFFF),
+        WidgetState.hovered: hover,
+        WidgetState.any: background,
+      }),
+      foregroundColor: content,
+      iconColor: content,
+    );
+  }
 
   @override
   void initState() {
@@ -262,9 +286,9 @@ final class _SignInFormState extends State<SignInForm> {
   /// phone.
   Widget _layout(TextTheme text, String title, String lede, Widget controls) =>
     Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Text(title, style: text.titleMedium),
+      Text(title, style: text.titleMedium!.copyWith(color: _p.fg)),
       const SizedBox(height: 6),
-      Text(lede, style: text.bodyMedium!.copyWith(color: brand.fgSoft)),
+      Text(lede, style: text.bodyMedium!.copyWith(color: _p.fgSoft)),
       const SizedBox(height: 20),
       controls,
     ]);
@@ -277,7 +301,7 @@ final class _SignInFormState extends State<SignInForm> {
     Align(
       alignment: AlignmentDirectional.centerStart,
       child: TextButton(
-        style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm),
+        style: _button(brand.Tone.quiet, brand.ButtonSize.sm),
         onPressed: token.cancel,
         child: const Text('Cancel'),
       ),
@@ -303,7 +327,7 @@ final class _SignInFormState extends State<SignInForm> {
         child: brand.accentShadow(
           enabled: true,
           child: TextButton(
-            style: brand.button(brand.Tone.accent, brand.ButtonSize.sm),
+            style: _button(brand.Tone.accent, brand.ButtonSize.sm),
             onPressed: () {
               if (sent.mode == _Mode.forgot) _password.clear();
               _switch(_Mode.signIn);
@@ -349,7 +373,7 @@ final class _SignInFormState extends State<SignInForm> {
           _LastUsed(
             shown: last == SignInMethod.google,
             child: TextButton.icon(
-              style: brand.button(brand.Tone.ink),
+              style: _button(brand.Tone.ink),
               onPressed: _busy ? null : () => unawaited(_google()),
               icon: const GoogleMark(),
               label: const Text('Continue with Google'),
@@ -360,7 +384,7 @@ final class _SignInFormState extends State<SignInForm> {
             _LastUsed(
               shown: last == SignInMethod.passkey,
               child: TextButton.icon(
-                style: brand.button(brand.Tone.quiet),
+                style: _button(brand.Tone.quiet),
                 onPressed: _busy ? null : () => unawaited(_account.signInWithPasskey()),
                 icon: const KeyMark(),
                 label: Text(passkeyBusy ? 'Waiting for your passkey…' : 'Sign in with a passkey'),
@@ -401,7 +425,7 @@ final class _SignInFormState extends State<SignInForm> {
             suffix: IconButton(
               tooltip: _showPassword ? 'Hide password' : 'Show password',
               onPressed: () => setState(() => _showPassword = !_showPassword),
-              icon: GlyphIcon(_showPassword ? Glyphs.eyeOff : Glyphs.eye, size: 20, color: brand.fgSoft),
+              icon: GlyphIcon(_showPassword ? Glyphs.eyeOff : Glyphs.eye, size: 20, color: _p.fgSoft),
             ),
           ),
         ],
@@ -415,7 +439,7 @@ final class _SignInFormState extends State<SignInForm> {
           child: brand.accentShadow(
             enabled: !_busy,
             child: TextButton(
-              style: brand.button(brand.Tone.accent),
+              style: _button(brand.Tone.accent),
               onPressed: _busy ? null : () => unawaited(_submit()),
               child: Text(switch ((_mode, passwordBusy)) {
                 (_Mode.signIn, true) => 'Signing in…',
@@ -441,7 +465,7 @@ final class _SignInFormState extends State<SignInForm> {
               _Mode.signUp => 'Have an account?',
               _Mode.forgot => 'Remembered it?',
             },
-            style: text.bodySmall!.copyWith(color: brand.fgSoft),
+            style: text.bodySmall!.copyWith(color: _p.fgSoft),
           ),
           _link(
             text,
@@ -473,14 +497,15 @@ final class _SignInFormState extends State<SignInForm> {
   Widget _label(TextTheme text, String label, {Widget? aside}) => Padding(
     padding: const EdgeInsets.only(bottom: 6),
     child: Row(children: [
-      Expanded(child: Text(label, style: text.bodySmall!.copyWith(fontWeight: FontWeight.w600, color: brand.fg))),
+      Expanded(child: Text(label, style: text.bodySmall!.copyWith(fontWeight: FontWeight.w600, color: _p.fg))),
       ?aside,
     ]),
   );
 
   Widget _link(TextTheme text, String label, VoidCallback onPressed) => TextButton(
     style: TextButton.styleFrom(
-      foregroundColor: brand.accent,
+      foregroundColor: _p.link,
+      disabledForegroundColor: _p.onInk ? _p.fgFaint : null,
       padding: const EdgeInsets.symmetric(horizontal: 6),
       minimumSize: const Size(0, 32),
       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -519,17 +544,18 @@ final class _SignInFormState extends State<SignInForm> {
       textInputAction: action,
       autofillHints: hints,
       onSubmitted: (_) => onSubmitted(),
-      style: text.bodyMedium,
-      cursorColor: brand.accent,
+      style: text.bodyMedium!.copyWith(color: _p.fg),
+      cursorColor: _p.link,
+      keyboardAppearance: _p.onInk ? Brightness.dark : Brightness.light,
       decoration: InputDecoration(
         filled: true,
-        fillColor: brand.paper,
+        fillColor: _p.onInk ? _p.field : brand.paper,
         isDense: true,
         contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         suffixIcon: suffix,
-        enabledBorder: border(invalid ? brand.danger : brand.line),
-        disabledBorder: border(brand.line),
-        focusedBorder: border(invalid ? brand.danger : brand.accent.withValues(alpha: 0.6), 1.5),
+        enabledBorder: border(invalid ? _p.danger : _p.line),
+        disabledBorder: border(_p.line),
+        focusedBorder: border(invalid ? _p.danger : _p.link.withValues(alpha: 0.6), 1.5),
       ),
     );
   }
@@ -557,7 +583,12 @@ final class _LastUsed extends StatelessWidget {
               decoration: BoxDecoration(
                 color: brand.accent,
                 borderRadius: BorderRadius.circular(999),
-                border: Border.all(color: brand.white, width: 3, strokeAlign: BorderSide.strokeAlignOutside),
+                // A ring of the surface's own colour, cutting the tag out of the button.
+                border: Border.all(
+                  color: brand.Surface.of(context).onInk ? brand.ink : brand.white,
+                  width: 3,
+                  strokeAlign: BorderSide.strokeAlignOutside,
+                ),
               ),
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -590,14 +621,16 @@ final class _Alert extends StatelessWidget {
     liveRegion: true,
     child: DecoratedBox(
       decoration: BoxDecoration(
-        color: brand.danger.withValues(alpha: 0.08),
+        color: brand.Surface.of(context).danger.withValues(alpha: brand.Surface.of(context).onInk ? 0.14 : 0.08),
         borderRadius: BorderRadius.circular(12),
       ),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         child: Text(
           message,
-          style: Theme.of(context).textTheme.bodySmall!.copyWith(color: const Color(0xFF9E2F28)),
+          style: Theme.of(context).textTheme.bodySmall!.copyWith(
+            color: brand.Surface.of(context).onInk ? brand.dangerOnInk : const Color(0xFF9E2F28),
+          ),
         ),
       ),
     ),
@@ -630,12 +663,13 @@ final class _TermsLineState extends State<_TermsLine> {
 
   @override
   Widget build(BuildContext context) {
-    final style = Theme.of(context).textTheme.bodySmall!.copyWith(fontSize: 12.5, height: 1.45, color: brand.fgSoft);
+    final p = brand.Surface.of(context);
+    final style = Theme.of(context).textTheme.bodySmall!.copyWith(fontSize: 12.5, height: 1.45, color: p.fgSoft);
     final link = style.copyWith(
-      color: brand.fg,
+      color: p.fg,
       fontWeight: FontWeight.w500,
       decoration: TextDecoration.underline,
-      decorationColor: brand.fg.withValues(alpha: 0.3),
+      decorationColor: p.fg.withValues(alpha: 0.3),
     );
     return Text.rich(
       TextSpan(style: style, children: [
@@ -656,18 +690,21 @@ final class _OrDivider extends StatelessWidget {
   final String label;
 
   @override
-  Widget build(BuildContext context) => Padding(
+  Widget build(BuildContext context) {
+    final p = brand.Surface.of(context);
+    return Padding(
     padding: const EdgeInsets.symmetric(vertical: 20),
     child: Row(children: [
-      const Expanded(child: Divider(color: brand.line, height: 1)),
+      Expanded(child: Divider(color: p.line, height: 1)),
       Padding(
         padding: const EdgeInsets.symmetric(horizontal: 12),
         child: Text(
           label,
-          style: Theme.of(context).textTheme.bodySmall!.copyWith(fontSize: 13, fontWeight: FontWeight.w500, color: brand.fgSoft),
+          style: Theme.of(context).textTheme.bodySmall!.copyWith(fontSize: 13, fontWeight: FontWeight.w500, color: p.fgSoft),
         ),
       ),
-      const Expanded(child: Divider(color: brand.line, height: 1)),
+      Expanded(child: Divider(color: p.line, height: 1)),
     ]),
   );
+  }
 }

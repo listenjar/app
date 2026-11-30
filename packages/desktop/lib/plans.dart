@@ -13,6 +13,7 @@
 import 'dart:async';
 
 import 'package:cancellation_token/cancellation_token.dart';
+import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -25,6 +26,7 @@ import 'links.dart';
 import 'marks.dart';
 import 'pricing/catalog.dart' as pricing;
 import 'sign_in_form.dart';
+import 'support.dart';
 import 'theme.dart' as brand;
 import 'ui.dart' show Services;
 
@@ -228,6 +230,45 @@ Widget _sheet({required BuildContext context, required Widget child, double widt
   );
 }
 
+/// The plans' own sheet: the ink panel with its two glows, as the pricing
+/// page shows them.
+Widget _inkSheet({required BuildContext context, required Widget child, double width = 520}) {
+  final narrow = _narrow(context);
+  return Dialog(
+    backgroundColor: brand.ink,
+    surfaceTintColor: brand.ink,
+    clipBehavior: Clip.antiAlias,
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(brand.radiusSheet),
+      side: const BorderSide(color: brand.inkLine),
+    ),
+    insetPadding: EdgeInsets.all(narrow ? 12 : 24),
+    child: ConstrainedBox(
+      constraints: BoxConstraints(maxWidth: width),
+      child: brand.inkSurface(
+        child: Padding(
+          padding: narrow ? const EdgeInsets.fromLTRB(20, 22, 20, 4) : const EdgeInsets.fromLTRB(32, 30, 32, 10),
+          child: child,
+        ),
+      ),
+    ),
+  );
+}
+
+/// Closes the plans sheet: an ink-tile circle.
+Widget _closeOnInk(BuildContext context) => IconButton(
+  tooltip: 'Close',
+  style: IconButton.styleFrom(
+    backgroundColor: brand.inkTile,
+    hoverColor: const Color(0x14FFFFFF),
+    highlightColor: const Color(0x1AFFFFFF),
+    minimumSize: const Size.square(36),
+    padding: EdgeInsets.zero,
+  ),
+  onPressed: () => Navigator.pop(context),
+  icon: const GlyphIcon(Glyphs.close, size: 18, color: brand.snowSoft),
+);
+
 /// The sheet of plans: pick one and how often to pay, then pay on Stripe
 /// Checkout in the browser, signing in here first if need be. [title] says
 /// why it opened; [cloud] when it's for something only Listenjar Cloud does,
@@ -269,6 +310,9 @@ final class _PlansSheetState extends State<_PlansSheet> {
   /// Why the last try didn't open Stripe's page.
   String? _problem;
 
+  /// The guarantee's address writes to support.
+  late final _writeToSupport = TapGestureRecognizer()..onTap = () => unawaited(contactSupport(context));
+
   Account get _account => widget.account;
   bool get _paid => isPaid(_account.user);
 
@@ -283,6 +327,7 @@ final class _PlansSheetState extends State<_PlansSheet> {
 
   @override
   void dispose() {
+    _writeToSupport.dispose();
     _account.removeListener(_accountChanged);
     super.dispose();
   }
@@ -336,15 +381,26 @@ final class _PlansSheetState extends State<_PlansSheet> {
     final text = Theme.of(context).textTheme;
     if (_signingIn) return _signIn();
     final narrow = _narrow(context);
+    final soft = text.bodySmall!.copyWith(color: brand.snowSoft);
     final note = Text(
       _paid ? 'Your plan changes in your browser.' : 'Checkout opens in your browser.',
-      style: text.bodySmall!.copyWith(color: brand.fgSoft),
+      style: soft.copyWith(fontSize: 13),
       textAlign: narrow ? TextAlign.center : null,
     );
     final go = brand.accentShadow(
       enabled: !_opening,
       child: TextButton.icon(
-        style: brand.button(brand.Tone.accent),
+        // Waiting, it dims on the ink instead of turning to paper.
+        style: brand.button(brand.Tone.accent).copyWith(
+          minimumSize: WidgetStatePropertyAll(Size(0, narrow ? 52 : 46)),
+          backgroundColor: WidgetStateProperty.fromMap({
+            WidgetState.disabled: const Color(0x1FFFFFFF),
+            WidgetState.hovered: brand.accentHover,
+            WidgetState.any: brand.accent,
+          }),
+          foregroundColor: WidgetStateProperty.fromMap({WidgetState.disabled: brand.snowSoft, WidgetState.any: brand.white}),
+          iconColor: WidgetStateProperty.fromMap({WidgetState.disabled: brand.snowSoft, WidgetState.any: brand.white}),
+        ),
         autofocus: true,
         onPressed: _opening ? null : () => unawaited(_go()),
         iconAlignment: IconAlignment.end,
@@ -363,40 +419,50 @@ final class _PlansSheetState extends State<_PlansSheet> {
       row: row,
       onTap: () => setState(() => _plan = plan),
     );
-    return _sheet(
+    return _inkSheet(
       context: context,
-      width: _plans.length > 2 ? 680 : 520,
-      // A short window scrolls the sheet rather than clipping the plans.
+      width: _plans.length > 2 ? 720 : 540,
+      // A short window scrolls the sheet rather than clipping the plans. The rest of the
+      // sheet's bottom padding is inside, so the button's shadow isn't cut.
       child: SingleChildScrollView(
+        padding: const EdgeInsets.only(bottom: 18),
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Expanded(child: Text(widget.title, style: text.titleLarge)),
-            IconButton(
-              tooltip: 'Close',
-              visualDensity: VisualDensity.compact,
-              onPressed: () => Navigator.pop(context),
-              icon: const GlyphIcon(Glyphs.close, size: 18, color: brand.fgSoft),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Text(
+                  widget.title,
+                  style: text.headlineMedium!.copyWith(
+                    fontSize: narrow ? 26 : 30,
+                    letterSpacing: (narrow ? 26 : 30) * -0.03,
+                    color: brand.snow,
+                  ),
+                ),
+              ),
             ),
+            const SizedBox(width: 12),
+            _closeOnInk(context),
           ]),
-          const SizedBox(height: 12),
+          const SizedBox(height: 16),
           for (final perk in [..._planPerks, if (widget.cloud) ..._cloudPerks])
             Padding(
-              padding: const EdgeInsets.only(bottom: 6),
+              padding: const EdgeInsets.only(bottom: 8),
               child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                const Padding(padding: EdgeInsets.only(top: 1), child: GlyphIcon(Glyphs.check, size: 17, color: brand.accent)),
+                const Padding(padding: EdgeInsets.only(top: 2), child: GlyphIcon(Glyphs.check, size: 17, color: brand.accentLight)),
                 const SizedBox(width: 10),
-                Expanded(child: Text(perk, style: text.bodySmall!.copyWith(color: brand.fg))),
+                Expanded(child: Text(perk, style: text.bodySmall!.copyWith(fontSize: 15, color: brand.snow))),
               ]),
             ),
-          const SizedBox(height: 18),
+          const SizedBox(height: 16),
           _IntervalSwitch(value: _interval, onChanged: (v) => setState(() => _interval = v)),
-          const SizedBox(height: 14),
+          const SizedBox(height: 12),
           // Side by side while each plan has room for its name and price on
           // a line, all as tall as the tallest so the prices line up;
           // narrower, one plan to a row.
           LayoutBuilder(builder: (context, box) {
-            const gap = 12.0;
-            if (box.maxWidth >= 180 * _plans.length + gap * (_plans.length - 1)) {
+            const gap = 10.0;
+            if (box.maxWidth >= 190 * _plans.length + gap * (_plans.length - 1)) {
               return IntrinsicHeight(
                 child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                   for (final (i, plan) in _plans.indexed) ...[
@@ -413,14 +479,43 @@ final class _PlansSheetState extends State<_PlansSheet> {
               ],
             ]);
           }),
+          const SizedBox(height: 18),
+          // The refund policy, as listenjar.com/pricing and /terms#refunds word it.
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Padding(padding: EdgeInsets.only(top: 1), child: GlyphIcon(Glyphs.shield, size: 18, color: brand.accentLight)),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text.rich(
+                TextSpan(children: [
+                  const TextSpan(
+                    text: '30-day money-back guarantee.',
+                    style: TextStyle(color: brand.snow, fontWeight: FontWeight.w600),
+                  ),
+                  const TextSpan(text: ' Not for you? Email '),
+                  TextSpan(
+                    text: supportEmail,
+                    style: const TextStyle(
+                      color: brand.snow,
+                      decoration: TextDecoration.underline,
+                      decorationColor: Color(0x59F3F4F7),
+                    ),
+                    recognizer: _writeToSupport,
+                    mouseCursor: SystemMouseCursors.click,
+                  ),
+                  const TextSpan(text: ' within 30 days of your first payment for a plan, and we refund it in full. No questions asked.'),
+                ]),
+                style: soft,
+              ),
+            ),
+          ]),
           const SizedBox(height: 22),
           if (narrow)
-            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [go, const SizedBox(height: 10), note])
+            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [go, const SizedBox(height: 12), note])
           else
             Row(children: [Expanded(child: note), const SizedBox(width: 16), go]),
           if (_problem case final problem?) ...[
             const SizedBox(height: 12),
-            Text(problem, style: text.bodySmall!.copyWith(color: brand.danger)),
+            Text(problem, style: text.bodySmall!.copyWith(color: brand.dangerOnInk)),
           ],
         ]),
       ),
@@ -429,41 +524,41 @@ final class _PlansSheetState extends State<_PlansSheet> {
 
   /// Signed out: the plan goes with an account, so signing in comes first;
   /// checkout opens by itself once it's done.
-  Widget _signIn() => _sheet(
+  Widget _signIn() => _inkSheet(
     context: context,
     width: 480,
-    child: SingleChildScrollView(
-      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [
-          TextButton.icon(
-            style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm),
-            onPressed: () => setState(() => _signingIn = false),
-            icon: const GlyphIcon(Glyphs.back, size: 16),
-            label: const Text('Plans'),
-          ),
-          const Spacer(),
-          IconButton(
-            tooltip: 'Close',
-            visualDensity: VisualDensity.compact,
-            onPressed: () => Navigator.pop(context),
-            icon: const GlyphIcon(Glyphs.close, size: 18, color: brand.fgSoft),
+    // The form draws on ink, as the plans it came from.
+    child: brand.Surface(
+      palette: brand.Palette.ink,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.only(bottom: 18),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            TextButton.icon(
+              style: brand.button(brand.Tone.quietOnInk, brand.ButtonSize.sm),
+              onPressed: () => setState(() => _signingIn = false),
+              icon: const GlyphIcon(Glyphs.back, size: 16),
+              label: const Text('Plans'),
+            ),
+            const Spacer(),
+            _closeOnInk(context),
+          ]),
+          const SizedBox(height: 18),
+          SignInForm(
+            account: _account,
+            describe: (error) => failure('Couldn’t sign in', error, other: 'Try again.'),
+            why: (
+              'Sign in to get ${_size(_plan)}',
+              'Your plan goes with your Listenjar account. Checkout opens in your browser once you’re in.',
+            ),
           ),
         ]),
-        const SizedBox(height: 14),
-        SignInForm(
-          account: _account,
-          describe: (error) => failure('Couldn’t sign in', error, other: 'Try again.'),
-          why: (
-            'Sign in to get ${_size(_plan)}',
-            'Your plan goes with your Listenjar account. Checkout opens in your browser once you’re in.',
-          ),
-        ),
-      ]),
+      ),
     ),
   );
 }
 
-/// Monthly or yearly: two speed-chip pills.
+/// Monthly or yearly: one ink-tile pill, the chosen one on a white lift.
 final class _IntervalSwitch extends StatelessWidget {
   const _IntervalSwitch({required this.value, required this.onChanged});
   final pricing.PlanInterval value;
@@ -474,39 +569,50 @@ final class _IntervalSwitch extends StatelessWidget {
     final text = Theme.of(context).textTheme;
     return Semantics(
       label: 'Billing period',
-      child: Row(children: [
-        for (final interval in pricing.PlanInterval.values) ...[
-          if (interval != pricing.PlanInterval.values.first) const SizedBox(width: 6),
-          TextButton(
-            style: ButtonStyle(
-              minimumSize: const WidgetStatePropertyAll(Size(0, 32)),
-              padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 14)),
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              overlayColor: const WidgetStatePropertyAll(Color(0x00000000)),
-              animationDuration: brand.quick,
-              textStyle: WidgetStatePropertyAll(text.labelLarge!.copyWith(fontSize: 13)),
-              backgroundColor: WidgetStatePropertyAll(
-                interval == value ? brand.accent : brand.paper,
+      child: DecoratedBox(
+        decoration: const ShapeDecoration(color: brand.inkTile, shape: StadiumBorder(side: BorderSide(color: brand.inkLine))),
+        child: Padding(
+          padding: const EdgeInsets.all(3),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            for (final interval in pricing.PlanInterval.values)
+              TextButton(
+                style: ButtonStyle(
+                  minimumSize: const WidgetStatePropertyAll(Size(92, 38)),
+                  padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 18)),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  overlayColor: const WidgetStatePropertyAll(Color(0x00000000)),
+                  animationDuration: brand.labelSpeed,
+                  textStyle: WidgetStatePropertyAll(text.labelLarge!.copyWith(fontSize: 14)),
+                  // The lift fades from its own white at alpha 0 (the Opaque Fade Rule).
+                  backgroundColor: WidgetStatePropertyAll(
+                    interval == value ? const Color(0x24FFFFFF) : const Color(0x00FFFFFF),
+                  ),
+                  foregroundColor: WidgetStateProperty.fromMap({
+                    WidgetState.hovered: brand.snow,
+                    WidgetState.any: interval == value ? brand.snow : brand.snowSoft,
+                  }),
+                  shape: WidgetStateProperty.resolveWith((states) => StadiumBorder(
+                    side: states.contains(WidgetState.focused)
+                      ? const BorderSide(color: brand.accentLight, width: 2)
+                      : const BorderSide(color: Color(0x008F9CFF), width: 2),
+                  )),
+                ),
+                onPressed: () => onChanged(interval),
+                child: Text(switch (interval) {
+                  pricing.PlanInterval.monthly => 'Monthly',
+                  pricing.PlanInterval.yearly => 'Yearly',
+                }),
               ),
-              foregroundColor: WidgetStatePropertyAll(interval == value ? brand.white : brand.fgSoft),
-              shape: WidgetStateProperty.resolveWith((states) => StadiumBorder(
-                side: states.contains(WidgetState.focused) ? brand.focusSide : brand.focusSideOff,
-              )),
-            ),
-            onPressed: () => onChanged(interval),
-            child: Text(switch (interval) {
-              pricing.PlanInterval.monthly => 'Monthly',
-              pricing.PlanInterval.yearly => 'Yearly',
-            }),
-          ),
-        ],
-      ]),
+          ]),
+        ),
+      ),
     );
   }
 }
 
-/// One plan: its size and hours, its price for the interval. Selected, it
-/// takes mist and the accent ring.
+/// One plan on the ink: its size and hours, its price for the interval.
+/// Selected, it's washed in the accent under a light-periwinkle ring, its
+/// mark filled.
 final class _PlanTile extends StatefulWidget {
   const _PlanTile({required this.plan, required this.interval, required this.selected, required this.row, required this.onTap});
   final pricing.Plan plan;
@@ -529,9 +635,10 @@ final class _PlanTileState extends State<_PlanTile> {
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
     final plan = widget.plan;
+    final selected = widget.selected;
     // Local YouTube sells only yearly.
     final price = plan.price(widget.interval) ?? plan.price(pricing.PlanInterval.yearly)!;
-    final tabular = const [FontFeature.tabularFigures()];
+    const tabular = [FontFeature.tabularFigures()];
     final per = switch (price.interval) {
       _ when price.interval != widget.interval => 'Yearly only',
       pricing.PlanInterval.monthly => 'Billed every month',
@@ -546,15 +653,34 @@ final class _PlanTileState extends State<_PlanTile> {
       final hours? => '$hours in the Cloud',
       null => 'In the Cloud',
     };
-    final soft = text.bodySmall!.copyWith(color: brand.fgSoft);
-    final small = soft.copyWith(fontSize: 12.5, fontFeatures: tabular);
-    final check = AnimatedOpacity(
-      opacity: widget.selected ? 1 : 0,
+    final name = text.titleMedium!.copyWith(fontSize: 17, color: brand.snow);
+    final soft = text.bodySmall!.copyWith(color: brand.snowSoft);
+    final small = soft.copyWith(fontSize: 13, fontFeatures: tabular);
+    TextStyle amount(double size) => text.titleLarge!.copyWith(
+      fontSize: size,
+      height: 1.1,
+      letterSpacing: size * -0.03,
+      color: brand.snow,
+      fontFeatures: tabular,
+    );
+    // Which plan is picked: an empty ring, filled with the accent and a check.
+    final mark = AnimatedContainer(
       duration: brand.quick,
-      child: const GlyphIcon(Glyphs.checkCircle, size: 20, color: brand.accent),
+      width: 22,
+      height: 22,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: selected ? brand.accent : const Color(0x005165EE),
+        border: Border.all(color: selected ? brand.accent : const Color(0x52FFFFFF), width: 1.5),
+      ),
+      child: AnimatedOpacity(
+        opacity: selected ? 1 : 0,
+        duration: brand.quick,
+        child: const Center(child: GlyphIcon(Glyphs.check, size: 14, color: brand.white)),
+      ),
     );
     return Semantics(
-      selected: widget.selected,
+      selected: selected,
       button: true,
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
@@ -563,23 +689,25 @@ final class _PlanTileState extends State<_PlanTile> {
         child: GestureDetector(
           onTap: widget.onTap,
           child: AnimatedContainer(
-            duration: brand.quick,
+            duration: brand.labelSpeed,
             curve: brand.easeOutExpo,
-            padding: widget.row ? const EdgeInsets.fromLTRB(16, 14, 16, 14) : const EdgeInsets.fromLTRB(18, 16, 18, 18),
+            padding: widget.row ? const EdgeInsets.fromLTRB(14, 14, 16, 14) : const EdgeInsets.fromLTRB(18, 16, 16, 18),
             decoration: BoxDecoration(
-              color: widget.selected || _hover ? brand.mist : brand.paper,
+              color: switch ((selected, _hover)) {
+                (true, _) => const Color(0x385165EE),
+                (false, true) => const Color(0x1AFFFFFF),
+                (false, false) => brand.inkTile,
+              },
               borderRadius: BorderRadius.circular(brand.radiusTile),
-              border: Border.all(color: widget.selected ? brand.accent : brand.accent.withValues(alpha: 0), width: 2),
+              border: Border.all(color: selected ? brand.accentLight : brand.inkLine, width: 1.5),
             ),
             child: widget.row
               ? Row(children: [
+                  mark,
+                  const SizedBox(width: 12),
                   Expanded(
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Row(children: [
-                        Flexible(child: Text(_size(plan), style: text.titleMedium)),
-                        const SizedBox(width: 6),
-                        check,
-                      ]),
+                      Text(_size(plan), style: name),
                       const SizedBox(height: 2),
                       Text(what, style: soft),
                       Text(per, style: small),
@@ -587,30 +715,28 @@ final class _PlanTileState extends State<_PlanTile> {
                   ),
                   const SizedBox(width: 12),
                   Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                    Text(_money(price.amount, price.currency), style: text.titleLarge!.copyWith(fontFeatures: tabular)),
-                    Text(period, style: soft),
+                    Text(_money(price.amount, price.currency), style: amount(22)),
+                    const SizedBox(height: 2),
+                    Text(period, style: small),
                   ]),
                 ])
               : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Row(children: [
-                    Expanded(child: Text(_size(plan), style: text.titleMedium, maxLines: 1, overflow: TextOverflow.ellipsis)),
+                    Expanded(child: Text(_size(plan), style: name, maxLines: 1, overflow: TextOverflow.ellipsis)),
                     const SizedBox(width: 6),
-                    check,
+                    mark,
                   ]),
-                  const SizedBox(height: 2),
+                  const SizedBox(height: 4),
                   Text(what, style: soft),
-                  const SizedBox(height: 14),
+                  const SizedBox(height: 20),
                   const Spacer(),
                   Text.rich(
                     TextSpan(children: [
-                      TextSpan(
-                        text: _money(price.amount, price.currency),
-                        style: text.titleLarge!.copyWith(fontFeatures: tabular),
-                      ),
+                      TextSpan(text: _money(price.amount, price.currency), style: amount(30)),
                       TextSpan(text: ' $period', style: soft),
                     ]),
                   ),
-                  const SizedBox(height: 2),
+                  const SizedBox(height: 4),
                   Text(per, style: small),
                 ]),
           ),

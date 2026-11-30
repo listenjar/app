@@ -35,6 +35,8 @@ Future<void> main(List<String> args) async {
   }
   lock
     ..truncateSync(0)
+    // Truncating leaves the position at the old end: the pid would land after a run of NULs.
+    ..setPositionSync(0)
     ..writeStringSync('$pid')
     ..flushSync();
 
