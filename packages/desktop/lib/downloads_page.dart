@@ -22,7 +22,7 @@ final class DownloadsPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = Services.of(context);
-    final page = ListenableBuilder(
+    return ListenableBuilder(
       listenable: s.library,
       builder: (context, _) {
         final all = s.library.downloads();
@@ -73,7 +73,6 @@ final class DownloadsPage extends StatelessWidget {
         ]);
       },
     );
-    return pushed ? Scaffold(body: SafeArea(child: page)) : page;
   }
 
   Widget _cancel(BuildContext context, PodcastEpisode e) => IconButton(

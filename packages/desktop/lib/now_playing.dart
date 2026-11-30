@@ -17,6 +17,7 @@ import 'marks.dart';
 import 'menu.dart';
 import 'player.dart';
 import 'shared_links.dart' show addVideoToOwnPodcast, followShow, ownPodcasts;
+import 'sleeve.dart' show Glass;
 import 'theme.dart' as brand;
 import 'ui.dart';
 import 'watch_view.dart';
@@ -625,24 +626,25 @@ final class NowPlaying extends StatelessWidget {
       child: Scaffold(
         backgroundColor: brand.ink,
         body: brand.inkSurface(
-          child: SafeArea(
-            child: ListenableBuilder(
-              listenable: Listenable.merge([s.player, s.library, s.watch, s.podcasts]),
-              builder: (context, _) {
-                final e = s.player.current;
-                if (e == null) {
-                  WidgetsBinding.instance.addPostFrameCallback((_) {
-                    if (context.mounted) Navigator.of(context).maybePop();
-                  });
-                  return const SizedBox.expand();
-                }
-                return LayoutBuilder(
-                  builder: (context, box) => box.maxWidth >= 900
-                    ? _wide(context, s, e, box)
-                    : _narrow(context, s, e, box),
-                );
-              },
-            ),
+          child: ListenableBuilder(
+            listenable: Listenable.merge([s.player, s.library, s.watch, s.podcasts]),
+            builder: (context, _) {
+              final e = s.player.current;
+              if (e == null) {
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (context.mounted) Navigator.of(context).maybePop();
+                });
+                return const SizedBox.expand();
+              }
+              return LayoutBuilder(
+                builder: (context, box) {
+                  final inset = MediaQuery.paddingOf(context);
+                  return box.maxWidth - inset.horizontal >= 900
+                    ? SafeArea(minimum: const EdgeInsets.only(bottom: 32), child: _wide(context, s, e, box))
+                    : _narrow(context, s, e, box, inset);
+                },
+              );
+            },
           ),
         ),
       ),
@@ -777,17 +779,18 @@ final class NowPlaying extends StatelessWidget {
   /// cover, so a short window shrinks the cover before pushing them off.
   static const _underCover = 250.0;
 
-  Widget _narrow(BuildContext context, Services s, PodcastEpisode e, BoxConstraints box) {
+  Widget _narrow(BuildContext context, Services s, PodcastEpisode e, BoxConstraints box, EdgeInsets inset) {
     // The cover as wide as the page, but no taller than what the player
     // leaves of the window, so the controls stay in the first screenful.
     final tabs = s.player.canWatch(e);
-    final tallest = (box.maxHeight - 56 - _underCover - (tabs ? 60 : 0)).clamp(120.0, s.watch.offered ? 640.0 : 420.0);
+    final tallest = (box.maxHeight - inset.vertical - 56 - _underCover - (tabs ? 60 : 0)).clamp(120.0, s.watch.offered ? 640.0 : 420.0);
     final aspect = _aspect(s, e);
-    final cover = (box.maxWidth - 48).clamp(0.0, tallest * aspect).clamp(160.0, double.infinity).toDouble();
-    return Column(children: [
-      _topBar(context, s, e),
-      Expanded(
-        child: ListView(physics: _physics(context), padding: const EdgeInsets.fromLTRB(24, 8, 24, 40), children: [
+    final cover = (box.maxWidth - inset.horizontal - 48).clamp(0.0, tallest * aspect).clamp(160.0, double.infinity).toDouble();
+    return CustomScrollView(physics: _physics(context), slivers: [
+      SliverPersistentHeader(pinned: true, delegate: _PinnedBar(inset: inset, bar: _topBar(context, s, e))),
+      SliverPadding(
+        padding: inset.copyWith(top: 0) + const EdgeInsets.fromLTRB(24, 8, 24, 40),
+        sliver: SliverList.list(children: [
           _mouseGrip(Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             if (tabs) ...[Center(child: _tabs(s, e)), const SizedBox(height: 16)],
             Center(
@@ -823,7 +826,7 @@ final class NowPlaying extends StatelessWidget {
       _topBar(context, s, e, tabs: true),
       Expanded(
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(56, 8, 56, 32),
+          padding: const EdgeInsets.fromLTRB(56, 8, 56, 0),
           child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Expanded(
               flex: video ? 8 : 5,
@@ -870,6 +873,45 @@ final class NowPlaying extends StatelessWidget {
           ]),
         ),
       ),
+    ]);
+  }
+}
+
+/// A narrow page's top bar, pinned over it: bare over ink, it turns to glass
+/// as the content passes under it (DESIGN.md "Now Playing"). Pinned in the
+/// scroll view rather than laid over it, so what's scrolled into view, by the
+/// keyboard or a screen reader, stops below it.
+final class _PinnedBar extends SliverPersistentHeaderDelegate {
+  const _PinnedBar({required this.inset, required this.bar});
+  final EdgeInsets inset;
+  final Widget bar;
+
+  /// How far the content scrolls before it's under the bar's icons, where
+  /// the glass has to be whole.
+  static const _travel = 20.0;
+
+  @override
+  double get minExtent => inset.top + 52;
+  @override
+  double get maxExtent => minExtent;
+
+  @override
+  bool shouldRebuild(_PinnedBar old) => inset != old.inset || bar != old.bar;
+
+  // Content is under the bar wherever the page isn't at its top, so the
+  // glass goes only with the finger's last pixels there.
+  @override
+  Widget build(BuildContext context, double shrinkOffset, bool overlapsContent) {
+    final fold = (shrinkOffset / _travel).clamp(0.0, 1.0);
+    return Stack(fit: StackFit.expand, children: [
+      if (fold == 0)
+        const SizedBox.shrink()
+      else
+        Glass(
+          tint: brand.glassDark.withValues(alpha: brand.glassDark.a * fold),
+          bottom: BorderSide(color: brand.inkLine.withValues(alpha: brand.inkLine.a * ((fold - 0.75) * 4).clamp(0, 1))),
+        ),
+      Padding(padding: inset.copyWith(bottom: 0), child: bar),
     ]);
   }
 }
@@ -1418,18 +1460,14 @@ final class _UpNextButton extends StatelessWidget {
       icon: Glyphs.queue,
       tip: count == 0 ? 'Up Next' : 'Up Next · $count',
       count: count == 0 ? null : '$count',
-      onTap: () => showModalBottomSheet<void>(
-        context: context,
-        isScrollControlled: true,
-        useSafeArea: true,
-        backgroundColor: brand.paper,
-        showDragHandle: true,
-        constraints: const BoxConstraints(maxWidth: 720),
-        shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(brand.radiusSheet))),
-        builder: (context) => ListenableBuilder(
+      onTap: () => showSheet(
+        context,
+        maxWidth: 720,
+        (context) => ListenableBuilder(
           listenable: library,
           builder: (context, _) {
             final empty = library.queue.isEmpty;
+            final end = MediaQuery.paddingOf(context).bottom;
             final header = Padding(
               padding: const EdgeInsets.fromLTRB(28, 0, 16, 4),
               child: Row(children: [
@@ -1447,14 +1485,14 @@ final class _UpNextButton extends StatelessWidget {
             if (empty) {
               return Column(mainAxisSize: MainAxisSize.min, children: [
                 header,
-                const UpNextList(padding: EdgeInsets.fromLTRB(16, 0, 16, 28)),
+                UpNextList(padding: EdgeInsets.fromLTRB(16, 0, 16, 28 + end)),
               ]);
             }
             return FractionallySizedBox(
               heightFactor: 0.75,
               child: Column(children: [
                 header,
-                const Expanded(child: UpNextList(padding: EdgeInsets.fromLTRB(16, 0, 16, 24))),
+                Expanded(child: UpNextList(padding: EdgeInsets.fromLTRB(16, 0, 16, 24 + end))),
               ]),
             );
           },

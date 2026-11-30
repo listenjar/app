@@ -33,7 +33,7 @@ final class SettingsPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = Services.of(context);
     final mobile = Platform.isAndroid || Platform.isIOS;
-    final page = ListenableBuilder(
+    return ListenableBuilder(
       listenable: Listenable.merge([s.library, s.account]),
       builder: (context, _) {
         final settings = s.library.settings;
@@ -153,7 +153,6 @@ final class SettingsPage extends StatelessWidget {
         ]);
       },
     );
-    return pushed ? Scaffold(body: SafeArea(child: page)) : page;
   }
 
   Widget _group(List<Widget> rows) => rowsPanel(rows);

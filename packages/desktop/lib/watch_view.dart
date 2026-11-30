@@ -510,8 +510,8 @@ final class _FullscreenState extends State<_Fullscreen> with WidgetsBindingObser
         (on: const SingleActivator(LogicalKeyboardKey.arrowLeft), run: () => unawaited(s.player.rewind()), typing: false),
         (on: const SingleActivator(LogicalKeyboardKey.arrowRight), run: () => unawaited(s.player.fastForward()), typing: false),
       ],
-      child: AnnotatedRegion(
-        value: SystemUiOverlayStyle.light,
+      child: brand.bars(
+        brand.Palette.ink,
         child: Material(
           color: const Color(0xFF000000),
           child: ListenableBuilder(

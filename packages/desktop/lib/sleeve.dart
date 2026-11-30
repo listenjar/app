@@ -14,7 +14,6 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/scheduler.dart';
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'free_plan.dart';
@@ -278,8 +277,8 @@ final class _SleevePageState extends State<SleevePage> with TickerProviderStateM
   @override
   Widget build(BuildContext context) => Shown(
     onInk: true,
-    child: AnnotatedRegion<SystemUiOverlayStyle>(
-    value: SystemUiOverlayStyle.light,
+    child: brand.bars(
+    brand.Palette.ink,
     child: Material(
       color: brand.ink,
       child: brand.Surface(

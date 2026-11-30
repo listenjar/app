@@ -218,7 +218,7 @@ Small, round and out of the picture's way.
 The page's opening at rest. The full-bleed artwork, its lower 25% fading into ink lit by its glow, the floating controls over it. Below, in order: the kicker, the sleeve title, the show link (for an episode: the show's 32px artwork, its name in snow-soft and a light-periwinkle chevron), then the action row.
 - **Show page actions:** the play pill playing the newest unplayed episode, then sleeve circles for follow or unfollow, download and the episode filter.
 - **Episode page actions:** the play pill for this episode, then sleeve circles for add to Up Next and download.
-- **The status bar** turns light over a sleeve and dark over paper.
+- **The status bar** turns light over a sleeve and dark over paper (System bars).
 
 ### Glass title bar (morph)
 Grows out of the floating controls as the finger pushes the sleeve away (the Finger Rule):
@@ -256,6 +256,13 @@ The phone's navigation: Home, Library, Search, Up Next, as today.
 
 ### Mini player to Now Playing (morph)
 The mini player becomes Now Playing, not a sheet that covers it. On opening, the accessory's pill grows into the full screen (its corners easing from full to the sheet's 22px, then to the screen's own), its artwork flies to Now Playing's cover, and its title and buttons crossfade into Now Playing's. 420ms, ease-out-expo. Dragging Now Playing down follows the finger and shrinks it back toward the mini player; let go past halfway or on a flick (400px/s, as today) and it lands there, otherwise it springs back open.
+
+### System bars
+The status bar and Android's navigation bar have no colour of their own, on every version: every page and sheet runs on under them, to the screen's edges, and pads its start and end by them so its first and last lines clear them. Never a page cut off at them (a `SafeArea` around a scroll view). Their icons are light over ink and dark over paper, and it's the ground that says so (`bars` in theme.dart): the ink surface, the sleeve, the paper page, the tab bar, the sheet. No page sets them by hand.
+
+### Now Playing
+Narrow, it fills the screen edge to edge, as a sleeve does: its page runs on under the status bar, its top bar and the home indicator, and pads its start and end by them, so the player stays clear of them in the first screenful and the last line scrolls clear. The status bar is light.
+- **Top bar:** the top inset plus 52px, bare icons on ink at rest. The cover starts right under it, so it turns to dark glass (from alpha 0, the Opaque Fade Rule) over the first 20px the finger pushes the page up, whole by when the cover reaches the icons, with the hairline along its bottom edge; it's bare again only back at the top. It holds no title: its icons leave no room for one.
 
 ### Video in Now Playing
 Where the cover is, an episode with video shows its picture, in its own shape, with the cover's 24px corners and shadow. It takes the room a square cover doesn't: the player's column grows to two thirds of a wide window (8:4 against the notes), the picture no taller than leaves the title, scrubber and controls in the first screenful.

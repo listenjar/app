@@ -518,7 +518,7 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
                 Positioned(
                   left: railEdge,
                   right: 0,
-                  bottom: 0,
+                  bottom: MediaQuery.paddingOf(context).bottom,
                   child: _OnHeight(
                     onHeight: (h) => setState(() => _miniPlayer = h),
                     child: const MiniPlayer(wide: true),
@@ -527,7 +527,7 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
                 Positioned(
                   left: _railInset,
                   top: _railInset,
-                  bottom: _railInset,
+                  bottom: math.max(_railInset, MediaQuery.paddingOf(context).bottom),
                   width: railWidth + _railGrip,
                   child: _Sidebar(
                     section: _sidebarShow == null ? _section : null,
@@ -1027,7 +1027,8 @@ final class _PhoneBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final index = _phoneSections.indexOf(section);
-    return NavigationBarTheme(
+    // The page it's over may be a sleeve, and Android's bar is under this one.
+    return brand.bars(brand.Palette.paper, child: NavigationBarTheme(
       data: NavigationBarThemeData(
         backgroundColor: brand.white,
         indicatorColor: brand.mist,
@@ -1051,7 +1052,7 @@ final class _PhoneBar extends StatelessWidget {
             NavigationDestination(icon: GlyphIcon(s.icon), label: s.label),
         ],
       ),
-    );
+    ));
   }
 }
 
@@ -1118,11 +1119,7 @@ Route<void> pageRoute(Widget page) => MaterialPageRoute<void>(builder: (_) => pa
 // painted under every section, and a hidden page's stuck highlight showed
 // through the others as grey bars. Opaque, so a page sliding or fading in
 // covers the one under it instead of showing it through.
-// Paper pages darken the status bar; a sleeve over them lightens it again.
-Widget pageSurface(Widget page) => AnnotatedRegion<SystemUiOverlayStyle>(
-  value: SystemUiOverlayStyle.dark,
-  child: Material(color: brand.paper, child: page),
-);
+Widget pageSurface(Widget page) => brand.bars(brand.Palette.paper, child: Material(color: brand.paper, child: page));
 
 /// A back button for pages pushed onto a section.
 Widget backButton(BuildContext context, String label) => Align(

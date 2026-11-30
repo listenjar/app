@@ -97,68 +97,64 @@ final class _StoragePageState extends State<StoragePage> {
   @override
   Widget build(BuildContext context) {
     final s = Services.of(context);
-    return Scaffold(
-      body: SafeArea(
-        child: ListenableBuilder(
-          listenable: s.library,
-          builder: (context, _) {
-            final settings = s.library.settings;
-            final parts = _parts(s.library);
-            final total = parts.fold(0, (sum, p) => sum + p.bytes);
-            void set(PlayerSettings next) {
-              s.library.updateSettings(next);
-              unawaited(tidyDownloads(s.library, s.downloads));
-            }
+    return ListenableBuilder(
+      listenable: s.library,
+      builder: (context, _) {
+        final settings = s.library.settings;
+        final parts = _parts(s.library);
+        final total = parts.fold(0, (sum, p) => sum + p.bytes);
+        void set(PlayerSettings next) {
+          s.library.updateSettings(next);
+          unawaited(tidyDownloads(s.library, s.downloads));
+        }
 
-            return PageBody(maxWidth: 720, children: [
-              backButton(context, widget.back),
-              pageTitle(context, 'Storage'),
-              const SizedBox(height: 12),
-              if (parts.isEmpty)
-                const EmptyState(
-                  title: 'Nothing downloaded',
-                  body: 'Downloaded episodes show here with the space they take, show by show.',
-                )
-              else
-                _overview(context, parts, total),
-              sectionHeading(context, 'Maximum size'),
-              _limit(context, settings, total, set),
-              sectionHeading(context, 'Delete on their own'),
-              rowsPanel([
-                settingChoice(
-                  context,
-                  'Played episodes',
-                  'A download goes this long after you finish the episode.',
-                  settings.removePlayedAfter,
-                  _played,
-                  (v) => switch (v) {
-                    null => 'Keep',
-                    Duration.zero => 'Right away',
-                    final d => 'After ${_period(d)}',
-                  },
-                  (v) => set(settings.copyWith(removePlayedAfter: v)),
-                ),
-                settingChoice(
-                  context,
-                  'Unplayed for',
-                  'A download goes once you haven’t played it for this long.',
-                  settings.removeUnplayedAfter,
-                  _unplayed,
-                  (v) => switch (v?.inDays) {
-                    null => 'Keep',
-                    7 => '1 week',
-                    30 => '1 month',
-                    final days => '${days ~/ 30} months',
-                  },
-                  (v) => set(settings.copyWith(removeUnplayedAfter: v)),
-                ),
-              ]),
-              const SizedBox(height: 12),
-              _caption(context, 'The episode playing and Up Next always stay.'),
-            ]);
-          },
-        ),
-      ),
+        return PageBody(maxWidth: 720, children: [
+          backButton(context, widget.back),
+          pageTitle(context, 'Storage'),
+          const SizedBox(height: 12),
+          if (parts.isEmpty)
+            const EmptyState(
+              title: 'Nothing downloaded',
+              body: 'Downloaded episodes show here with the space they take, show by show.',
+            )
+          else
+            _overview(context, parts, total),
+          sectionHeading(context, 'Maximum size'),
+          _limit(context, settings, total, set),
+          sectionHeading(context, 'Delete on their own'),
+          rowsPanel([
+            settingChoice(
+              context,
+              'Played episodes',
+              'A download goes this long after you finish the episode.',
+              settings.removePlayedAfter,
+              _played,
+              (v) => switch (v) {
+                null => 'Keep',
+                Duration.zero => 'Right away',
+                final d => 'After ${_period(d)}',
+              },
+              (v) => set(settings.copyWith(removePlayedAfter: v)),
+            ),
+            settingChoice(
+              context,
+              'Unplayed for',
+              'A download goes once you haven’t played it for this long.',
+              settings.removeUnplayedAfter,
+              _unplayed,
+              (v) => switch (v?.inDays) {
+                null => 'Keep',
+                7 => '1 week',
+                30 => '1 month',
+                final days => '${days ~/ 30} months',
+              },
+              (v) => set(settings.copyWith(removeUnplayedAfter: v)),
+            ),
+          ]),
+          const SizedBox(height: 12),
+          _caption(context, 'The episode playing and Up Next always stay.'),
+        ]);
+      },
     );
   }
 

@@ -415,7 +415,10 @@ class _AppState extends State<App> {
             // macOS's window buttons are the status bar (shell.dart).
             builder: (context, child) => windowInsets(
               context,
-              kDebugMode ? Banner(message: 'DEBUG', location: BannerLocation.topEnd, child: child!) : child!,
+              brand.bars(
+                brand.Palette.paper,
+                child: kDebugMode ? Banner(message: 'DEBUG', location: BannerLocation.topEnd, child: child!) : child!,
+              ),
             ),
             // Light only, like listenjar.com: paper is the ground (DESIGN.md).
             theme: brand.theme(),

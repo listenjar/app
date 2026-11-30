@@ -853,16 +853,21 @@ Future<void> showEpisode(BuildContext context, PodcastEpisode episode) {
       ),
     );
   }
-  return showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    useSafeArea: true,
-    backgroundColor: brand.paper,
-    showDragHandle: true,
-    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(brand.radiusSheet))),
-    builder: (context) => FractionallySizedBox(heightFactor: 0.9, child: sheet),
-  );
+  return showSheet(context, (context) => FractionallySizedBox(heightFactor: 0.9, child: sheet));
 }
+
+/// A sheet of paper from the bottom of the window, to its very end: what's
+/// in it pads itself by the bottom inset.
+Future<void> showSheet(BuildContext context, WidgetBuilder builder, {double maxWidth = double.infinity}) => showModalBottomSheet<void>(
+  context: context,
+  isScrollControlled: true,
+  useSafeArea: true,
+  backgroundColor: brand.paper,
+  showDragHandle: true,
+  constraints: BoxConstraints(maxWidth: maxWidth),
+  shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(brand.radiusSheet))),
+  builder: (context) => brand.bars(brand.Palette.paper, child: builder(context)),
+);
 
 final class EpisodeSheet extends StatelessWidget {
   const EpisodeSheet({super.key, required this.episodeId});
@@ -921,7 +926,7 @@ final class EpisodeSheet extends StatelessWidget {
             ]),
           ),
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(28, 0, 28, 32),
+            padding: EdgeInsets.fromLTRB(28, 0, 28, 32 + MediaQuery.paddingOf(context).bottom),
             sliver: SliverToBoxAdapter(child: ShowNotes(html: s.library.description(e.id), episode: e)),
           ),
         ]);

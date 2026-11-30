@@ -8,6 +8,7 @@
 // and the platform's own UI face set heavy and tight for headings. Import as
 // `brand`.
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import 'package:material_ui/material_ui.dart';
 
 import 'menu.dart';
@@ -62,15 +63,43 @@ const inkGlow = [
 ];
 
 /// An ink surface with its glows, for the player.
-Widget inkSurface({required Widget child, BorderRadius? radius}) => DecoratedBox(
-  decoration: BoxDecoration(color: ink, borderRadius: radius),
+Widget inkSurface({required Widget child, BorderRadius? radius}) => bars(
+  Palette.ink,
   child: DecoratedBox(
-    decoration: BoxDecoration(gradient: inkGlow[0], borderRadius: radius),
+    decoration: BoxDecoration(color: ink, borderRadius: radius),
     child: DecoratedBox(
-      decoration: BoxDecoration(gradient: inkGlow[1], borderRadius: radius),
-      child: child,
+      decoration: BoxDecoration(gradient: inkGlow[0], borderRadius: radius),
+      child: DecoratedBox(
+        decoration: BoxDecoration(gradient: inkGlow[1], borderRadius: radius),
+        child: child,
+      ),
     ),
   ),
+);
+
+/// What the system's bars, the status bar and Android's navigation bar, look
+/// like where they're over [child], a ground of [palette]: every ground says
+/// so itself (DESIGN.md "System bars"), and whichever is under a bar wins.
+Widget bars(Palette palette, {required Widget child}) => AnnotatedRegion<SystemUiOverlayStyle>(
+  value: palette.onInk ? _barsOnInk : _barsOnPaper,
+  child: child,
+);
+
+// No colour of their own: the page runs on under them. iOS asks how bright
+// what's under its status bar is, Android how bright the icons are.
+const _barsOnInk = SystemUiOverlayStyle(
+  statusBarColor: Color(0x00000000),
+  statusBarBrightness: Brightness.dark,
+  statusBarIconBrightness: Brightness.light,
+  systemNavigationBarColor: Color(0x00000000),
+  systemNavigationBarIconBrightness: Brightness.light,
+);
+const _barsOnPaper = SystemUiOverlayStyle(
+  statusBarColor: Color(0x00000000),
+  statusBarBrightness: Brightness.light,
+  statusBarIconBrightness: Brightness.dark,
+  systemNavigationBarColor: Color(0x00000000),
+  systemNavigationBarIconBrightness: Brightness.dark,
 );
 
 // Corners (DESIGN.md "Shapes").
