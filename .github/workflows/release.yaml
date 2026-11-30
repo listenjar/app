@@ -165,11 +165,15 @@ jobs:
             # Off the hidden AppData: smtc_windows' cargokit resolves its own
             # path with Get-Item, which cannot see hidden folders.
             pub-cache: D:\pub-cache
+            # Short: under AppData, where mise is without a D: drive, as on some
+            # arm64 machines, Shorebird's Flutter has paths too long for Windows.
+            mise: D:\mise
           - arch: arm64
             runner: windows-11-arm
             msystem: CLANGARM64
             compiler: mingw-w64-clang-aarch64-clang
             pub-cache: C:\pub-cache
+            mise: C:\mise
     env:
       LISTENJAR_UPDATE_PUBLIC_KEY: ${{ vars.WINDOWS_UPDATE_PUBLIC_KEY }}
       LISTENJAR_ANALYTICS: ${{ secrets.LISTENJAR_ANALYTICS }}
@@ -191,6 +195,7 @@ jobs:
       - uses: jdx/mise-action@v5
         with:
           version: ${{ env.MISE_VERSION }}
+          mise_dir: ${{ matrix.mise }}
           install_args: ${{ matrix.arch == 'x64' && 'flutter shorebird node' || 'shorebird node' }}
       # Flutter publishes no arm64 Windows SDK; its checkout fetches the arm64
       # Dart SDK on first run. The same version mise.toml pins.
