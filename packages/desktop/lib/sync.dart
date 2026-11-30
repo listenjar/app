@@ -22,17 +22,13 @@
 // Feeds take a Cloud plan; a plan that's full, or gone, stops the feed until
 // there's room (PlanLimit).
 //
-// A source's audio is fetched and stored once, for every listener and feed
-// that has it, and nothing is locked: devices race, and each step is
-// compare-and-set on the server or in the bucket. The first call of anyone's
-// to add a source asks for its audio, and the server tells each device when
-// to start fetching it (Episode.fetchAfter): at once for the device that
-// asked, a while later for every other, the listener's own and everyone
-// else's. Until then this device leaves it be ([FeedSync.elsewhere]) and
-// makes no YouTube call for it; a round after that fetches it, if the RSS
-// still lacks it. The upload only creates (If-None-Match), so the first audio
-// to land stays, and a device whose PUT gets 412 completes the episode all
-// the same, which publishes what landed.
+// A source's audio is stored once, for every listener and feed that has it,
+// and nothing is locked: no device waits for another, the listener's own or
+// anyone else's. Each fetches at once what the RSS lacks and nobody uploaded
+// yet; they race, and each step is compare-and-set on the server or in the
+// bucket. The upload only creates (If-None-Match), so the first audio to land
+// stays, and a device whose PUT gets 412 completes the episode all the same,
+// which publishes what landed.
 //
 // Transient failures retry up to five times with backoff. When YouTube
 // rate-limits the session, the rest waits for the next pass. Every feed is
@@ -122,11 +118,6 @@ final class FeedSync {
   /// they started. Each keeps its own stage and progress, so two at once
   /// never take turns in one line.
   final videos = <String, VideoSync>{};
-
-  /// Videos another device asked for first and is bringing up, by watch
-  /// URL: this one leaves each to it until the time here (the episode's
-  /// fetchAfter), then races for it too.
-  final elsewhere = <String, DateTime>{};
 
   /// The video in flight that started first: the one a single line follows
   /// until it's done.
@@ -297,7 +288,7 @@ final class SyncEngine {
   }
 
   /// Uploads the audio of [episode] of [feed], a podcast of the listener's
-  /// own, from this device: now, or once it may.
+  /// own, from this device.
   Future<void> upload(Feed feed, Episode episode) async {
     (await _openJournal()).add(
       feed.id,
@@ -306,7 +297,6 @@ final class SyncEngine {
         sourceUrl: episode.sourceUrl,
         title: episode.title,
         seconds: episode.durationSeconds,
-        after: _leftUntil(episode),
       ),
     );
     _syncFeeds([feed.id]);
@@ -388,14 +378,6 @@ final class SyncEngine {
         }
       }
     }
-  }
-
-  /// Until when [episode] is left to the device that asked for it first;
-  /// null when it's this device's to fetch now.
-  static DateTime? _leftUntil(Episode episode) {
-    if (episode.uploadedAt != null) return null;
-    final after = DateTime.tryParse(episode.fetchAfter ?? '');
-    return after != null && after.isAfter(DateTime.now()) ? after : null;
   }
 
   /// What [feed]'s RSS lists, from its bucket; nothing for a feed without
@@ -480,13 +462,10 @@ final class SyncEngine {
       }
 
       status.episodes = live.keys.where((url) => !snapshot.canRemove || present.contains(url)).length;
-      final now = DateTime.now();
-      // Another device asked first: no YouTube call here while it has it.
-      status.elsewhere.removeWhere((url, until) => live.containsKey(url) || !present.contains(url) || !until.isAfter(now));
       final additions = [
         for (final video in snapshot.videos)
           if (youTubeVideoUrl(video.id) case final url
-              when !live.containsKey(url) && !status.elsewhere.containsKey(url) && journal.skipped(_key(feed, url), _skipMemory) == null)
+              when !live.containsKey(url) && journal.skipped(_key(feed, url), _skipMemory) == null)
             (video: video, number: numbers[url], episodeId: null),
       ];
       await _transfer(feed, source.kind == SourceRefKind.channel, additions, youtube, journal, status, token);
@@ -506,9 +485,7 @@ final class SyncEngine {
   /// Uploads what the listener added here to [feed], a podcast of their own,
   /// and isn't in its RSS yet. With nothing to upload, nothing is asked.
   Future<void> _syncOwn(Feed feed, Journal journal, FeedSync status, CancellationToken token) async {
-    status
-      ..episodes = feed.episodeCount ?? 0
-      ..elsewhere.clear();
+    status.episodes = feed.episodeCount ?? 0;
     var here = journal.additions(feed.id);
     if (here.isNotEmpty) {
       final live = await _liveOf(feed, token);
@@ -517,15 +494,10 @@ final class SyncEngine {
       }
       here = journal.additions(feed.id);
     }
-    final now = DateTime.now();
     final additions = <_Upload>[];
     for (final a in here) {
       final link = parseYouTubeLink(a.sourceUrl);
       if (link == null || journal.skipped(_key(feed, a.sourceUrl), _skipMemory) != null) continue;
-      if (a.after case final until? when until.isAfter(now)) {
-        status.elsewhere[a.sourceUrl] = until;
-        continue;
-      }
       additions.add((video: Video(id: link.id, title: a.title, durationSeconds: a.seconds), number: null, episodeId: a.episodeId));
     }
     if (additions.isEmpty) {
@@ -634,12 +606,6 @@ final class SyncEngine {
             ),
             token,
           );
-          // Another device, anyone's, asked for it first: it's that one's
-          // for a while.
-          if (_leftUntil(episode) case final until?) {
-            status.elsewhere[url] = until;
-            return;
-          }
         }
         final episodeId = addition.episodeId ?? episode!.id;
         var removed = false;

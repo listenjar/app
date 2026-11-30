@@ -82,17 +82,14 @@ info:
       feeds as they are now, with those added elsewhere.
 
 
-    One fetch per source: a source's audio is fetched from YouTube and stored
-    once, for every listener and every feed that has it. Every signed-in
-    device syncs, and nothing is locked; they race, and compare-and-set
-    decides each step. The first call of anyone's to add a source asks for
-    its audio, and its device fetches it at once; every other device, the
-    listener's own and everyone else's, leaves it until the episode's
-    `fetchAfter`, and fetches it on its first round after that if the RSS
-    still lacks it. The upload is create-only (`If-None-Match: *`), so the
-    first audio to land in the bucket stays and a later `PUT` gets 412;
-    whoever gets 412 calls `completeEpisode` all the same, which publishes
-    whatever landed first.
+    One copy per source: a source's audio is stored once, for every listener
+    and every feed that has it. Every signed-in device syncs, and nothing is
+    locked: no device waits for another, the listener's own or anyone else's.
+    Each fetches at once what the RSS lacks and nobody uploaded yet; they
+    race, and compare-and-set decides each step. The upload is create-only
+    (`If-None-Match: *`), so the first audio to land in the bucket stays and a
+    later `PUT` gets 412; whoever gets 412 calls `completeEpisode` all the
+    same, which publishes whatever landed first.
 
 
     Ids: a source is its canonical URL, and where a URL can't go its id is
@@ -391,8 +388,8 @@ paths:
         listener pays. Adding a video another feed of the listener's already
         has, such as a video feed's to a podcast of their own, costs no
         storage. 201 says this call made the episode: of calls racing to
-        add the same video to the feed, exactly one gets it. Whose device
-        fetches its audio is `Episode.fetchAfter`.
+        add the same video to the feed, exactly one gets it. Whichever it
+        was, every device fetches the audio that isn't uploaded yet.
       parameters:
         - $ref: "#/components/parameters/feedId"
       requestBody:
@@ -1095,15 +1092,6 @@ components:
           type: string
           format: date-time
           description: When the video's audio was uploaded; absent until then.
-        fetchAfter:
-          type: string
-          format: date-time
-          description: >-
-            Until the audio is uploaded: when the device asking may start
-            fetching it from YouTube. Now or past for the device whose call
-            first asked for the source, anyone's; a while after that for every
-            other, which leaves it to that one first. Advice, not a lock: past
-            it, devices race, and the first audio to land is published.
         mediaUrl:
           type: string
           format: uri

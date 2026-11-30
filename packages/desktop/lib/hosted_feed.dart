@@ -77,7 +77,7 @@ final class FeedEpisodes extends ChangeNotifier {
     final sync = _feeds.statusOf(feed);
     // A new list (any device added or uploaded something), or this
     // device's sync moved on; progress alone doesn't ask the API again.
-    final signature = (feed, sync?.phase, sync?.added, sync?.queued, sync?.elsewhere.length);
+    final signature = (feed, sync?.phase, sync?.added, sync?.queued);
     if (signature == _loadedAt) return;
     _loadedAt = signature;
     unawaited(_load(feed));
@@ -173,7 +173,6 @@ final class FeedSyncLine extends StatelessWidget {
             color: switch (phase) {
               FeedPhase.failed when !failed => p.fgFaint,
               FeedPhase.failed => p.danger,
-              FeedPhase.upToDate when sync!.elsewhere.isNotEmpty => p.link,
               FeedPhase.upToDate => p.ok,
               FeedPhase.syncing || FeedPhase.scanning => p.link,
               FeedPhase.waiting => p.fgFaint,
@@ -299,7 +298,6 @@ final class OnTheWay extends StatelessWidget {
       final percent = video.fraction == null ? '' : ' ${(video.fraction! * 100).floor()}%';
       return ('${video.stage}$percent', true);
     }
-    if (sync?.elsewhere.containsKey(episode.sourceUrl) ?? false) return ('Uploading from another device', false);
     return (
       switch (sync?.error) {
         PlanLimit(storageFull: true) => 'Waiting for room in your plan',

@@ -113,19 +113,15 @@ final class Journal {
         sourceUrl: r['source_url'] as String,
         title: r['title'] as String,
         seconds: r['duration_seconds'] as int?,
-        after: switch (r['fetch_after']) {
-          final int ms => DateTime.fromMillisecondsSinceEpoch(ms),
-          _ => null,
-        },
       ),
   ];
 
   void add(String feed, Addition a) => _db.execute(
     '''
-      insert or replace into additions (feed_id, episode_id, source_url, title, duration_seconds, fetch_after)
-      values (?, ?, ?, ?, ?, ?)
+      insert or replace into additions (feed_id, episode_id, source_url, title, duration_seconds)
+      values (?, ?, ?, ?, ?)
     ''',
-    [feed, a.episodeId, a.sourceUrl, a.title, a.seconds, a.after?.millisecondsSinceEpoch],
+    [feed, a.episodeId, a.sourceUrl, a.title, a.seconds],
   );
 
   void drop(String feed, String episodeId) =>
@@ -133,8 +129,8 @@ final class Journal {
 }
 
 /// A video the listener added to a podcast of their own, which this device is
-/// to upload, once [after], when another device asked for it first.
-typedef Addition = ({String episodeId, String sourceUrl, String title, int? seconds, DateTime? after});
+/// to upload.
+typedef Addition = ({String episodeId, String sourceUrl, String title, int? seconds});
 
 /// Downloads [stream] to [journal]'s file for [key], resuming saved ranges.
 /// Throws [MediaUnavailable] when the server refuses it.

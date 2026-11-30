@@ -198,6 +198,20 @@ final class Backend {
     return Device._(Session.fromJson(session).token);
   }
 
+  /// Another device uploads [audio] for [feed]'s first episode, unless its
+  /// audio landed already.
+  Future<void> land(Feed feed, Uint8List audio) async {
+    final client = HttpClient();
+    try {
+      final request = await client.putUrl(devConfig.api.resolve('$uploadsPath/${feed.id}-1'));
+      request.headers.contentType = ContentType('audio', 'mp4');
+      request.add(audio);
+      await (await request.close()).drain<void>();
+    } finally {
+      client.close(force: true);
+    }
+  }
+
   /// The audio uploaded for [feed]'s first episode; null until it is live.
   Future<Uint8List?> audio(Feed feed) async {
     final client = HttpClient();
