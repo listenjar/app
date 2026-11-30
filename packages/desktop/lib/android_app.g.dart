@@ -53,9 +53,10 @@ const _$jniVersionCheck = jni$_.JniVersionCheck(1, 2);
 /// So a bind to AudioService that would be what starts the app's engine waits
 /// here. lib/player.dart lets it through when the app's engine starts its
 /// player, whatever started that engine (the JNIgen bindings in
-/// lib/android_app.g.dart; tool/jnigen.dart regenerates them), and the sync's
-/// engine takes it back as it ends. With the app's engine there already, as
-/// while it plays without a window, the bind goes straight through.
+/// lib/android_app.g.dart; tool/jnigen.dart regenerates them), as that
+/// engine's own, and the sync's engine takes it back as it ends. With the
+/// app's engine there already, as while it plays without a window, the bind
+/// goes straight through.
 extension type App._(jni$_.JObject _$this) implements Application {
   static final _class = jni$_.JClass.forName(r'com/listenjar/desktop/App');
 
@@ -110,7 +111,7 @@ extension type App._(jni$_.JObject _$this) implements Application {
   /// from: `static public void playerStarts()`
   ///
   /// The app's engine is starting its player: the bind that waited, if one
-  /// did, goes through.
+  /// did, goes through, as the app's engine's own.
   static void playerStarts() {
     final _$$classRef = _class.reference;
     _playerStarts(_$$classRef.pointer, _id_playerStarts.pointer).check();

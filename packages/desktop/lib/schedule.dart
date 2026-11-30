@@ -29,6 +29,7 @@ import 'package:workmanager/workmanager.dart';
 
 import 'account.dart';
 import 'backend/api.dart' show Plan;
+import 'download_records.dart';
 import 'downloads.dart';
 import 'feeds.dart';
 import 'library.dart';
@@ -71,6 +72,8 @@ Future<void> runSyncJob() async {
   }
   // Android started the process for this job: the account and its feeds are
   // as they were kept, and nothing is asked of the backend but by the sync.
+  // Nor does anything of the job outlive it (download_records.dart).
+  keepDownloadRecordsHere();
   final youtube = YouTubeService();
   final account = Account();
   final feeds = Feeds(account, youtube);
