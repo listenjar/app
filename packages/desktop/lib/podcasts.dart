@@ -257,6 +257,8 @@ final class Podcasts extends ChangeNotifier {
     if (podcast.kind == PodcastKind.youtubeFeed && paid() != true) return;
     if (!podcast.refreshes || !refreshing.add(podcast.id)) return;
     notifyListeners();
+    // Its feed's server did: from then on, only YouTube may not.
+    var answered = false;
     try {
       // Just followed, a playlist or channel lists whole: 3,000 videos take
       // YouTube 15 seconds.
@@ -269,6 +271,7 @@ final class Podcasts extends ChangeNotifier {
       }
       final (etag, modified) = library.validators(podcast.id);
       final fetch = await fetchFeed(_http, Uri.parse(podcast.feedUrl), token, etag: etag, lastModified: modified);
+      answered = true;
       _reached(podcast.id, true);
       final added = library.refreshed(podcast.id, fetch);
       unawaited(_appleArtwork(podcast.id));
@@ -287,8 +290,9 @@ final class Podcasts extends ChangeNotifier {
     } catch (e) {
       // Unreachable says nothing about the show itself: it tries again on
       // its own, and the network may be what's gone.
-      library.refreshFailed(podcast.id, unreachable(e) ? 'its server didn’t answer' : e);
-      _reached(podcast.id, !unreachable(e));
+      final youtube = answered || podcast.kind == PodcastKind.youtubeFeed;
+      library.refreshFailed(podcast.id, unreachable(e) ? (youtube ? 'YouTube didn’t answer' : 'its server didn’t answer') : e);
+      _reached(podcast.id, answered || !unreachable(e));
     } finally {
       refreshing.remove(podcast.id);
       notifyListeners();

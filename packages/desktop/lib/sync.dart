@@ -30,10 +30,11 @@
 // stays, and a device whose PUT gets 412 completes the episode all the same,
 // which publishes what landed.
 //
-// Transient failures retry up to five times with backoff. When YouTube
-// rate-limits the session, the rest waits for the next pass. Every feed is
-// checked on each scheduled pass (about hourly, schedule.dart), and right
-// away when it is added.
+// Transient failures retry up to five times with backoff, and a feed the
+// network failed all the same syncs again by itself, less and less often, until
+// it's back. When YouTube rate-limits the session, the rest waits for the next
+// pass. Every feed is checked on each scheduled pass (about hourly,
+// schedule.dart), and right away when it is added.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -56,6 +57,10 @@ final _log = Logger('sync');
 
 const _videoWorkers = 2;
 const _attempts = 5;
+
+/// When feeds the network failed sync again, doubling from the first to the
+/// second. Short at first: a computer that just woke has no network for a moment.
+const _retries = (Duration(seconds: 5), Duration(minutes: 15));
 
 /// A skipped video (private, removed, live) is asked about again after this.
 const _skipMemory = Duration(hours: 24);
@@ -182,6 +187,10 @@ final class SyncEngine {
   /// What the next pass syncs: every feed, and some by id.
   bool _all = false;
   final _some = <String>{};
+
+  /// The next sync of the feeds the network failed, if there are any.
+  ({Timer timer, DateTime at})? _retrying;
+  Duration _retryIn = _retries.$1;
 
   /// Waiting for the pass running now, or the one after it, to end.
   final _passed = <Completer<void>>[];
@@ -312,6 +321,7 @@ final class SyncEngine {
     }
     _passed.clear();
     _notify?.cancel();
+    _retrying?.timer.cancel();
     _journal?.close();
     _mediaHttp.close(force: true);
     _listeners.clear();
@@ -341,11 +351,44 @@ final class SyncEngine {
       }
     } finally {
       _running = false;
+      _retryLater();
       for (final passed in _passed) {
         passed.complete();
       }
       _passed.clear();
     }
+  }
+
+  /// The feeds the network failed.
+  List<String> get _unreached => [
+    for (final MapEntry(key: id, value: status) in _status.entries)
+      if (status.phase == FeedPhase.failed && unreachable(status.error)) id,
+  ];
+
+  /// Syncs the feeds the network failed in a while.
+  void _retryLater() {
+    _retrying?.timer.cancel();
+    _retrying = null;
+    if (_life.isCancelled) return;
+    if (_unreached.isEmpty) {
+      _retryIn = _retries.$1;
+      return;
+    }
+    _retrying = (timer: Timer(_retryIn, _retryUnreached), at: DateTime.now().add(_retryIn));
+  }
+
+  void _retryUnreached() {
+    _retrying?.timer.cancel();
+    _retrying = null;
+    final next = _retryIn * 2;
+    _retryIn = next > _retries.$2 ? _retries.$2 : next;
+    _syncFeeds(_unreached);
+  }
+
+  /// The app came to the front: timers stand still while the computer sleeps,
+  /// so feeds the network failed may be due.
+  void cameToFront() {
+    if (_retrying case (timer: _, :final at) when !DateTime.now().isBefore(at)) _retryUnreached();
   }
 
   /// Syncs the feeds asked for, noting in [checked] those YouTube answered

@@ -5,12 +5,15 @@ import 'dart:io';
 
 import 'package:cancellation_token/cancellation_token.dart';
 import 'package:http/http.dart' as http;
+import 'package:youtubei/youtubei.dart' show InnertubeError;
 
 /// Whether [error] says the server couldn't be reached at all: no network,
-/// a lookup that failed, a connection dropped or timed out. Nothing is wrong
-/// with what was asked for; it works again once the network is back.
+/// a lookup that failed, a connection dropped or timed out, YouTube.js's
+/// requests too. Nothing is wrong with what was asked for; it works again once
+/// the network is back.
 bool unreachable(Object? error) => switch (error) {
   SocketException() || HttpException() || TimeoutException() || http.ClientException() => true,
+  InnertubeError(:final cause?) => unreachable(cause),
   _ => false,
 };
 

@@ -130,6 +130,7 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
     onResume: () {
       final s = Services.of(context);
       unawaited(s.podcasts.refreshAll());
+      s.feeds.cameToFront();
       s.sync.cameToFront();
       s.analytics.cameToFront();
     },

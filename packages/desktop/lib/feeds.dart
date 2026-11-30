@@ -299,6 +299,9 @@ final class Feeds extends ChangeNotifier {
     unawaited(sync());
   }
 
+  /// The app came to the front: feeds the network failed sync, if that's due.
+  void cameToFront() => _sync?.cameToFront();
+
   /// The whole sync in a few words: the tray's first line.
   String get summary {
     final phases = [for (final f in feeds) statusOf(f)?.phase ?? FeedPhase.waiting];

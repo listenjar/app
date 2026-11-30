@@ -92,7 +92,7 @@ There are two:
 | Sync | Files | What | When |
 | --- | --- | --- | --- |
 | With Listenjar's backend | [backend_sync.dart](packages/desktop/lib/backend_sync.dart) | One call (`POST /me/sync`): the account, its feeds and, on a Cloud plan, the shows followed and where the listener is in each episode | The app has reason to: launch, sign-in, coming to the front or going away with changes, back online, a change to what's followed, a pause, every five minutes of playback, every hour in front, Sync now |
-| With YouTube | [schedule.dart](packages/desktop/lib/schedule.dart), [feeds.dart](packages/desktop/lib/feeds.dart), [sync.dart](packages/desktop/lib/sync.dart) | Local: the library and the device, against YouTube. Cloud: each feed's RSS in its bucket, against YouTube; the backend is called to change something, and once a round to say what was checked | Every hour, in the tray and Android's background job too |
+| With YouTube | [schedule.dart](packages/desktop/lib/schedule.dart), [feeds.dart](packages/desktop/lib/feeds.dart), [sync.dart](packages/desktop/lib/sync.dart) | Local: the library and the device, against YouTube. Cloud: each feed's RSS in its bucket, against YouTube; the backend is called to change something, and once a round to say what was checked | Every hour, in the tray and Android's background job too; a feed the network failed again after 5 seconds, doubling to 15 minutes |
 
 The server pushes nothing. What plays, Up Next, downloads and settings are each device's own. The
 newest change of a show or an episode wins, by the server's say; a place pulled from another device
