@@ -171,8 +171,9 @@ abstract final class Glyphs {
   static const power = Glyph('M12 4v7M7.5 6.8a7 7 0 1 0 9 0');
   static const clock = Glyph('M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z');
   static const moon = Glyph('M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z');
-  static const rewind = Glyph('M4.5 12a7.5 7.5 0 1 0 2.2-5.3M4.5 3.5v3.7h3.7');
-  static const forward = Glyph('M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 3.5v3.7h-3.7');
+  // An arrowhead small enough that its stroke fills it, clear of the seconds.
+  static const rewind = Glyph('M12 4.5a8 8 0 1 1-7.25 4.62M13 3v3l-2.6-1.5z');
+  static const forward = Glyph('M12 4.5a8 8 0 1 0 7.25 4.62M11 3v3l2.6-1.5z');
   static const gauge = Glyph('M12 14.5l4-4.5M3.5 18a9 9 0 1 1 17 0');
   static const download = Glyph('M12 4v11M7 10.5l5 5 5-5M5 19.5h14');
   static const lock = Glyph('M7 10.5V8a5 5 0 0 1 10 0v2.5M5.5 10.5h13v9.5h-13z');
@@ -299,11 +300,11 @@ final class _GlyphPainter extends CustomPainter {
       final text = TextPainter(
         text: TextSpan(
           text: label,
-          style: TextStyle(color: color, fontSize: label.length > 1 ? 7 : 8, fontWeight: FontWeight.w700, height: 1, letterSpacing: -0.2),
+          style: TextStyle(color: color, fontSize: 8, fontWeight: FontWeight.w700, height: 1, letterSpacing: -0.2),
         ),
         textDirection: TextDirection.ltr,
       )..layout();
-      text.paint(canvas, Offset(12 - text.width / 2, 12.2 - text.height / 2));
+      text.paint(canvas, Offset(12 - text.width / 2, 12.7 - text.height / 2));
       text.dispose();
     }
   }
