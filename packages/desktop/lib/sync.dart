@@ -181,6 +181,9 @@ final class SyncEngine {
   Timer? _notify;
 
   List<Feed> _feeds = const [];
+
+  /// The feeds a pass is syncing now, each with what stops it alone.
+  final _syncing = <String, CancellationToken>{};
   final _status = <String, FeedSync>{};
   bool _running = false;
 
@@ -207,6 +210,13 @@ final class SyncEngine {
   void updateFeeds(List<Feed> feeds, {bool sync = true}) {
     final before = {for (final f in _feeds) f.id};
     _feeds = feeds;
+    // A feed that left takes what was on its way there with it: an upload
+    // landing after it would have nothing to belong to.
+    _syncing.removeWhere((id, token) {
+      if (feeds.any((f) => f.id == id)) return false;
+      token.cancel();
+      return true;
+    });
     _status.removeWhere((id, _) => !feeds.any((f) => f.id == id));
     _rss.removeWhere((id, _) => !feeds.any((f) => f.id == id));
     if (sync) _syncFeeds([for (final f in feeds) if (!before.contains(f.id)) f.id]);
@@ -469,8 +479,9 @@ final class SyncEngine {
       ..waiting = 0
       ..queued = 0;
     _changed();
+    final alone = _syncing[feed.id] = CancellationToken();
     try {
-      final token = _life;
+      final token = _life.merge(alone);
       final journal = await _openJournal();
       if (source == null) {
         await _syncOwn(feed, journal, status, token);
@@ -521,6 +532,7 @@ final class SyncEngine {
         ..phase = FeedPhase.failed
         ..error = e;
     } finally {
+      if (identical(_syncing[feed.id], alone)) _syncing.remove(feed.id);
       _changed();
     }
   }
