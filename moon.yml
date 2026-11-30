@@ -21,7 +21,7 @@ fileGroups:
     - pubspec.lock
     - public.yaml
     - duckfunnel.yaml
-    - packages/desktop/lib/**/*
+    - packages/desktop/{hook,lib,native}/**/*
     - packages/desktop/assets/**/*
     - packages/desktop/pubspec.yaml
     - packages/desktop/{android,ios,linux,macos,windows}/**/*

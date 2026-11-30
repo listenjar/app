@@ -310,6 +310,14 @@ change, too, and connections over the old one are silent forever: none is waited
 again by itself for five minutes, and when the app comes back in front, unless the listener did
 anything meanwhile.
 
+libmpv's threads outlive Dart when the engine goes first: iOS took the scene of an app playing in the
+background, or macOS is quitting. What each would call next, media_kit's callback, is deleted with its
+isolate and calling it ends the process, so a native finalizer, which runs just before, takes the
+callback from libmpv and stops it ([player_end.dart](packages/desktop/lib/player_end.dart),
+[native/player_end.c](packages/desktop/native/player_end.c), compiled by
+[hook/build.dart](packages/desktop/hook/build.dart)). Debug builds read events another way: look at
+this in release.
+
 `traced()` wraps slow work (each YouTube request, resolving a video, a feed refresh): it logs how
 long the work took and how it ended, shows it as a task in DevTools' Performance view and the
 VM timeline (Chrome trace JSON), and warns every 10 s while it waits.

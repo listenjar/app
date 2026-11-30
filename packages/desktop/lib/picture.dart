@@ -14,6 +14,7 @@ import 'package:media_kit/media_kit.dart' as mk;
 import 'package:media_kit_video/media_kit_video.dart' as mkv;
 
 import 'log.dart';
+import 'player_end.dart';
 import 'rss.dart' show userAgent;
 import 'sound.dart';
 
@@ -76,6 +77,7 @@ final class MpvPicture implements Picture {
   late final _controller = mkv.VideoController(_player);
   late final Future<void> _started;
   mk.NativePlayer get _native => _player.platform! as mk.NativePlayer;
+  PlayerEnd? _end;
 
   final _changes = _Changes();
   final _clock = MpvClock();
@@ -117,6 +119,7 @@ final class MpvPicture implements Picture {
   Future<void> _start() async {
     _controller.platform.future.ignore();
     WidgetsBinding.instance.scheduleFrame();
+    _end = await PlayerEnd.of(_native);
     for (final (name, value) in const [
       // The sound has a player of its own.
       ('aid', 'no'),
@@ -267,6 +270,7 @@ final class MpvPicture implements Picture {
     await _native.setProperty('pause', 'yes');
     await _unseen();
     await _player.dispose();
+    _end?.cancel();
     _changes.dispose();
   }
 }

@@ -13,6 +13,7 @@ import 'package:media_kit/generated/libmpv/bindings.dart' as mpv;
 import 'package:media_kit/media_kit.dart' as mk;
 
 import 'log.dart';
+import 'player_end.dart';
 import 'rss.dart' show userAgent;
 
 final _log = Logger('sound');
@@ -132,6 +133,7 @@ final class MpvSound implements Sound {
   );
   late final Future<void> _ready;
   mk.NativePlayer get _native => _player.platform! as mk.NativePlayer;
+  PlayerEnd? _end;
 
   final _subscriptions = <StreamSubscription<Object?>>[];
   final _changes = StreamController<void>.broadcast();
@@ -165,6 +167,7 @@ final class MpvSound implements Sound {
   bool _interrupted = false;
 
   Future<void> _start() async {
+    _end = await PlayerEnd.of(_native);
     for (final (name, value) in const [
       // Not the whole file: libmpv would read an hour ahead, and with a
       // video file, whose picture it drops, all of it.
@@ -432,6 +435,7 @@ final class MpvSound implements Sound {
       await s.cancel();
     }
     await _player.dispose();
+    _end?.cancel();
   }
 }
 
