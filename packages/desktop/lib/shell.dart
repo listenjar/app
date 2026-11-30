@@ -645,6 +645,14 @@ final class Showing extends ChangeNotifier {
     }
     if ((onInk, show, feed) != before) notifyListeners();
   }
+
+  /// The window goes with its pages, which say so after the frame: by then
+  /// nothing is in front, and there's nobody to tell.
+  @override
+  void dispose() {
+    _pages.clear();
+    super.dispose();
+  }
 }
 
 final class _ShowingScope extends InheritedWidget {
