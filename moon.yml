@@ -20,6 +20,7 @@ fileGroups:
     - pubspec.yaml
     - pubspec.lock
     - public.yaml
+    - duckfunnel.yaml
     - packages/desktop/lib/**/*
     - packages/desktop/assets/**/*
     - packages/desktop/pubspec.yaml
@@ -101,14 +102,17 @@ tasks:
       outputStyle: buffer-only-failure
   codegen:
     description: >-
-      Generate the Dart API client in packages/desktop/lib/backend from public.yaml with oasmith,
-      and the plans and prices in packages/desktop/lib/pricing from the Stripe catalog (pricing/).
-    inputs: [public.yaml, pricing/catalog.live.json, pricing/catalog.ts, tool/pricing-dart.ts]
-    outputs: [packages/desktop/lib/backend/**/*, packages/desktop/lib/pricing/**/*]
+      Generate with oasmith the Dart clients in packages/desktop/lib/backend, of the API, from
+      public.yaml, and in packages/desktop/lib/duckfunnel, of the server that counts the app's use,
+      from duckfunnel.yaml; and the plans and prices in packages/desktop/lib/pricing from the Stripe
+      catalog (pricing/).
+    inputs: [public.yaml, duckfunnel.yaml, pricing/catalog.live.json, pricing/catalog.ts, tool/pricing-dart.ts]
+    outputs: [packages/desktop/lib/backend/**/*, packages/desktop/lib/duckfunnel/**/*, packages/desktop/lib/pricing/**/*]
     script: |-
       set -euo pipefail
-      rm -rf packages/desktop/lib/backend
+      rm -rf packages/desktop/lib/backend packages/desktop/lib/duckfunnel
       oasmith --openapi public.yaml --mode client --lang dart --out packages/desktop/lib/backend
+      oasmith --openapi duckfunnel.yaml --mode client --lang dart --out packages/desktop/lib/duckfunnel
       node tool/pricing-dart.ts packages/desktop/lib/pricing/catalog.dart
     options:
       cache: true

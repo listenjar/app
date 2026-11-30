@@ -381,5 +381,12 @@ download page (`apps/web/src/lib/downloads.ts` in the monorepo).
 
 Feeds and episode files come from each podcast's own host. Podcast search and the charts go to
 Apple's directory (`itunes.apple.com`, `rss.marketingtools.apple.com`), and YouTube search and
-videos to YouTube. The Listenjar API only when you're signed in. Nothing else: no telemetry,
-tracing or crash reports; the log stays on the device. The [README](README.md#privacy) says the same for listeners.
+videos to YouTube. The Listenjar API only when you're signed in. A release counts its use on
+Listenjar's duckfunnel ([analytics.dart](packages/desktop/lib/analytics.dart)), which
+[duckfunnel.yaml](duckfunnel.yaml) describes: `packages/analytics/api/openapi.yaml` in the monorepo,
+copied by `moon run root:analytics-sync`. GitHub Actions builds its client in (the `LISTENJAR_ANALYTICS`
+secret, `https://<id>:<secret>@<host>`); a build without one counts nothing, asks nothing and has no
+switch. To try it, give a build a duckfunnel of your own:
+`LISTENJAR_ANALYTICS=http://<id>:<secret>@localhost:8080 moon run app:dev`. An event says no more than
+the website's privacy page does. Nothing else: no tracing or crash reports; the log stays on the
+device. The [README](README.md#privacy) says the same for listeners.

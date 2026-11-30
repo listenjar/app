@@ -131,8 +131,14 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
       final s = Services.of(context);
       unawaited(s.podcasts.refreshAll());
       s.sync.cameToFront();
+      s.analytics.cameToFront();
     },
-    onHide: () => Services.of(context).sync.leftFront(),
+    onShow: () => Services.of(context).analytics.cameToFront(),
+    onHide: () {
+      final s = Services.of(context);
+      s.sync.leftFront();
+      s.analytics.leftFront();
+    },
     // A phone's, back from the background.
     onRestart: () {
       final s = Services.of(context);
@@ -155,7 +161,10 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
       _railWidth = library.sidebarWidth;
     }
     _lifecycle;
-    if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.hidden) Services.of(context).sync.cameToFront();
+    final s = Services.of(context);
+    final state = WidgetsBinding.instance.lifecycleState;
+    if (state != AppLifecycleState.hidden) s.sync.cameToFront();
+    if (state case null || AppLifecycleState.inactive || AppLifecycleState.resumed) s.analytics.cameToFront();
   }
 
   /// A sidebar show unfollowed leaves for the Library, where it was.

@@ -71,7 +71,7 @@ else
 fi
 
 rm -rf packages/desktop/build/ios/ipa
-(cd packages/desktop && flutter build ipa --release --export-options-plist="$options")
+(cd packages/desktop && flutter build ipa --release --export-options-plist="$options" --dart-define=LISTENJAR_ANALYTICS="${LISTENJAR_ANALYTICS:-}")
 built=(packages/desktop/build/ios/ipa/*.ipa)
 [[ ${#built[@]} -eq 1 && -f "${built[0]}" ]] || { echo "Expected one .ipa in packages/desktop/build/ios/ipa" >&2; exit 1; }
 mkdir -p "$out"

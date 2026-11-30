@@ -5,6 +5,7 @@ import 'dart:io';
 enum Address {
   backend('LISTENJAR_UI_TEST_BACKEND'),
   podcasts('LISTENJAR_UI_TEST_PODCASTS'),
+  duckfunnel('LISTENJAR_UI_TEST_DUCKFUNNEL'),
   youtube('LISTENJAR_UI_TEST_YOUTUBE');
 
   const Address(this.variable);

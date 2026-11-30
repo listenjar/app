@@ -16,6 +16,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'account.dart';
+import 'analytics.dart';
 import 'backend_sync.dart';
 import 'directory.dart';
 import 'downloads.dart';
@@ -47,6 +48,7 @@ final class Services extends InheritedWidget {
     required this.watch,
     required this.downloads,
     required this.directory,
+    required this.analytics,
     required super.child,
   });
 
@@ -60,6 +62,7 @@ final class Services extends InheritedWidget {
   final Watch watch;
   final Downloads downloads;
   final PodcastDirectory directory;
+  final Analytics analytics;
 
   static Services of(BuildContext context) => context.getInheritedWidgetOfExactType<Services>()!;
 

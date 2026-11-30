@@ -58,7 +58,9 @@ Future<void> _build(String platform) async {
     'android' => ['apk', '--split-per-abi'],
     _ => [platform],
   };
-  await _stream('flutter', ['build', ...target, '--release'], workingDirectory: _app.path);
+  // Who a release counts its use as (lib/config.dart), none if not given.
+  final analytics = Platform.environment['LISTENJAR_ANALYTICS'] ?? '';
+  await _stream('flutter', ['build', ...target, '--release', '--dart-define=LISTENJAR_ANALYTICS=$analytics'], workingDirectory: _app.path);
   _out.createSync(recursive: true);
 
   switch (platform) {

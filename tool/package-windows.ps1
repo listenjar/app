@@ -21,7 +21,7 @@ $release = node tool/release.ts identity | ConvertFrom-Json
 if ($LASTEXITCODE -ne 0) { throw 'pubspec.yaml has no release version.' }
 
 Push-Location packages/desktop
-flutter build windows --release
+flutter build windows --release "--dart-define=LISTENJAR_ANALYTICS=$env:LISTENJAR_ANALYTICS"
 if ($LASTEXITCODE -ne 0) { throw 'flutter build windows failed.' }
 Pop-Location
 

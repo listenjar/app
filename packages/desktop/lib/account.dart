@@ -58,7 +58,10 @@ final class Account extends ChangeNotifier {
   String? _token;
 
   /// The Listenjar API, as whoever is signed in.
-  late final PublicApiClient api = apiClient(_config.api, _http, () => _token);
+  late final PublicApiClient api = apiClient(_config.api, _http, () => _token, install: () => install());
+
+  /// This install, while its use is counted (analytics.dart).
+  String? Function() install = () => null;
 
   /// Null while signed out. [restoring] covers reading the kept token at
   /// start, [signingIn] the sign-in under way and how, which its token

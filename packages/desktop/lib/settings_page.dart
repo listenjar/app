@@ -1,6 +1,6 @@
 // Settings: the Listenjar Cloud account (cloud.dart), how the player skips and downloads, the space downloads take
 // (storage_page.dart), moving shows in and out, updates (updates.dart), support (support.dart), and what the app sends
-// where.
+// where, with the switch for counting its use (analytics.dart).
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:share_plus/share_plus.dart';
 
 import 'cloud.dart' show AccountPanel;
+import 'count_prompt.dart' show openWhatIsCounted;
 import 'library.dart';
 import 'log.dart' show diagnosticLog;
 import 'marks.dart';
@@ -34,7 +35,7 @@ final class SettingsPage extends StatelessWidget {
     final s = Services.of(context);
     final mobile = Platform.isAndroid || Platform.isIOS;
     return ListenableBuilder(
-      listenable: Listenable.merge([s.library, s.account]),
+      listenable: Listenable.merge([s.library, s.account, s.analytics]),
       builder: (context, _) {
         final settings = s.library.settings;
         void set(PlayerSettings next) => s.library.updateSettings(next);
@@ -143,11 +144,33 @@ final class SettingsPage extends StatelessWidget {
             ),
           ]),
           sectionHeading(context, 'Privacy'),
+          if (s.analytics.available) ...[
+            _group([
+              _toggle(
+                context,
+                'Share usage',
+                'Tells Listenjar that the app was opened and something played, never what. '
+                'Off, what this device shared is deleted.',
+                s.analytics.install != null,
+                (v) => unawaited(_count(context, v)),
+              ),
+              _action(
+                context,
+                'What’s shared',
+                'On listenjar.com.',
+                () => unawaited(openWhatIsCounted()),
+                external: true,
+              ),
+            ]),
+            const SizedBox(height: 14),
+          ],
           Text(
             'Your library, your place in each episode and your downloads stay on this device. '
             'The app fetches feeds and audio from each podcast’s host, searches podcasts through Apple’s directory, '
-            'and reaches YouTube for YouTube search and videos. It talks to Listenjar only when you’re signed in. '
-            'No telemetry, tracing or crash reports.',
+            'and reaches YouTube for YouTube search and videos. '
+            '${s.analytics.available
+              ? 'It talks to Listenjar when you’re signed in, and while Share usage is on. No ads or crash reports.'
+              : 'It talks to Listenjar only when you’re signed in. No telemetry, tracing or crash reports.'}',
             style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: brand.fgSoft),
           ),
         ]);
@@ -171,8 +194,20 @@ final class SettingsPage extends StatelessWidget {
   Widget _choice<T>(BuildContext context, String title, T value, List<T> options, String Function(T) label, void Function(T) onChanged) =>
     settingChoice(context, title, null, value, options, label, onChanged);
 
-  Widget _action(BuildContext context, String title, String body, VoidCallback onTap) =>
-    settingRow(context, title, body, const GlyphIcon(Glyphs.chevronRight, color: brand.fgSoft), onTap: onTap);
+  Widget _action(BuildContext context, String title, String body, VoidCallback onTap, {bool external = false}) => settingRow(
+    context,
+    title,
+    body,
+    external
+      ? const GlyphIcon(Glyphs.external, size: 20, color: brand.fgSoft)
+      : const GlyphIcon(Glyphs.chevronRight, color: brand.fgSoft),
+    onTap: onTap,
+  );
+
+  Future<void> _count(BuildContext context, bool yes) async {
+    final kept = await Services.of(context).analytics.choose(yes);
+    if (!kept && context.mounted) tell(context, 'Couldn’t save that. Try again.');
+  }
 }
 
 /// Sparkle's, WinSparkle's and Android's update preferences (updates.dart).

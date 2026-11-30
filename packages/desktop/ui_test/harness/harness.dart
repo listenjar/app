@@ -12,6 +12,7 @@ import 'dart:ui' show AppLifecycleState, ViewFocusDirection, ViewFocusEvent, Vie
 
 import 'package:audio_service_platform_interface/audio_service_platform_interface.dart';
 import 'package:audio_service_platform_interface/no_op_audio_service.dart';
+import 'package:desktop/analytics.dart' show Analytics;
 import 'package:desktop/backend/models.dart'
     show EpisodeState, Feed, Follow, PasswordSignIn, Plan, PublicJsonValue, Session, SyncRequest, SyncResponse, User;
 import 'package:desktop/config.dart';
@@ -28,6 +29,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart' show databaseFactory, datab
 
 import '../env/addresses.dart' as env;
 import '../env/mock_backend.dart';
+import '../env/mock_duckfunnel.dart';
 import '../env/podcast_host.dart';
 import 'silent_picture.dart';
 import 'silent_player.dart';
@@ -37,8 +39,15 @@ export 'package:flutter/services.dart' show LogicalKeyboardKey;
 export 'package:flutter_test/flutter_test.dart';
 
 /// A test of the Mac app in a wide window in front, signed out, with nothing
-/// in its library; [before] it starts, the backend can be given accounts.
-void uiTest(String description, Future<void> Function(Ui ui) body, {Future<void> Function(Backend backend)? before}) {
+/// in its library; [before] it starts, the backend can be given accounts. Its
+/// use isn't counted, unless it's [counted], as a client no other test may be,
+/// which asks first if so.
+void uiTest(
+  String description,
+  Future<void> Function(Ui ui) body, {
+  Future<void> Function(Backend backend)? before,
+  ({String client, bool asks})? counted,
+}) {
   // Live: its servers, files and SQLite are real, so its time is too.
   final binding = LiveTestWidgetsFlutterBinding.ensureInitialized()
     ..framePolicy = LiveTestWidgetsFlutterBindingFramePolicy.fullyLive;
@@ -61,7 +70,13 @@ void uiTest(String description, Future<void> Function(Ui ui) body, {Future<void>
       HttpOverrides.global = _Network();
       await before?.call(const Backend._());
 
-      final services = await app.startServices(YouTubeService());
+      final services = await app.startServices(
+        YouTubeService(),
+        analytics: counted == null ? null : Analytics(
+          (url: Uri.http('127.0.0.1:${env.Address.duckfunnel.port}'), id: counted.client, secret: 'secret'),
+          asks: counted.asks,
+        ),
+      );
       final ui = Ui._(tester, services);
       await tester.pumpWidget(app.App(services: services, links: IncomingLinks(const [])));
       binding
@@ -74,11 +89,22 @@ void uiTest(String description, Future<void> Function(Ui ui) body, {Future<void>
 
       await services.player.stop();
       await tester.pumpWidget(const SizedBox());
-      await home.delete(recursive: true);
+      await _delete(home);
     },
     variant: TargetPlatformVariant.only(TargetPlatform.macOS),
     timeout: const Timeout(Duration(minutes: 1)),
   );
+}
+
+/// Deletes [home], again if what the app still keeps as it goes lands in it
+/// meanwhile.
+Future<void> _delete(Directory home, {int tries = 5}) async {
+  try {
+    await home.delete(recursive: true);
+  } on FileSystemException {
+    if (tries == 1) rethrow;
+    await _delete(home, tries: tries - 1);
+  }
 }
 
 /// Text as wide as letters are, not flutter_tester's squares: Flutter's own
@@ -105,6 +131,17 @@ final class Ui {
   Future<void> until(String what, bool Function() done) async {
     final waited = Stopwatch()..start();
     while (!done()) {
+      if (waited.elapsed > const Duration(seconds: 30)) fail('Waited too long for $what');
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+  }
+
+  /// Asks [ask] until what it answers is [enough], at most half a minute.
+  Future<T> heard<T>(String what, Future<T> Function() ask, bool Function(T) enough) async {
+    final waited = Stopwatch()..start();
+    while (true) {
+      final answer = await ask();
+      if (enough(answer)) return answer;
       if (waited.elapsed > const Duration(seconds: 30)) fail('Waited too long for $what');
       await tester.pump(const Duration(milliseconds: 20));
     }
@@ -192,6 +229,10 @@ final class Backend {
     return user;
   }
 
+  /// The installs the calls of [email]'s account came from.
+  Future<List<Object?>> installs(String email) async =>
+    (await _get(devConfig.api.resolve('$installsPath/$email')))! as List<Object?>;
+
   /// Another device of the listener's, signed in.
   Future<Device> device({required String email, required String password}) async {
     final session = await _post('/desktop/password', PasswordSignIn(email: email, password: password));
@@ -251,6 +292,20 @@ Future<Object?> _post(String path, PublicJsonValue body, {String? token}) async 
     final said = await utf8.decodeStream(response);
     if (response.statusCode != HttpStatus.ok) throw StateError('$path ${response.statusCode}: $said');
     return jsonDecode(said);
+  } finally {
+    client.close(force: true);
+  }
+}
+
+/// What [client] told the duckfunnel every test in the run shares.
+Future<Told> told(String client) async =>
+  decodeTold(await _get(Uri.http('127.0.0.1:${env.Address.duckfunnel.port}', '$toldPath/$client')));
+
+Future<Object?> _get(Uri url) async {
+  final client = HttpClient();
+  try {
+    final response = await (await client.getUrl(url)).close();
+    return jsonDecode(await utf8.decodeStream(response));
   } finally {
     client.close(force: true);
   }

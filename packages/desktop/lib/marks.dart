@@ -51,14 +51,16 @@ Widget logo({double height = 30}) => Semantics(
   child: CustomPaint(size: Size(height * 176.37 / 48, height), painter: const _Logo()),
 );
 
-final class _Logo extends CustomPainter {
-  const _Logo();
+/// The logo's tile alone.
+Widget logoTile({required double size}) =>
+  ExcludeSemantics(child: CustomPaint(size: Size.square(size), painter: const _Tile()));
+
+final class _Tile extends CustomPainter {
+  const _Tile();
 
   @override
   void paint(Canvas canvas, Size size) {
-    canvas.scale(size.height / 48);
-    canvas.save();
-    canvas.scale(0.24);
+    canvas.scale(size.height / 200);
     canvas.drawRRect(
       RRect.fromRectAndRadius(const Rect.fromLTWH(0, 0, 200, 200), const Radius.circular(44)),
       Paint()..color = brand.accent,
@@ -70,6 +72,20 @@ final class _Logo extends CustomPainter {
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round);
     canvas.drawCircle(const Offset(60, 140), 14, Paint()..color = brand.white);
+  }
+
+  @override
+  bool shouldRepaint(_Tile oldDelegate) => false;
+}
+
+final class _Logo extends CustomPainter {
+  const _Logo();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.scale(size.height / 48);
+    canvas.save();
+    const _Tile().paint(canvas, const Size.square(48));
     canvas.restore();
     canvas.translate(60, 34.5);
     canvas.drawPath(_wordmarkPath, Paint()..color = brand.accent);

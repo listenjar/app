@@ -26,7 +26,7 @@ app=packages/desktop/build/macos/Build/Products/Release/Listenjar.app
 out=build/release
 dmg="$out/Listenjar-$version-macos.dmg"
 
-(cd packages/desktop && flutter build macos --release)
+(cd packages/desktop && flutter build macos --release --dart-define=LISTENJAR_ANALYTICS="${LISTENJAR_ANALYTICS:-}")
 if [[ "$(/usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' "$app/Contents/Info.plist")" != "$key" ]]; then
   echo "The built app does not carry LISTENJAR_UPDATE_PUBLIC_KEY: run flutter clean and package again." >&2
   exit 1

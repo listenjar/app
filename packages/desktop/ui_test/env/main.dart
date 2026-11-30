@@ -1,6 +1,7 @@
 // The one process UI tests run in (`moon run app:ui-test`): it serves a
-// single Listenjar backend (mock_backend.dart), podcast host
-// (podcast_host.dart) and YouTube (youtube.dart), then runs the command
+// single Listenjar backend (mock_backend.dart), duckfunnel
+// (mock_duckfunnel.dart), podcast host (podcast_host.dart) and YouTube
+// (youtube.dart), then runs the command
 // after `--` with the way to them in its environment (addresses.dart). Every
 // test, however many run at once, talks to these and to nothing else, and is
 // kept from the others by what it names its own (its account's email, its
@@ -9,8 +10,8 @@
 //
 //   dart ui_test/env/main.dart -- flutter test ui_test
 //
-// Exits as the command does, or with 1 when a test asked the backend
-// or the podcast host for something it doesn't have. One at a time in a checkout: flutter test rewrites
+// Exits as the command does, or with 1 when a test asked the backend, the
+// duckfunnel or the podcast host for something it doesn't have. One at a time in a checkout: flutter test rewrites
 // build/native_assets, which another run may be loading, so a second run
 // waits for the first.
 import 'dart:async';
@@ -18,6 +19,7 @@ import 'dart:io';
 
 import 'addresses.dart';
 import 'mock_backend.dart';
+import 'mock_duckfunnel.dart';
 import 'podcast_host.dart';
 import 'youtube.dart';
 
@@ -37,6 +39,7 @@ Future<void> main(List<String> args) async {
   final servers = {
     Address.backend: await serveBackend(unknown),
     Address.podcasts: await servePodcasts(unknown),
+    Address.duckfunnel: await serveDuckfunnel(unknown),
   };
   var code = 1;
   YouTube? youtube;

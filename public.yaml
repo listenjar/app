@@ -34,6 +34,11 @@ info:
       so one made on the website signs in here too.
 
 
+    Analytics: with `X-Install`, the app's random install ID, a signed-in call
+    joins that install to the account in product analytics. The app sends it
+    only while the listener lets its use be counted.
+
+
     Feeds: the listener's feeds are under `/me/feeds`. The app adds a YouTube
     video, playlist or channel with `addFeed` after reading its title from
     YouTube itself. Feeds take Listenjar Cloud (`User.plan` paid with a

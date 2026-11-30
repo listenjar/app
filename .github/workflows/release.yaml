@@ -12,7 +12,8 @@
 # against passkeys.ts), which is also what lets Android install them over the
 # installed app.
 #
-# The signing secrets and variables live in the desktop-release environment,
+# Each build is given who to count its use as (LISTENJAR_ANALYTICS; lib/config.dart).
+# That, the signing secrets and the variables live in the desktop-release environment,
 # which only v* tags can use (apps/desktop-signing in listenjar/listenjar
 # fills it from ~/.secrets/listenjar/desktop-signing; DEVELOPMENT.md's "Releases").
 name: Release
@@ -57,6 +58,7 @@ jobs:
           name: generated
           path: |
             packages/desktop/lib/backend
+            packages/desktop/lib/duckfunnel
             packages/desktop/lib/pricing
             packages/youtubei/native/scripts.g.c
             packages/youtubei/native/youtubejs.js
@@ -68,6 +70,7 @@ jobs:
     environment: desktop-release
     env:
       LISTENJAR_UPDATE_PUBLIC_KEY: ${{ vars.MACOS_UPDATE_PUBLIC_KEY }}
+      LISTENJAR_ANALYTICS: ${{ secrets.LISTENJAR_ANALYTICS }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -137,6 +140,7 @@ jobs:
             pub-cache: C:\pub-cache
     env:
       LISTENJAR_UPDATE_PUBLIC_KEY: ${{ vars.WINDOWS_UPDATE_PUBLIC_KEY }}
+      LISTENJAR_ANALYTICS: ${{ secrets.LISTENJAR_ANALYTICS }}
       PUB_CACHE: ${{ matrix.pub-cache }}
     defaults:
       run:
@@ -213,6 +217,9 @@ jobs:
   linux:
     needs: generate
     runs-on: ubuntu-24.04
+    environment: desktop-release
+    env:
+      LISTENJAR_ANALYTICS: ${{ secrets.LISTENJAR_ANALYTICS }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -244,6 +251,7 @@ jobs:
     environment: desktop-release
     env:
       ANDROID_KEY_ALIAS: ${{ vars.ANDROID_KEY_ALIAS }}
+      LISTENJAR_ANALYTICS: ${{ secrets.LISTENJAR_ANALYTICS }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -302,6 +310,7 @@ jobs:
     env:
       APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
       APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+      LISTENJAR_ANALYTICS: ${{ secrets.LISTENJAR_ANALYTICS }}
     steps:
       - uses: actions/checkout@v7
         with:

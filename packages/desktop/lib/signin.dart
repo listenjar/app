@@ -19,17 +19,16 @@ import 'dart:math';
 import 'package:cancellation_token/cancellation_token.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' show AppLifecycleListener;
 import 'package:http/http.dart' as http;
 import 'package:logging/logging.dart';
 import 'package:passkeys_platform_interface/passkeys_platform_interface.dart';
 import 'package:passkeys_platform_interface/types/types.dart';
-import 'package:path_provider/path_provider.dart';
 
 import 'backend/api.dart';
 import 'config.dart';
+import 'kept.dart';
 
 final _log = Logger('signin');
 
@@ -38,10 +37,6 @@ const signInTimeout = Duration(minutes: 10);
 
 /// The token's key in the system credential store.
 const _tokenKey = 'api-token';
-
-// The legacy file-based keychain on macOS needs no Keychain Sharing
-// provisioning, so unsigned and ad-hoc builds can keep the token too.
-const _storage = FlutterSecureStorage(mOptions: MacOsOptions(usesDataProtectionKeychain: false));
 
 /// Why the API or the person said no, each with what to say about it.
 sealed class SignInRefused implements Exception {
@@ -116,11 +111,15 @@ final class RetryLater extends ApiStatusException {
   final Duration? retryAfter;
 }
 
-/// The API client, sending `Authorization: Bearer` while [token] has one.
-PublicApiClient apiClient(Uri api, http.Client client, String? Function() token) => PublicApiClient(
+/// The API client, sending `Authorization: Bearer` while [token] has one, and
+/// with it the [install] whose use is counted, if any (analytics.dart).
+PublicApiClient apiClient(Uri api, http.Client client, String? Function() token, {String? Function()? install}) => PublicApiClient(
   baseUri: api,
   send: (request) {
-    if (token() case final value?) request.headers['Authorization'] = 'Bearer $value';
+    if (token() case final value?) {
+      request.headers['Authorization'] = 'Bearer $value';
+      if (install?.call() case final id?) request.headers['X-Install'] = id;
+    }
     return client.send(request);
   },
   responseError: (response) async {
@@ -130,40 +129,15 @@ PublicApiClient apiClient(Uri api, http.Client client, String? Function() token)
   },
 );
 
-// Debug builds keep their token, which only works against the local
-// backend, in a file in the app's support directory instead: each rebuild is
-// signed afresh, so the Keychain would ask for the login password on every
-// run to hand an item to the "new" app.
-Future<File> _debugFile(String key) async => File('${(await getApplicationSupportDirectory()).path}/$key');
-
-Future<String?> _read(String key) async {
-  if (!kDebugMode) return _storage.read(key: key);
-  final file = await _debugFile(key);
-  return await file.exists() ? file.readAsString() : null;
-}
-
-Future<void> _write(String key, String value) async {
-  if (!kDebugMode) return _storage.write(key: key, value: value);
-  final file = await _debugFile(key);
-  await file.parent.create(recursive: true);
-  await file.writeAsString(value, flush: true);
-}
-
-Future<void> _delete(String key) async {
-  if (!kDebugMode) return _storage.delete(key: key);
-  final file = await _debugFile(key);
-  if (await file.exists()) await file.delete();
-}
-
 /// The token a previous run kept, null if there is none.
-Future<String?> loadToken() => _read(_tokenKey);
+Future<String?> loadToken() => readKept(_tokenKey);
 
-Future<void> saveToken(String value) => _write(_tokenKey, value);
+Future<void> saveToken(String value) => keep(_tokenKey, value);
 
 /// Forgets the token and who it was.
 Future<void> forgetToken() async {
-  await _delete(_tokenKey);
-  await _delete(_userKey);
+  await forgetKept(_tokenKey);
+  await forgetKept(_userKey);
 }
 
 /// Who the kept token was when the API last said, beside it: the listener
@@ -173,7 +147,7 @@ const _userKey = 'api-user';
 /// The listener the kept token was last known to be; null if none, or if
 /// what was kept no longer reads.
 Future<User?> loadKeptUser() async {
-  final json = await _read(_userKey);
+  final json = await readKept(_userKey);
   if (json == null) return null;
   try {
     return User.fromJson(jsonDecode(json));
@@ -182,7 +156,7 @@ Future<User?> loadKeptUser() async {
   }
 }
 
-Future<void> keepUser(User user) => _write(_userKey, jsonEncode(user.toJson()));
+Future<void> keepUser(User user) => keep(_userKey, jsonEncode(user.toJson()));
 
 /// Whose the token is: null when it no longer works.
 Future<User?> currentUser(PublicApiClient api, CancellationToken token) async {

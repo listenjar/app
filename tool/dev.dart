@@ -51,7 +51,11 @@ Future<void> main(List<String> args) async {
   final pidFile = File('${Directory.systemTemp.path}/listenjar-desktop-${pid}.pid');
   final flutter = await Process.start(
     device == 'macos' ? '${root.path}/tool/flutter-macos.sh' : 'flutter',
-    ['run', '-d', device, '--pid-file', pidFile.path, '--print-dtd'],
+    [
+      'run', '-d', device, '--pid-file', pidFile.path, '--print-dtd',
+      // A duckfunnel to count use on, none if not given (lib/config.dart).
+      '--dart-define=LISTENJAR_ANALYTICS=${Platform.environment['LISTENJAR_ANALYTICS'] ?? ''}',
+    ],
     workingDirectory: app.path,
     mode: ProcessStartMode.inheritStdio,
   );

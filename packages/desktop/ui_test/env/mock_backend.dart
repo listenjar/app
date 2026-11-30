@@ -16,6 +16,9 @@ import 'serve.dart';
 /// when its email is taken, since no two tests share an account.
 const accountsPath = '/test/accounts';
 
+/// Where tests read, at `/<email>`, the installs an account's calls came from.
+const installsPath = '/test/installs';
+
 /// Where audio is uploaded, and tests read it, under its episode's id.
 const uploadsPath = '/test/uploads';
 
@@ -47,6 +50,9 @@ Future<HttpServer> serveBackend(List<String> unknown) {
   /// first: a [Follow] or an [EpisodeState], and the token that told it.
   final libraries = <String, List<(String, PublicJsonValue)>>{};
 
+  /// The installs each account's calls came from, by email.
+  final installs = <String, Set<String>>{};
+
   /// What was uploaded, by its episode's id.
   final uploads = <String, ({String contentType, Uint8List bytes})>{};
 
@@ -67,6 +73,7 @@ Future<HttpServer> serveBackend(List<String> unknown) {
       await request.response.close();
       return true;
     }
+    if (request.uri.pathSegments case ['test', 'installs', final email]) return json(request, [...?installs[email]]);
     final body = await utf8.decodeStream(request);
 
     if (request.method == 'POST' && path == accountsPath) {
@@ -93,6 +100,9 @@ Future<HttpServer> serveBackend(List<String> unknown) {
 
     final token = request.headers.value(HttpHeaders.authorizationHeader)?.replaceFirst('Bearer ', '');
     final account = accounts[sessions[token]];
+    if ((account, request.headers.value('x-install')) case (final account?, final install?)) {
+      (installs[account.user.email] ??= {}).add(install);
+    }
     final feed = switch (request.uri.pathSegments) {
       ['me', 'feeds', final id, ...] => account?.feeds.where((f) => f.id == id).firstOrNull,
       _ => null,

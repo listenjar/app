@@ -16,9 +16,12 @@ import 'package:nativeapi/nativeapi.dart' as native show Size;
 import 'package:nativeapi_flutter/nativeapi_flutter.dart' show Application, WindowManager;
 
 import 'account.dart';
+import 'analytics.dart';
 import 'backend/api.dart' show FeedVisibility, Plan;
 import 'backend_sync.dart';
 import 'cloud_shows.dart';
+import 'config.dart';
+import 'count_prompt.dart';
 import 'directory.dart';
 import 'downloads.dart';
 import 'feeds.dart';
@@ -61,9 +64,11 @@ Future<void> main([List<String> arguments = const []]) async {
 }
 
 /// Everything under the window, running. What's the process's, the tray, the
-/// schedule and the updater, is [main]'s.
-Future<AppServices> startServices(YouTubeService youtube) async {
-  final account = Account();
+/// schedule and the updater, is [main]'s. [analytics] is this build's unless
+/// given.
+Future<AppServices> startServices(YouTubeService youtube, {Analytics? analytics}) async {
+  final counting = analytics ?? Analytics(currentAnalytics(), asks: asksFirst());
+  final account = Account()..install = () => counting.install;
   final feeds = Feeds(account, youtube);
   unawaited(account.restore());
   final library = await Library.open();
@@ -82,6 +87,13 @@ Future<AppServices> startServices(YouTubeService youtube) async {
   final player = await Player.start(library, youtube, downloads)
     ..playsOn = ((episode) => !podcasts.playsAlone(episode))
     ..offline = () => podcasts.offline;
+  counting.playing = () => switch (player.current) {
+    final e? when player.advancing =>
+      (episode: e.id, youtube: e.youtubeId != null, downloaded: e.downloadState == DownloadState.done),
+    _ => null,
+  };
+  player.addListener(counting.played);
+  unawaited(counting.start());
   final watch = Watch(player, library);
   unawaited(downloads.start());
   CloudShows(account, feeds, podcasts);
@@ -105,6 +117,7 @@ Future<AppServices> startServices(YouTubeService youtube) async {
     watch: watch,
     downloads: downloads,
     directory: PodcastDirectory(),
+    analytics: counting,
   );
 }
 
@@ -156,6 +169,7 @@ Map<String, Object?> appState(AppServices? s, IncomingLinks? links) {
     ],
     'linksWaiting': [for (final link in links?.waiting ?? const <Uri>[]) '$link'],
     'updates': updatesState(),
+    'analytics': s.analytics.state,
     'youtubejs': s.youtube.bundles.state,
   };
 }
@@ -374,6 +388,7 @@ typedef AppServices = ({
   Watch watch,
   Downloads downloads,
   PodcastDirectory directory,
+  Analytics analytics,
 });
 
 class App extends StatefulWidget {
@@ -405,6 +420,7 @@ class _AppState extends State<App> {
       watch: s.watch,
       downloads: s.downloads,
       directory: s.directory,
+      analytics: s.analytics,
       child: NavigationScope(
         navigation: _navigation,
         child: Keys(
@@ -423,7 +439,9 @@ class _AppState extends State<App> {
             // Light only, like listenjar.com: paper is the ground (DESIGN.md).
             theme: brand.theme(),
             // Android asks about updates over the window (updates.dart).
-            home: UpdatePrompt(child: Shell(links: widget.links)),
+            // Where the law wants it, the app asks to count its use
+            // (count_prompt.dart).
+            home: UpdatePrompt(child: CountPrompt(child: Shell(links: widget.links))),
           ),
         ),
       ),

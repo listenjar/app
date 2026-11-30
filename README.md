@@ -47,9 +47,13 @@ app you use. The [paid plans](https://listenjar.com) pay for their storage.
 ## Privacy
 
 The app fetches each show's feed and episodes from the show's own host, searches Apple's podcast
-directory and YouTube, and talks to Listenjar only when you're signed in. Nothing else: no
-tracking, analytics or crash reports. A log of what it did lately stays on your device, and leaves
-it only if you save it from Settings and send it to someone.
+directory and YouTube, and talks to Listenjar when you're signed in. The releases from listenjar.com
+also count use, on Listenjar's own server: that the app was opened and something played, under a
+random ID of the install. Never what: no titles, links or searches. They ask first where the law wants
+a yes (the EU, the EEA and the UK), and Settings → Share usage turns it off anywhere and deletes what
+was sent ([what we count](https://listenjar.com/privacy#use)). Builds from source count nothing. No ads, other
+trackers or crash reports. A log of what the app did lately stays on your device, and leaves it only
+if you save it from Settings and send it to someone.
 
 ## Support
 
