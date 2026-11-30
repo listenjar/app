@@ -13,8 +13,13 @@
 // the second writes ftyp, moov and a single mdat, copying each run of
 // samples in order (one chunk per run). An edit list, which skips the
 // encoder's delay ahead of the audio, stays, with how long it plays written
-// out: a fragmented file's may leave that open. Anything unexpected (more
-// than one track, encryption, a gap) can't be rewritten.
+// out: a fragmented file's may leave that open.
+//
+// What lands first stays, for everyone, so it has to play as YouTube's does in
+// every player. Boxes this doesn't know, it skips, as the standard has it; a
+// gap between fragments becomes silence (_Track._reach). What might play
+// otherwise (encryption, another track, fragments that overlap or aren't in
+// order) can't be rewritten, and the log says why.
 //
 // The video's chapters go in too, as podcast apps read them: a QuickTime
 // chapter track (a disabled text track the audio names in tref `chap`,
@@ -69,8 +74,12 @@ final class NotRewritable implements Exception {
 /// nothing when that is -1.
 typedef _Edit = ({int duration, int start});
 
-/// A run of samples in the input: one chunk in the output.
-typedef _Run = ({int offset, int length, int count, int description});
+/// A run of samples in the input, or of [silence]s in none: one chunk in the
+/// output.
+typedef _Run = ({int offset, int length, int count, int description, Uint8List? silence});
+
+/// Seconds. Past it, a fragment's time is taken for wrong.
+const _longestGap = 12 * 60 * 60;
 
 Future<void> _rewrite(File input, File output, CancellationToken token, List<Chapter> chapters) async {
   final raf = await input.open();
@@ -155,6 +164,10 @@ Future<void> _rewrite(File input, File output, CancellationToken token, List<Cha
       final buffer = Uint8List(1 << 20);
       for (final run in track.runs) {
         token.throwIfCancelled();
+        if (run.silence case final silence?) {
+          await out.writeFrom(Uint8List.fromList([for (var i = 0; i < run.count; i++) ...silence]));
+          continue;
+        }
         await raf.setPosition(run.offset);
         var left = run.length;
         while (left > 0) {
@@ -182,18 +195,20 @@ final class _Track {
     final trakBoxes = _children(trak.data);
     if (trakBoxes.any((b) => b.type == 'edts')) _edits = _editList(_one(_children(_one(trakBoxes, 'edts').data), 'elst').data);
     _id = _mid32(_one(trakBoxes, 'tkhd').data);
-    final mdia = _children(_one(trakBoxes, 'mdia').data);
-    _mediaTimescale = _mid32(_one(mdia, 'mdhd').data);
-    final stbl = _children(_one(_children(_one(mdia, 'minf').data), 'stbl').data);
+    final mdhd = _one(_children(_one(trakBoxes, 'mdia').data), 'mdhd').data;
+    _mediaTimescale = _mid32(mdhd);
+    _declared = _durationOf(mdhd);
+    final stbl = _stblOf(_moov);
     for (final box in stbl) {
-      if (!const {'stsd', 'stts', 'stsc', 'stsz', 'stco', 'co64', 'sgpd'}.contains(box.type)) {
-        throw FormatException('${box.type} in stbl');
-      }
-      if (const {'stts', 'stsc', 'stsz', 'stco', 'co64'}.contains(box.type) && box.data.getUint32(4) != 0) {
+      if (const {'stts', 'stsc', 'stco', 'co64'}.contains(box.type) && box.data.getUint32(4) != 0 ||
+          const {'stsz', 'stz2'}.contains(box.type) && box.data.getUint32(8) != 0) {
         throw FormatException('samples in the moov ${box.type}');
       }
     }
-    _one(stbl, 'stsd');
+    // Encrypted, it's an enca.
+    for (final entry in _children(ByteData.sublistView(_one(stbl, 'stsd').data, 8))) {
+      if (entry.type != 'mp4a') throw FormatException('${entry.type} audio');
+    }
     if (_movieTimescale == 0 || _mediaTimescale == 0) throw const FormatException('zero timescale');
     final trex = _children(_one(_moov, 'mvex').data).where((b) => b.type == 'trex' && b.data.getUint32(4) == _id).firstOrNull;
     if (trex != null) {
@@ -207,6 +222,9 @@ final class _Track {
   final List<_Box> _moov;
   late final int _movieTimescale;
   late final int _mediaTimescale;
+
+  /// How long the moov says the audio is, in the media's timescale; 0 when it doesn't.
+  late final int _declared;
   late final int _id;
   List<_Edit> _edits = const [];
   int? _defaultDescription;
@@ -219,26 +237,13 @@ final class _Track {
   final _sttsCounts = <int>[];
   final _sttsDeltas = <int>[];
   var _duration = 0;
-  int? _decodeStart;
+
+  /// When the first sample starts.
+  var _decodeStart = 0;
 
   /// Adds the samples of the moof at [moofOffset] in the file.
   void fragment(ByteData moof, int moofOffset) {
-    final trafs = <_Box>[];
-    for (final box in _children(moof)) {
-      switch (box.type) {
-        case 'mfhd':
-          break;
-        case 'traf':
-          trafs.add(box);
-        default:
-          throw FormatException('${box.type} in moof');
-      }
-    }
-    if (trafs.length != 1) throw FormatException('${trafs.length} tracks in a fragment');
-    final traf = _children(trafs.single.data);
-    for (final box in traf) {
-      if (!const {'tfhd', 'tfdt', 'trun'}.contains(box.type)) throw FormatException('${box.type} in traf');
-    }
+    final traf = _children(_one(_children(moof), 'traf').data);
 
     // tfhd: where the data is, and this fragment's defaults.
     final tfhd = _one(traf, 'tfhd').data;
@@ -256,13 +261,9 @@ final class _Track {
     final defaultFlags = tfhdFlags & 0x20 != 0 ? field32() : _defaultFlags;
     if (description == null || description == 0) throw const FormatException('no sample description');
 
-    // tfdt: the fragments must follow one another without gaps.
+    // tfdt: when the fragment starts; without one, where the last one ended.
     final tfdt = traf.where((b) => b.type == 'tfdt').firstOrNull?.data;
-    if (tfdt != null) {
-      final time = tfdt.getUint8(0) == 1 ? tfdt.getUint64(4) : tfdt.getUint32(4);
-      _decodeStart ??= time;
-      if (time != _decodeStart! + _duration) throw FormatException('fragment at $time, expected ${_decodeStart! + _duration}');
-    }
+    if (tfdt != null) _reach(tfdt.getUint8(0) == 1 ? tfdt.getUint64(4) : tfdt.getUint32(4));
 
     var next = base;
     for (final trun in traf.where((b) => b.type == 'trun').map((b) => b.data)) {
@@ -281,25 +282,59 @@ final class _Track {
         if (duration == null || size == null) throw const FormatException('sample without a duration or size');
         // is_non_sync_sample: every AAC sample is a sync sample, so there is no stss.
         if ((sampleFlags ?? 0) & 0x10000 != 0) throw const FormatException('non-sync sample');
-        _sizes.add(size);
-        if (_sttsDeltas.isNotEmpty && _sttsDeltas.last == duration) {
-          _sttsCounts.last++;
-        } else {
-          _sttsCounts.add(1);
-          _sttsDeltas.add(duration);
-        }
-        _duration += duration;
+        _sample(size, duration);
         length += size;
       }
-      if (count > 0) runs.add((offset: offset, length: length, count: count, description: description));
+      if (count > 0) runs.add((offset: offset, length: length, count: count, description: description, silence: null));
       next = offset + length;
     }
+  }
+
+  void _sample(int size, int duration) {
+    _sizes.add(size);
+    if (_sttsDeltas.isNotEmpty && _sttsDeltas.last == duration) {
+      _sttsCounts.last++;
+    } else {
+      _sttsCounts.add(1);
+      _sttsDeltas.add(duration);
+    }
+    _duration += duration;
+  }
+
+  /// The next fragment starts at [time], after a gap when that's past the
+  /// samples before it. YouTube rounds some of these times, so one can be a
+  /// tick off either way: what is nearer to no gap than to a sample's is none.
+  /// A gap is filled with silence, so that what follows, chapters and
+  /// YouTube's picture too, stays at its time. ISO/IEC 14496-12 (8.8.12) would
+  /// have the last sample last until then, which AVFoundation doesn't heed: it
+  /// plays on at once.
+  void _reach(int time) {
+    if (_sizes.isEmpty) {
+      _decodeStart = time;
+      return;
+    }
+    final end = _decodeStart + _duration;
+    final gap = time - end;
+    final sample = _sttsDeltas.first;
+    if (gap == 0 || gap.abs() * 2 < sample) return;
+    if (gap < 0) throw FormatException('fragment at $time, in the samples up to $end');
+    if (sample == 0 || gap > _longestGap * _mediaTimescale || _declared > 0 && time > _decodeStart + _declared) {
+      throw FormatException('fragment at $time, long after $end');
+    }
+    final description = runs.last.description;
+    final silence = _silence(_one(_stblOf(_moov), 'stsd').data, description);
+    final count = (gap + sample ~/ 2) ~/ sample;
+    for (var i = 0; i < count; i++) {
+      _sample(silence.length, sample);
+    }
+    runs.add((offset: 0, length: silence.length * count, count: count, description: description, silence: silence));
+    _log.info('Filled $gap ticks from $end with $count silent samples');
   }
 
   /// Throws unless every run of samples lies inside an mdat.
   void checkInside(List<(int, int)> mdats) {
     var m = 0;
-    for (final run in runs) {
+    for (final run in runs.where((run) => run.silence == null)) {
       if (m < mdats.length && run.offset < mdats[m].$1) m = 0;
       while (m < mdats.length && mdats[m].$2 <= run.offset) {
         m++;
@@ -506,6 +541,69 @@ Uint8List _elst(List<_Edit> edits) {
       ..setUint32(24 + i * 20, 0x10000);
   }
   return _box('elst', [Uint8List.sublistView(elst)]);
+}
+
+/// What the stbl of [moov]'s only track holds.
+List<_Box> _stblOf(List<_Box> moov) {
+  final mdia = _children(_one(_children(_one(moov, 'trak').data), 'mdia').data);
+  return _children(_one(_children(_one(mdia, 'minf').data), 'stbl').data);
+}
+
+/// A silent sample for the AAC of [stsd]'s [description]th entry.
+Uint8List _silence(ByteData stsd, int description) {
+  final entries = _children(ByteData.sublistView(stsd, 8));
+  if (description > entries.length) throw FormatException('no sample description $description');
+  // An audio sample entry's boxes come after its 28 bytes of fields
+  // (ISO/IEC 14496-12, 12.2.3).
+  final esds = _one(_children(ByteData.sublistView(entries[description - 1].data, 28)), 'esds').data;
+  // AudioSpecificConfig (ISO/IEC 14496-3, 1.6.2.1): five bits of object type,
+  // four of sampling frequency, four of channels.
+  final config = _decoderConfig(esds);
+  final object = config.getUint8(0) >> 3;
+  final bits = config.getUint16(0);
+  return switch ((object, bits >> 7 & 15, bits >> 3 & 15)) {
+    // AAC-LC with its frequency in the table. As hls.js has them.
+    (2, < 15, 1) => _hex('00c800802380'),
+    (2, < 15, 2) => _hex('210049900219002380'),
+    (_, final frequency, final channels) =>
+      throw FormatException('a gap in AAC object $object, frequency $frequency, channels $channels'),
+  };
+}
+
+/// The DecoderSpecificInfo of [esds] (ISO/IEC 14496-1, 7.2.6).
+ByteData _decoderConfig(ByteData esds) {
+  var at = 4;
+  while (at < esds.lengthInBytes) {
+    final tag = esds.getUint8(at++);
+    var length = 0;
+    int byte;
+    do {
+      byte = esds.getUint8(at++);
+      length = length << 7 | byte & 0x7f;
+    } while (byte & 0x80 != 0);
+    switch (tag) {
+      case 0x03: // ES_Descriptor, whose flags say which fields come first.
+        final flags = esds.getUint8(at + 2);
+        at += 3;
+        if (flags & 0x80 != 0) at += 2;
+        if (flags & 0x40 != 0) at += 1 + esds.getUint8(at);
+        if (flags & 0x20 != 0) at += 2;
+      case 0x04: // DecoderConfigDescriptor
+        at += 13;
+      case 0x05:
+        return ByteData.sublistView(esds, at, at + length);
+      default:
+        at += length;
+    }
+  }
+  throw const FormatException('no AAC configuration');
+}
+
+/// The duration of [mdhd]; 0 when it's unknown (all ones).
+int _durationOf(ByteData mdhd) {
+  if (mdhd.getUint8(0) == 1) return max(mdhd.getInt64(24), 0);
+  final duration = mdhd.getUint32(16);
+  return duration == 0xffffffff ? 0 : duration;
 }
 
 /// The 32-bit field after a full box's two times: mvhd's and mdhd's

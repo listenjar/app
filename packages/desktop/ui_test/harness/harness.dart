@@ -248,11 +248,12 @@ final class YouTube {
   const YouTube();
 
   /// Makes a playlist of [videos], whose [id] (PL…) no other test may have.
-  Future<void> playlist(String id, List<({String id, String title})> videos) =>
+  /// [audio], one of youtube-web-mock's audioFixtures, is all the media they have.
+  Future<void> playlist(String id, List<({String id, String title})> videos, {String? audio}) =>
       _control(Uri.http('127.0.0.1:${env.Address.youtube.port}', '/__mock__/playlist'), {
         'id': id,
         'pages': [
-          [for (final v in videos) {'id': v.id, 'title': v.title}],
+          [for (final v in videos) {'id': v.id, 'title': v.title, 'media_fixture': ?audio}],
         ],
       });
 
