@@ -21,6 +21,7 @@ import 'migrations.dart';
 
 import 'rss.dart';
 import 'video.dart' show showsPictures;
+import 'youtube.dart' show LiveState;
 
 /// What a show in the library is.
 enum PodcastKind {
@@ -43,7 +44,7 @@ enum PodcastKind {
 }
 
 /// A video a YouTube playlist or channel lists, as the library keeps it.
-typedef YouTubeVideo = ({String id, String title, int? seconds});
+typedef YouTubeVideo = ({String id, String title, int? seconds, String? channelId, String? channel, LiveState? live});
 
 /// A show the listener follows.
 final class Podcast {
@@ -69,6 +70,8 @@ final class Podcast {
     required this.appleId,
     required this.appleCheckedAt,
     required this.watch,
+    required this.channelId,
+    required this.tabs,
   });
 
   final int id;
@@ -115,6 +118,27 @@ final class Podcast {
 
   /// Its tab in Now Playing, as the listener last left it: video, or audio.
   final bool watch;
+
+  /// The channel whose YouTube playlist it is, once YouTube said; null for an
+  /// album, which is nobody's.
+  final String? channelId;
+
+  /// The tabs of a YouTube channel's page, once YouTube said.
+  final Set<ChannelTab>? tabs;
+
+  /// The YouTube video, playlist or channel it is, on this device or as a
+  /// feed Listenjar hosts; null for any other.
+  YouTubeLink? get source => switch (kind) {
+    PodcastKind.youtube || PodcastKind.youtubeFeed => parseYouTubeLink(feedUrl),
+    PodcastKind.rss when cloudFeedId != null => parseYouTubeLink(link ?? ''),
+    _ => null,
+  };
+
+  bool get isChannel => source?.kind == SourceKind.channel;
+
+  /// The channel and the tab of its page that it lists, one YouTube keeps as
+  /// a playlist: only looked at, and shown on that page.
+  (String, ChannelTab)? get tabOf => followed || kind != PodcastKind.youtubeFeed ? null : tabOfList(source?.id ?? '');
 
   /// A single YouTube video kept as a show of its own.
   bool get isYouTube => kind == PodcastKind.youtube;
@@ -166,7 +190,13 @@ final class PodcastEpisode {
     required this.alternates,
     required this.videoPath,
     required this.downloadVideo,
+    required this.downloadId,
     required this.hosted,
+    required this.sourceUrl,
+    required this.channelId,
+    required this.channel,
+    required this.live,
+    required this.startsAt,
   });
 
   final int id;
@@ -211,8 +241,30 @@ final class PodcastEpisode {
   /// Its download is to have the picture.
   final bool downloadVideo;
 
+  /// The episode whose download this is: itself, or the same YouTube video in
+  /// another show. One download for all of them.
+  final int downloadId;
+
   /// In a show that Listenjar hosts for this listener.
   final bool hosted;
+
+  /// What it was made from, in a show made of sources
+  /// ([canonicalSourceUrl]): a YouTube video. The same in another show has
+  /// the same place in it, played or not, and the same download.
+  final String? sourceUrl;
+
+  /// The YouTube channel it's from, where YouTube said.
+  final String? channelId;
+  final String? channel;
+
+  /// It can't play yet.
+  final LiveState? live;
+
+  /// When a stream still to come is to start, once its page said.
+  final DateTime? startsAt;
+
+  /// Whether [other] is this episode, here or in another show.
+  bool same(PodcastEpisode? other) => other != null && (other.id == id || sourceUrl != null && other.sourceUrl == sourceUrl);
 
   /// Where the episode comes from, as a line under its title: its show, or
   /// for a YouTube video that is a show of its own, the channel.
@@ -485,7 +537,7 @@ final class Library extends ChangeNotifier {
   void _load() {
     _podcasts = _db.select('''
       select p.*,
-        (select count(*) from episodes e where e.podcast_id = p.id and e.played = 0) as unplayed,
+        (select count(*) from episodes e where e.podcast_id = p.id and e.played = 0 and e.live is null) as unplayed,
         (select max(published_at) from episodes e where e.podcast_id = p.id) as latest_at
       from podcasts p
       order by coalesce(latest_at, p.subscribed_at) desc
@@ -552,6 +604,11 @@ final class Library extends ChangeNotifier {
     appleId: r['apple_id'] as int?,
     appleCheckedAt: _time(r['apple_checked_at']),
     watch: r['watch'] != 0,
+    channelId: r['channel_id'] as String?,
+    tabs: switch (r['tabs']) {
+      final String tabs => {for (final name in tabs.split(' ')) ...ChannelTab.values.where((t) => t.name == name)},
+      _ => null,
+    },
   );
 
   /// A stored duration: whole seconds, negative for none.
@@ -565,10 +622,20 @@ final class Library extends ChangeNotifier {
   static const _episodeColumns = '''
     e.id, e.podcast_id, e.guid, e.title, e.published_at, e.duration_ms, e.audio_url, e.audio_type,
     e.audio_bytes, e.artwork_url, e.apple_artwork_url, e.link, e.youtube_id, e.season, e.number, e.position_ms, e.played,
-    e.download_path, e.download_state, e.download_progress, e.download_error,
-    e.alternates, e.video_path, e.download_video,
+    d.id as download_id, d.download_path, d.download_state, d.download_progress, d.download_error,
+    e.alternates, d.video_path, d.download_video,
+    e.source_url, e.channel_id, e.channel, e.live, e.starts_at,
     p.title as podcast_title, p.author as podcast_author, p.artwork_url as podcast_artwork_url,
     p.cloud_feed_id is not null as hosted
+  ''';
+
+  /// The shows of the episodes `e`, and the episodes `d` whose downloads
+  /// theirs are: their own, else the same video's in another show.
+  static const _joined = '''
+    join podcasts p on p.id = e.podcast_id
+    join episodes d on d.id = case when e.source_url is null or e.download_state != 'none' then e.id else coalesce(
+      (select s.id from episodes s where s.source_url = e.source_url and s.download_state != 'none' order by s.id limit 1), e.id
+    ) end
   ''';
 
   static PodcastEpisode _episode(Row r) => PodcastEpisode(
@@ -605,13 +672,21 @@ final class Library extends ChangeNotifier {
     },
     videoPath: r['video_path'] as String?,
     downloadVideo: r['download_video'] == 1,
+    downloadId: r['download_id'] as int,
     hosted: r['hosted'] == 1,
+    sourceUrl: r['source_url'] as String?,
+    channelId: r['channel_id'] as String?,
+    channel: r['channel'] as String?,
+    live: switch (r['live']) {
+      final String name => LiveState.values.asNameMap()[name],
+      _ => null,
+    },
+    startsAt: _time(r['starts_at']),
   );
 
   List<PodcastEpisode> _episodes(String where, [List<Object?> args = const [], String order = 'e.published_at desc, e.id desc', int? limit]) =>
     _db.select(
-      'select $_episodeColumns from episodes e join podcasts p on p.id = e.podcast_id '
-      'where $where order by $order${limit == null ? '' : ' limit $limit'}',
+      'select $_episodeColumns from episodes e $_joined where $where order by $order${limit == null ? '' : ' limit $limit'}',
       args,
     ).map(_episode).toList();
 
@@ -665,15 +740,18 @@ final class Library extends ChangeNotifier {
 
   /// [podcast]'s episodes, newest first unless [oldestFirst], or a serial
   /// show's last first unless [oldestFirst]; with a [query],
-  /// only those whose title or show notes hold every one of its words.
+  /// only those whose title or show notes hold every one of its words. What
+  /// a followed playlist or channel streams live isn't an episode until it
+  /// has ended.
   List<PodcastEpisode> episodes(int podcast, {EpisodeFilter filter = EpisodeFilter.all, bool oldestFirst = false, String query = ''}) {
     final words = query.trim().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
     final where = [
       switch (filter) {
         EpisodeFilter.all => 'e.podcast_id = ?',
         EpisodeFilter.unplayed => 'e.podcast_id = ? and e.played = 0',
-        EpisodeFilter.downloaded => "e.podcast_id = ? and e.download_state != 'none'",
+        EpisodeFilter.downloaded => "e.podcast_id = ? and d.download_state != 'none'",
       },
+      "(e.live is null or p.followed is 0 or p.kind in ('youtube', 'own'))",
       for (final _ in words) r"(e.title like ? escape '\' or e.description like ? escape '\')",
     ].join(' and ');
     final args = <Object?>[
@@ -728,12 +806,18 @@ final class Library extends ChangeNotifier {
   /// Unplayed episodes of the shows the listener follows, newest first:
   /// what's new.
   List<PodcastEpisode> latest({int limit = 100}) =>
-    _episodes('e.played is 0 and p.followed is 1', const [], 'e.published_at desc, e.id desc', limit);
+    _episodes('e.played is 0 and p.followed is 1 and e.live is null', const [], 'e.published_at desc, e.id desc', limit);
 
   /// Episodes of the shows the listener follows that they stopped partway
-  /// through, most recent first. Not a video or a show they only looked at.
-  List<PodcastEpisode> inProgress({int limit = 20}) =>
-    _episodes('e.played is 0 and e.position_ms > 0 and p.followed is 1', const [], 'e.played_at desc, e.id desc', limit);
+  /// through, most recent first; a video in several, once. Not a video or a
+  /// show they only looked at.
+  List<PodcastEpisode> inProgress({int limit = 20}) {
+    final seen = <String>{};
+    return [
+      for (final e in _episodes('e.played is 0 and e.position_ms > 0 and p.followed is 1', const [], 'e.played_at desc, e.id desc', limit * 2))
+        if (e.sourceUrl == null || seen.add(e.sourceUrl!)) e,
+    ].take(limit).toList();
+  }
 
   /// Every download, finished or not, newest first.
   List<PodcastEpisode> downloads() => _episodes("e.download_state != 'none'", const [], 'e.added_at desc, e.id desc');
@@ -741,12 +825,40 @@ final class Library extends ChangeNotifier {
   /// The episodes in Up Next, in order.
   List<PodcastEpisode> get queue {
     return _db.select(
-      'select $_episodeColumns from queue q join episodes e on e.id = q.episode_id '
-      'join podcasts p on p.id = e.podcast_id order by q.position',
+      'select $_episodeColumns from queue q join episodes e on e.id = q.episode_id $_joined order by q.position',
     ).map(_episode).toList();
   }
 
-  bool queued(int episode) => _db.select('select 1 from queue where episode_id = ?', [episode]).isNotEmpty;
+  /// The episodes that are [episode]: itself, and the same video in other
+  /// shows.
+  static const _same = '''
+    select s.id from episodes s join episodes o on o.id = ? and (s.id = o.id or s.source_url = o.source_url)
+  ''';
+
+  /// The sources of [podcast]'s episodes.
+  static const _sourcesOf = 'select source_url from episodes where podcast_id = ? and source_url is not null';
+
+  /// Brings the episodes made from [sources], a query of source URLs, in
+  /// step: where the listener is in one, and whether they played it, is the
+  /// same in every show that has it, as they played it last. Run after
+  /// anything that adds such episodes or moves the listener's place in them.
+  static void _share(Database db, String sources, List<Object?> args) => db.execute('''
+    update episodes set (position_ms, played, played_at) = (
+      select s.position_ms, s.played, s.played_at from episodes s
+      where s.source_url = episodes.source_url and s.played_at is not null
+      order by s.played_at desc, s.id limit 1
+    )
+    where source_url in ($sources) and exists (
+      select 1 from episodes s
+      where s.source_url = episodes.source_url and s.played_at > coalesce(episodes.played_at, 0)
+    )
+  ''', args);
+
+  /// [podcast]'s episodes took places from elsewhere: so do the same videos
+  /// in other shows.
+  void sharePlaces(int podcast) => _share(_db, _sourcesOf, [podcast]);
+
+  bool queued(int episode) => _db.select('select 1 from queue where episode_id in ($_same)', [episode]).isNotEmpty;
 
   // Following.
 
@@ -846,6 +958,7 @@ final class Library extends ChangeNotifier {
           if (source != null) bySource[source] = e.guid;
         }
       }
+      if (keyed) _share(_db, _sourcesOf, [podcast]);
       _db.execute('commit');
     } catch (_) {
       _db.execute('rollback');
@@ -945,10 +1058,13 @@ final class Library extends ChangeNotifier {
     required String videoId,
     required String title,
     required String channel,
+    String? channelId,
     required String? artworkUrl,
     required Duration? duration,
     required String description,
     required DateTime? publishedAt,
+    LiveState? live,
+    DateTime? startsAt,
   }) {
     final url = _watchUrl(videoId);
     final now = DateTime.now().millisecondsSinceEpoch;
@@ -959,15 +1075,61 @@ final class Library extends ChangeNotifier {
     ''', [url, title, channel, description, artworkUrl, url, now, now, follow ? 1 : 0]);
     final id = _db.select('select id from podcasts where feed_url = ?', [url]).first['id'] as int;
     _db.execute('''
-      insert into episodes (podcast_id, guid, title, description, published_at, duration_ms, artwork_url, link, youtube_id, added_at, source_url)
-      values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      insert into episodes (podcast_id, guid, title, description, published_at, duration_ms, artwork_url, link, youtube_id, added_at,
+        source_url, channel_id, channel, live, starts_at)
+      values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       on conflict (podcast_id, guid) do update set
         description = case when episodes.description = '' then excluded.description else episodes.description end,
-        published_at = coalesce(episodes.published_at, excluded.published_at)
-    ''', [id, 'yt:$videoId', title, description, publishedAt?.millisecondsSinceEpoch, duration?.inMilliseconds, artworkUrl, url, videoId, now, url]);
+        published_at = coalesce(episodes.published_at, excluded.published_at),
+        channel_id = coalesce(excluded.channel_id, episodes.channel_id), channel = coalesce(excluded.channel, episodes.channel)
+    ''', [
+      id, 'yt:$videoId', title, description, publishedAt?.millisecondsSinceEpoch, duration?.inMilliseconds, artworkUrl, url, videoId,
+      now, url, channelId, channelId == null ? null : channel, live?.name, startsAt?.millisecondsSinceEpoch,
+    ]);
+    _share(_db, _sourcesOf, [id]);
     _changed();
     return podcast(id)!;
   }
+
+  /// What the video [id]'s own page on YouTube says of it, kept wherever it
+  /// is. A single video kept as a show takes its name and channel too.
+  void youtubeVideoSaid(
+    String id, {
+    required String title,
+    required String? channel,
+    required String? channelId,
+    required String description,
+    required DateTime? publishedAt,
+    required Duration? duration,
+    required LiveState? live,
+    required DateTime? startsAt,
+  }) {
+    final url = _watchUrl(id);
+    _db
+      ..execute('''
+        update episodes set
+          channel_id = coalesce(?, channel_id), channel = coalesce(?, channel), live = ?, starts_at = ?,
+          duration_ms = coalesce(duration_ms, ?),
+          description = case when description = '' then ? else description end,
+          published_at = coalesce(published_at, ?)
+        where source_url is ? and youtube_id is not null
+      ''', [
+        channelId, channelId == null ? null : channel, live?.name, startsAt?.millisecondsSinceEpoch,
+        duration?.inMilliseconds, description, publishedAt?.millisecondsSinceEpoch, url,
+      ])
+      ..execute('''
+        update episodes set title = ? where source_url is ? and podcast_id in (select id from podcasts where kind is 'youtube')
+      ''', [title, url])
+      ..execute('''
+        update podcasts set title = ?, author = coalesce(?, author), description = case when description = '' then ? else description end
+        where kind is 'youtube' and feed_url is ?
+      ''', [title, channel, description, url]);
+    _changed();
+  }
+
+  /// The single videos in the library, followed or made into podcasts of the
+  /// listener's own, that couldn't play yet.
+  List<PodcastEpisode> waiting() => _episodes("e.live is not null and p.followed is 1 and p.kind in ('youtube', 'own')");
 
   /// What YouTube says of [episode]'s video, once played or downloaded:
   /// its description and date where the episode has none, as for a video
@@ -1008,15 +1170,23 @@ final class Library extends ChangeNotifier {
 
   /// The YouTube playlist or channel at [url] as a show to look at, not
   /// followed, with what is known of it and no videos yet ([listed]); the
-  /// show already there, followed or not.
-  Podcast openYouTubeFeed({required String url, required String title, required String author, required String? artworkUrl, required bool numbered}) {
+  /// show already there, followed or not. A tab of a channel's is one too
+  /// ([Podcast.tabOf]).
+  Podcast openYouTubeFeed({
+    required String url,
+    required String title,
+    required String author,
+    required String? artworkUrl,
+    required bool numbered,
+    String? channelId,
+  }) {
     final now = DateTime.now().millisecondsSinceEpoch;
     // Looked at again, it's kept from now.
     _db.execute('''
-      insert into podcasts (feed_url, kind, title, author, artwork_url, link, subscribed_at, followed, serial)
-      values (?, 'youtubeFeed', ?, ?, ?, ?, ?, 0, ?)
+      insert into podcasts (feed_url, kind, title, author, artwork_url, link, subscribed_at, followed, serial, channel_id)
+      values (?, 'youtubeFeed', ?, ?, ?, ?, ?, 0, ?, ?)
       on conflict (feed_url) do update set subscribed_at = excluded.subscribed_at where followed = 0
-    ''', [url, title, author, artworkUrl, url, now, numbered ? 1 : 0]);
+    ''', [url, title, author, artworkUrl, url, now, numbered ? 1 : 0, channelId]);
     final id = _db.select('select id from podcasts where feed_url = ?', [url]).first['id'] as int;
     _changed();
     return podcast(id)!;
@@ -1024,12 +1194,21 @@ final class Library extends ChangeNotifier {
 
   /// What YouTube says of [podcast], a playlist or channel only looked at
   /// so far; what isn't given, and artwork it has, stays.
-  void describeYouTubeFeed(int podcast, {String? title, String? author, String? description, String? artworkUrl}) {
+  void describeYouTubeFeed(
+    int podcast, {
+    String? title,
+    String? author,
+    String? description,
+    String? artworkUrl,
+    String? channelId,
+    Set<ChannelTab>? tabs,
+  }) {
     _db.execute('''
       update podcasts set title = coalesce(?, title), author = coalesce(?, author),
-        description = coalesce(?, description), artwork_url = coalesce(artwork_url, ?)
+        description = coalesce(?, description), artwork_url = coalesce(artwork_url, ?),
+        channel_id = coalesce(?, channel_id), tabs = coalesce(?, tabs)
       where id = ?
-    ''', [title, author, description, artworkUrl, podcast]);
+    ''', [title, author, description, artworkUrl, channelId, tabs?.map((t) => t.name).join(' '), podcast]);
     _changed();
   }
 
@@ -1056,27 +1235,40 @@ final class Library extends ChangeNotifier {
           ..execute('update episodes set place = place + $_unlisted, number = number + $_unlisted where $gone and place < $_unlisted', [podcast, ids]);
       }
       final insert = _db.prepare('''
-        insert into episodes (podcast_id, guid, title, duration_ms, link, youtube_id, added_at, source_url, number, place)
-        values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        insert into episodes (podcast_id, guid, title, duration_ms, link, youtube_id, added_at, source_url, number, place, channel_id, channel, live)
+        values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         on conflict (podcast_id, guid) do update set
           title = excluded.title, duration_ms = coalesce(excluded.duration_ms, duration_ms),
-          number = excluded.number, place = excluded.place
+          number = excluded.number, place = excluded.place,
+          channel_id = coalesce(excluded.channel_id, channel_id), channel = coalesce(excluded.channel, channel),
+          live = excluded.live, starts_at = iif(excluded.live is 'upcoming', starts_at, null)
       ''');
       for (final (i, v) in videos.indexed) {
         final url = _watchUrl(v.id);
         final place = from + i;
         insert.execute([
           podcast, 'yt:${v.id}', v.title, v.seconds == null ? null : v.seconds! * 1000, url, v.id, now, url,
-          numbered ? place + 1 : null, place,
+          numbered ? place + 1 : null, place, v.channelId, v.channel, v.live?.name,
         ]);
+        _ended(v, url);
       }
       insert.close();
+      _share(_db, _sourcesOf, [podcast]);
       _db.execute('commit');
     } catch (_) {
       _db.execute('rollback');
       rethrow;
     }
     _changed();
+  }
+
+  /// [v], listed as one that plays, was live elsewhere here.
+  void _ended(YouTubeVideo v, String url) {
+    if (v.live != null) return;
+    _db.execute(
+      "update episodes set live = null, starts_at = null where source_url = ? and live is not null and podcast_id in (select id from podcasts where kind in ('youtube', 'own'))",
+      [url],
+    );
   }
 
   /// Added to the place of a video the listing hasn't come to again.
@@ -1094,33 +1286,59 @@ final class Library extends ChangeNotifier {
   /// videos found later are dated when they turned up, so they count as
   /// new. A playlist's
   /// ([numbered]) are numbered in its order, from 1, every time, and the
-  /// show is serial: it lists them as the playlist does.
-  List<PodcastEpisode> youtubeFeedRefreshed(int podcast, {required String? title, required String? artworkUrl, required List<YouTubeVideo> videos, required bool dated, required bool numbered}) {
+  /// show is serial: it lists them as the playlist does. Live ones come once
+  /// they ended.
+  List<PodcastEpisode> youtubeFeedRefreshed(
+    int podcast, {
+    required String? title,
+    required String? artworkUrl,
+    String? author,
+    String? channelId,
+    required List<YouTubeVideo> videos,
+    required bool dated,
+    required bool numbered,
+  }) {
     final now = DateTime.now().millisecondsSinceEpoch;
     final added = <int>[];
     var moved = false;
     _db.execute('begin');
     try {
       _db.execute(
-        'update podcasts set title = coalesce(?, title), artwork_url = coalesce(?, artwork_url), refreshed_at = ?, refresh_error = null, serial = ? where id = ?',
-        [title, artworkUrl, now, numbered ? 1 : 0, podcast],
+        'update podcasts set title = coalesce(?, title), artwork_url = coalesce(?, artwork_url), author = coalesce(?, author), '
+        'channel_id = coalesce(?, channel_id), refreshed_at = ?, refresh_error = null, serial = ? where id = ?',
+        [title, artworkUrl, author, channelId, now, numbered ? 1 : 0, podcast],
       );
       // Oldest first, so the newest gets the highest id and lists first.
       for (final (i, v) in videos.indexed.toList().reversed) {
         final url = _watchUrl(v.id);
+        if (v.live case final live?) {
+          // Looked at before it was followed, it may be here.
+          _db.execute('update episodes set live = ? where podcast_id = ? and source_url = ?', [live.name, podcast, url]);
+          continue;
+        }
+        _ended(v, url);
         // A video the show has already, uploaded to its Listenjar feed
         // under the feed's guid, is the same episode: one per source.
         final rows = _db.select('''
-          insert into episodes (podcast_id, guid, title, published_at, duration_ms, link, youtube_id, played, added_at, source_url, number, place)
-          values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          insert into episodes (podcast_id, guid, title, published_at, duration_ms, link, youtube_id, played, added_at, source_url, number, place, channel_id, channel)
+          values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           on conflict do nothing
           returning id
         ''', [
           podcast, 'yt:${v.id}', v.title, dated ? now : null, v.seconds == null ? null : v.seconds! * 1000, url, v.id,
-          !dated && i >= _newestCount ? 1 : 0, now, url, numbered ? i + 1 : null, dated ? null : i,
+          !dated && i >= _newestCount ? 1 : 0, now, url, numbered ? i + 1 : null, dated ? null : i, v.channelId, v.channel,
         ]);
+        // The stream it was when last looked at has ended.
+        final ended = rows.isNotEmpty ? const <Row>[] : _db.select('''
+          update episodes set live = null, starts_at = null, duration_ms = coalesce(?, duration_ms), added_at = ?,
+            published_at = coalesce(?, published_at), number = ?, place = case when ? then null else place end
+          where podcast_id = ? and source_url = ? and live is not null
+          returning id
+        ''', [v.seconds == null ? null : v.seconds! * 1000, now, dated ? now : null, numbered ? i + 1 : null, dated ? 1 : 0, podcast, url]);
         if (rows.isNotEmpty) {
           added.add(rows.first['id'] as int);
+        } else if (dated && ended.isNotEmpty) {
+          added.add(ended.first['id'] as int);
         } else if (!dated) {
           // Looked at before it was followed.
           _db.execute('''
@@ -1134,6 +1352,7 @@ final class Library extends ChangeNotifier {
         }
       }
       if (added.isNotEmpty || moved) _changedNow(podcast, now);
+      _share(_db, _sourcesOf, [podcast]);
       _db.execute('commit');
     } catch (_) {
       _db.execute('rollback');
@@ -1166,7 +1385,7 @@ final class Library extends ChangeNotifier {
   /// Played from search and not in the library until now, it is that same
   /// episode: where the listener is in it, its download and its place in Up
   /// Next come along, and it plays on.
-  PodcastEpisode? addOwnVideo(int podcast, {required String videoId, required String title, Duration? duration, DateTime? addedAt}) {
+  PodcastEpisode? addOwnVideo(int podcast, {required String videoId, required String title, Duration? duration, DateTime? addedAt, LiveState? live}) {
     final now = DateTime.now().millisecondsSinceEpoch;
     final added = addedAt?.millisecondsSinceEpoch ?? now;
     final url = _watchUrl(videoId);
@@ -1183,12 +1402,13 @@ final class Library extends ChangeNotifier {
         _db.execute('delete from podcasts where id is ($lookedUp)', [url]);
       } else {
         rows = _db.select('''
-          insert into episodes (podcast_id, guid, title, published_at, duration_ms, link, youtube_id, added_at, source_url)
-          values (?, ?, ?, ?, ?, ?, ?, ?, ?)
+          insert into episodes (podcast_id, guid, title, published_at, duration_ms, link, youtube_id, added_at, source_url, live)
+          values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           on conflict do nothing
           returning id
-        ''', [podcast, 'yt:$videoId', title, added, duration?.inMilliseconds, url, videoId, now, url]);
+        ''', [podcast, 'yt:$videoId', title, added, duration?.inMilliseconds, url, videoId, now, url, live?.name]);
       }
+      _share(_db, _sourcesOf, [podcast]);
       _db.execute('commit');
     } catch (_) {
       _db.execute('rollback');
@@ -1316,6 +1536,7 @@ final class Library extends ChangeNotifier {
     try {
       _db.execute('update podcasts set cloud_feed_id = ? where id = ?', [feedId, podcast]);
       final files = feedId == null ? const <String>[] : _keySources(_db, podcast);
+      _share(_db, _sourcesOf, [podcast]);
       _db.execute('commit');
       for (final path in files) {
         File('${directory.path}/$path').delete().ignore();
@@ -1343,6 +1564,7 @@ final class Library extends ChangeNotifier {
       'update episodes set position_ms = ?, played_at = max(?, coalesce(played_at, 0) + 1) where id = ? and position_ms is not ?',
       [position.inMilliseconds, DateTime.now().millisecondsSinceEpoch, episode, position.inMilliseconds],
     );
+    _share(_db, 'select source_url from episodes where id = ? and source_url is not null', [episode]);
     if (notify) _changed();
   }
 
@@ -1355,7 +1577,15 @@ final class Library extends ChangeNotifier {
       'where (played is not ? or position_ms is not 0) and id in (${List.filled(ids.length, '?').join(',')})',
       [mark, DateTime.now().millisecondsSinceEpoch, mark, ...ids],
     );
-    if (played) _db.execute('delete from queue where episode_id in (${List.filled(ids.length, '?').join(',')})', ids);
+    _share(_db, 'select source_url from episodes where source_url is not null and id in (${List.filled(ids.length, '?').join(',')})', ids);
+    if (played) {
+      _db.execute('''
+        delete from queue where episode_id in (
+          select s.id from episodes s join episodes o on o.id in (${List.filled(ids.length, '?').join(',')})
+            and (s.id = o.id or s.source_url = o.source_url)
+        )
+      ''', ids);
+    }
     _changed();
   }
 
@@ -1379,6 +1609,8 @@ final class Library extends ChangeNotifier {
   /// Puts [episode] first in Up Next.
   void playNext(int episode) {
     final first = _db.select('select min(position) as p from queue').first['p'] as num?;
+    // In another show's place.
+    _db.execute('delete from queue where episode_id in ($_same) and episode_id is not ?', [episode, episode]);
     _db.execute(
       'insert into queue (episode_id, position) values (?, ?) on conflict (episode_id) do update set position = excluded.position',
       [episode, (first ?? 1) - 1],
@@ -1390,13 +1622,14 @@ final class Library extends ChangeNotifier {
   void playLast(Iterable<int> episodes) {
     var last = (_db.select('select max(position) as p from queue').first['p'] as num?) ?? 0;
     for (final id in episodes) {
+      if (queued(id)) continue;
       _db.execute('insert into queue (episode_id, position) values (?, ?) on conflict (episode_id) do nothing', [id, ++last]);
     }
     _changed();
   }
 
   void dequeue(int episode) {
-    _db.execute('delete from queue where episode_id = ?', [episode]);
+    _db.execute('delete from queue where episode_id in ($_same)', [episode]);
     _changed();
   }
 
@@ -1428,6 +1661,8 @@ final class Library extends ChangeNotifier {
 
   // Downloads.
 
+  /// Says how the download of [episode] itself goes, not of the same video's
+  /// in another show ([PodcastEpisode.downloadId]).
   void setDownload(
     int episode,
     DownloadState state, {
@@ -1463,6 +1698,30 @@ final class Library extends ChangeNotifier {
     _changed();
   }
 
+  /// The same video as [episode], whose own download is whole, in another
+  /// show the listener follows.
+  PodcastEpisode? downloadHeir(PodcastEpisode episode) => episode.sourceUrl == null || episode.downloadState != DownloadState.done
+    ? null
+    : _episodes(
+        'e.source_url = ? and e.podcast_id is not ? and p.followed is 1 and e.youtube_id is not null',
+        [episode.sourceUrl, episode.podcastId],
+        'e.id',
+        1,
+      ).firstOrNull;
+
+  /// [from]'s download is [to]'s from now on, in the files [paths] names:
+  /// its sound's and its picture's.
+  void handDownload(int from, int to, ({String? sound, String? video}) paths) {
+    _db
+      ..execute('''
+        update episodes set download_state = o.download_state, download_path = ?, video_path = ?, download_video = o.download_video,
+          download_progress = o.download_progress, downloaded_at = o.downloaded_at
+        from episodes o where o.id = ? and episodes.id = ?
+      ''', [paths.sound, paths.video, from, to])
+      ..execute("update episodes set download_state = 'none', download_path = null, video_path = null, download_video = 0, download_progress = 0 where id = ?", [from]);
+    _changed();
+  }
+
   /// Where [episode]'s download is on this device. Paths are kept relative
   /// to [directory], which iOS moves between launches.
   File? downloadFile(PodcastEpisode episode) => switch (episode.downloadPath) {
@@ -1493,7 +1752,7 @@ final class Library extends ChangeNotifier {
     for (final r in _db.select('''
       select $_episodeColumns, e.played_at,
         max(coalesce(e.played_at, 0), coalesce(e.downloaded_at, e.added_at)) as last_used
-      from episodes e join podcasts p on p.id = e.podcast_id
+      from episodes e $_joined
       where e.download_state in ('done', 'failed') and (e.download_path is not null or e.video_path is not null)
       order by last_used, e.id
     '''))

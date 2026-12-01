@@ -318,13 +318,45 @@ final class YouTube {
 
   /// Makes a playlist of [videos], whose [id] (PL…) no other test may have.
   /// [audio], one of youtube-web-mock's audioFixtures, is all the media they have.
-  Future<void> playlist(String id, List<({String id, String title})> videos, {String? audio}) =>
+  Future<void> playlist(String id, List<({String id, String title})> videos, {String? audio}) => listing(
+    id,
+    [for (final v in videos) {'id': v.id, 'title': v.title, 'media_fixture': ?audio}],
+  );
+
+  /// Makes a playlist of [videos], each as youtube-web-mock's PlaylistVideo,
+  /// [owner]'s. Their pages say the same.
+  Future<void> listing(String id, List<Map<String, Object?>> videos, {String? title, ({String id, String name})? owner, ({String id, String name})? artist}) =>
       _control(Uri.http('127.0.0.1:${env.Address.youtube.port}', '/__mock__/playlist'), {
         'id': id,
-        'pages': [
-          [for (final v in videos) {'id': v.id, 'title': v.title, 'media_fixture': ?audio}],
-        ],
+        'title': ?title,
+        'owner': ?_owner(owner),
+        'artist': ?_owner(artist),
+        'pages': [videos],
       });
+
+  /// Makes a channel's page with [tabs], by the slugs YouTube's links end in.
+  /// No other test may have its [id], or its [handle].
+  Future<void> channel(
+    String id, {
+    required String handle,
+    required String name,
+    required List<String> tabs,
+    List<({String id, String title, bool podcast})> playlists = const [],
+    List<({String id, String title})> releases = const [],
+    List<({String id, String title})> shorts = const [],
+  }) => _control(Uri.http('127.0.0.1:${env.Address.youtube.port}', '/__mock__/channel'), {
+    'id': id,
+    'handle': handle,
+    'name': name,
+    'tabs': tabs,
+    'playlists': [
+      for (final p in playlists) {'id': p.id, 'title': p.title, 'podcast': p.podcast, 'count': '2 videos'},
+      for (final p in releases) {'id': p.id, 'title': p.title, 'release': true, 'count': '2 videos'},
+    ],
+    'shorts': [for (final v in shorts) {'id': v.id, 'title': v.title}],
+  });
+
+  static Map<String, Object?>? _owner(({String id, String name})? owner) => owner == null ? null : {'id': owner.id, 'name': owner.name};
 
   /// Makes [query] find [videos], or fail when they are null. No other test
   /// may search for it; a search nobody made fails too.

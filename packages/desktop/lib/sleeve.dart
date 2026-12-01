@@ -741,8 +741,8 @@ final class _PlayPillState extends State<PlayPill> with SingleTickerProviderStat
     return ListenableBuilder(
       listenable: player,
       builder: (context, _) {
-        final e = player.current?.id == widget.episode.id ? player.current! : widget.episode;
-        final current = player.current?.id == e.id;
+        final current = player.holds(widget.episode);
+        final e = current ? player.current! : widget.episode;
         final playing = current && player.playing;
         final loading = current && player.loading;
         if (playing) {
@@ -857,5 +857,30 @@ final class SleeveCircle extends StatelessWidget {
         ? const SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2, color: brand.accentLight))
         : GlyphIcon(icon, size: 22),
     ),
+  );
+}
+
+/// Who makes it, over its title, where that's a page to open.
+final class SleeveLink extends StatelessWidget {
+  const SleeveLink({super.key, required this.label, required this.onPressed});
+  final String label;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) => TextButton(
+    onPressed: onPressed,
+    style: TextButton.styleFrom(
+      foregroundColor: brand.accentLight,
+      padding: EdgeInsets.zero,
+      minimumSize: const Size(44, 44),
+      alignment: Alignment.centerLeft,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+      textStyle: Theme.of(context).textTheme.bodyMedium!.copyWith(fontSize: 14, fontWeight: FontWeight.w600, height: 1.3),
+    ),
+    child: Row(mainAxisSize: MainAxisSize.min, children: [
+      Flexible(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis)),
+      const SizedBox(width: 2),
+      const GlyphIcon(Glyphs.chevronRight, size: 16),
+    ]),
   );
 }

@@ -516,11 +516,20 @@ final class SyncEngine {
       }
 
       status.episodes = live.keys.where((url) => !snapshot.canRemove || present.contains(url)).length;
+      bool wanted(String id) {
+        final url = youTubeVideoUrl(id);
+        return !live.containsKey(url) && journal.skipped(_key(feed, url), _skipMemory) == null;
+      }
+
+      // Of a channel, no Shorts; the ones its feed has from before stay.
+      final shorts = source.kind == SourceRefKind.channel
+        ? await youtube.shortsAmong(source.id, snapshot.videos, known: (id) => !wanted(id), token: token)
+        : const <String>{};
       final additions = [
         for (final video in snapshot.videos)
-          if (youTubeVideoUrl(video.id) case final url
-              when !live.containsKey(url) && journal.skipped(_key(feed, url), _skipMemory) == null)
-            (video: video, number: numbers[url], episodeId: null),
+          // Live, it comes once it has ended.
+          if (video.live == null && !shorts.contains(video.id) && wanted(video.id))
+            (video: video, number: numbers[youTubeVideoUrl(video.id)], episodeId: null),
       ];
       await _transfer(feed, source.kind == SourceRefKind.channel, additions, youtube, journal, status, token);
     } on CancelledException {

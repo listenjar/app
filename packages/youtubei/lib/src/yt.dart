@@ -23,6 +23,7 @@ final class BasicInfo {
       view_count = integer(m['view_count']),
       is_live = boolean(m['is_live']),
       is_upcoming = boolean(m['is_upcoming']),
+      start_timestamp = date(m['start_timestamp']),
       is_private = boolean(m['is_private']);
   final String id;
   final String? channel_id;
@@ -34,6 +35,9 @@ final class BasicInfo {
   final int? view_count;
   final bool? is_live;
   final bool? is_upcoming;
+
+  /// When a live stream began, or is to.
+  final DateTime? start_timestamp;
   final bool? is_private;
 }
 
@@ -146,6 +150,7 @@ final class Playlist {
     : _handle = m[r'$handle']! as int,
       info = PlaylistInfo._(map(m['info'])),
       items = YTNodes.YTNode.listFromJson(m['items']),
+      shorts = YTNodes.YTNode.listFromJson(m['shorts']).whereType<YTNodes.ShortsLockupView>().toList(),
       has_continuation = boolean(m['has_continuation']) ?? false,
       is_complete = boolean(m['is_complete']) ?? false,
       page = IBrowseResponse._(map(m['page'])) {
@@ -169,6 +174,10 @@ final class Playlist {
   /// The listing in source order: PlaylistVideo and LockupView nodes, and
   /// any other node as YouTube.js parsed it.
   final List<YTNodes.YTNode> items;
+
+  /// Of its `videos`, the Shorts: a playlist of Shorts alone has them in a
+  /// grid, which YouTube.js doesn't list and [is_complete] doesn't vouch for.
+  final List<YTNodes.ShortsLockupView> shorts;
   final bool has_continuation;
 
   /// Whether every member YouTube.js read survived parsing (a fork
@@ -199,11 +208,52 @@ final class ChannelMetadata {
   final List<Thumbnail> thumbnail;
 }
 
+/// A channel's page, live in YouTube.js until this object is collected.
 final class Channel {
-  Channel._(Json m) : metadata = ChannelMetadata._(map(m['metadata']));
+  Channel._(this._yt, Json m)
+    : _handle = m[r'$handle']! as int,
+      metadata = ChannelMetadata._(map(m['metadata'])),
+      tab_urls = list(m['tab_urls']).whereType<String>().toSet() {
+    retainHandle(_yt, this, _handle);
+  }
 
   @internal
-  static Channel fromJson(Object? raw) => Channel._(map(raw));
+  static Channel fromJson(YouTubei yt, Object? raw) => Channel._(yt, map(raw));
+
+  final YouTubei _yt;
+  final int _handle;
 
   final ChannelMetadata metadata;
+
+  /// What `hasTabWithURL` answers yes to: `videos`, `shorts`, `streams`,
+  /// `playlists`…
+  final Set<String> tab_urls;
+
+  Future<Feed> getTabByURL(String url, {CancellationToken? token}) async =>
+    Feed._(_yt, map(await callYouTubei(_yt, '__bridge.getTabByURL', {'channel': _handle, 'url': url}, token: token)));
+}
+
+/// One page of a channel's tab, live in YouTube.js until this object is
+/// collected.
+final class Feed {
+  Feed._(this._yt, Json m)
+    : _handle = m[r'$handle']! as int,
+      playlists = YTNodes.YTNode.listFromJson(m['playlists']),
+      shorts = YTNodes.YTNode.listFromJson(m['shorts']).whereType<YTNodes.ShortsLockupView>().toList(),
+      has_continuation = boolean(m['has_continuation']) ?? false {
+    retainHandle(_yt, this, _handle);
+  }
+
+  final YouTubei _yt;
+  final int _handle;
+
+  /// LockupView and Playlist nodes, and others as YouTube.js parsed them.
+  final List<YTNodes.YTNode> playlists;
+
+  /// Of its `videos`, the Shorts.
+  final List<YTNodes.ShortsLockupView> shorts;
+  final bool has_continuation;
+
+  Future<Feed> getContinuation({CancellationToken? token}) async =>
+    Feed._(_yt, map(await callYouTubei(_yt, '__bridge.getFeedContinuation', {'feed': _handle}, token: token)));
 }

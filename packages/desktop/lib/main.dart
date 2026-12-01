@@ -231,11 +231,7 @@ void control(AppServices? s, Map<String, String> parameters) {
         final episode = await s.podcasts.youtubeVideo(
           link,
           token,
-          title: found.title,
-          channel: found.details.firstOrNull,
-          artworkUrl: found.thumbnailUrl,
-          description: found.description,
-          publishedAt: found.publishedAt,
+          found: found,
         );
         await player.playEpisode(episode);
       }());
@@ -257,7 +253,7 @@ void control(AppServices? s, Map<String, String> parameters) {
         ?? (throw ArgumentError('no feed ${parameters['feed']}'));
       unawaited(s.feeds.setVisibility(feed, FeedVisibility.fromJson(parameters['to'] ?? 'public')));
     case 'open':
-      // A Listenjar `feed` (an id), a `show` (an id), `settings`,
+      // A Listenjar `feed` (an id), a `show` (an id), a YouTube `link`, `settings`,
       // `nowPlaying`, `plans` (the sheet, titled by its value if any),
       // `newPodcast` (making one, as the Library's button does) or `search`.
       switch (parameters) {
@@ -265,6 +261,8 @@ void control(AppServices? s, Map<String, String> parameters) {
           appNavigation.openFeed(id);
         case {'show': final id}:
           appNavigation.openShow(int.parse(id));
+        case {'link': final url}:
+          appNavigation.openYouTube(parseYouTubeLink(url) ?? (throw ArgumentError('not a YouTube link')));
         case {'settings': _}:
           appNavigation.openSettings();
         case {'nowPlaying': _}:
@@ -278,7 +276,7 @@ void control(AppServices? s, Map<String, String> parameters) {
           // is true.
           appNavigation.openSearch(query: query, youtube: parameters['youtube'] == 'true');
         default:
-          throw ArgumentError('open what? feed, show, settings, nowPlaying, plans, newPodcast or search');
+          throw ArgumentError('open what? feed, show, link, settings, nowPlaying, plans, newPodcast or search');
       }
     case 'watch':
       // The episode's show on its Video tab, or with `to` audio, on Audio;

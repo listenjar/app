@@ -7,14 +7,26 @@ import 'package:meta/meta.dart';
 import 'engine.dart';
 import 'innertube.dart';
 import 'json.dart';
+import 'yt_nodes.dart' as YTNodes; // ignore: library_prefixes
 
 /// Formatted text. YouTube.js's runs are left out: [text] is all of them.
 final class Text {
-  const Text(this.text);
+  const Text(this.text, {this.endpoint});
   final String? text;
 
+  /// The page it leads to, when that's one to browse: a channel, a playlist.
+  final YTNodes.NavigationEndpoint? endpoint;
+
   @internal
-  static Text? fromJson(Object? raw) => raw is Map ? Text(string(raw['text'])) : null;
+  static Text? fromJson(Object? raw) => raw is Map
+    ? Text(
+        string(raw['text']),
+        endpoint: switch (YTNodes.YTNode.fromJson(raw['endpoint'])) {
+          final YTNodes.NavigationEndpoint endpoint => endpoint,
+          _ => null,
+        },
+      )
+    : null;
 
   @override
   String toString() => text ?? 'N/A';

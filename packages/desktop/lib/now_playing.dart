@@ -16,7 +16,7 @@ import 'library.dart';
 import 'marks.dart';
 import 'menu.dart';
 import 'player.dart';
-import 'shared_links.dart' show addVideoToOwnPodcast, followShow, ownPodcasts;
+import 'shared_links.dart' show addVideoToOwnPodcast, followShow, openChannelOf, ownPodcasts;
 import 'sleeve.dart' show Glass;
 import 'theme.dart' as brand;
 import 'ui.dart';
@@ -721,6 +721,7 @@ final class NowPlaying extends StatelessWidget {
 
   /// The title and the show, flush left like the rows they came from.
   Widget _identity(BuildContext context, PodcastEpisode e) {
+    final s = Services.of(context);
     final text = Theme.of(context).textTheme;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Text(e.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: text.titleLarge!.copyWith(color: brand.snow, fontSize: 20, height: 1.2)),
@@ -728,6 +729,8 @@ final class NowPlaying extends StatelessWidget {
       InkWell(
         borderRadius: BorderRadius.circular(6),
         onTap: () {
+          // A single video's channel.
+          if (s.library.podcast(e.podcastId)?.isYouTube ?? false) return unawaited(openChannelOf(context, e));
           final navigation = Navigation.of(context);
           Navigator.of(context).maybePop();
           navigation.openShow(e.podcastId);

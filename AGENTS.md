@@ -5,3 +5,4 @@
 - every key goes through [keys.dart](packages/desktop/lib/keys.dart): give a widget `Keys`, never `Shortcuts`, `CallbackShortcuts` or `Focus.onKeyEvent`
 - verify in the desktop build, for speed; build for mobile and spawn a simulator or emulator only when a check is specific to iOS or Android
 - native code outlives Dart: follow the `dart` skill's FFI rules and DEVELOPMENT.md's Native code; never give it a `NativeCallable` or `Pointer.fromFunction`, and read a package's native half before adding or upgrading it
+- never use SQLite triggers: the writes that must keep rows in step do it themselves, in [library.dart](packages/desktop/lib/library.dart)

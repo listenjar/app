@@ -33,6 +33,8 @@ release older than the bundle in use, or one that fails to evaluate, is never ru
 | [rss.dart](packages/desktop/lib/rss.dart) | Fetches and parses RSS and Atom feeds and OPML, from the address as given (`http` too, as AntennaPod does) |
 | [podcasts.dart](packages/desktop/lib/podcasts.dart) | Following, refreshing (conditional GETs) and OPML import and export |
 | [youtube_listing.dart](packages/desktop/lib/youtube_listing.dart) | A YouTube playlist or channel looked at and not followed: its videos, a page at a time as the listener scrolls |
+| [channel_tabs.dart](packages/desktop/lib/channel_tabs.dart) | A channel's tabs. Shorts and Live are playlists YouTube keeps of them, each a show of its own in the library that only the channel's page shows; Playlists and Releases are asked for and not kept |
+| [video_page.dart](packages/desktop/lib/video_page.dart) | A YouTube video's page: a show of its own single episode, described by one player request |
 | [free_plan.dart](packages/desktop/lib/free_plan.dart) | What Free may do with YouTube: the one-episode question, and the plans for queueing and downloading |
 | [directory.dart](packages/desktop/lib/directory.dart) | Search for shows and episodes, and top charts, from Apple's podcast directory, as AntennaPod uses |
 | [player.dart](packages/desktop/lib/player.dart) | What plays and what's next, behind [audio_service](https://pub.dev/packages/audio_service): the lock screen, notification, headphones and media keys |
@@ -272,10 +274,9 @@ committed [pricing](pricing) catalog, which `moon run root:pricing-sync` in the 
 
 ## Shared links
 
-A YouTube or podcast link shared to the app opens as if typed into its link field: a video is
-added as an episode (or, signed in on a paid plan, to a podcast of your choice), a playlist or
-channel goes to Listenjar Cloud, anything else is searched
-([shared_links.dart](packages/desktop/lib/shared_links.dart)). Each platform hands links over on
+A YouTube or podcast link shared to the app opens the page of what it names: a video's, a playlist's
+or a channel's, on the tab it leads to; anything else is searched
+([shared_links.dart](packages/desktop/lib/shared_links.dart)). Nothing is added or played. Each platform hands links over on
 the `listenjar/links` channel:
 
 | Platform | How a link arrives |

@@ -458,6 +458,9 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
     notifyListeners();
   }
 
+  /// Whether [episode] is the one loaded, here or in another show.
+  bool holds(PodcastEpisode episode) => episode.same(_current);
+
   MediaItem _item(PodcastEpisode e) => MediaItem(
     id: '${e.id}',
     title: e.title,
@@ -481,10 +484,22 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
       return;
     }
     _savePosition();
+    // With the place just saved, if it's the same video in another show.
+    final here = _library.episode(episode.id) ?? episode;
+    if (_prepared && holds(here) && _source?.id == _sourceId(here)) {
+      _showOrder = oldestFirst;
+      _current = here;
+      _library.nowPlaying = here.id;
+      _library.dequeue(here.id);
+      mediaItem.add(_item(here));
+      notifyListeners();
+      if (start) await play();
+      return;
+    }
     _cancelLoad();
     _notLater();
     _showOrder = oldestFirst;
-    _current = episode;
+    _current = here;
     _prepared = false;
     _resumeAt = null;
     _failures = 0;
@@ -494,7 +509,7 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
     _cutAt = null;
     _library.nowPlaying = episode.id;
     _library.dequeue(episode.id);
-    mediaItem.add(_item(episode));
+    mediaItem.add(_item(_current!));
     notifyListeners();
     if (start) await play();
   }
@@ -517,7 +532,7 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
     final list = _library.episodes(current.podcastId, oldestFirst: oldestFirst);
     final at = list.indexWhere((e) => e.id == current.id);
     if (at < 0) return null;
-    return list.skip(at + 1).where((e) => !e.played).firstOrNull;
+    return list.skip(at + 1).where((e) => !e.played && e.live == null).firstOrNull;
   }
 
   /// Plays the first in Up Next, else [following]; false with neither.
@@ -674,9 +689,9 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
     for (final path in _library.downloadPaths(episode)) {
       if (await File('${_library.directory.path}/$path').exists()) continue;
       if (path == episode.downloadPath) {
-        _library.setDownload(episode.id, DownloadState.none);
+        _library.setDownload(episode.downloadId, DownloadState.none);
       } else {
-        _library.forgetVideo(episode.id);
+        _library.forgetVideo(episode.downloadId);
       }
       return _find(_library.episode(episode.id)!, token, from: from);
     }

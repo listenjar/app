@@ -23,6 +23,8 @@ class YTNode {
       'Video' => Video._(m),
       'Channel' => Channel._(m),
       'LockupView' => LockupView._(m),
+      'Playlist' => Playlist._(m),
+      'ShortsLockupView' => ShortsLockupView._(m),
       'LockupMetadataView' => LockupMetadataView._(m),
       'ContentMetadataView' => ContentMetadataView._(m),
       'AvatarStackView' => AvatarStackView._(m),
@@ -120,6 +122,37 @@ final class LockupView extends YTNode {
 
   /// `VIDEO`, `CHANNEL`, `PLAYLIST`, `SHORT`…
   final String content_type;
+}
+
+/// A playlist as a channel's Releases list it.
+final class Playlist extends YTNode {
+  Playlist._(Json m)
+    : id = string(m['id']) ?? '',
+      title = Text.fromJson(m['title']) ?? const Text(null),
+      thumbnails = Thumbnail.listFromJson(m['thumbnails']),
+      video_count = Text.fromJson(m['video_count']),
+      super('Playlist');
+  final String id;
+  final Text title;
+  final List<Thumbnail> thumbnails;
+  final Text? video_count;
+}
+
+final class ShortsLockupView extends YTNode {
+  ShortsLockupView._(Json m)
+    : entity_id = string(m['entity_id']) ?? '',
+      on_tap_endpoint = _node(m['on_tap_endpoint']),
+      overlay_metadata = (primary_text: Text.fromJson(map(m['overlay_metadata'])['primary_text'])),
+      super('ShortsLockupView');
+
+  /// `shorts-shelf-item-` and the video's id.
+  final String entity_id;
+
+  /// Its payload names the `videoId`.
+  final NavigationEndpoint? on_tap_endpoint;
+
+  /// Its title, as `primary_text`.
+  final ({Text? primary_text}) overlay_metadata;
 }
 
 final class LockupMetadataView extends YTNode {

@@ -19,7 +19,7 @@ import 'ui.dart';
 /// started; the one loaded already just plays on. Whether it plays.
 Future<bool> startEpisode(BuildContext context, PodcastEpisode episode, {bool? oldestFirst}) async {
   final s = Services.of(context);
-  if (s.player.current?.id != episode.id && s.podcasts.playsAlone(episode)) {
+  if (!s.player.holds(episode) && s.podcasts.playsAlone(episode)) {
     if (!await _playOne(context)) return false;
   }
   unawaited(s.player.playEpisode(episode, oldestFirst: oldestFirst));
@@ -30,8 +30,9 @@ Future<bool> startEpisode(BuildContext context, PodcastEpisode episode, {bool? o
 /// stay out; when that's all of them, offers the plans.
 Future<void> queueEpisodes(BuildContext context, List<PodcastEpisode> episodes, {bool first = false}) async {
   final s = Services.of(context);
-  final may = [for (final e in episodes) if (!s.podcasts.playsAlone(e)) e.id];
-  if (may.isEmpty && episodes.isNotEmpty) return showPlans(context, title: 'Queue up every episode');
+  final playable = [for (final e in episodes) if (e.live == null) e];
+  final may = [for (final e in playable) if (!s.podcasts.playsAlone(e)) e.id];
+  if (may.isEmpty && playable.isNotEmpty) return showPlans(context, title: 'Queue up every episode');
   if (first) {
     may.reversed.forEach(s.library.playNext);
   } else {

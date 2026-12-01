@@ -46,7 +46,8 @@
 //                          private), move (a `show` on this
 //                          device to the Cloud, or a Cloud `feed` here),
 //                          open (a `feed` or `show`
-//                          id, `settings`, `nowPlaying`, `plans`,
+//                          id, a YouTube `link`, `settings`,
+//                          `nowPlaying`, `plans`,
 //                          `newPodcast` or `search` a query, of
 //                          YouTube if `youtube` is true), download
 //                          (`episode`) or key (`key` up, down, left,

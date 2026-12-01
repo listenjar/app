@@ -14,8 +14,9 @@ const __live = handle => {
 let __cacheDirectory = '';
 
 // A YouTube.js value as JSON: data properties and getters, by the names
-// YouTube.js gives them. Text is its `text`; Formats, Players and pages a
-// later call continues from carry a `$handle`.
+// YouTube.js gives them. Text is its `text`, and where it leads when that's a
+// page to browse; Formats, Players and pages a later call continues from
+// carry a `$handle`.
 const __serialize = (value, seen = new Set()) => {
   if (value === undefined || value === null) return null;
   switch (typeof value) {
@@ -26,7 +27,12 @@ const __serialize = (value, seen = new Set()) => {
   }
   if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value.toISOString();
   if (value instanceof ArrayBuffer || ArrayBuffer.isView(value)) return undefined;
-  if (value instanceof YouTubeJS.Misc.Text) return {text: value.text ?? null};
+  if (value instanceof YouTubeJS.Misc.Text) {
+    const text = {text: value.text ?? null};
+    const {endpoint} = value;
+    if (endpoint?.payload?.browseId) text.endpoint = {type: endpoint.type, name: endpoint.name ?? null, payload: __serialize(endpoint.payload, seen), metadata: __serialize(endpoint.metadata, seen)};
+    return text;
+  }
   // Its `data` is the player's whole solver script.
   if (value instanceof YouTubeJS.Player) return {$handle: __retain(value), player_id: value.player_id, signature_timestamp: value.signature_timestamp, po_token: value.po_token ?? null, url: value.url};
   if (seen.has(value)) return null;
@@ -56,8 +62,16 @@ const __serialize = (value, seen = new Set()) => {
 };
 const __playlist = playlist => ({
   $handle: __retain(playlist), info: __serialize(playlist.info), items: __serialize(playlist.items),
+  // Beside `items`, only a playlist of Shorts has any: they sit in a grid.
+  shorts: __serialize(playlist.videos.filter(v => v.type === 'ShortsLockupView')),
   has_continuation: playlist.has_continuation, is_complete: playlist.is_complete,
   page: {alerts: __serialize(playlist.page?.alerts ?? [])},
+});
+// A page of a channel's tab: its playlists, and the Shorts among its videos.
+const __feed = feed => ({
+  $handle: __retain(feed), playlists: __serialize(feed.playlists),
+  shorts: __serialize(feed.videos.filter(v => v.type === 'ShortsLockupView')),
+  has_continuation: feed.has_continuation,
 });
 const __videoInfo = info => ({
   basic_info: __serialize(info.basic_info), playability_status: __serialize(info.playability_status),
@@ -109,12 +123,21 @@ globalThis.__bridge = {
   async getPlaylist({id}) { return __playlist(await __innertube.getPlaylist(id)); },
   async getChannel({id}) {
     const channel = await __innertube.getChannel(id);
-    return {metadata: __serialize(channel.metadata)};
+    return {$handle: __retain(channel), metadata: __serialize(channel.metadata),
+      tab_urls: (channel.memo.get('Tab') ?? []).map(tab => tab.endpoint?.metadata?.url?.split('/').pop()).filter(Boolean)};
   },
+  async getTabByURL({channel, url}) { return __feed(await __live(channel).getTabByURL(url)); },
+  async getFeedContinuation({feed}) { return __feed(await __live(feed).getContinuation()); },
   async resolveURL({url}) { return __serialize(await __innertube.resolveURL(url)); },
   async execute({endpoint, args}) {
     const response = await __innertube.actions.execute(endpoint, args);
     return {$handle: __retain(response), success: response.success, status_code: response.status_code};
+  },
+  // Of the next response, whose the watch page says the playlist is.
+  async getWatchPlaylistAuthor({playlist_id}) {
+    const {data} = await __innertube.actions.execute('/next', {playlistId: playlist_id});
+    const byline = data.contents?.twoColumnWatchNextResults?.playlist?.playlist?.longBylineText;
+    return byline ? __serialize(new YouTubeJS.Misc.Author(byline)) : null;
   },
   // `new YT.Playlist(actions, data, already_parsed)`.
   async newPlaylist({data, already_parsed}) {

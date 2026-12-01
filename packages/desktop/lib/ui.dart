@@ -28,7 +28,7 @@ import 'links.dart';
 import 'marks.dart';
 import 'menu.dart';
 import 'player.dart';
-import 'shared_links.dart' show openWebLink;
+import 'shared_links.dart' show openChannelOf, openWebLink;
 import 'podcasts.dart';
 import 'theme.dart' as brand;
 import 'watch.dart';
@@ -148,17 +148,32 @@ String spokenDate(DateTime when) {
   final days = DateTime(now.year, now.month, now.day).difference(DateTime(at.year, at.month, at.day)).inDays;
   if (days == 0) return 'Today';
   if (days == 1) return 'Yesterday';
+  if (days == -1) return 'Tomorrow';
   if (days > 1 && days < 7) return _dayNames[at.weekday - 1];
   final day = '${_monthNames[at.month - 1]} ${at.day}';
   return at.year == now.year ? day : '$day, ${at.year}';
 }
 
+/// Today at 6:00 PM, Dec 3 at 9:30 AM.
+String spokenStart(DateTime when) {
+  final at = when.toLocal();
+  final hour = at.hour % 12 == 0 ? 12 : at.hour % 12;
+  return '${spokenDate(when)} at $hour:${at.minute.toString().padLeft(2, '0')} ${at.hour < 12 ? 'AM' : 'PM'}';
+}
+
 /// What a row says under an episode's title: when, and how long or how much
 /// is left.
-String episodeMeta(PodcastEpisode e, {bool withShow = false}) => [
+String episodeMeta(PodcastEpisode e, {bool withShow = false, bool withLength = true}) => [
   if (withShow) e.from,
-  if (e.publishedAt case final at?) spokenDate(at),
-  if (e.started && e.remaining != null) '${spokenDuration(e.remaining!)} left'
+  if (e.live case final live?)
+    switch ((live, e.startsAt)) {
+      (LiveState.live, _) => 'Live now',
+      (LiveState.upcoming, final at?) when at.isAfter(DateTime.now()) => 'Starts ${spokenStart(at)}',
+      _ => 'Upcoming',
+    }
+  else if (e.publishedAt case final at?) spokenDate(at),
+  if (e.live != null || !withLength) ...[]
+  else if (e.started && e.remaining != null) '${spokenDuration(e.remaining!)} left'
   else if (e.duration case final d?) spokenDuration(d),
 ].join(' · ');
 
@@ -299,7 +314,7 @@ final class PlayButton extends StatelessWidget {
     return ListenableBuilder(
       listenable: player,
       builder: (context, _) {
-        final current = player.current?.id == episode.id;
+        final current = player.holds(episode);
         final playing = current && player.playing;
         final loading = current && player.loading;
         final light = onInk || brand.Surface.of(context).onInk;
@@ -333,6 +348,45 @@ final class PlayButton extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+/// A live stream's dot.
+final class LiveDot extends StatelessWidget {
+  const LiveDot({super.key, required this.color});
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => SizedBox.square(
+    dimension: 7,
+    child: DecoratedBox(decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
+  );
+}
+
+/// Where the play button would be, on a video that can't play yet: it's live,
+/// or still to come.
+final class LiveTag extends StatelessWidget {
+  const LiveTag({super.key, required this.live});
+  final LiveState live;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = brand.Surface.of(context);
+    final now = live == LiveState.live;
+    return DecoratedBox(
+      decoration: BoxDecoration(color: p.held, borderRadius: BorderRadius.circular(999)),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          if (now) LiveDot(color: p.danger) else GlyphIcon(Glyphs.clock, size: 14, color: p.fgSoft),
+          const SizedBox(width: 6),
+          Text(
+            now ? 'LIVE' : 'Upcoming',
+            style: Theme.of(context).textTheme.labelLarge!.copyWith(color: now ? p.fg : p.fgSoft, fontSize: 12, height: 1.2),
+          ),
+        ]),
+      ),
     );
   }
 }
@@ -404,16 +458,20 @@ final class DownloadButton extends StatelessWidget {
 List<Widget> episodeActions(BuildContext context, PodcastEpisode e, {bool showLink = false}) {
   final s = Services.of(context);
   final queued = s.library.queued(e.id);
-  final current = s.player.current?.id == e.id;
+  final current = s.player.holds(e);
+  final show = s.library.podcast(e.podcastId);
+  final playable = e.live == null;
   return [
-    if (!current) ...[
+    if (playable && !current) ...[
       MenuEntry('Play next', icon: Glyphs.queue, onPressed: () => unawaited(queueEpisodes(context, [e], first: true))),
       if (queued)
         MenuEntry('Remove from Up Next', icon: Glyphs.queueRemove, onPressed: () => s.library.dequeue(e.id))
       else
         MenuEntry('Play last', icon: Glyphs.queueAdd, onPressed: () => unawaited(queueEpisodes(context, [e]))),
     ],
-    if (e.played)
+    if (!playable)
+      ...[]
+    else if (e.played)
       MenuEntry('Mark as unplayed', icon: Glyphs.rewind, onPressed: () => s.library.setPlayed([e.id], false))
     else
       MenuEntry('Mark as played', icon: Glyphs.checkDouble, onPressed: () {
@@ -423,8 +481,14 @@ List<Widget> episodeActions(BuildContext context, PodcastEpisode e, {bool showLi
           s.library.setPlayed([e.id], true);
         }
       }),
-    ..._downloadActions(context, e),
-    if (showLink) MenuEntry('Go to show', icon: Glyphs.podcast, onPressed: () => Navigation.of(context).openShow(e.podcastId)),
+    if (playable || e.downloaded) ..._downloadActions(context, e),
+    if (showLink)
+      MenuEntry(
+        show?.isYouTube ?? false ? 'Go to video' : 'Go to show',
+        icon: show?.isYouTube ?? false ? Glyphs.video : Glyphs.podcast,
+        onPressed: () => Navigation.of(context).openShow(e.podcastId),
+      ),
+    if (hasChannel(e, show)) MenuEntry('Go to channel', icon: Glyphs.podcast, onPressed: () => unawaited(openChannelOf(context, e))),
     if (episodeUrl(e) case final url?) MenuEntry('Share…', icon: Glyphs.share, onPressed: () => unawaited(shareLink(context, url, title: e.title))),
     if (e.link case final link? when Uri.tryParse(link)?.hasScheme ?? false)
       MenuEntry(
@@ -434,6 +498,10 @@ List<Widget> episodeActions(BuildContext context, PodcastEpisode e, {bool showLi
       ),
   ];
 }
+
+/// Whether [e], of [show], is a YouTube video whose channel's page isn't its
+/// show's own.
+bool hasChannel(PodcastEpisode e, Podcast? show) => e.videoId != null && !(show?.isChannel ?? false) && show?.tabOf == null;
 
 List<Widget> _downloadActions(BuildContext context, PodcastEpisode e) {
   final downloads = Services.of(context).downloads;
@@ -609,11 +677,11 @@ final class _EpisodeRowState extends State<EpisodeRow> {
                 ]),
               ),
               const SizedBox(width: 8),
-              if (!narrow) DownloadButton(episode: e),
+              if (!narrow && e.live == null) DownloadButton(episode: e),
               ?widget.trailing,
               EpisodeMenu(episode: e, showLink: widget.withShow),
               const SizedBox(width: 4),
-              PlayButton(episode: e),
+              if (e.live case final live?) LiveTag(live: live) else PlayButton(episode: e),
               const SizedBox(width: 8),
             ]),
           ),
@@ -872,6 +940,32 @@ Future<void> showSheet(BuildContext context, WidgetBuilder builder, {double maxW
   builder: (context) => brand.bars(brand.Palette.paper, child: builder(context)),
 );
 
+/// Opens a video that doesn't play here where it does.
+final class OpenOnYouTube extends StatelessWidget {
+  const OpenOnYouTube({super.key, required this.url, required this.tone, this.pill = false});
+  final String url;
+  final brand.Tone tone;
+
+  /// On a sleeve, where it takes the Play pill's place and shape.
+  final bool pill;
+
+  @override
+  Widget build(BuildContext context) => TextButton.icon(
+    style: pill
+      ? brand.button(tone).copyWith(
+          minimumSize: const WidgetStatePropertyAll(Size(0, 48)),
+          visualDensity: VisualDensity.standard,
+          shape: WidgetStateProperty.resolveWith((states) => StadiumBorder(
+            side: states.contains(WidgetState.focused) ? brand.focusSide : brand.focusSideOff,
+          )),
+        )
+      : brand.button(tone, brand.ButtonSize.sm),
+    onPressed: () => unawaited(launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication)),
+    icon: const GlyphIcon(Glyphs.external, size: 18),
+    label: const Text('Open on YouTube'),
+  );
+}
+
 final class EpisodeSheet extends StatelessWidget {
   const EpisodeSheet({super.key, required this.episodeId});
   final int episodeId;
@@ -885,6 +979,8 @@ final class EpisodeSheet extends StatelessWidget {
       builder: (context, _) {
         final e = s.library.episode(episodeId);
         if (e == null) return const SizedBox(height: 200);
+        final show = s.library.podcast(e.podcastId);
+        final single = show?.isYouTube ?? false;
         return CustomScrollView(slivers: [
           SliverPadding(
             padding: const EdgeInsets.fromLTRB(28, 24, 28, 8),
@@ -896,6 +992,7 @@ final class EpisodeSheet extends StatelessWidget {
                   child: InkWell(
                     borderRadius: BorderRadius.circular(8),
                     onTap: () {
+                      if (single) return unawaited(openChannelOf(context, e));
                       final navigation = Navigation.of(context);
                       Navigator.of(context).pop();
                       navigation.openShow(e.podcastId);
@@ -916,11 +1013,33 @@ final class EpisodeSheet extends StatelessWidget {
                 episodeMeta(e),
                 style: text.bodySmall!.copyWith(color: brand.fgSoft, fontFeatures: const [FontFeature.tabularFigures()]),
               ),
-              const SizedBox(height: 18),
+              // A playlist's videos are their channels'.
+              if (!single && hasChannel(e, show) && e.channel != null && e.channel != e.from)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton(
+                    onPressed: () => unawaited(openChannelOf(context, e)),
+                    style: TextButton.styleFrom(
+                      foregroundColor: brand.accent,
+                      padding: EdgeInsets.zero,
+                      minimumSize: const Size(0, 44),
+                      textStyle: text.titleMedium!.copyWith(fontSize: 14),
+                    ),
+                    child: Text(e.channel!),
+                  ),
+                )
+              else
+                const SizedBox(height: 18),
               Row(children: [
-                PlayButton(episode: e, size: 48),
-                const SizedBox(width: 8),
-                DownloadButton(episode: e),
+                if (e.live case final live?) ...[
+                  LiveTag(live: live),
+                  const SizedBox(width: 12),
+                  OpenOnYouTube(url: youTubeVideoUrl(e.videoId!), tone: brand.Tone.ink),
+                ] else ...[
+                  PlayButton(episode: e, size: 48),
+                  const SizedBox(width: 8),
+                  DownloadButton(episode: e),
+                ],
                 EpisodeMenu(episode: e),
               ]),
               const SizedBox(height: 18),
@@ -1176,7 +1295,7 @@ final class _ShowNotesState extends State<ShowNotes> {
 
   Future<void> _seek(PodcastEpisode episode, Duration position) async {
     final player = Services.of(context).player;
-    if (player.current?.id != episode.id && !await startEpisode(context, episode)) return;
+    if (!player.holds(episode) && !await startEpisode(context, episode)) return;
     await player.seek(position);
     if (!player.playing) await player.play();
   }

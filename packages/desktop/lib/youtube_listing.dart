@@ -1,5 +1,5 @@
-// A YouTube playlist or channel being looked at: its videos, a page at a
-// time, into the library as an unfollowed show's episodes (library.dart's
+// A YouTube playlist, or a tab of a channel's page, being looked at: its
+// videos, a page at a time, into the library as an unfollowed show's episodes (library.dart's
 // listed), so they play and keep the listener's place like any other.
 // Opening one lists its first page, and every other waits for the listener
 // to scroll near it: nothing syncs until they follow it, and then the whole
@@ -25,11 +25,12 @@ const _pageTimeout = Duration(seconds: 30);
 const _repeatedPages = 3;
 
 final class YouTubeListing extends ChangeNotifier {
-  YouTubeListing(this._library, this._youtube, this.podcast, YouTubeLink link) : _source = sourceOf(link), _numbered = link.kind == SourceKind.playlist {
+  YouTubeListing(this._library, this._youtube, this.podcast, YouTubeLink link)
+    : _source = sourceOf(link),
+      _numbered = link.kind == SourceKind.playlist && tabOfList(link.id) == null {
     // What it listed the last time shows at once, while YouTube is asked.
     shown = _library.listedCount(podcast).clamp(0, _firstShown);
     unawaited(more());
-    if (!_numbered) unawaited(_describe());
   }
 
   final Library _library;
@@ -38,6 +39,8 @@ final class YouTubeListing extends ChangeNotifier {
   /// The show in the library.
   final int podcast;
   final SourceRef _source;
+
+  /// A playlist, not a tab.
   final bool _numbered;
   final _life = CancellationToken();
 
@@ -109,7 +112,14 @@ final class YouTubeListing extends ChangeNotifier {
       if (_followed) return;
       _library.listed(podcast, youtubeVideos(videos), from: from, numbered: _numbered);
       if (from == 0 && _numbered) {
-        _library.describeYouTubeFeed(podcast, title: _text(page.title), description: _text(page.description), artworkUrl: page.artworkUrl);
+        _library.describeYouTubeFeed(
+          podcast,
+          title: _text(page.title),
+          author: page.owner?.name,
+          channelId: page.owner?.id,
+          description: _text(page.description),
+          artworkUrl: page.artworkUrl,
+        );
       }
       shown = from + videos.length;
     } on CancelledException {
@@ -139,26 +149,6 @@ final class YouTubeListing extends ChangeNotifier {
     } catch (e) {
       // The first page is what says what's wrong.
       _log.fine('Glance at show $podcast failed', e);
-    }
-  }
-
-  /// A channel's own name, picture and description, which its uploads don't
-  /// say.
-  Future<void> _describe() async {
-    try {
-      final token = _life.merge(TimeoutCancellationToken(_pageTimeout));
-      final channel = await (await _youtube.session(token)).resolve(_source, token);
-      _life.throwIfCancelled();
-      if (_followed) return;
-      _library.describeYouTubeFeed(
-        podcast,
-        title: channel.title,
-        author: channel.title,
-        description: _text(channel.description),
-        artworkUrl: channel.artworkUrl,
-      );
-    } catch (e) {
-      if (!_life.isCancelled) _log.info('Couldn’t read the channel of show $podcast', e);
     }
   }
 

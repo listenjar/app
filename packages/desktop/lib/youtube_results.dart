@@ -10,7 +10,9 @@ import 'backend/api.dart' show SourceKind;
 import 'library.dart' show PodcastEpisode;
 import 'links.dart';
 import 'marks.dart';
+import 'menu.dart';
 import 'podcasts.dart' show sourceOf;
+import 'shared_links.dart' show OwnPodcast, ownPodcasts;
 import 'theme.dart' as brand;
 import 'ui.dart';
 import 'youtube.dart';
@@ -98,19 +100,24 @@ final class YouTubeSearch extends ChangeNotifier {
 PodcastEpisode? videoEpisode(BuildContext context, YouTubeLink? link) =>
   link == null || link.kind != SourceKind.video ? null : Services.of(context).library.youtubeVideo(link.id);
 
-/// The video at [link] as an episode of its own, with what search [found]
-/// of it; [follow] keeps it in the Library.
-Future<PodcastEpisode> foundVideo(Services s, YouTubeLink link, CancellationToken token, {SearchResult? found, bool follow = false}) =>
-  s.podcasts.youtubeVideo(
-    link,
-    token,
-    title: found?.title,
-    channel: found?.details.firstOrNull,
-    artworkUrl: found?.thumbnailUrl,
-    description: found?.description,
-    publishedAt: found?.publishedAt,
-    follow: follow,
-  );
+/// Where a video can be kept: the Library, or a podcast of the listener's
+/// own ([add], null for a new one).
+List<Widget> addVideoMenu(
+  BuildContext context, {
+  required bool kept,
+  required VoidCallback keep,
+  VoidCallback? remove,
+  required void Function(OwnPodcast? own) add,
+}) => [
+  if (kept && remove != null)
+    MenuEntry('Remove from Library', icon: Glyphs.minusCircle, danger: true, onPressed: remove)
+  else
+    MenuEntry(kept ? 'In your Library' : 'Add to Library', icon: kept ? Glyphs.saved : Glyphs.save, onPressed: kept ? null : keep),
+  const MenuDivider(),
+  const MenuHeader('Add to a podcast of yours'),
+  for (final own in ownPodcasts(context)) MenuEntry(own.title, icon: Glyphs.podcast, onPressed: () => add(own)),
+  MenuEntry('New podcast…', icon: Glyphs.plus, onPressed: () => add(null)),
+];
 
 /// How far the listener got in [e], once they started it.
 double? progressOf(PodcastEpisode e) => switch (e.duration) {
@@ -118,7 +125,7 @@ double? progressOf(PodcastEpisode e) => switch (e.duration) {
   _ => null,
 };
 
-/// Below this width a video's row drops its play button: the row plays.
+/// Below this width a row is compact: what's beside its title is icons.
 const compactRow = 480.0;
 
 final class ResultRow extends StatefulWidget {
@@ -229,17 +236,22 @@ final class ResultThumbnail extends StatelessWidget {
             listenable: player,
             builder: (context, _) {
               final e = episode;
-              final playing = e != null && player.current?.id == e.id && player.playing;
+              final playing = e != null && player.holds(e) && player.playing;
               final progress = e == null ? null : progressOf(e);
               return Stack(fit: StackFit.expand, children: [
                 image(width),
                 if (playing)
                   const Positioned(right: 6, bottom: 9, child: _Badge(icon: Glyphs.playing, label: 'Playing', accent: true))
+                else if (result.live case final live?)
+                  Positioned(right: 6, bottom: 6, child: _Badge(label: live == LiveState.live ? 'LIVE' : 'UPCOMING', live: live == LiveState.live))
                 else if (result.badge case final badge?)
                   Positioned(
                     right: 6,
                     bottom: progress == null ? 6 : 9,
-                    child: _Badge(icon: result.kind == SourceRefKind.playlist ? Glyphs.queue : null, label: badge),
+                    child: _Badge(
+                      icon: result.kind != SourceRefKind.playlist ? null : result.podcast ? Glyphs.podcast : Glyphs.queue,
+                      label: badge,
+                    ),
                   ),
                 if (progress != null)
                   Positioned(
@@ -261,13 +273,14 @@ final class ResultThumbnail extends StatelessWidget {
   }
 }
 
-/// A small ink tag over a thumbnail: a length, a playlist's size, or that
-/// it's playing.
+/// A small ink tag over a thumbnail: a length, a playlist's size, that it's
+/// live, or that it's playing.
 final class _Badge extends StatelessWidget {
-  const _Badge({required this.label, this.icon, this.accent = false});
+  const _Badge({required this.label, this.icon, this.accent = false, this.live = false});
   final String label;
   final Glyph? icon;
   final bool accent;
+  final bool live;
 
   @override
   Widget build(BuildContext context) => DecoratedBox(
@@ -276,6 +289,7 @@ final class _Badge extends StatelessWidget {
       padding: EdgeInsets.fromLTRB(icon == null ? 6 : 4, 3, 6, 3),
       child: Row(mainAxisSize: MainAxisSize.min, children: [
         if (icon case final icon?) ...[GlyphIcon(icon, size: 13, color: brand.white), const SizedBox(width: 3)],
+        if (live) ...[const LiveDot(color: brand.dangerOnInk), const SizedBox(width: 5)],
         Text(
           label,
           style: const TextStyle(color: brand.white, fontSize: 12, fontWeight: FontWeight.w600, height: 1.15, fontFeatures: [FontFeature.tabularFigures()]),

@@ -246,6 +246,15 @@ The one primary action on a sleeve: periwinkle, 48px tall, a full pill, the core
 ### Sleeve circles
 Secondary actions on a sleeve: 48px circles of ink-tile with a light-periwinkle icon, hovering one step brighter. Every one has a tooltip and a screen-reader label.
 
+### Sleeve link
+Where the kicker would be, when it leads somewhere: a video's channel, a playlist's owner. Light periwinkle with a chevron, on a tile of its own when hovered or focused.
+
+### Channel tabs
+A YouTube channel's Videos, Shorts, Live, Playlists and Releases, under its sleeve: one ink pill with the open tab on an inner pill, scrolling sideways where it doesn't fit. Tabs the channel has nothing in aren't there, and with only Videos there's no pill. Playlists are rows of a 16:9 thumbnail, its badge the count, with a chevron.
+
+### Live
+A LIVE tag (a danger dot and the word in an ink tile's pill) where a row's play button would be, and where a video's date and length would be. An upcoming one says Upcoming beside a clock, and when it starts. On a video's sleeve, Open on YouTube takes the play pill's place, its shape and its accent.
+
 ### Tab pill and mini player (morph)
 The phone's navigation: Home, Library, Search, Up Next, as today.
 - **Unfolded (at rest):** a 64px glass pill, icons over 12px labels. The selected tab sits on an inner pill: ink-tile with light-periwinkle icon and label on dark glass, mist with periwinkle on light glass. When something has played, the mini player rides 8px above the pill as a 56px glass accessory: artwork, title and show, play or pause, skip forward.

@@ -23,7 +23,7 @@ void main() => uiTest('YouTube plays after the app slept, and once the network i
     final link = parseYouTubeLink('https://www.youtube.com/watch?v=$id')!;
     // As Search does with a link.
     final found = await (await ui.services.youtube.session(token)).lookup(SourceRef(SourceRefKind.video, link.id, link.url), token);
-    final episode = await ui.services.podcasts.youtubeVideo(link, token, title: found.title);
+    final episode = await ui.services.podcasts.youtubeVideo(link, token, found: found);
     // Listened to: the picture's connections stay out of it.
     ui.services.library.setWatch(episode.podcastId, false);
     return episode;

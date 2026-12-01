@@ -8,7 +8,9 @@
 // YouTube's media servers expect (transfer.dart, the sync's own downloader),
 // and resumes the same way. The library (library.dart) keeps each episode's
 // state; this file only moves bytes, and deletes them again when the
-// listener's storage rules say so ([tidyDownloads]). No widgets here.
+// listener's storage rules say so ([tidyDownloads]). A YouTube video in
+// several shows downloads once, for the episode it was first downloaded as
+// ([PodcastEpisode.downloadId]). No widgets here.
 import 'dart:async';
 import 'dart:io';
 import 'dart:math';
@@ -98,9 +100,10 @@ final class Downloads {
   /// with the picture as [video] says or the listener has it in Settings;
   /// [automatic] ones wait for Wi-Fi on a phone when the listener asked.
   Future<void> download(PodcastEpisode episode, {bool? video, bool automatic = false}) async {
+    if (episode.live != null) return;
     final picture = (video ?? withVideo(episode)) && episode.videoDownloads;
     if (!await mayDownload(episode, video: picture)) return;
-    episode = _library.episode(episode.id) ?? episode;
+    episode = _holder(episode);
     if (_running(episode)) {
       // Its sound is on the way: the picture comes after it.
       if (picture) _library.setDownload(episode.id, episode.downloadState, video: true);
@@ -109,6 +112,12 @@ final class Downloads {
     if (episode.downloaded && (!picture || episode.videoPath != null)) return;
     _library.setDownload(episode.id, DownloadState.queued, progress: 0, video: picture);
     await _next(episode.id, automatic: automatic);
+  }
+
+  /// The episode whose download [episode]'s is, as it is now.
+  PodcastEpisode _holder(PodcastEpisode episode) {
+    final now = _library.episode(episode.id) ?? episode;
+    return now.downloadId == now.id ? now : _library.episode(now.downloadId) ?? now;
   }
 
   bool _running(PodcastEpisode episode) =>
@@ -165,17 +174,44 @@ final class Downloads {
   /// Stops [episode]'s download; the sound stays, if what was still coming
   /// is its picture.
   Future<void> cancel(PodcastEpisode episode) async {
-    final now = _library.episode(episode.id);
-    if (now == null || !now.downloaded) return delete(episode);
+    final now = _holder(episode);
+    if (!now.downloaded) return delete(now);
     await _stop(now);
     _library.setDownload(now.id, DownloadState.done, video: false, progress: 1);
   }
 
   /// Stops [episode]'s download, if running, and deletes what it saved.
   Future<void> delete(PodcastEpisode episode) async {
-    await _stop(episode);
-    await deleteFiles(_library.downloadPaths(_library.episode(episode.id) ?? episode));
-    _library.setDownload(episode.id, DownloadState.none);
+    final holder = _holder(episode);
+    await _stop(holder);
+    await deleteFiles(_library.downloadPaths(_library.episode(holder.id) ?? holder));
+    _library.setDownload(holder.id, DownloadState.none);
+  }
+
+  /// [episode] leaves the library: its download goes too, unless the same
+  /// video is in another show the listener follows, whose it is from then on.
+  Future<void> leave(PodcastEpisode episode) async {
+    final now = _library.episode(episode.id);
+    if (now == null || now.downloadId != now.id) return;
+    final heir = _library.downloadHeir(now);
+    if (heir == null) return delete(now);
+    // Files go by their episode's id, which another may have later.
+    Future<String?> move(String? path, String mark) async {
+      if (path == null) return null;
+      final to = '$_folder/${heir.id}$mark${path.substring(path.lastIndexOf('.'))}';
+      await File('${_library.directory.path}/$path').rename('${_library.directory.path}/$to');
+      return to;
+    }
+
+    try {
+      final one = now.videoPath == now.downloadPath;
+      final sound = await move(now.downloadPath, one ? _videoMark : '');
+      final video = one ? sound : await move(now.videoPath, _videoMark);
+      _library.handDownload(now.id, heir.id, (sound: sound, video: video));
+    } on FileSystemException catch (e) {
+      _log.warning('Couldn’t keep the download of ${now.id} for ${heir.id}', e);
+      await delete(now);
+    }
   }
 
   Future<void> _stop(PodcastEpisode episode) async {
@@ -418,8 +454,12 @@ Future<void> tidyDownloads(Library library, Downloads downloads) async {
 Future<void> _tidy(Library library, Downloads downloads) async {
   final settings = library.settings;
   final now = DateTime.now();
-  final playing = library.nowPlaying;
-  final queued = {for (final e in library.queue) e.id};
+  // The same video may be playing or queued in another show.
+  final playing = switch (library.nowPlaying) {
+    final id? => library.episode(id)?.downloadId,
+    null => null,
+  };
+  final queued = {for (final e in library.queue) e.downloadId};
   final stored = library.storedDownloads();
   // The episode playing stays until it's played through; Up Next holds only
   // unplayed ones.

@@ -71,7 +71,7 @@ SourceRef sourceOf(YouTubeLink link) => SourceRef(switch (link.kind) {
 }, link.id, link.url);
 
 List<YouTubeVideo> youtubeVideos(List<Video> videos) => [
-  for (final v in videos) (id: v.id, title: v.title, seconds: v.durationSeconds),
+  for (final v in videos) (id: v.id, title: v.title, seconds: v.durationSeconds, channelId: v.channelId, channel: v.channel, live: v.live),
 ];
 
 final class Podcasts extends ChangeNotifier {
@@ -216,7 +216,7 @@ final class Podcasts extends ChangeNotifier {
   Future<void> unfollow(Podcast podcast) async {
     await _deleteArtwork(podcast);
     for (final e in library.episodes(podcast.id, filter: EpisodeFilter.downloaded)) {
-      await _downloads.delete(e);
+      await _downloads.leave(e);
     }
     await _downloads.deleteFiles(library.unsubscribe(podcast.id));
   }
@@ -246,6 +246,7 @@ final class Podcasts extends ChangeNotifier {
     }
 
     await Future.wait([for (var i = 0; i < _refreshWorkers; i++) worker()]);
+    await _askWaiting();
     library.forgetUnfollowed();
   }
 
@@ -299,6 +300,21 @@ final class Podcasts extends ChangeNotifier {
     }
   }
 
+  /// Asks YouTube whether the single videos kept here that were live, or
+  /// still to come, have ended and play.
+  Future<void> _askWaiting() async {
+    for (final e in library.waiting()) {
+      if (_life.isCancelled) return;
+      // Not before it starts.
+      if (e.startsAt case final at? when at.isAfter(DateTime.now())) continue;
+      try {
+        await videoPage(e.videoId!, TimeoutCancellationToken(const Duration(seconds: 30)));
+      } catch (error) {
+        _log.info('Couldn’t ask for video ${e.videoId}', error);
+      }
+    }
+  }
+
   // Apple's copies of episode artwork.
 
   /// Apple's directory asked one show at a time, a few seconds apart: it
@@ -341,71 +357,111 @@ final class Podcasts extends ChangeNotifier {
 
   // YouTube videos.
 
-  /// The YouTube video [link] as a show of one episode, in the library if
-  /// [follow]; looks its title up when [title] isn't known.
-  Future<PodcastEpisode> youtubeVideo(
-    YouTubeLink link,
-    CancellationToken token, {
-    String? title,
-    String? channel,
-    String? artworkUrl,
-    Duration? duration,
-    String? description,
-    DateTime? publishedAt,
-    bool follow = false,
-  }) => traced(
-    _log,
-    'add YouTube video ${link.id}',
-    () => _youtubeVideo(
-      link,
-      token,
-      title: title,
-      channel: channel,
-      artworkUrl: artworkUrl,
-      duration: duration,
-      description: description,
-      publishedAt: publishedAt,
-      follow: follow,
-    ),
-    describe: (e) => 'episode ${e.id} of show ${e.podcastId}',
-  );
-
-  Future<PodcastEpisode> _youtubeVideo(
-    YouTubeLink link,
-    CancellationToken token, {
-    String? title,
-    String? channel,
-    String? artworkUrl,
-    Duration? duration,
-    String? description,
-    DateTime? publishedAt,
-    bool follow = false,
-  }) async {
-    var name = title;
-    var art = artworkUrl;
-    var notes = description;
-    var published = publishedAt;
-    if (name == null) {
-      final merged = _life.merge(token);
-      final resolved = await (await _youtube.session(merged)).resolve(SourceRef(SourceRefKind.video, link.id, link.url), merged);
-      name = resolved.title;
-      art ??= resolved.artworkUrl;
-      notes ??= resolved.description;
-      published ??= resolved.publishedAt;
+  /// What YouTube says of the video [id], kept wherever it is in the library.
+  Future<VideoPage> videoPage(String id, CancellationToken token) async {
+    final merged = _life.merge(token);
+    final page = await traced(
+      _log,
+      'video $id',
+      () async => (await _youtube.session(merged)).video(id, merged),
+      describe: (p) => p.unavailable ?? p.live?.name ?? 'plays',
+    );
+    if (page.title case final title?) {
+      library.youtubeVideoSaid(
+        id,
+        title: title,
+        channel: page.channel,
+        channelId: page.channelId,
+        description: page.description,
+        publishedAt: page.publishedAt,
+        duration: page.durationSeconds == null ? null : Duration(seconds: page.durationSeconds!),
+        live: page.live,
+        startsAt: page.startsAt,
+      );
     }
+    return page;
+  }
+
+  /// The YouTube video [link] as a show of one episode, in the library if
+  /// [follow]; with nothing [found] of it by search, YouTube is asked. One
+  /// that doesn't play throws YouTube's reason.
+  Future<PodcastEpisode> youtubeVideo(YouTubeLink link, CancellationToken token, {SearchResult? found, bool follow = false}) async {
+    if (found != null) return youtubeVideoNow(link, found, follow: follow);
+    final page = await videoPage(link.id, token);
+    if (page.unavailable case final reason?) throw StateError(reason);
+    return keepVideo(link, page, follow: follow);
+  }
+
+  /// [youtubeVideo], at once, with what search [found]; playing it or opening
+  /// its page fills in what that doesn't say.
+  PodcastEpisode youtubeVideoNow(YouTubeLink link, SearchResult found, {bool follow = false}) {
     final show = library.addYouTubeVideo(
       videoId: link.id,
-      title: name,
-      channel: channel ?? 'YouTube',
-      artworkUrl: art,
-      duration: duration,
-      // Unknown for a video search listed: playing it fills them in.
-      description: notes ?? '',
-      publishedAt: published,
+      title: found.title,
+      channel: found.channel ?? 'YouTube',
+      channelId: found.channelId,
+      artworkUrl: found.thumbnailUrl,
+      duration: found.length,
+      description: found.description ?? '',
+      publishedAt: found.publishedAt,
+      live: found.live,
       follow: follow,
     );
     return library.episodes(show.id).first;
   }
+
+  /// The video [link], which YouTube says [page] of, as a show of one
+  /// episode, in the library if [follow].
+  PodcastEpisode keepVideo(YouTubeLink link, VideoPage page, {bool follow = false}) {
+    final show = library.addYouTubeVideo(
+      videoId: link.id,
+      title: page.title ?? 'YouTube video ${link.id}',
+      channel: page.channel ?? 'YouTube',
+      channelId: page.channelId,
+      artworkUrl: page.artworkUrl,
+      duration: page.durationSeconds == null ? null : Duration(seconds: page.durationSeconds!),
+      description: page.description,
+      publishedAt: page.publishedAt,
+      live: page.live,
+      startsAt: page.startsAt,
+      follow: follow,
+    );
+    return library.episodes(show.id).first;
+  }
+
+  /// The channel the video [episode] is from, which YouTube is asked for.
+  Future<YouTubeLink> channelOf(PodcastEpisode episode, CancellationToken token) async {
+    final id = (await videoPage(episode.videoId!, token)).channelId;
+    return id == null ? throw StateError('YouTube doesn’t say whose video it is') : channelLink(id);
+  }
+
+  /// The channel whose playlist, or video, [show] is, which YouTube is asked
+  /// for.
+  Future<YouTubeLink> channelOfShow(Podcast show, CancellationToken token) async {
+    final source = show.source!;
+    if (source.kind == SourceKind.video) return channelOf(library.episodes(show.id).first, token);
+    final merged = _life.merge(token);
+    final id = (await (await _youtube.session(merged)).firstPage(sourceOf(source), merged)).owner?.id ?? (await ownerOf(show, merged))?.id;
+    if (id == null) throw StateError('YouTube doesn’t say whose playlist it is');
+    library.describeYouTubeFeed(show.id, channelId: id);
+    return channelLink(id);
+  }
+
+  /// The channel of the playlist [show], which its page on YouTube doesn't
+  /// say: a release's artist, as a rule. YouTube is asked for it.
+  Future<({String id, String name})?> ownerOf(Podcast show, CancellationToken token) async {
+    final merged = _life.merge(token);
+    final owner = await (await _youtube.session(merged)).playlistOwner(sourceOf(show.source!), merged);
+    if (owner != null) _describeOwner(show, owner);
+    return owner;
+  }
+
+  /// What a Listenjar feed says of its author stays.
+  void _describeOwner(Podcast show, ({String id, String name}) owner) => library.describeYouTubeFeed(
+    show.id,
+    author: show.kind == PodcastKind.youtubeFeed ? owner.name : null,
+    channelId: owner.id,
+  );
 
   // Podcasts of the listener's own, on this device.
 
@@ -415,12 +471,15 @@ final class Podcasts extends ChangeNotifier {
   Future<PodcastEpisode?> addToOwn(Podcast own, YouTubeLink link, CancellationToken token, {String? title, Duration? duration}) async {
     if (paid() != true) throw StateError('Podcasts of your own take a plan');
     var name = title;
+    LiveState? live;
     if (name == null) {
-      final merged = _life.merge(token);
-      name = (await (await _youtube.session(merged)).resolve(SourceRef(SourceRefKind.video, link.id, link.url), merged)).title;
+      final page = await videoPage(link.id, token);
+      if (page.unavailable case final reason?) throw StateError(reason);
+      name = page.title ?? 'YouTube video ${link.id}';
+      live = page.live;
     }
     _log.info('Adding video ${link.id} to own podcast ${own.id}');
-    return library.addOwnVideo(own.id, videoId: link.id, title: name, duration: duration);
+    return library.addOwnVideo(own.id, videoId: link.id, title: name, duration: duration, live: live);
   }
 
   /// Makes [picture] the artwork of [own], a podcast of the listener's own
@@ -467,34 +526,75 @@ final class Podcasts extends ChangeNotifier {
 
   // YouTube playlists and channels, on this device.
 
-  /// Opens the YouTube playlist or channel [link] to look at: the show in
-  /// the library, or added to it unfollowed with what search [found] of it,
-  /// and no videos yet: those list as the listener scrolls
-  /// ([YouTubeListing]). Asks YouTube only which channel a @handle is.
-  Future<Podcast> openYouTube(YouTubeLink link, CancellationToken token, {SearchResult? found}) async {
-    if (openYouTubeNow(link, found: found) case final show?) return show;
+  /// The YouTube channel [link], as its page on YouTube says, to look at:
+  /// the show in the library, or added to it unfollowed.
+  Future<(Podcast, ChannelPage)> openChannel(YouTubeLink link, CancellationToken token) async {
     final merged = _life.merge(token);
-    final channel = await (await _youtube.session(merged)).resolve(sourceOf(link), merged);
-    final at = parseYouTubeLink(channel.url) ?? (throw StateError('YouTube gave no channel for ${link.url}'));
-    final show = openYouTubeNow(at, title: channel.title, artworkUrl: channel.artworkUrl)!;
-    library.describeYouTubeFeed(show.id, description: channel.description);
-    return library.podcast(show.id)!;
+    final page = await (await _youtube.session(merged)).channel(sourceOf(link), merged);
+    final show = openYouTubeNow(channelLink(page.id), title: page.title, artworkUrl: page.artworkUrl)!;
+    _describeChannel(show, page);
+    return (library.podcast(show.id)!, page);
   }
 
-  /// [openYouTube], at once; null when only YouTube knows which channel
-  /// [link] is.
-  Podcast? openYouTubeNow(YouTubeLink link, {SearchResult? found, String? title, String? artworkUrl}) {
+  /// What its page on YouTube says of the channel [show], asked for.
+  Future<ChannelPage> channelPage(Podcast show, CancellationToken token) async {
+    final merged = _life.merge(token);
+    final page = await (await _youtube.session(merged)).channel(sourceOf(show.source!), merged);
+    _describeChannel(show, page);
+    return page;
+  }
+
+  /// A channel followed keeps the name and description it has.
+  void _describeChannel(Podcast show, ChannelPage page) {
+    final looking = !show.followed && show.kind == PodcastKind.youtubeFeed;
+    library.describeYouTubeFeed(
+      show.id,
+      title: looking ? page.title : null,
+      author: looking ? page.title : null,
+      description: looking ? page.description : null,
+      artworkUrl: page.artworkUrl,
+      tabs: page.tabs,
+    );
+  }
+
+  /// Opens the YouTube video, playlist or channel [link] to look at: the
+  /// show in the library, or added to it unfollowed with what search [found]
+  /// of it. A playlist or channel has no videos yet: those list as the
+  /// listener scrolls ([YouTubeListing]). [owner] is the channel whose page
+  /// lists the playlist [link]. Null when YouTube has to be asked first: what
+  /// a video is, or which channel a @handle is.
+  Podcast? openYouTubeNow(YouTubeLink link, {SearchResult? found, String? title, String? artworkUrl, ({String id, String name})? owner}) {
     final known = library.podcastBySource(link.url);
+    if (owner != null && known != null && known.channelId == null) _describeOwner(known, owner);
     if (known != null && known.followed) return known;
+    if (link.kind == SourceKind.video) {
+      if (found == null) return known;
+      return library.podcast(youtubeVideoNow(link, found).podcastId);
+    }
     final channel = link.kind == SourceKind.channel;
     if (channel && !youtubeChannelId.hasMatch(link.id)) return null;
     final name = title ?? found?.title;
     return library.openYouTubeFeed(
       url: link.url,
       title: name ?? known?.title ?? kindLabel(link.kind),
-      author: channel && name != null ? name : kindLabel(link.kind),
+      author: owner?.name ?? (channel && name != null ? name : kindLabel(link.kind)),
       artworkUrl: _bigAvatar(artworkUrl ?? found?.thumbnailUrl),
       numbered: !channel,
+      channelId: owner?.id,
+    );
+  }
+
+  /// [channel]'s [tab] that YouTube keeps as a playlist, as a show to look at
+  /// on its page ([Podcast.tabOf]).
+  Podcast openTab(Podcast channel, ChannelTab tab) {
+    final id = channel.source!.id;
+    return library.openYouTubeFeed(
+      url: tabList(id, tab).url,
+      title: channel.title,
+      author: channel.title,
+      artworkUrl: channel.artworkUrl,
+      numbered: false,
+      channelId: id,
     );
   }
 
@@ -514,7 +614,7 @@ final class Podcasts extends ChangeNotifier {
       if (paid() != true) throw StateError('Following YouTube playlists and channels takes a plan');
       // Followed already, here or as the feed Listenjar hosts of it: that
       // show, not a second one.
-      final show = await openYouTube(link, token, found: found);
+      final show = openYouTubeNow(link, found: found) ?? (await openChannel(link, token)).$1;
       if (show.followed) {
         _log.info('${link.url} is show ${show.id} already');
       } else {
@@ -526,30 +626,40 @@ final class Podcasts extends ChangeNotifier {
   );
 
   /// Lists the videos of [link], a followed playlist, again, or a
-  /// channel's newest uploads, and keeps the new ones in [podcast]; the
-  /// [first] time, all of them, its back catalogue. A playlist [named] by
-  /// YouTube takes its name and picture from there.
+  /// channel's newest uploads, and keeps the new ones in [podcast], less
+  /// what's still live and a channel's Shorts; the [first] time, all of them,
+  /// its back catalogue. A playlist [named] by YouTube takes its name, owner
+  /// and picture from there.
   Future<void> _refreshYouTube(int podcast, YouTubeLink link, CancellationToken token, {required bool named, required bool first}) async {
     final session = await _youtube.session(token);
     final channel = link.kind == SourceKind.channel;
     final snapshot = await session.snapshot(sourceOf(link), token, pages: channel && !first ? 1 : null);
+    var listed = snapshot.videos;
+    if (channel) {
+      final here = {for (final e in library.episodes(podcast)) ?e.videoId};
+      final shorts = await session.shortsAmong(link.id, listed, known: here.contains, token: token);
+      listed = [for (final v in listed) if (!shorts.contains(v.id)) v];
+    }
     // A channel's listing is its uploads playlist, named for that: it keeps
     // the name and picture it was followed with.
     if (channel && first) {
-      final resolved = await session.resolve(sourceOf(link), token);
+      final page = await session.channel(sourceOf(link), token);
       library.describeYouTubeFeed(
         podcast,
-        title: resolved.title,
-        author: resolved.title,
-        description: resolved.description,
-        artworkUrl: resolved.artworkUrl,
+        title: page.title,
+        author: page.title,
+        description: page.description,
+        artworkUrl: page.artworkUrl,
+        tabs: page.tabs,
       );
     }
     library.youtubeFeedRefreshed(
       podcast,
       title: named && !channel ? snapshot.title : null,
       artworkUrl: named && !channel ? snapshot.artworkUrl : null,
-      videos: youtubeVideos(snapshot.videos),
+      author: named && !channel ? snapshot.owner?.name : null,
+      channelId: channel ? null : snapshot.owner?.id,
+      videos: youtubeVideos(listed),
       dated: !first,
       numbered: !channel,
     );

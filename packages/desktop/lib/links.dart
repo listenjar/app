@@ -1,10 +1,28 @@
 // Recognises the YouTube links Listenjar takes, as the website does
 // (apps/web/src/lib/youtube.ts in the listenjar monorepo): a video, a playlist
-// or a channel, rewritten to its canonical https form.
+// or a channel, rewritten to its canonical https form. A channel's may lead
+// to one of its tabs.
 import 'backend/api.dart' show SourceKind;
 
+/// The tabs of a channel's page, in their order: what YouTube's own call in
+/// links ([slug]) and the app calls them ([label]). YouTube keeps a channel's
+/// videos, Shorts and live streams in playlists of their own too ([list],
+/// before the rest of its UC id).
+enum ChannelTab {
+  videos('videos', 'Videos', 'UULF'),
+  shorts('shorts', 'Shorts', 'UUSH'),
+  live('streams', 'Live', 'UULV'),
+  playlists('playlists', 'Playlists', null),
+  releases('releases', 'Releases', null);
+
+  const ChannelTab(this.slug, this.label, this.list);
+  final String slug;
+  final String label;
+  final String? list;
+}
+
 final class YouTubeLink {
-  const YouTubeLink(this.kind, this.id, this.url);
+  const YouTubeLink(this.kind, this.id, this.url, {this.tab});
   final SourceKind kind;
 
   /// Video id, playlist id, channel id, or `@handle`.
@@ -13,6 +31,9 @@ final class YouTubeLink {
   /// The canonical link. A channel by handle or name is canonical only once
   /// YouTube resolves it to `/channel/UC…`.
   final String url;
+
+  /// The tab of a channel's page it leads to; null for the page itself.
+  final ChannelTab? tab;
 }
 
 const _hosts = {'youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com', 'youtu.be'};
@@ -28,6 +49,7 @@ YouTubeLink? parseYouTubeLink(String input) {
   final parts = url.pathSegments.where((p) => p.isNotEmpty).toList();
   final first = parts.elementAtOrNull(0) ?? '';
   final second = parts.elementAtOrNull(1) ?? '';
+  final third = parts.elementAtOrNull(2) ?? '';
 
   if (url.host.toLowerCase() == 'youtu.be') return _videoId.hasMatch(first) ? _video(first) : null;
   if (first == 'playlist') {
@@ -43,13 +65,47 @@ YouTubeLink? parseYouTubeLink(String input) {
   if (const {'shorts', 'live', 'embed', 'v'}.contains(first)) return _videoId.hasMatch(second) ? _video(second) : null;
   if (first.startsWith('@') && first.length > 1) {
     // The @ as it is: some handles, YouTube knows no channel of after %40.
-    return YouTubeLink(SourceKind.channel, first, 'https://www.youtube.com/@${Uri.encodeComponent(first.substring(1))}');
+    return YouTubeLink(SourceKind.channel, first, 'https://www.youtube.com/@${Uri.encodeComponent(first.substring(1))}', tab: _tab(second));
   }
   if (const {'channel', 'c', 'user'}.contains(first) && second.isNotEmpty) {
-    return YouTubeLink(SourceKind.channel, second, 'https://www.youtube.com/$first/${Uri.encodeComponent(second)}');
+    return YouTubeLink(SourceKind.channel, second, 'https://www.youtube.com/$first/${Uri.encodeComponent(second)}', tab: _tab(third));
   }
   return null;
 }
+
+/// The tab a channel's link ends in. Podcasts and courses are among the
+/// playlists here.
+ChannelTab? _tab(String slug) => switch (slug) {
+  'podcasts' || 'courses' => ChannelTab.playlists,
+  _ => ChannelTab.values.where((t) => t.slug == slug).firstOrNull,
+};
+
+/// The channel [id]'s link, to [tab] of its page if so.
+YouTubeLink channelLink(String id, {ChannelTab? tab}) =>
+  YouTubeLink(SourceKind.channel, id, 'https://www.youtube.com/channel/$id', tab: tab);
+
+/// The playlist YouTube keeps of the channel [id]'s [tab].
+YouTubeLink tabList(String id, ChannelTab tab) {
+  final list = '${tab.list!}${id.substring(2)}';
+  return YouTubeLink(SourceKind.playlist, list, 'https://www.youtube.com/playlist?list=$list');
+}
+
+/// The channel and its tab that the playlist [id] is one of YouTube's lists
+/// of ([tabList]); null for any other.
+(String, ChannelTab)? tabOfList(String id) {
+  if (!_tabList.hasMatch(id)) return null;
+  final tab = ChannelTab.values.firstWhere((t) => t.list == id.substring(0, 4));
+  return ('UC${id.substring(4)}', tab);
+}
+
+/// Where [link] opens: a list that YouTube keeps of a channel's tab, on the
+/// channel's page.
+YouTubeLink pageOf(YouTubeLink link) => switch (link.kind == SourceKind.playlist ? tabOfList(link.id) : null) {
+  (final channel, final tab) => channelLink(channel, tab: tab),
+  null => link,
+};
+
+final _tabList = RegExp(r'^UU(LF|SH|LV)[\w-]{22}$');
 
 YouTubeLink _video(String id) => YouTubeLink(SourceKind.video, id, 'https://www.youtube.com/watch?v=$id');
 

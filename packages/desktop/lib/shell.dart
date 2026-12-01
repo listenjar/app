@@ -21,7 +21,7 @@ import 'home_page.dart';
 import 'keys.dart';
 import 'library.dart' show Library, Podcast;
 import 'library_page.dart';
-import 'links.dart' show YouTubeLink;
+import 'links.dart' show YouTubeLink, channelLink;
 import 'marks.dart';
 import 'now_playing.dart';
 import 'plans.dart';
@@ -198,42 +198,19 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
 
   bool _opening = false;
 
-  /// The root navigator's top route when the link being opened came, and
-  /// whether a newer link has replaced it.
-  Route<Object?>? _before;
-  var _replaced = false;
-
-  /// Opens shared links one at a time, each of which may ask a question;
-  /// only the latest is asked about. A link that comes while another is
-  /// open closes what that one put up ("Add this video" and the rest) and
-  /// is asked about instead.
+  /// Opens shared links one at a time, the latest of those waiting.
   Future<void> _linksArrived() async {
-    if (_opening) {
-      _replaceOpening();
-      return;
-    }
+    if (_opening) return;
     _opening = true;
     try {
-      while (true) {
-        if (!mounted) break;
+      while (mounted) {
         final link = widget.links.next();
         if (link == null) break;
-        _before = _top(Navigator.of(context, rootNavigator: true));
-        _replaced = false;
-        await openLink(context, link, replaced: () => _replaced);
+        await openLink(context, link);
       }
     } finally {
       _opening = false;
-      _before = null;
     }
-  }
-
-  void _replaceOpening() {
-    if (!mounted || widget.links.waiting.isEmpty) return;
-    _replaced = true;
-    final before = _before;
-    if (before == null) return;
-    Navigator.of(context, rootNavigator: true).popUntil((r) => r == before || r.isFirst);
   }
 
   /// [navigator]'s top route; popUntil stops at once without popping it.
@@ -359,18 +336,16 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
   }
 
   @override
-  void openShow(int podcastId) {
-    if (_sidebarShow != null) {
-      _front?.push(_route(ShowPage(podcastId: podcastId)));
-      return;
-    }
-    _push(_section == Section.settings ? Section.library : _section, ShowPage(podcastId: podcastId));
-  }
+  void openShow(int podcastId) => switch (Services.of(context).library.podcast(podcastId)?.tabOf) {
+    // Its page is the channel's.
+    (final channel, final tab) => openYouTube(channelLink(channel, tab: tab)),
+    null => _openPage(ShowPage(podcastId: podcastId)),
+  };
 
   @override
-  void openYouTube(YouTubeLink link) {
-    if (Services.of(context).podcasts.openYouTubeNow(link) case final show?) return openShow(show.id);
-    final page = ShowPage.youtube(link: link);
+  void openYouTube(YouTubeLink link) => _openPage(youtubePage(context, link));
+
+  void _openPage(Widget page) {
     if (_sidebarShow != null) {
       _front?.push(_route(page));
     } else {

@@ -461,7 +461,11 @@ final class BackendSync {
     final waiting = _db.select('select distinct show from cloud_episodes');
     if (waiting.isEmpty) return;
     final shows = _shows();
-    const loaded = '(select episode_id from now_playing where id is 1)';
+    // The episode loaded in the player, whichever show it was played in.
+    const loaded = '''
+      (select s.id from now_playing n join episodes o on o.id is n.episode_id
+        join episodes s on s.id = o.id or s.source_url = o.source_url where n.id is 1)
+    ''';
     const here = 'w.show is ? and e.podcast_id is ? and e.guid is w.guid and e.audio_url is not null';
     var moved = 0;
     _transaction(() {
@@ -473,13 +477,14 @@ final class BackendSync {
           update episodes as e set
             position_ms = w.position_ms, played = w.played, played_at = w.played_at, cloud_played_at = w.played_at
           from cloud_episodes w
-          where $here and e.cloud_played_at is e.played_at and e.id is not $loaded
+          where $here and e.cloud_played_at is e.played_at and e.id not in $loaded
         ''', [url, show.id]);
         moved += _db.updatedRows;
+        if (_db.updatedRows > 0) _library.sharePlaces(show.id);
         _db.execute('''
           delete from cloud_episodes as w where exists (
             select 1 from episodes e
-            where $here and (e.id is not $loaded or e.cloud_played_at is not e.played_at)
+            where $here and (e.id not in $loaded or e.cloud_played_at is not e.played_at)
           )
         ''', [url, show.id]);
       }

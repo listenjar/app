@@ -12,6 +12,7 @@ import 'package:meta/meta.dart';
 import 'engine.dart';
 import 'fetch.dart';
 import 'json.dart';
+import 'misc.dart' show Author;
 import 'utils.dart';
 import 'yt.dart' as YT; // ignore: library_prefixes
 import 'yt_nodes.dart' as YTNodes; // ignore: library_prefixes
@@ -133,6 +134,12 @@ final class Actions {
   /// Calls InnerTube's [endpoint] (`/browse`, `/player`…) with [args].
   Future<ApiResponse> execute(String endpoint, Map<String, Object?> args, {CancellationToken? token}) async =>
     ApiResponse._(yt, map(await callYouTubei(yt, '__bridge.execute', {'endpoint': endpoint, 'args': args}, token: token)));
+
+  /// Whose the watch page says the playlist [id] is, of InnerTube's `/next`:
+  /// an album's artist too, which its own page only names. Null when it
+  /// doesn't say.
+  Future<Author?> getWatchPlaylistAuthor(String id, {CancellationToken? token}) async =>
+    Author.fromJson(await callYouTubei(yt, '__bridge.getWatchPlaylistAuthor', {'playlist_id': id}, token: token));
 }
 
 final class Innertube {
@@ -249,7 +256,7 @@ final class Innertube {
     YT.Playlist.fromJson(_yt, await callYouTubei(_yt, '__bridge.getPlaylist', {'id': id}, token: token));
 
   Future<YT.Channel> getChannel(String id, {CancellationToken? token}) async =>
-    YT.Channel.fromJson(await callYouTubei(_yt, '__bridge.getChannel', {'id': id}, token: token));
+    YT.Channel.fromJson(_yt, await callYouTubei(_yt, '__bridge.getChannel', {'id': id}, token: token));
 
   /// Where a youtube.com link leads: its endpoint, whose payload names a
   /// channel's `browseId` or a video's `videoId`.

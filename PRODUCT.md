@@ -28,6 +28,13 @@ as audio unless asked for with its picture; watching and downloading follow the 
 listening. YouTube's video streams to the device or downloads to it and stays there: it never
 reaches Listenjar's storage or any feed.
 
+A YouTube link opens the page of what it names, and the listener goes on from there as on YouTube: a
+video to its channel, a channel to its Videos, Shorts, Live, Playlists (its podcasts first) and
+Releases, a playlist to its videos and its channel. A video is a podcast of its own single episode:
+it can be kept, and nothing of it syncs; not kept, it's forgotten after a day. A video has one place,
+one played state and one download, wherever it's opened from. Live streams open too, and play on
+YouTube until they've ended. Following a channel brings its videos and finished lives, not its Shorts.
+
 A YouTube playlist or channel opens at once, for anyone, with its videos listed as they scroll.
 Free plays its episodes one at a time, saying so before each starts; queueing them, playing on
 from one to the next, following and downloading take a plan. The same goes for what was followed,

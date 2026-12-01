@@ -174,7 +174,7 @@ final class _OwnSearchResultsState extends State<OwnSearchResults> {
     final s = Services.of(context);
     final known = videoEpisode(context, link);
     try {
-      await s.player.playEpisode(known ?? await foundVideo(s, link, _life, found: found));
+      await s.player.playEpisode(known ?? s.podcasts.youtubeVideoNow(link, found));
     } catch (e) {
       if (mounted) tell(context, 'Couldn’t play that video: $e');
     } finally {
@@ -182,13 +182,10 @@ final class _OwnSearchResultsState extends State<OwnSearchResults> {
     }
   }
 
-  /// Opens a playlist or channel over this page, which keeps its results.
+  /// Opens it over this page, which keeps its results.
   void _open(YouTubeLink link, SearchResult found) {
     doneTyping();
-    final show = Services.of(context).podcasts.openYouTubeNow(link, found: found);
-    unawaited(Navigator.of(context).push(pageRoute(
-      show == null ? ShowPage.youtube(link: link) : ShowPage(podcastId: show.id),
-    )));
+    unawaited(Navigator.of(context).push(pageRoute(youtubePage(context, link, found: found))));
   }
 
   @override
@@ -236,7 +233,7 @@ final class _OwnSearchResultsState extends State<OwnSearchResults> {
     final episode = videoEpisode(context, link);
     final kind = switch (found.kind) {
       SourceRefKind.video => null,
-      SourceRefKind.playlist => kindLabel(SourceKind.playlist),
+      SourceRefKind.playlist => found.podcast ? 'YouTube podcast' : kindLabel(SourceKind.playlist),
       SourceRefKind.channel => kindLabel(SourceKind.channel),
     };
     return LayoutBuilder(builder: (context, box) {
@@ -244,8 +241,7 @@ final class _OwnSearchResultsState extends State<OwnSearchResults> {
       return ResultRow(
         onTap: switch (link) {
           null => null,
-          final link when !video => () => _open(link, found),
-          final link => () => unawaited(_play(link, found)),
+          final link => () => _open(link, found),
         },
         leading: ResultThumbnail(result: found, width: compact ? 120 : 160, episode: episode),
         title: found.title,
@@ -256,7 +252,7 @@ final class _OwnSearchResultsState extends State<OwnSearchResults> {
             ? const GlyphIcon(Glyphs.chevronRight, size: 20, color: brand.snowSoft)
             : Row(mainAxisSize: MainAxisSize.min, children: [
                 _addButton(link, found),
-                if (!compact) ...[const SizedBox(width: 8), _playButton(link, found, episode)],
+                if (!compact && found.live == null) ...[const SizedBox(width: 8), _playButton(link, found, episode)],
               ]),
       );
     });

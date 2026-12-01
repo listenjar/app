@@ -7,15 +7,15 @@
 // Linux and Windows pass a link as an argument: a first launch's to main(),
 // a second launch's on that channel.
 //
-// A YouTube channel or playlist opens, for anyone to look at and play from;
-// following it there takes a paid plan. A YouTube video becomes a podcast of a single episode in the
-// library, free; on a paid plan the listener may add it to a podcast of
-// their own instead, on this device or in the Cloud. Any other link goes to search, which knows
-// podcast feeds. Local YouTube pays for everything on this device; what goes
-// to the Cloud takes Cloud 10 GB or 100 GB (mayUseCloud). An Apple Podcasts link opens
-// its show, and the episode it names, through Apple's directory. Links in
-// show notes open here too (openWebLink): a YouTube video to play, without
-// a question, and the rest as above, or in the browser.
+// A YouTube video, channel or playlist opens, for anyone to look at and play
+// from; following a channel or playlist there takes a paid plan, and so does
+// adding a video to a podcast of the listener's own. Any other link goes to
+// search, which knows podcast feeds. Local YouTube pays for everything on
+// this device; what goes to the Cloud takes Cloud 10 GB or 100 GB
+// (mayUseCloud). An Apple Podcasts link opens its show, and the episode it
+// names, through Apple's directory. Links in show notes open here too
+// (openWebLink), or in the browser, and so does the channel a video or a
+// playlist is from (openChannelOf, openChannelOfShow).
 import 'dart:async';
 import 'dart:io';
 
@@ -27,18 +27,17 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'backend/api.dart' show Feed, SourceKind;
-import 'library.dart' show Podcast, PodcastKind;
+import 'library.dart' show Podcast, PodcastEpisode, PodcastKind;
 import 'config.dart' show appScheme;
 import 'links.dart';
 import 'log.dart';
-import 'marks.dart';
 import 'plans.dart' show askNewPodcast, hasCloud, isPaid, showPlans;
 import 'runner_ios.g.dart' as ios;
 import 'shared_links.g.dart' as android;
 import 'sync.dart' show PlanLimit;
 import 'theme.dart' as brand;
 import 'ui.dart';
-import 'youtube.dart' show SearchResult, SourceRef, SourceRefKind;
+import 'youtube.dart' show SearchResult;
 
 final _log = Logger('links');
 
@@ -137,61 +136,22 @@ Uri? linkIn(String text) {
   return uri.scheme == 'http' || uri.scheme == 'https' ? uri : null;
 }
 
-/// Does what [link] asks, as the rules at the top of this file say. Gives
-/// up, asking nothing, once [replaced] says a newer link came.
-Future<void> openLink(BuildContext context, Uri link, {bool Function()? replaced}) async {
-  bool isReplaced() => replaced?.call() ?? false;
-  final s = Services.of(context);
-  final navigation = Navigation.of(context);
+/// Opens [link], as the rules at the top of this file say.
+Future<void> openLink(BuildContext context, Uri link) async {
   if (parseApplePodcastsLink(link.toString()) case final apple?) {
     await openApplePodcasts(context, apple, link);
     return;
   }
   final youtube = parseYouTubeLink(link.toString());
   _log.info('Opening $link as ${youtube?.kind.name ?? 'a search'}');
-  if (youtube == null) {
-    navigation.openSearch(query: link.toString(), youtube: false);
-    return;
-  }
-  if (youtube.kind != SourceKind.video) return navigation.openYouTube(youtube);
-  // A share often opens the app, or comes in as it starts, before the API
-  // has said who is signed in: on a paid plan that would read as free, and
-  // the video would skip the question of where it goes.
-  if (s.account.restoring) {
-    _log.fine('Waiting for the account before opening $link');
-    await s.account.restored();
-    if (!context.mounted || isReplaced()) return;
-  }
-  if (isPaid(s.account.user)) {
-    // Their podcasts in Listenjar Cloud list from its feeds, which load just
-    // after the account: wait, or they'd be missing from the choices.
-    // What it is, for the question to name: looked up meanwhile.
-    final video = _lookUp(s, youtube);
-    if (s.feeds.loading) {
-      await s.feeds.load();
-      if (!context.mounted || isReplaced()) return;
-    }
-    final choice = await _askWhere(context, youtube, video);
-    if (choice == null || !context.mounted) return;
-    // Known by now, most likely: saves adding it looking it up again.
-    final title = await video.timeout(Duration.zero, onTimeout: () => null);
-    if (!context.mounted) return;
-    await switch (choice) {
-      _Own(:final own) => addVideoToOwnPodcast(context, youtube.url, own, title: title?.title),
-      _New() => addVideoToOwnPodcast(context, youtube.url, null, title: title?.title),
-    };
-    return;
-  }
-  await _guard(context, () async {
-    final episode = await s.podcasts.youtubeVideo(youtube, CancellationToken(), follow: true);
-    navigation.openShow(episode.podcastId);
-    if (context.mounted) tell(context, 'Added “${episode.title}” to your library.');
-  });
+  final navigation = Navigation.of(_window(context));
+  if (youtube == null) return navigation.openSearch(query: link.toString(), youtube: false);
+  navigation.openYouTube(youtube);
 }
 
 /// A link tapped in show notes. An Apple Podcasts show or episode opens
-/// here, as does a YouTube video, as a show of one, to play, and a YouTube
-/// channel or playlist, to look at. Anything else opens in the browser.
+/// here, as does a YouTube video, channel or playlist. Anything else opens
+/// in the browser.
 Future<void> openWebLink(BuildContext context, Uri url) async {
   if (parseApplePodcastsLink(url.toString()) case final apple?) return openApplePodcasts(context, apple, url);
   final youtube = parseYouTubeLink(url.toString());
@@ -200,24 +160,44 @@ Future<void> openWebLink(BuildContext context, Uri url) async {
     return;
   }
   _log.info('Opening $url from show notes as a ${youtube.kind.name}');
-  // Whatever it opens, opens in the window, under Now Playing or an
-  // episode sheet: those close first, and the root's context carries on.
+  Navigation.of(_window(context)).openYouTube(youtube);
+}
+
+/// The window, for what opens in it, under Now Playing or an episode sheet:
+/// those close first, and the root's context carries on.
+BuildContext _window(BuildContext context) {
   final root = Navigator.of(context, rootNavigator: true);
   root.popUntil((r) => r.isFirst);
-  final here = root.context;
-  final s = Services.of(here);
+  return root.context;
+}
+
+/// Opens the page of the channel the YouTube video [episode] is from.
+Future<void> openChannelOf(BuildContext context, PodcastEpisode episode) {
+  final podcasts = Services.of(context).podcasts;
+  return _openChannel(context, episode.channelId, (token) => podcasts.channelOf(episode, token));
+}
+
+/// Opens the page of the channel whose YouTube playlist, or video, [show] is.
+Future<void> openChannelOfShow(BuildContext context, Podcast show) {
+  final podcasts = Services.of(context).podcasts;
+  return _openChannel(context, show.channelId, (token) => podcasts.channelOfShow(show, token));
+}
+
+/// The channel [id]'s page; which channel, YouTube is [ask]ed when that isn't
+/// known.
+Future<void> _openChannel(BuildContext context, String? id, Future<YouTubeLink> Function(CancellationToken token) ask) async {
+  final here = _window(context);
   final navigation = Navigation.of(here);
-  if (youtube.kind != SourceKind.video) return navigation.openYouTube(youtube);
-  await _guard(here, () async {
-    tell(here, 'Opening the video…');
-    final episode = await s.podcasts.youtubeVideo(youtube, TimeoutCancellationToken(const Duration(minutes: 1)));
-    if (!here.mounted) return;
-    ScaffoldMessenger.maybeOf(here)?.hideCurrentSnackBar();
-    navigation.openShow(episode.podcastId);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (root.mounted) unawaited(showEpisode(here, episode));
-    });
-  });
+  if (id != null) return navigation.openYouTube(channelLink(id));
+  tell(here, 'Opening the channel…');
+  try {
+    final link = await ask(TimeoutCancellationToken(const Duration(seconds: 30)));
+    if (here.mounted) ScaffoldMessenger.maybeOf(here)?.hideCurrentSnackBar();
+    navigation.openYouTube(link);
+  } catch (e, stack) {
+    _log.warning('Couldn’t open a channel', e, stack);
+    if (here.mounted) tell(here, e is CancelledException ? 'YouTube took too long to answer' : 'Couldn’t open the channel: $e');
+  }
 }
 
 /// Opens the show an Apple Podcasts [link] names, and over it the episode
@@ -468,148 +448,4 @@ Future<void> _askToSignIn(BuildContext context, {required String title, required
   if (go != true || !context.mounted) return;
   root.popUntil((route) => route.isFirst);
   navigation.openSettings();
-}
-
-sealed class _Where {
-  const _Where();
-}
-
-final class _Own extends _Where {
-  const _Own(this.own);
-  final OwnPodcast own;
-}
-
-final class _New extends _Where {
-  const _New();
-}
-
-
-/// [link]'s title, thumbnail, channel and length; null when YouTube won't
-/// say, which the question gets by with.
-Future<SearchResult?> _lookUp(Services s, YouTubeLink link) async {
-  final token = TimeoutCancellationToken(const Duration(seconds: 30));
-  try {
-    return await (await s.youtube.session(token)).lookup(SourceRef(SourceRefKind.video, link.id, link.url), token);
-  } catch (e) {
-    _log.info('Couldn’t look up ${link.url} for the question', e);
-    return null;
-  }
-}
-
-/// On a paid plan: into one of the listener's own podcasts, or a new one.
-/// Under its title, the [video] it's about, its link until [found] says
-/// what it is.
-Future<_Where?> _askWhere(BuildContext context, YouTubeLink video, Future<SearchResult?> found) {
-  final text = Theme.of(context).textTheme;
-  final own = ownPodcasts(context);
-  Widget option(Glyph icon, String title, String? body, _Where where) => InkWell(
-    borderRadius: BorderRadius.circular(14),
-    onTap: () => Navigator.pop(context, where),
-    child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-      child: Row(children: [
-        GlyphIcon(icon, color: brand.fgSoft, size: 22),
-        const SizedBox(width: 14),
-        Expanded(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(title, style: text.titleMedium!.copyWith(fontSize: 15)),
-            if (body != null) Text(body, style: text.bodySmall!.copyWith(color: brand.fgSoft)),
-          ]),
-        ),
-      ]),
-    ),
-  );
-  return showDialog<_Where>(
-    context: context,
-    builder: (context) => AlertDialog(
-      backgroundColor: brand.white,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(brand.radiusSheet)),
-      title: Text('Add this video', style: text.titleLarge),
-      contentPadding: const EdgeInsets.fromLTRB(12, 16, 12, 8),
-      // As wide when the video's title comes as before, so nothing jumps.
-      content: SizedBox(
-        width: 420,
-        child: SingleChildScrollView(
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-              child: _VideoHeader(link: video, found: found),
-            ),
-            for (final o in own) option(Glyphs.queueAdd, 'Add to “${o.title}”', null, _Own(o)),
-            option(Glyphs.plus, 'Add to a new podcast…', null, const _New()),
-          ]),
-        ),
-      ),
-      actions: [
-        TextButton(style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm), onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-      ],
-    ),
-  );
-}
-
-/// The video a question is about: its thumbnail, title, and channel and
-/// length, once [found] has them; its link until then, or if YouTube won't
-/// say.
-final class _VideoHeader extends StatelessWidget {
-  const _VideoHeader({required this.link, required this.found});
-  final YouTubeLink link;
-  final Future<SearchResult?> found;
-
-  static const _width = 112.0;
-
-  @override
-  Widget build(BuildContext context) {
-    final text = Theme.of(context).textTheme;
-    final dpr = MediaQuery.devicePixelRatioOf(context);
-    const placeholder = ColoredBox(color: brand.paperDeep);
-    return FutureBuilder<SearchResult?>(
-      future: found,
-      builder: (context, snapshot) {
-        final video = snapshot.data;
-        final waiting = snapshot.connectionState != ConnectionState.done;
-        final details = [...?video?.details.take(1), ?video?.badge].join(' · ');
-        return Semantics(
-          label: video == null ? link.url : '${video.title}${details.isEmpty ? '' : ', $details'}',
-          excludeSemantics: true,
-          child: Row(children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(10),
-              child: SizedBox(
-                width: _width,
-                height: _width * 9 / 16,
-                child: switch (video?.thumbnailUrl) {
-                  null => placeholder,
-                  final url => Image.network(
-                    url,
-                    fit: BoxFit.cover,
-                    cacheWidth: (_width * dpr).round(),
-                    errorBuilder: (_, _, _) => placeholder,
-                    frameBuilder: (_, child, frame, sync) => sync || frame != null ? child : placeholder,
-                  ),
-                },
-              ),
-            ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(
-                  video?.title ?? (waiting ? 'Looking it up…' : link.url),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: text.titleMedium!.copyWith(fontSize: 15, color: video == null ? brand.fgSoft : null),
-                ),
-                if (details.isNotEmpty || video == null)
-                  Text(
-                    video == null ? (waiting ? link.url : 'YouTube didn’t say what it is') : details,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: text.bodySmall!.copyWith(color: brand.fgSoft),
-                  ),
-              ]),
-            ),
-          ]),
-        );
-      },
-    );
-  }
 }

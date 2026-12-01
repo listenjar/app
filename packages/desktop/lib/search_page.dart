@@ -3,9 +3,9 @@
 // (directory.dart) for shows, to look at or follow, or for episodes, to open
 // or play; before anything is typed it shows the region's charts. YouTube
 // asks YouTube from this device (youtube.dart), for everything or for one
-// kind: a video plays free as an episode of its own, and a playlist or
-// channel opens at once to look at and play from, while following one takes
-// a plan. A pasted link says what it is: a podcast feed opens, a YouTube
+// kind: a video, playlist or channel opens at once to look at and play from,
+// a video's play button plays it free as an episode of its own, and
+// following a playlist or channel takes a plan. A pasted link says what it is: a podcast feed opens, a YouTube
 // link switches to YouTube. Search opens on what it last asked.
 import 'dart:async';
 
@@ -20,7 +20,7 @@ import 'library.dart' show PodcastEpisode;
 import 'links.dart';
 import 'marks.dart';
 import 'menu.dart';
-import 'shared_links.dart' show OwnPodcast, addVideoToOwnPodcast, followYouTube, openApplePodcasts, ownPodcasts;
+import 'shared_links.dart' show OwnPodcast, addVideoToOwnPodcast, followYouTube, openApplePodcasts;
 import 'plans.dart';
 import 'podcasts.dart' show feedUrl;
 import 'shell.dart';
@@ -262,7 +262,7 @@ final class _SearchPageState extends State<SearchPage> {
 
   Future<void> _playVideo(YouTubeLink link, {SearchResult? result, bool keep = false}) => _run(link.url, () async {
     final s = Services.of(context);
-    final episode = await foundVideo(s, link, _life, found: result, follow: keep);
+    final episode = await s.podcasts.youtubeVideo(link, _life, found: result, follow: keep);
     if (keep) {
       if (mounted) tell(context, 'Added “${episode.title}” to your library.');
     } else {
@@ -278,14 +278,11 @@ final class _SearchPageState extends State<SearchPage> {
     await _run(url, () => followYouTube(context, link, '“$title”', found: found), 'Couldn’t follow that');
   }
 
-  /// Opens a playlist or channel to look at, at once with what search
+  /// Opens a video, playlist or channel to look at, at once with what search
   /// [found] of it.
   void _openYouTube(YouTubeLink link, {SearchResult? found}) {
     doneTyping();
-    final show = Services.of(context).podcasts.openYouTubeNow(link, found: found);
-    unawaited(Navigator.of(context).push(pageRoute(
-      show == null ? ShowPage.youtube(link: link) : ShowPage(podcastId: show.id),
-    )));
+    unawaited(Navigator.of(context).push(pageRoute(youtubePage(context, link, found: found))));
   }
 
   /// Adds the video to [own], a podcast of the listener's own, or to a new
@@ -527,35 +524,23 @@ final class _SearchPageState extends State<SearchPage> {
     final episode = videoEpisode(context, link);
     final kind = switch (r.kind) {
       SourceRefKind.video => null,
-      SourceRefKind.playlist => 'Playlist',
+      SourceRefKind.playlist => r.podcast ? 'Podcast' : 'Playlist',
       SourceRefKind.channel => 'Channel',
     };
     return LayoutBuilder(builder: (context, box) {
-      // Narrow, the row itself plays or opens and only an icon stays beside
-      // it, to add or follow, so the title keeps room for two lines.
+      // Narrow, only icons stay beside the title, so it keeps room for two
+      // lines.
       final compact = box.maxWidth < compactRow;
       final channels = _kind == SourceRefKind.channel && _youtubeLink == null;
       return ResultRow(
-        onTap: link == null
-          ? null
-          : r.kind != SourceRefKind.video
-            ? () => _openYouTube(link, found: r)
-            : episode != null
-              ? () {
-                  doneTyping();
-                  unawaited(Services.of(context).player.playEpisode(episode));
-                }
-              : () {
-                  doneTyping();
-                  unawaited(_playVideo(link, result: r));
-                },
+        onTap: link == null ? null : () => _openYouTube(link, found: r),
         leading: ResultThumbnail(result: r, width: channels ? avatarWidth : (compact ? 120 : 160), episode: episode, snug: channels),
         title: r.title,
-        subtitle: [if (_kind == null || _youtubeLink != null) ?kind, ...r.details].join(' · '),
+        subtitle: [if (_kind == null || _youtubeLink != null || r.podcast) ?kind, ...r.details].join(' · '),
         trailing: busy || link == null
           ? (busy ? const ResultSpinner() : null)
           : r.kind == SourceRefKind.video
-            ? _videoActions(context, link, r, episode, play: !compact)
+            ? _videoActions(context, link, r, episode, compact: compact)
             : _followButton(context, r.url, r.title, found: r, compact: compact),
       );
     });
@@ -565,33 +550,26 @@ final class _SearchPageState extends State<SearchPage> {
   /// podcast of the listener's own. Once the video is an
   /// episode, play is the same button every episode has: it pauses while
   /// this one plays and resumes it.
-  Widget _videoActions(BuildContext context, YouTubeLink link, SearchResult? r, PodcastEpisode? episode, {bool play = true}) {
+  Widget _videoActions(BuildContext context, YouTubeLink link, SearchResult? r, PodcastEpisode? episode, {bool compact = false}) {
     final s = Services.of(context);
     final kept = episode != null && (s.library.podcast(episode.podcastId)?.followed ?? false);
-    final own = ownPodcasts(context);
     return Row(mainAxisSize: MainAxisSize.min, children: [
       Dropdown(
         align: MenuAlign.end,
-        items: [
-          MenuEntry(
-            kept ? 'In your Library' : 'Add to Library',
-            icon: kept ? Glyphs.saved : Glyphs.save,
-            onPressed: kept ? null : () => unawaited(_playVideo(link, result: r, keep: true)),
-          ),
-          const MenuDivider(),
-          const MenuHeader('Add to a podcast of yours'),
-          for (final o in own)
-            MenuEntry(o.title, icon: Glyphs.podcast, onPressed: () => unawaited(_addToPodcast(link, o, title: r?.title))),
-          MenuEntry('New podcast…', icon: Glyphs.plus, onPressed: () => unawaited(_addToPodcast(link, null, title: r?.title))),
-        ],
+        items: addVideoMenu(
+          context,
+          kept: kept,
+          keep: () => unawaited(_playVideo(link, result: r, keep: true)),
+          add: (own) => unawaited(_addToPodcast(link, own, title: r?.title)),
+        ),
         builder: (context, menu) => IconButton(
           tooltip: 'Add to Library or a podcast',
           onPressed: menu.toggle,
           icon: GlyphIcon(kept ? Glyphs.saved : Glyphs.save, color: kept ? brand.accent : brand.fgSoft),
         ),
       ),
-      const SizedBox(width: 4),
-      if (!play)
+      if (!compact) const SizedBox(width: 4),
+      if (r?.live != null)
         const SizedBox.shrink()
       else if (episode != null)
         PlayButton(episode: episode)
@@ -669,9 +647,11 @@ final class _SearchPageState extends State<SearchPage> {
         const SizedBox(width: 12),
         if (_busy.contains(link.url))
           const ResultSpinner()
-        else if (video)
-          _videoActions(context, link, null, videoEpisode(context, link))
-        else ...[
+        else if (video) ...[
+          _videoActions(context, link, null, videoEpisode(context, link)),
+          const SizedBox(width: 8),
+          TextButton(style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm), onPressed: () => _openYouTube(link), child: const Text('Open')),
+        ] else ...[
           TextButton(style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm), onPressed: () => _openYouTube(link), child: const Text('Open')),
           const SizedBox(width: 8),
           _followButton(context, link.url, kindLabel(link.kind)),

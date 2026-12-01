@@ -18,6 +18,7 @@ import 'package:youtubei/yt.dart' as YT; // ignore: library_prefixes
 import 'package:youtubei/yt_nodes.dart' as YTNodes; // ignore: library_prefixes
 
 import 'chapters.dart';
+import 'links.dart' show ChannelTab, tabOfList;
 import 'log.dart';
 import 'net.dart' show closeIdle, silence;
 import 'youtubejs_updates.dart';
@@ -33,19 +34,35 @@ void _logJs(String level, String message) => _jsLog.log(switch (level) {
   _ => Level.FINE,
 }, message);
 
+/// A video that can't play yet: a live stream going on, or one, or a
+/// premiere, still to come.
+enum LiveState { live, upcoming }
+
 /// A video in a source, as the playlist listed it.
 final class Video {
-  const Video({required this.id, required this.title, this.durationSeconds});
+  const Video({required this.id, required this.title, this.durationSeconds, this.channelId, this.channel, this.live});
   final String id;
   final String title;
   final int? durationSeconds;
+
+  /// Who made it, where the listing says.
+  final String? channelId;
+  final String? channel;
+
+  /// Null for one that plays.
+  final LiveState? live;
 }
 
 /// Everything a source holds right now.
 final class Snapshot {
-  const Snapshot({required this.title, required this.artworkUrl, required this.videos, required this.canRemove});
+  const Snapshot({required this.title, required this.artworkUrl, this.owner, required this.videos, required this.canRemove});
   final String title;
   final String? artworkUrl;
+
+  /// Whose playlist it is; null for an album, which is nobody's.
+  final ({String id, String name})? owner;
+
+  /// What's still live among them.
   final List<Video> videos;
 
   /// Whether a video missing from [videos] is gone from the source. False
@@ -54,21 +71,82 @@ final class Snapshot {
   final bool canRemove;
 }
 
-/// A page of a playlist or a channel's uploads, to look at: as many videos
+/// A page of a playlist or of a channel's tab, to look at: as many videos
 /// as YouTube gave, in its order.
 final class ListingPage {
-  const ListingPage._({required this.title, required this.description, required this.artworkUrl, required this.videos, required this._page});
+  const ListingPage._({this.title, this.description, this.artworkUrl, this.owner, required this.videos, required this._next});
 
-  /// The playlist's own, on its first page. A channel's uploads are a
-  /// playlist named for that: what the channel is, [YouTube.resolve] says.
+  /// The playlist's own, on its first page. A channel's tabs are playlists
+  /// named for that: what the channel is, [YouTube.channel] says.
   final String? title;
   final String? description;
   final String? artworkUrl;
+
+  /// Whose playlist it is; null for an album, which is nobody's.
+  final ({String id, String name})? owner;
   final List<Video> videos;
-  final YT.Playlist _page;
+  final Future<ListingPage> Function(CancellationToken token)? _next;
 
   /// Whether [YouTube.nextPage] has more.
-  bool get more => _page.has_continuation && _page.is_complete;
+  bool get more => _next != null;
+}
+
+/// What a channel's page says: the channel, and which tabs it has.
+final class ChannelPage {
+  const ChannelPage._({required this.id, required this.title, required this.description, required this.artworkUrl, required this.tabs, required this._channel});
+  final String id;
+  final String title;
+  final String description;
+  final String? artworkUrl;
+  final Set<ChannelTab> tabs;
+  final YT.Channel _channel;
+}
+
+/// A page of a channel's playlists or releases.
+final class PlaylistsPage {
+  const PlaylistsPage._(this.playlists, this._next);
+  final List<SearchResult> playlists;
+  final YT.Feed? _next;
+
+  /// Whether [YouTube.nextPlaylists] has more.
+  bool get more => _next != null;
+}
+
+/// What a video's page says of it, whether it plays or not.
+final class VideoPage {
+  const VideoPage._({
+    required this.id,
+    required this.title,
+    required this.channel,
+    required this.channelId,
+    required this.description,
+    required this.publishedAt,
+    required this.durationSeconds,
+    required this.artworkUrl,
+    required this.live,
+    required this.startsAt,
+    required this.unavailable,
+  });
+  final String id;
+
+  /// Null when YouTube tells nothing of it but why it's [unavailable].
+  final String? title;
+  final String? channel;
+  final String? channelId;
+  final String description;
+
+  /// Null for one still to come.
+  final DateTime? publishedAt;
+  final int? durationSeconds;
+  final String? artworkUrl;
+  final LiveState? live;
+
+  /// When a stream still to come is to start.
+  final DateTime? startsAt;
+
+  /// Why it doesn't play, in YouTube's words: private, for members only, for
+  /// the signed in. Not for one that is [live].
+  final String? unavailable;
 }
 
 /// What the listener added, resolved: its canonical URL and how it looks.
@@ -97,6 +175,9 @@ final class SearchResult {
     this.badge,
     this.description,
     this.publishedAt,
+    this.channelId,
+    this.live,
+    this.podcast = false,
   });
   final SourceRefKind kind;
   final String id;
@@ -121,6 +202,21 @@ final class SearchResult {
   /// null for what search lists.
   final String? description;
   final DateTime? publishedAt;
+
+  /// The channel a video is of.
+  final String? channelId;
+
+  /// A video that can't play yet.
+  final LiveState? live;
+
+  /// A playlist its channel calls a podcast.
+  final bool podcast;
+
+  /// Who made it: of [details], the first. Views come after.
+  String? get channel => switch (details.firstOrNull) {
+    final name? when kind == SourceRefKind.video && !_views.hasMatch(name) => name,
+    _ => null,
+  };
 }
 
 /// A stream YouTube's media servers have, with what to send them.
@@ -238,7 +334,7 @@ final class SignInRequired implements Exception {
   String toString() => 'YouTube wants a signed-in account: $reason';
 }
 
-const _liveReason = 'Live or upcoming video; sync after it has finished';
+const _liveReason = 'It’s live or yet to start, and plays here once it has ended';
 const _rateLimitNotice = "This content isn't available, try again later";
 const _maximumPlaylistPages = 10000;
 
@@ -423,27 +519,121 @@ final class YouTube {
         final page = await _playlistHead(id, token);
         return Resolved(url: source.url, title: page.info.title ?? '', artworkUrl: _thumbnail(page.info.thumbnails));
       case SourceRefKind.channel:
-        // A handle, /c/ or /user/ link resolves to the channel's id first.
-        var channelId = _channelUrl.firstMatch(source.url)?[1];
-        if (channelId == null) {
-          final endpoint = await _innertube.resolveURL(source.url, token: token);
-          channelId = switch (endpoint.payload) {
-            {'browseId': final String id} when id.startsWith('UC') => id,
-            _ => throw StateError('Not a YouTube channel: ${source.url}'),
-          };
-        }
-        final metadata = (await _innertube.getChannel(channelId, token: token)).metadata;
-        final resolved = (metadata.external_id ?? '').isNotEmpty ? metadata.external_id! : channelId;
-        if (!youtubeChannelId.hasMatch(resolved)) throw StateError('YouTube returned no channel for ${source.url}');
-        final title = metadata.title?.trim() ?? '';
+        final page = await _channel(source, token);
         return Resolved(
-          url: 'https://www.youtube.com/channel/$resolved',
-          title: title.isEmpty ? resolved : title,
-          artworkUrl: _thumbnail(metadata.avatar.isNotEmpty ? metadata.avatar : metadata.thumbnail),
-          description: metadata.description?.trim(),
+          url: 'https://www.youtube.com/channel/${page.id}',
+          title: page.title,
+          artworkUrl: page.artworkUrl,
+          description: page.description,
         );
     }
   }
+
+  /// The channel [source] is, and which tabs its page has.
+  Future<ChannelPage> channel(SourceRef source, CancellationToken token) =>
+    traced(_log, 'channel ${source.id}', () => _channel(source, token), describe: (c) => '${c.title}, ${c.tabs.map((t) => t.name).join(' ')}');
+
+  Future<ChannelPage> _channel(SourceRef source, CancellationToken token) async {
+    // A handle, /c/ or /user/ link resolves to the channel's id first.
+    var channelId = _channelUrl.firstMatch(source.url)?[1];
+    if (channelId == null) {
+      final endpoint = await _innertube.resolveURL(source.url, token: token);
+      channelId = switch (endpoint.payload) {
+        {'browseId': final String id} when id.startsWith('UC') => id,
+        _ => throw StateError('Not a YouTube channel: ${source.url}'),
+      };
+    }
+    final channel = await _innertube.getChannel(channelId, token: token);
+    final metadata = channel.metadata;
+    final resolved = (metadata.external_id ?? '').isNotEmpty ? metadata.external_id! : channelId;
+    if (!youtubeChannelId.hasMatch(resolved)) throw StateError('YouTube returned no channel for ${source.url}');
+    final title = metadata.title?.trim() ?? '';
+    return ChannelPage._(
+      id: resolved,
+      title: title.isEmpty ? resolved : title,
+      description: metadata.description?.trim() ?? '',
+      artworkUrl: _thumbnail(metadata.avatar.isNotEmpty ? metadata.avatar : metadata.thumbnail),
+      tabs: {
+        for (final tab in ChannelTab.values)
+          // Podcasts and courses list among the playlists too.
+          if (channel.tab_urls.contains(tab.slug) || tab == ChannelTab.playlists && channel.tab_urls.any(const {'podcasts', 'courses'}.contains)) tab,
+      },
+      channel: channel,
+    );
+  }
+
+  /// The first page of [channel]'s playlists, with the ones it calls podcasts
+  /// first, or of its releases.
+  Future<PlaylistsPage> firstPlaylists(ChannelPage channel, ChannelTab tab, CancellationToken token) => traced(
+    _log,
+    '${tab.slug} of ${channel.id}',
+    () async {
+      final urls = channel._channel.tab_urls;
+      Future<YT.Feed?> read(String slug) async => urls.contains(slug) ? await channel._channel.getTabByURL(slug, token: token) : null;
+      if (tab != ChannelTab.playlists) return _playlistsPage(await read(tab.slug));
+      final [first, all] = await Future.wait([read('podcasts'), read('playlists')]);
+      final podcasts = <SearchResult>[];
+      for (var page = first; page != null; page = page.has_continuation ? await page.getContinuation(token: token) : null) {
+        final found = _playlistsPage(page).playlists;
+        podcasts.addAll(found);
+        if (found.isEmpty) break;
+      }
+      // A channel with courses alone.
+      final rest = _playlistsPage(all ?? await read('courses'));
+      return PlaylistsPage._(_once([...podcasts, ...rest.playlists]), rest._next);
+    },
+    describe: (page) => '${page.playlists.length} playlists',
+  );
+
+  /// The page after [page], which has [PlaylistsPage.more]; it may hold
+  /// playlists listed before.
+  Future<PlaylistsPage> nextPlaylists(PlaylistsPage page, CancellationToken token) => traced(
+    _log,
+    'next playlists',
+    () async => _playlistsPage(await page._next!.getContinuation(token: token)),
+    describe: (page) => '${page.playlists.length} playlists',
+  );
+
+  static PlaylistsPage _playlistsPage(YT.Feed? feed) => PlaylistsPage._(
+    _once([
+      for (final node in feed?.playlists ?? const <YTNodes.YTNode>[])
+        if (_searchResult(node) case final found? when found.kind == SourceRefKind.playlist) found,
+    ]),
+    (feed?.has_continuation ?? false) ? feed : null,
+  );
+
+  static List<SearchResult> _once(List<SearchResult> found) {
+    final seen = <String>{};
+    return [for (final r in found) if (seen.add(r.id)) r];
+  }
+
+  /// What [id]'s page says of it, whether it plays or not.
+  Future<VideoPage> video(String id, CancellationToken token) async {
+    final (info, reason) = await _playerInfo(id, InnerTubeClient.WEB, token, anyway: true);
+    final basic = info?.basic_info;
+    final title = basic?.title?.trim() ?? '';
+    final author = basic?.author?.trim() ?? '';
+    final live = _liveOf(info);
+    return VideoPage._(
+      id: id,
+      title: title.isEmpty ? null : title,
+      channel: author.isEmpty ? null : author,
+      channelId: _channelId(basic?.channel_id),
+      description: basic?.short_description ?? '',
+      publishedAt: info == null || live == LiveState.upcoming ? null : _published(info, channel: false),
+      durationSeconds: live == null ? _seconds(basic?.duration) : null,
+      artworkUrl: _thumbnail(basic?.thumbnail ?? const []),
+      live: live,
+      startsAt: live == LiveState.upcoming ? basic?.start_timestamp : null,
+      unavailable: live == null ? reason : null,
+    );
+  }
+
+  static LiveState? _liveOf(YT.VideoInfo? info) => switch (info?.basic_info) {
+    final b? when b.is_upcoming == true => LiveState.upcoming,
+    final b? when b.is_live == true => LiveState.live,
+    _ => null,
+  };
 
   /// A pasted link as search would list it: its title, thumbnail and, for a
   /// video, the channel, length and views.
@@ -459,6 +649,7 @@ final class YouTube {
     final title = basic.title?.trim() ?? '';
     final author = basic.author?.trim() ?? '';
     final seconds = _seconds(basic.duration);
+    final live = _liveOf(info);
     return SearchResult(
       kind: SourceRefKind.video,
       id: source.id,
@@ -467,17 +658,19 @@ final class YouTube {
       details: [
         if (author.isNotEmpty) author,
         if (basic.view_count case final views?) '${_compact(views)} views',
-        ?reason,
+        if (live == null) ?reason,
       ],
       thumbnailUrl: _thumbnail(basic.thumbnail),
-      badge: seconds != null && seconds > 0 ? _clock(seconds) : null,
+      badge: live == null && seconds != null && seconds > 0 ? _clock(seconds) : null,
       description: basic.short_description ?? '',
-      publishedAt: _publication(info, channel: false),
+      publishedAt: live == LiveState.upcoming ? null : _published(info, channel: false),
+      channelId: _channelId(basic.channel_id),
+      live: live,
     );
   }
 
   /// What YouTube's search finds for [query] that can become a feed, in
-  /// YouTube's order: no Shorts shelves, live streams or mixes. Of one [kind],
+  /// YouTube's order: no Shorts shelves or mixes. Of one [kind],
   /// YouTube is asked for that alone: among everything it finds, nearly all
   /// are videos.
   Future<List<SearchResult>> search(String query, CancellationToken token, {SourceRefKind? kind}) async {
@@ -520,6 +713,62 @@ final class YouTube {
     );
   }
 
+  /// Which of [listed], videos of the channel [id]'s uploads, newest first,
+  /// are Shorts: its uploads don't tell them from videos. Only those it isn't
+  /// [known] of are asked for, and only if any is short enough: first the
+  /// newest hundred Shorts at once, then the rest of the channel's Shorts as
+  /// far as those that are left.
+  Future<Set<String>> shortsAmong(String id, List<Video> listed, {required bool Function(String id) known, required CancellationToken token}) async {
+    final asked = [
+      for (final v in listed)
+        if (v.live == null && (v.durationSeconds ?? 0) <= _longestShort && !known(v.id)) v.id,
+    ];
+    if (asked.isEmpty) return const {};
+    return traced(
+      _log,
+      'Shorts of $id among ${asked.length}',
+      () async {
+        final order = {for (final (i, v) in listed.indexed) v.id: i};
+        final found = <String>{};
+        var left = asked;
+        // What's newer than the oldest Short read, and not among them, is
+        // none.
+        void take(Iterable<String> shorts) {
+          found.addAll(shorts);
+          final oldest = shorts.map((s) => order[s] ?? -1).fold(-1, (a, b) => a > b ? a : b);
+          left = [for (final v in left) if (!found.contains(v) && order[v]! > oldest) v];
+        }
+
+        final YT.Playlist newest;
+        try {
+          newest = await _browseList('${ChannelTab.shorts.list!}${id.substring(2)}', token);
+        } on InnertubeError catch (e) {
+          if (_noSuchList(e)) return const <String>{};
+          rethrow;
+        }
+        take(newest.shorts.map(_shortId).nonNulls);
+        // Fewer are all there are.
+        if (left.isEmpty || newest.shorts.length < _shortsPage) return found;
+        final channel = await _innertube.getChannel(id, token: token);
+        if (!channel.tab_urls.contains(ChannelTab.shorts.slug)) return found;
+        var page = await channel.getTabByURL(ChannelTab.shorts.slug, token: token);
+        for (var read = 0; read < _maximumPlaylistPages; read++) {
+          take(page.shorts.map(_shortId).nonNulls);
+          if (left.isEmpty || !page.has_continuation || page.shorts.isEmpty) break;
+          page = await page.getContinuation(token: token);
+        }
+        return found;
+      },
+      describe: (found) => '${found.length} Shorts',
+    );
+  }
+
+  /// Seconds: three minutes, and how YouTube rounds them.
+  static const _longestShort = 182;
+
+  /// How many Shorts a playlist of a channel's lists, the newest.
+  static const _shortsPage = 100;
+
   /// The first videos of a playlist or channel, about 20, as YouTube's
   /// mobile website lists them: a tenth of [firstPage]'s bytes, in a third
   /// of its time, but with no title or description. Empty when the
@@ -529,7 +778,7 @@ final class YouTube {
     'first videos of ${source.kind.name} ${source.id}',
     () async {
       final response = await _innertube.actions.execute('/browse', {
-        'browseId': 'VL${_listId(source)}',
+        'browseId': 'VL${_lookedAt(source)}',
         'params': 'wgYCCAA=',
         'client': InnerTubeClient.MWEB.name,
       }, token: token);
@@ -538,12 +787,24 @@ final class YouTube {
     describe: (videos) => '${videos.length} videos',
   );
 
-  /// The first page of a playlist or channel, to look at: up to 100 videos,
-  /// with the rest asked for a page at a time ([nextPage]).
+  /// The first page of a playlist, a channel's videos or one of its other
+  /// tabs ([tabOfList]), to look at: up to 100, with the rest asked for a
+  /// page at a time ([nextPage]). A channel without any has none.
   Future<ListingPage> firstPage(SourceRef source, CancellationToken token) => traced(
     _log,
     'first page of ${source.kind.name} ${source.id}',
-    () async => _listingPage(await _playlistHead(_listId(source), token)),
+    () async {
+      final list = _lookedAt(source);
+      try {
+        return switch (tabOfList(list)) {
+          (final channel, ChannelTab.shorts) => await _shortsOf(channel, token),
+          _ => _listingPage(await _playlistHead(list, token)),
+        };
+      } on InnertubeError catch (e) {
+        if (tabOfList(list) != null && _noSuchList(e)) return const ListingPage._(videos: [], next: null);
+        rethrow;
+      }
+    },
     describe: (page) => '${page.videos.length} videos',
   );
 
@@ -551,7 +812,7 @@ final class YouTube {
   Future<ListingPage> nextPage(ListingPage page, CancellationToken token) => traced(
     _log,
     'next page',
-    () async => _listingPage(await page._page.getContinuation(token: token)),
+    () => page._next!(token),
     describe: (page) => '${page.videos.length} videos',
   );
 
@@ -559,20 +820,59 @@ final class YouTube {
     title: page.info.title?.trim(),
     description: page.info.description?.trim(),
     artworkUrl: _thumbnail(page.info.thumbnails),
+    owner: _owner(page),
     videos: _videos(page),
-    page: page,
+    next: page.has_continuation && page.is_complete ? (token) async => _listingPage(await page.getContinuation(token: token)) : null,
   );
 
-  /// [page]'s videos, less what isn't one the listener could play.
+  /// The channel of the playlist [source], whose own page doesn't say it: a
+  /// release's artist, the first of several who make one together.
+  Future<({String id, String name})?> playlistOwner(SourceRef source, CancellationToken token) => traced(
+    _log,
+    'owner of playlist ${source.id}',
+    () async => _ownerOf(await _innertube.actions.getWatchPlaylistAuthor(source.id, token: token)),
+    describe: (owner) => owner?.id ?? 'not said',
+  );
+
+  static ({String id, String name})? _owner(YT.Playlist page) => _ownerOf(page.info.author);
+
+  static ({String id, String name})? _ownerOf(Misc.Author? author) => switch (author) {
+    Misc.Author(:final id, :final name) when youtubeChannelId.hasMatch(id) && name.trim().isNotEmpty => (id: id, name: name.trim()),
+    _ => null,
+  };
+
+  /// The channel [id]'s Shorts: its tab, as the playlist YouTube keeps of
+  /// them ends after a hundred.
+  Future<ListingPage> _shortsOf(String id, CancellationToken token) async {
+    final channel = await _innertube.getChannel(id, token: token);
+    if (!channel.tab_urls.contains(ChannelTab.shorts.slug)) return const ListingPage._(videos: [], next: null);
+    ListingPage listing(YT.Feed page) => ListingPage._(
+      videos: [
+        for (final short in page.shorts)
+          if (_shortId(short) case final id?) Video(id: id, title: _titled(id, short.overlay_metadata.primary_text?.toString())),
+      ],
+      next: page.has_continuation ? (token) async => listing(await page.getContinuation(token: token)) : null,
+    );
+    return listing(await channel.getTabByURL(ChannelTab.shorts.slug, token: token));
+  }
+
+  /// [page]'s videos, less what isn't one.
   static List<Video> _videos(YT.Playlist page) => [
     for (final item in page.items)
       if (item is YTNodes.PlaylistVideo || item is YTNodes.LockupView)
         ?_videoOrNull(item),
   ];
 
+  /// The playlist to follow [source] by.
   static String _listId(SourceRef source) => switch (source.kind) {
     // A channel's uploads are the playlist UU + the rest of its UC id.
     SourceRefKind.channel => 'UU${source.id.substring(2)}',
+    _ => source.id,
+  };
+
+  /// The playlist to look at [source] by: of a channel, its videos alone.
+  static String _lookedAt(SourceRef source) => switch (source.kind) {
+    SourceRefKind.channel => '${ChannelTab.videos.list!}${source.id.substring(2)}',
     _ => source.id,
   };
 
@@ -580,17 +880,22 @@ final class YouTube {
   /// rather than hidden (`wgYCCAA=`): a video missing from the listing is
   /// gone from the playlist.
   Future<YT.Playlist> _playlistHead(String id, CancellationToken token) async {
-    final response = await _innertube.actions.execute('/browse', {'browseId': 'VL$id', 'params': 'wgYCCAA='}, token: token);
-    final page = await YT.Playlist.create(_innertube.actions, response, token: token);
+    final page = await _browseList(id, token);
     _validPlaylist(page);
     if ((page.info.title ?? '').trim().isEmpty) throw StateError('YouTube playlist missing title');
     return page;
+  }
+
+  Future<YT.Playlist> _browseList(String id, CancellationToken token) async {
+    final response = await _innertube.actions.execute('/browse', {'browseId': 'VL$id', 'params': 'wgYCCAA='}, token: token);
+    return YT.Playlist.create(_innertube.actions, response, token: token);
   }
 
   Future<Snapshot> _playlistSnapshot(String id, CancellationToken token, {int? pages}) async {
     var page = await _playlistHead(id, token);
     final title = page.info.title ?? '';
     final artwork = _thumbnail(page.info.thumbnails);
+    final owner = _owner(page);
     final videos = <Video>[];
     final seen = <String>{};
     var canRemove = true;
@@ -614,7 +919,7 @@ final class YouTube {
       }
       page = await page.getContinuation(token: token);
     }
-    return Snapshot(title: title, artworkUrl: artwork, videos: videos, canRemove: canRemove);
+    return Snapshot(title: title, artworkUrl: artwork, owner: owner, videos: videos, canRemove: canRemove);
   }
 
   /// The video's metadata and audio stream, or the reason it can't be had
@@ -625,7 +930,7 @@ final class YouTube {
     final (info, reason) = await _playerInfo(id, InnerTubeClient.WEB, token, next: chapters);
     if (reason != null) return (null, reason);
     final metadata = info!;
-    if (metadata.basic_info.is_live == true || metadata.basic_info.is_upcoming == true) return (null, _liveReason);
+    if (_liveOf(metadata) != null) return (null, _liveReason);
 
     var client = _playbackClient;
     var (playback, playbackReason) = await _playerInfo(id, client, token);
@@ -681,7 +986,7 @@ final class YouTube {
   Future<(Playback?, String?)> _findPlayback(String id, CancellationToken token) async {
     var client = _playbackClient;
     var (info, reason) = await _playerInfo(id, client, token);
-    if (reason == _liveReason || info?.basic_info.is_live == true || info?.basic_info.is_upcoming == true) return (null, _liveReason);
+    if (reason == _liveReason || _liveOf(info) != null) return (null, _liveReason);
     if (reason != null) {
       // Out of this client's reach, or everyone's: the website says which.
       final (_, unavailable) = await _playerInfo(id, InnerTubeClient.WEB, token);
@@ -775,8 +1080,15 @@ final class YouTube {
 
   /// A player response, or the reason the video is unavailable (and, when
   /// YouTube answered with an error, no response). With [next], YouTube.js's
-  /// `getInfo`: the next response too, in parallel, for the chapters.
-  Future<(YT.VideoInfo?, String?)> _playerInfo(String id, InnerTubeClient client, CancellationToken token, {bool next = false}) async {
+  /// `getInfo`: the next response too, in parallel, for the chapters. A
+  /// video for the signed in throws unless it's wanted [anyway].
+  Future<(YT.VideoInfo?, String?)> _playerInfo(
+    String id,
+    InnerTubeClient client,
+    CancellationToken token, {
+    bool next = false,
+    bool anyway = false,
+  }) async {
     if (_limited case (:final reason, :final at) when DateTime.now().difference(at) < _limitedFor) throw reason;
     if (client != _playbackClient) await _withPlayer(token);
     final YT.VideoInfo info;
@@ -801,8 +1113,9 @@ final class YouTube {
     if (status.status != 'OK') {
       return switch (status.status) {
         'UNPLAYABLE' => (info, _unavailable(status)),
-        'LIVE_STREAM_OFFLINE' => (info, _liveReason),
-        'LOGIN_REQUIRED' when status.reason == 'Private video' => (info, _reasonText(status)),
+        'LIVE_STREAM_OFFLINE' => (info, anyway ? _reasonText(status) : _liveReason),
+        // Not a bot check, which says nothing of the video.
+        'LOGIN_REQUIRED' when anyway && !_botCheck.hasMatch(status.reason) || status.reason == 'Private video' => (info, _reasonText(status)),
         'LOGIN_REQUIRED' => throw SignInRequired('${status.reason} ($id)'),
         _ => throw StateError('YouTube could not resolve $id (${status.status}): ${status.reason}'),
       };
@@ -810,6 +1123,8 @@ final class YouTube {
     if (info.basic_info.id != id) throw StateError('YouTube metadata video ID differs from the requested video');
     return (info, null);
   }
+
+  static final _botCheck = RegExp(r'\bbot\b', caseSensitive: false);
 
   /// A skip reason, except a rate limit, which says nothing about the video
   /// and stops the whole session.
@@ -873,9 +1188,49 @@ final class SourceRef {
 }
 
 final _videoId = RegExp(r'^[\w-]{11}$');
-final _views = RegExp(r'^\d[\d.,]*\s?[KMB]?( views?)?$');
+final _views = RegExp(r'^\d[\d.,]*\s?[KMB]?( (views?|watching|waiting))?$');
 final _length = RegExp(r'^\d+(:\d\d){1,2}$');
-final _liveBadge = RegExp(r'^(LIVE|UPCOMING|PREMIERE)', caseSensitive: false);
+final _upcomingBadge = RegExp(r'^(UPCOMING|PREMIERES)', caseSensitive: false);
+final _liveBadge = RegExp(r'^(LIVE|PREMIERE)', caseSensitive: false);
+
+/// What a lockup's badges say of a stream. A station is a live stream that
+/// never ends.
+LiveState? _liveBadged(String contentType, List<String> badges) {
+  if (badges.any(_upcomingBadge.hasMatch)) return LiveState.upcoming;
+  return contentType == 'STATION' || badges.any(_liveBadge.hasMatch) ? LiveState.live : null;
+}
+
+String? _channelId(String? id) => id != null && youtubeChannelId.hasMatch(id) ? id : null;
+
+/// A playlist YouTube would keep of a channel's, had it any such video.
+bool _noSuchList(InnertubeError e) => e.message.contains('playlist does not exist');
+
+String? _shortId(YTNodes.ShortsLockupView short) {
+  final id = switch (short.on_tap_endpoint?.payload) {
+    {'videoId': final String id} => id,
+    _ => short.entity_id.replaceFirst('shorts-shelf-item-', ''),
+  };
+  return _videoId.hasMatch(id) ? id : null;
+}
+
+String _titled(String id, String? title) {
+  final trimmed = title?.trim() ?? '';
+  return trimmed.isEmpty ? 'YouTube video $id' : trimmed;
+}
+
+/// The channel a video's lockup names first.
+({String id, String name})? _lockupChannel(YTNodes.LockupView lockup) {
+  for (final row in lockup.metadata?.metadata?.metadata_rows ?? const <YTNodes.MetadataRow>[]) {
+    for (final part in row.metadata_parts ?? const <YTNodes.MetadataPart>[]) {
+      for (final text in [part.text, part.avatar_stack?.text]) {
+        if (text?.endpoint?.payload case {'browseId': final String id} when youtubeChannelId.hasMatch(id)) {
+          return (id: id, name: text!.toString().trim());
+        }
+      }
+    }
+  }
+  return null;
+}
 final youtubeChannelId = RegExp(r'^UC[\w-]{22}$');
 final _channelUrl = RegExp(r'^https://www\.youtube\.com/channel/(UC[\w-]{22})$');
 
@@ -905,10 +1260,13 @@ List<List<String>> _metadataRows(YTNodes.LockupView lockup) => [
     ],
 ];
 
+/// How many watched, watch a live video, or wait for one: `69M` is of views.
+String _spokenViews(String views) => views.contains(' ') ? views : '$views views';
+
 SearchResult? _searchResult(YTNodes.YTNode node) {
   String? clean(String? text) => text == null || text.trim().isEmpty ? null : text.trim();
   switch (node) {
-    case YTNodes.Video(:final video_id, :final is_live, :final is_upcoming) when _videoId.hasMatch(video_id) && !is_live && is_upcoming != true:
+    case YTNodes.Video(:final video_id, :final is_live, :final is_upcoming) when _videoId.hasMatch(video_id):
       final title = node.title.toString().trim();
       if (title.isEmpty) return null;
       final views = clean(node.short_view_count?.toString());
@@ -917,9 +1275,11 @@ SearchResult? _searchResult(YTNodes.YTNode node) {
         id: video_id,
         url: 'https://www.youtube.com/watch?v=$video_id',
         title: title,
-        details: [?clean(node.author?.name), if (views != null) views.endsWith('views') ? views : '$views views'],
+        details: [?clean(node.author?.name), if (views != null) _spokenViews(views)],
         thumbnailUrl: _thumbnail(node.thumbnails),
         badge: clean(node.duration?.text),
+        channelId: _channelId(node.author?.id),
+        live: is_upcoming == true ? LiveState.upcoming : is_live ? LiveState.live : null,
       );
     case YTNodes.Channel(:final id) when youtubeChannelId.hasMatch(id):
       final title = node.author?.name.trim() ?? '';
@@ -935,6 +1295,19 @@ SearchResult? _searchResult(YTNodes.YTNode node) {
           ...texts.where((t) => t.contains('subscriber')),
         ],
         thumbnailUrl: _thumbnail(node.author?.thumbnails ?? const []),
+      );
+    // A channel's releases, among others.
+    case YTNodes.Playlist(:final id, :final thumbnails) when id.isNotEmpty && !id.startsWith('RD'):
+      final title = node.title.toString().trim();
+      if (title.isEmpty) return null;
+      return SearchResult(
+        kind: SourceRefKind.playlist,
+        id: id,
+        url: 'https://www.youtube.com/playlist?list=$id',
+        title: title,
+        details: const [],
+        thumbnailUrl: _thumbnail(thumbnails),
+        badge: clean(node.video_count?.toString()),
       );
     // YouTube now lists most videos and channels as lockups: the details
     // sit in rows of parts and the length in a thumbnail badge.
@@ -955,7 +1328,7 @@ SearchResult? _searchResult(YTNodes.YTNode node) {
       final rows = _metadataRows(node);
       final parts = [for (final part in rows.firstOrNull ?? const <String>[]) ?clean(part)];
       switch (content_type) {
-        case 'VIDEO' when _videoId.hasMatch(id) && !badges.any(_liveBadge.hasMatch):
+        case 'VIDEO' || 'STATION' when _videoId.hasMatch(id):
           final views = parts.where(_views.hasMatch).firstOrNull;
           return SearchResult(
             kind: SourceRefKind.video,
@@ -964,10 +1337,12 @@ SearchResult? _searchResult(YTNodes.YTNode node) {
             title: title,
             details: [
               ?parts.where((p) => !_views.hasMatch(p) && !p.contains('ago')).firstOrNull,
-              if (views != null) views.endsWith('views') ? views : '$views views',
+              if (views != null) _spokenViews(views),
             ],
             thumbnailUrl: _thumbnail(thumbnails),
             badge: badges.where(_length.hasMatch).firstOrNull,
+            channelId: _lockupChannel(node)?.id,
+            live: _liveBadged(content_type, badges),
           );
         case 'CHANNEL' when youtubeChannelId.hasMatch(id):
           return SearchResult(
@@ -980,15 +1355,20 @@ SearchResult? _searchResult(YTNodes.YTNode node) {
           );
         // A podcast is a playlist its channel calls one. Mixes (RD…) are made
         // up per listener and never end.
-        case 'PLAYLIST' || 'PODCAST' when id.isNotEmpty && !id.startsWith('RD'):
+        // Paid shows (SHOW) aren't playlists.
+        case 'PLAYLIST' || 'PODCAST' || 'COURSE' || 'ALBUM' when id.isNotEmpty && !id.startsWith('RD'):
           return SearchResult(
             kind: SourceRefKind.playlist,
             id: id,
             url: 'https://www.youtube.com/playlist?list=$id',
             title: title,
-            details: [?clean(rows.firstOrNull?.firstOrNull)],
+            details: [
+              // Whose it is, or when it changed; not the link to all of it.
+              ?clean(rows.expand((r) => r).where((p) => !p.startsWith('View full ')).firstOrNull),
+            ],
             thumbnailUrl: _thumbnail(thumbnails),
             badge: badges.where((b) => b.contains(RegExp(r'\d'))).firstOrNull,
+            podcast: content_type == 'PODCAST',
           );
       }
       return null;
@@ -1024,26 +1404,32 @@ Video? _videoOrNull(YTNodes.YTNode item) {
 }
 
 Video _playlistVideo(YTNodes.YTNode item) {
-  final (id, title, seconds) = switch (item) {
-    YTNodes.PlaylistVideo(:final id, :final title, :final duration) => (id, title.toString(), _seconds(duration.seconds)),
-    YTNodes.LockupView(:final content_id, :final metadata, :final content_image) => (
-      content_id ?? '',
-      metadata?.title?.toString() ?? '',
-      _badges(content_image).map(_badgeSeconds).nonNulls.firstOrNull,
-    ),
-    _ => ('', '', null),
-  };
-  if (!_videoId.hasMatch(id)) throw StateError('Playlist contains an unidentified unavailable item');
   switch (item) {
-    case YTNodes.PlaylistVideo():
-      break;
-    case YTNodes.LockupView(:final content_type) when content_type == 'VIDEO' || content_type == 'SHORT':
-      break;
+    case YTNodes.PlaylistVideo(:final id, :final title, :final duration, :final author, :final is_live, :final is_upcoming) when _videoId.hasMatch(id):
+      final channelId = _channelId(author?.id);
+      return Video(
+        id: id,
+        title: _titled(id, title.toString()),
+        durationSeconds: _seconds(duration.seconds),
+        channelId: channelId,
+        channel: channelId == null ? null : author!.name.trim(),
+        live: is_upcoming ? LiveState.upcoming : is_live ? LiveState.live : null,
+      );
+    case YTNodes.LockupView(content_id: final id?, :final content_type, :final metadata, :final content_image) when _videoId.hasMatch(id):
+      if (!const {'VIDEO', 'SHORT', 'STATION'}.contains(content_type)) throw StateError('Unsupported playlist item; listing is incomplete');
+      final badges = _badges(content_image);
+      final channel = _lockupChannel(item);
+      return Video(
+        id: id,
+        title: _titled(id, metadata?.title?.toString()),
+        durationSeconds: badges.map(_badgeSeconds).nonNulls.firstOrNull,
+        channelId: channel?.id,
+        channel: channel?.name,
+        live: _liveBadged(content_type, badges),
+      );
     default:
-      throw StateError('Unsupported playlist item; listing is incomplete');
+      throw StateError('Playlist contains an unidentified unavailable item');
   }
-  final trimmed = title.trim();
-  return Video(id: id, title: trimmed.isEmpty ? 'YouTube video $id' : trimmed, durationSeconds: seconds);
 }
 
 /// `1:02:03` or `4:05` as seconds.
@@ -1113,12 +1499,14 @@ final _webpThumbnail = RegExp(r'^https://i\.ytimg\.com/vi_webp/([A-Za-z0-9_-]{11
 
 /// When the video came out: its upload date for a channel, its publish date
 /// otherwise, whichever there is.
-DateTime _publication(YT.VideoInfo info, {required bool channel}) {
+DateTime _publication(YT.VideoInfo info, {required bool channel}) => _published(info, channel: channel) ?? DateTime.now().toUtc();
+
+DateTime? _published(YT.VideoInfo info, {required bool channel}) {
   final microformat = info.page.firstOrNull?.microformat;
   final (publish, upload) = microformat is YTNodes.PlayerMicroformat ? (microformat.publish_date, microformat.upload_date) : ('', '');
   final (first, second) = channel ? (upload, publish) : (publish, upload);
   final date = first.isNotEmpty ? first : second;
-  return DateTime.tryParse(date)?.toUtc() ?? DateTime.now().toUtc();
+  return DateTime.tryParse(date)?.toUtc();
 }
 
 /// Every stream the player response lists.
