@@ -1,7 +1,7 @@
 // A podcast's host for UI tests: shows of one episode each unless asked for
 // more, whose audio and video nobody fetches (harness/silent_player.dart, silent_picture.dart).
 // It answers for Apple's directory too, which finds those shows and their
-// episodes by what [searchFor] says, and nothing else.
+// episodes by what [searchFor] says, and nothing else; its chart is empty.
 import 'dart:convert' show HtmlEscape;
 import 'dart:io';
 
@@ -59,6 +59,7 @@ Future<HttpServer> servePodcasts(List<String> unknown) => serve('podcasts', unkn
   if (request.method == 'GET' && request.uri.path == '/search') {
     return json(request, _search(request.connectionInfo!.localPort, request.uri.queryParameters));
   }
+  if (request.method == 'GET' && request.uri.path.contains('/rss/toppodcasts/')) return json(request, {'feed': <String, Object?>{}});
   final title = request.uri.queryParameters['title'];
   if (request.method != 'GET' || request.uri.path != _path || title == null) return false;
   final link = request.uri.queryParameters['link'];

@@ -3,15 +3,25 @@
 // catalogue; the app asks it straight from the device, so search terms go
 // to Apple and nowhere else. Its charts fill the search page before anyone
 // types. No widgets here.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:cancellation_token/cancellation_token.dart';
+import 'package:logging/logging.dart';
 
 import 'links.dart' show ApplePodcastsLink, canonicalSourceUrl;
+import 'net.dart' as net;
 import 'rss.dart' show userAgent;
 
+final _log = Logger('directory');
+
 const _timeout = Duration(seconds: 20);
+
+/// How many times the chart's new address is asked: it says nothing for
+/// half a minute and then answers 504 one ask in four or more (December
+/// 2026, every region), and the next ask mostly answers within 3 s.
+const _chartTries = 3;
 
 /// Apple's copy of an episode's artwork, with what tells which episode it
 /// is: its guid, else its audio's URL.
@@ -130,17 +140,51 @@ final class PodcastDirectory {
   /// The region's top shows, asked once per launch.
   Future<List<DirectoryPodcast>> charts(CancellationToken token) async {
     if (_charts case final charts?) return charts;
-    final top = await _get(Uri.parse('https://rss.marketingtools.apple.com/api/v2/$_country/podcasts/top/50/podcasts.json'), token);
-    final ids = [
-      for (final r in ((top['feed'] as Map?)?['results'] as List?) ?? const [])
-        if ((r as Map)['id'] case final String id) id,
-    ];
+    final ids = await _chart(token);
     if (ids.isEmpty) return const [];
     final found = _results(await _get(Uri.https('itunes.apple.com', '/lookup', {'id': ids.join(','), 'entity': 'podcast', 'country': _country}), token));
     // Lookup answers in its own order; the chart's is the point.
     final rank = {for (final (i, id) in ids.indexed) id: i};
     found.sort((a, b) => (rank[a._id] ?? 999).compareTo(rank[b._id] ?? 999));
     return _charts = found;
+  }
+
+  /// Apple's ids of the region's top shows, best first. Apple keeps the
+  /// chart at two addresses, the same 50 shows in the same order: the old
+  /// one, on the host search asks, answers within half a second; the new
+  /// one often goes silent ([_chartTries]), so it's asked only when the old
+  /// one fails.
+  Future<List<String>> _chart(CancellationToken token) async {
+    try {
+      final json = await _get(Uri.https('itunes.apple.com', '/$_country/rss/toppodcasts/limit=50/json'), token);
+      final entries = switch ((json['feed'] as Map?)?['entry']) {
+        final List all => all,
+        final Map one => [one], // a chart of one is the entry itself
+        _ => const [],
+      };
+      final ids = [
+        for (final e in entries)
+          if (e case {'id': {'attributes': {'im:id': final String id}}}) id,
+      ];
+      if (ids.isNotEmpty) return ids;
+      _log.info('The old chart is empty; asking the new one');
+    } on CancelledException {
+      rethrow;
+    } catch (e) {
+      _log.info('The old chart failed; asking the new one', e);
+    }
+    final url = Uri.parse('https://rss.marketingtools.apple.com/api/v2/$_country/podcasts/top/50/podcasts.json');
+    for (var tries = 1; ; tries++) {
+      try {
+        final json = await _get(url, token);
+        return [
+          for (final r in ((json['feed'] as Map?)?['results'] as List?) ?? const [])
+            if (r case {'id': final String id}) id,
+        ];
+      } catch (e) {
+        if (tries == _chartTries || !net.unreachable(e)) rethrow;
+      }
+    }
   }
 
   /// The feed behind an Apple Podcasts [link], and the episode's guid in it
@@ -196,10 +240,12 @@ final class PodcastDirectory {
   }
 
   Future<Map<String, Object?>> _get(Uri url, CancellationToken token) async {
-    final request = await _http.getUrl(url).timeout(_timeout).asCancellable(token);
-    final response = await request.close().timeout(_timeout).asCancellable(token);
-    final body = await response.transform(utf8.decoder).join().timeout(_timeout).asCancellable(token);
-    if (response.statusCode != HttpStatus.ok) throw HttpException('Apple’s podcast directory answered HTTP ${response.statusCode}', uri: url);
+    final response = await net.get(_http, url, const {}, token);
+    if (response.statusCode != HttpStatus.ok) {
+      unawaited(response.listen((_) {}).cancel());
+      throw HttpException('Apple’s podcast directory answered HTTP ${response.statusCode}', uri: url);
+    }
+    final body = await net.audible(_http, response).transform(utf8.decoder).join().asCancellable(token);
     return jsonDecode(body) as Map<String, Object?>;
   }
 
