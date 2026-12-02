@@ -15,7 +15,8 @@
 // `patch` sends this code to the installs of pubspec.yaml's release, on the
 // staging track, where none of them look, and gives the patch's number to
 // GitHub Actions as `number`. `promote` puts every build's on the stable track,
-// once there are all six: Windows' x64 and arm64 are one each.
+// once there are all six: Windows' x64 and arm64 are one each, and Linux has x64's
+// alone, as Shorebird has no arm64 Linux.
 //
 // A release and its patches are built with the Flutter mise.toml pins and the
 // same arguments: Shorebird refuses a patch whose --dart-defines differ, as when

@@ -62,6 +62,7 @@ const platforms: Record<string, { suffix: string; updater?: Updater }> = {
   "windows-x64": { suffix: "-setup.exe", updater: windowsUpdater },
   "windows-arm64": { suffix: "-setup.exe", updater: windowsUpdater },
   "linux-x64": { suffix: ".tar.gz" },
+  "linux-arm64": { suffix: ".tar.gz" },
   "android-arm64-v8a": { suffix: ".apk" },
   "android-armeabi-v7a": { suffix: ".apk" },
   "android-x86_64": { suffix: ".apk" },

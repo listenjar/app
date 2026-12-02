@@ -309,7 +309,7 @@ tasks:
   # (Windows runs tool/package-windows.ps1 itself: moon's bash task scripts don't
   # run there).
   package-linux:
-    description: Build and package build/release/Listenjar-<version>-linux-x64.tar.gz.
+    description: Build and package build/release/Listenjar-<version>-linux-<arch>.tar.gz, for this machine's architecture.
     deps: [~:codegen, ~:scripts, ~:engine-linux]
     command: dart tool/release.dart build linux
     inputs: []

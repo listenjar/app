@@ -6,7 +6,8 @@
 // .github/workflows/release.yaml builds every platform of a tag into
 // build/release/: macOS and Windows with
 // tool/package-macos.sh and tool/package-windows.ps1, Linux and Android with
-// `build` here (Listenjar-<version>-linux-x64.tar.gz, -android-<abi>.apk), and
+// `build` here (Listenjar-<version>-linux-<arch>.tar.gz, for this
+// machine's architecture, and -android-<abi>.apk), and
 // tool/release.ts signs the updates, writes the appcasts and publishes.
 //
 // Android: `build android` refuses an APK not signed with the release key
@@ -14,6 +15,7 @@
 // with it, and _split again): Android updates an app only with the key it was
 // installed with.
 import 'dart:convert';
+import 'dart:ffi' show Abi;
 import 'dart:io';
 import 'dart:math';
 
@@ -59,11 +61,17 @@ Future<void> _build(String platform) async {
 
   switch (platform) {
     case 'linux':
-      final bundle = '${_app.path}/build/linux/x64/release/bundle';
+      // Flutter builds Linux for the machine it runs on.
+      final arch = switch (Abi.current()) {
+        Abi.linuxX64 => 'x64',
+        Abi.linuxArm64 => 'arm64',
+        final abi => throw UnsupportedError('Linux packages are built on x64 and arm64 Linux, not $abi'),
+      };
+      final bundle = '${_app.path}/build/linux/$arch/release/bundle';
       final staged = Directory('${_out.path}/.$name')..createSync();
       try {
         await _stream('cp', ['-R', bundle, '${staged.path}/Listenjar']);
-        await _stream('tar', ['-C', staged.path, '-czf', '${_out.path}/$name-x64.tar.gz', 'Listenjar']);
+        await _stream('tar', ['-C', staged.path, '-czf', '${_out.path}/$name-$arch.tar.gz', 'Listenjar']);
       } finally {
         staged.deleteSync(recursive: true);
       }

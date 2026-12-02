@@ -4,7 +4,7 @@
 # on its own runner into build/release/ (`moon run app:package-<platform>`,
 # tool/package-windows.ps1 on Windows x64 and arm64), `node tool/release.ts prepare` signs
 # the macOS and Windows packages for their updaters and writes their appcasts
-# (lib/updates.dart), and publish uploads all seven packages and only then
+# (lib/updates.dart), and publish uploads all eight packages and only then
 # makes the release the latest, which is what the updaters read: the appcasts
 # on macOS and Windows, manifest-android-<abi>.json on Android (lib/apk_updates.dart).
 # Every package gets a build provenance attestation before it goes up. The APKs
@@ -17,7 +17,9 @@
 # sends the Dart that changed (`node tool/build.ts patch`). Every platform's
 # patch waits on the staging track until all of them are built, then promote
 # gives them to the installs; if any can't be built, the next version is released
-# in their place. A newer tag, of either kind, cancels this one's builds: what
+# in their place. Linux on arm64 takes no patches, and isn't built for one, as
+# Shorebird has no engine for it (https://github.com/shorebirdtech/shorebird/issues/3373).
+# A newer tag, of either kind, cancels this one's builds: what
 # it builds has their changes too (tool/release-tag.sh).
 #
 # Each build is given who to count its use as (LISTENJAR_ANALYTICS; lib/config.dart).
@@ -263,10 +265,17 @@ jobs:
           path: release-windows-${{ matrix.arch }}/*
           if-no-files-found: error
 
+  # x64 and arm64, each on its own architecture, as on Windows. arm64 is built
+  # by Flutter alone (tool/build.ts, given no token), so a patch has only x64's.
   linux:
+    name: linux-${{ matrix.arch }}
     needs: generate
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     environment: desktop-release
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: ${{ fromJSON(needs.generate.outputs.patch == 'true' && '["x64"]' || '["x64", "arm64"]') }}
     env:
       LISTENJAR_ANALYTICS: ${{ secrets.LISTENJAR_ANALYTICS }}
     outputs:
@@ -283,7 +292,15 @@ jobs:
       - uses: jdx/mise-action@v5
         with:
           version: ${{ env.MISE_VERSION }}
-          install_args: flutter shorebird node aube github:responsibleapi/oasmith aqua:moonrepo/moon
+          install_args: ${{ matrix.arch == 'x64' && 'flutter shorebird' || '' }} node aube github:responsibleapi/oasmith aqua:moonrepo/moon
+      # Flutter publishes no arm64 Linux SDK either; its checkout fetches the
+      # arm64 Dart SDK on first run. The same version mise.toml pins.
+      - name: Install Flutter from its tag
+        if: matrix.arch == 'arm64'
+        run: |
+          version=$(sed -n 's/^flutter = "\(.*\)"$/\1/p' mise.toml)
+          git clone --quiet --depth 1 --branch "$version" https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
       - run: flutter pub get --enforce-lockfile
       - name: Patch
         id: patch
@@ -294,18 +311,18 @@ jobs:
       - name: Build and package the tarball
         if: needs.generate.outputs.patch != 'true'
         env:
-          SHOREBIRD_TOKEN: ${{ secrets.SHOREBIRD_TOKEN }}
+          SHOREBIRD_TOKEN: ${{ matrix.arch == 'x64' && secrets.SHOREBIRD_TOKEN || '' }}
         run: moon run app:package-linux
       - name: Write its manifest
         if: needs.generate.outputs.patch != 'true'
         run: >-
-          node tool/release.ts prepare linux-x64
-          "build/release/Listenjar-${{ needs.generate.outputs.version }}-linux-x64.tar.gz" release-linux-x64
+          node tool/release.ts prepare linux-${{ matrix.arch }}
+          "build/release/Listenjar-${{ needs.generate.outputs.version }}-linux-${{ matrix.arch }}.tar.gz" release-linux-${{ matrix.arch }}
       - uses: actions/upload-artifact@v7
         if: needs.generate.outputs.patch != 'true'
         with:
-          name: release-linux-x64
-          path: release-linux-x64/*
+          name: release-linux-${{ matrix.arch }}
+          path: release-linux-${{ matrix.arch }}/*
           if-no-files-found: error
 
   android:

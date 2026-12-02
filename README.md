@@ -11,13 +11,13 @@ Free, and you don't need an account.
   - Mac: the `.dmg`.
   - Windows: the `x64` installer for most PCs, the `arm64` one for Windows on Arm (no video there
     yet: the `x64` one has it).
-  - Linux: the `.tar.gz`. It needs mpv's library to play: `libmpv2` on Debian and Ubuntu,
+  - Linux: the `x64` `.tar.gz` for most PCs, the `arm64` one for Arm. It needs mpv's library to play: `libmpv2` on Debian and Ubuntu,
     `mpv-libs` on Fedora, `mpv` on Arch.
   - Android: the `arm64-v8a` APK for most phones.
 - **iPhone and iPad:** join the beta on [TestFlight](https://testflight.apple.com/join/HHHDHV2a).
 
 On Mac, Windows and Android the app updates itself; on iPhone and iPad, TestFlight does. Small fixes
-arrive by themselves on all of them, and on Linux.
+arrive by themselves on all of them, and on x64 Linux.
 
 ## What it does
 

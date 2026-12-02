@@ -201,14 +201,15 @@ they have, if that can carry it, or as the next release:
    ID signed, notarized DMG; [tool/package-macos.sh](tool/package-macos.sh)),
    [tool/package-windows.ps1](tool/package-windows.ps1) (an Inno Setup installer each for x64
    and arm64, on a runner of that architecture),
-   `app:package-linux` (a tar.gz) and `app:package-android` (an APK per ABI, arm64-v8a,
+   `app:package-linux` (a tar.gz each for x64 and arm64, as on Windows) and `app:package-android` (an APK per ABI, arm64-v8a,
    armeabi-v7a and x86_64, cut from one of all three and each signed with the permanent release
    key, which [tool/release.dart](tool/release.dart) checks). [tool/build.ts](tool/build.ts) has
-   Shorebird build each, so that it takes patches.
+   Shorebird build each, so that it takes patches, but for Linux on arm64, which Flutter alone
+   builds (see [Patches](#patches)).
 3. [tool/release.ts](tool/release.ts) signs the DMG and the installers for the updaters
    (Ed25519), writes `appcast-macos.xml`, `appcast-windows-x64.xml` and `appcast-windows-arm64.xml`,
    attests each package's build provenance (`gh attestation verify <file> --repo
-   listenjar/app`), uploads all seven with
+   listenjar/app`), uploads all eight with
    their manifests, and only then makes the release the latest, whose appcasts the apps read
    (Android's reads its ABI's `manifest-android-<abi>.json`, and installs only an APK signed with its own key).
 4. Beside them, the ios job sends the release to TestFlight for iPhone and iPad. It runs on
@@ -416,7 +417,7 @@ download page (`apps/web/src/lib/downloads.ts` in the monorepo).
 ## Patches
 
 [Shorebird](https://docs.shorebird.dev/code-push/) changes the Dart of the release that's out where
-it's installed, on every platform: Mac, Windows, Linux, Android, and iPhone and iPad by TestFlight. A push
+it's installed, on every platform but Linux on arm64: Mac, Windows, x64 Linux, Android, and iPhone and iPad by TestFlight. A push
 to master patches it when all that changed since that release is Dart (`packages/*/lib`,
 `public.yaml`, `duckfunnel.yaml`, `pricing/`) or ships in no build (docs, UI tests); tool/release-tag.sh names the paths.
 Anything else takes the next release: native code, an asset (a SQL migration is one, and an icon of
@@ -426,6 +427,10 @@ changed runs in an interpreter, many times slower: slow enough to notice where a
 pixel or a row at a time is worked through, or every frame of a gesture. New code like that joins the
 list. A push makes a release, too, until all of the newest version's run has succeeded (published, and
 sent to TestFlight, which the GitHub release doesn't wait for), and 60 days after the last release.
+
+Linux on arm64 takes no patches: Shorebird builds Linux for x64 only
+([issue](https://github.com/shorebirdtech/shorebird/issues/3373)). Its installs get what a patch
+changed with the next release they download.
 
 iPhone and iPad run the version Apple has approved last, often an older one than is out, and a patch
 is of one version. So testers get the patches of a release once Apple has approved it: they update to
