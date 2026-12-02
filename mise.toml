@@ -9,9 +9,9 @@ shorebird = "./tool/mise-shorebird"
 # Flutter: the app, on macOS, Windows, Linux and Android.
 flutter = "3.50.1"
 # Shorebird: the release builds, and the patches they take (DEVELOPMENT.md's
-# Patches), with Shorebird's own copy of the Flutter above. Another version
-# needs its commit in tool/mise-shorebird. Its servers stop taking old versions
-# over time.
+# Patches), with Shorebird's own copy of the Flutter above. tool/mise-shorebird/lib/pin.lua
+# pins the same version and its commit: change both together. Its servers stop
+# taking old versions over time.
 shorebird = "1.6.149"
 # Node and aube: the YouTube.js fork's bundle (app:bundle, app:scripts)
 # and the pricing codegen (tool/pricing-dart.ts).

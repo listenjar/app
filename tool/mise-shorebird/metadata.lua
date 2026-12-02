@@ -1,6 +1,6 @@
 -- Shorebird's CLI for mise (mise.toml's [plugins]). It's a clone of its own
 -- repository, which it runs from, so no mise backend installs it, and mise.lock
--- has no download to pin (`downloads`): the commit in post_install.lua pins it.
+-- has no download to pin (`downloads`): lib/pin.lua pins its version and commit.
 PLUGIN = {
     name = "shorebird",
     version = "1.0.0",

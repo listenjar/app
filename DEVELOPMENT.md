@@ -465,7 +465,9 @@ master: the next patch carries all of it again. `shorebird patches list` and the
 
 A release is built by Shorebird's own copy of the Flutter that mise.toml pins, so a new Flutter needs
 one Shorebird has (`shorebird flutter versions list`). mise installs Shorebird
-([tool/mise-shorebird](tool/mise-shorebird)). Only GitHub Actions' tagged builds use it: what
+([tool/mise-shorebird](tool/mise-shorebird)), only ever the version and commit its
+[pin.lua](tool/mise-shorebird/lib/pin.lua) names, which mise.toml names too: on Windows mise asks for
+the newest Shorebird, whatever mise.toml says, so the plugin offers no other. Only GitHub Actions' tagged builds use it: what
 `moon run` builds on your machine takes no patches. Shorebird takes a version once on each platform, so a
 release that failed after its build isn't rerun: push again, an empty commit will do.
 
