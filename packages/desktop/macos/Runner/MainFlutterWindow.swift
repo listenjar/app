@@ -5,6 +5,7 @@ class MainFlutterWindow: NSWindow {
   private var toast: PasteToast?
 
   override func awakeFromNib() {
+    Workarounds.backBufferSizes
     let flutterViewController = FlutterViewController()
     // Flutter's view is black until Dart draws its first frame, which waits
     // for the library, the player and the media controls (lib/main.dart), so
