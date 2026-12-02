@@ -40,7 +40,10 @@ void main(List<String> args) async {
       sources: engine == null ? _sources : _bridgeSources,
       includes: includes,
       defines: defines,
-      flags: flags,
+      // On Linux, what the app links to comes before this library in looking
+      // up its own symbols: Ubuntu's libmpv brings libmujs, another JavaScript
+      // engine with a js_free, js_malloc and js_realloc.
+      flags: [...flags, if (os == OS.linux) '-Wl,-Bsymbolic'],
       // The engine before the system libraries it needs.
       libraries: [if (engine != null) engineName, ...systemLibraries(os)],
       libraryDirectories: [if (engine != null) engine.toFilePath()],
