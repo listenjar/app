@@ -2,8 +2,11 @@
 // player, the Video and Audio tabs over it, and the whole screen of it.
 import 'dart:async';
 import 'dart:io';
+import 'dart:math';
+import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
+import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:nativeapi_flutter/nativeapi_flutter.dart' show Application, Window, WindowManager;
@@ -12,6 +15,7 @@ import 'keys.dart';
 import 'marks.dart';
 import 'menu.dart';
 import 'now_playing.dart';
+import 'player.dart' show speeds;
 import 'theme.dart' as brand;
 import 'ui.dart';
 import 'watch.dart';
@@ -82,12 +86,15 @@ final class WatchTabs extends StatelessWidget {
 /// The picture where there's one, over [cover]. While it's on screen it's
 /// one of the picture's viewers, as sharp as its largest needs.
 final class WatchPicture extends StatefulWidget {
-  const WatchPicture({super.key, required this.cover, this.opens = true, this.fit = BoxFit.contain});
+  const WatchPicture({super.key, required this.cover, this.opens = true, this.fit = BoxFit.contain, this.hidden = false});
   final Widget cover;
 
   /// Watching has begun: the mini player shows the picture from now on.
   final bool opens;
   final BoxFit fit;
+
+  /// Shown elsewhere for now: [cover] stands in, and it stays a viewer.
+  final bool hidden;
 
   @override
   State<WatchPicture> createState() => _WatchPictureState();
@@ -122,17 +129,20 @@ final class _WatchPictureState extends State<WatchPicture> {
         builder: (context, _) {
           final picture = watch.picture;
           return Stack(fit: StackFit.expand, children: [
-            if (picture == null || widget.fit == BoxFit.contain) widget.cover,
-            AnimatedSwitcher(
-              duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 200),
-              layoutBuilder: (child, before) => Stack(fit: StackFit.expand, children: [...before, ?child]),
-              child: picture == null
-                ? const SizedBox.shrink()
-                : ColoredBox(
-                    key: const ValueKey('picture'),
-                    color: const Color(0xFF000000),
-                    child: picture.view(),
-                  ),
+            if (picture == null || widget.fit == BoxFit.contain || widget.hidden) widget.cover,
+            Opacity(
+              opacity: widget.hidden ? 0 : 1,
+              child: AnimatedSwitcher(
+                duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 200),
+                layoutBuilder: (child, before) => Stack(fit: StackFit.expand, children: [...before, ?child]),
+                child: picture == null
+                  ? const SizedBox.shrink()
+                  : ColoredBox(
+                      key: const ValueKey('picture'),
+                      color: const Color(0xFF000000),
+                      child: picture.view(),
+                    ),
+              ),
             ),
           ]);
         },
@@ -159,7 +169,14 @@ final class _WatchFrameState extends State<WatchFrame> {
   DateTime? _clicked;
 
   @override
+  void initState() {
+    super.initState();
+    _home = this;
+  }
+
+  @override
   void dispose() {
+    if (identical(_home, this)) _home = null;
     _hide?.cancel();
     super.dispose();
   }
@@ -192,7 +209,13 @@ final class _WatchFrameState extends State<WatchFrame> {
           GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTapUp: (d) => d.kind == PointerDeviceKind.mouse ? _click() : _peek(),
-            child: Semantics(label: 'Video', child: WatchPicture(cover: widget.cover)),
+            child: Semantics(
+              label: 'Video',
+              child: ValueListenableBuilder(
+                valueListenable: _away,
+                builder: (context, away, _) => WatchPicture(cover: widget.cover, hidden: away),
+              ),
+            ),
           ),
           const WatchNotice(compact: true),
           Positioned(
@@ -362,13 +385,25 @@ final class _OpenState extends State<_Open> {
 
 bool _full = false;
 
-/// The picture on the whole screen, until Esc, F or back.
+/// A swipe down has the picture on its way to Now Playing's frame, which
+/// shows the cover meanwhile, so the picture comes home to an empty frame.
+final _away = ValueNotifier(false);
+
+/// Now Playing's frame, where a picture swiped down goes home to.
+_WatchFrameState? _home;
+
+/// A window fills the screen; a phone or tablet is the screen, and turns.
+bool get _computer => Platform.isMacOS || Platform.isWindows || Platform.isLinux;
+
+/// The picture on the whole screen, until Esc, F, back or, upright on a
+/// touch screen, a swipe down.
 Future<void> showWatchFullscreen(BuildContext context) async {
   if (_full || !Services.of(context).watch.offered) return;
   _full = true;
   try {
     await Navigator.of(context, rootNavigator: true).push(PageRouteBuilder<void>(
-      opaque: true,
+      // A swipe down shows Now Playing through it.
+      opaque: _computer,
       transitionDuration: const Duration(milliseconds: 200),
       reverseTransitionDuration: const Duration(milliseconds: 160),
       pageBuilder: (_, _, _) => const _Fullscreen(),
@@ -376,8 +411,41 @@ Future<void> showWatchFullscreen(BuildContext context) async {
     ));
   } finally {
     _full = false;
+    _away.value = false;
   }
 }
+
+/// Speed or sharpness, choosing on a touch screen.
+enum _Choosing { speed, quality }
+
+/// Where a swipe down has the picture: moved by [offset] and scaled by
+/// [scale] about its middle, its corners [radius] round on screen, over
+/// black at [backdrop].
+typedef _Pose = ({Offset offset, double scale, double radius, double backdrop});
+
+const _Pose _still = (offset: Offset.zero, scale: 1, radius: 0, backdrop: 1);
+
+_Pose _between(_Pose a, _Pose b, double t) => (
+  offset: Offset.lerp(a.offset, b.offset, t)!,
+  scale: lerpDouble(a.scale, b.scale, t)!,
+  radius: max(0, lerpDouble(a.radius, b.radius, t)!),
+  backdrop: lerpDouble(a.backdrop, b.backdrop, t)!.clamp(0.0, 1.0),
+);
+
+/// The springs a swiped picture settles on once the finger lets go: no
+/// overshoot home, a little on the way back.
+const _homeSpring = SpringDescription(mass: 1, stiffness: 320, damping: 36);
+const _backSpring = SpringDescription(mass: 1, stiffness: 420, damping: 36);
+
+/// A chosen choice, or a button held while its choices are open.
+const _held = Color(0x1FFFFFFF);
+
+Widget _shade(AlignmentGeometry from, AlignmentGeometry to, Widget child) => DecoratedBox(
+  decoration: BoxDecoration(
+    gradient: LinearGradient(begin: from, end: to, colors: const [Color(0xCC000000), Color(0x00000000)]),
+  ),
+  child: child,
+);
 
 final class _Fullscreen extends StatefulWidget {
   const _Fullscreen();
@@ -386,27 +454,37 @@ final class _Fullscreen extends StatefulWidget {
   State<_Fullscreen> createState() => _FullscreenState();
 }
 
-final class _FullscreenState extends State<_Fullscreen> with WidgetsBindingObserver {
+final class _FullscreenState extends State<_Fullscreen> with WidgetsBindingObserver, SingleTickerProviderStateMixin {
   static const _rest = Duration(seconds: 3);
   bool _shown = true;
   bool _menu = false;
+  _Choosing? _choosing;
   Timer? _hide;
   DateTime? _clicked;
   Window? _window;
   Timer? _resized;
   bool _entered = false;
-  bool _turned = false;
-  bool _upright = false;
 
-  /// The one that turned the device last: it alone lets it go.
-  static _FullscreenState? _last;
+  _Pose _pose = _still;
 
-  bool get _computer => Platform.isMacOS || Platform.isWindows || Platform.isLinux;
+  /// Where the finger holds the picture, less where the picture was then.
+  Offset? _grip;
+  late final AnimationController _settle = AnimationController.unbounded(vsync: this);
+  _Pose? _from;
+  _Pose? _to;
+  double _cap = double.infinity;
+
+  bool get _swiping => _grip != null || _settle.isAnimating;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _settle.addListener(() {
+      final from = _from;
+      final to = _to;
+      if (from != null && to != null) setState(() => _pose = _between(from, to, min(_settle.value, _cap)));
+    });
     _wake();
     // Not from here: the window resizes, and tells Flutter so, before the
     // call returns, and Flutter is building.
@@ -414,8 +492,14 @@ final class _FullscreenState extends State<_Fullscreen> with WidgetsBindingObser
   }
 
   /// The window left full screen by its own button or menu: so does this.
+  /// A device turned under a finger lets the picture go.
   @override
   void didChangeMetrics() {
+    if (_grip != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _let(Velocity.zero);
+      });
+    }
     final window = _window;
     if (window == null) return;
     _resized?.cancel();
@@ -429,6 +513,8 @@ final class _FullscreenState extends State<_Fullscreen> with WidgetsBindingObser
     });
   }
 
+  /// A computer's window fills the screen. A phone or tablet only hides
+  /// its bars: it stays as it's held, and turns as it's turned.
   Future<void> _enter() async {
     if (!mounted || Platform.environment.containsKey('FLUTTER_TEST')) return;
     if (_computer) {
@@ -439,22 +525,6 @@ final class _FullscreenState extends State<_Fullscreen> with WidgetsBindingObser
       return;
     }
     await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
-    if (!mounted || Services.of(context).watch.aspect < 1) return;
-    _turned = true;
-    _last = this;
-    _upright = MediaQuery.orientationOf(context) == Orientation.portrait;
-    await SystemChrome.setPreferredOrientations(const [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]);
-  }
-
-  /// Back to how the device was held. iOS stays in landscape while that's
-  /// allowed, so it isn't at first.
-  Future<void> _turnBack() async {
-    if (_upright) {
-      await SystemChrome.setPreferredOrientations(const [DeviceOrientation.portraitUp]);
-      await Future<void>.delayed(const Duration(milliseconds: 600));
-    }
-    if (!identical(_last, this)) return;
-    await SystemChrome.setPreferredOrientations(const []);
   }
 
   @override
@@ -462,20 +532,20 @@ final class _FullscreenState extends State<_Fullscreen> with WidgetsBindingObser
     WidgetsBinding.instance.removeObserver(this);
     _hide?.cancel();
     _resized?.cancel();
+    _settle.dispose();
     if (_window case final window?) Timer.run(() => window.isFullScreen = false);
-    if (!_computer) {
-      unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
-      if (_turned) unawaited(_turnBack());
-    }
+    if (!_computer) unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
     super.dispose();
   }
 
   void _wake() {
+    if (_swiping) return;
     if (!_shown) setState(() => _shown = true);
     _hide?.cancel();
     _hide = Timer(_rest, () {
-      // Paused, they stay.
-      if (!mounted || _menu || !Services.of(context).player.playing) return _wake();
+      if (!mounted || _swiping) return;
+      // Paused or choosing, they stay.
+      if (_menu || _choosing != null || !Services.of(context).player.playing) return _wake();
       setState(() => _shown = false);
     });
   }
@@ -484,7 +554,10 @@ final class _FullscreenState extends State<_Fullscreen> with WidgetsBindingObser
 
   void _click(PointerDeviceKind kind) {
     if (kind != PointerDeviceKind.mouse) {
-      if (_shown) {
+      if (_choosing != null) {
+        setState(() => _choosing = null);
+        _wake();
+      } else if (_shown) {
         _hide?.cancel();
         setState(() => _shown = false);
       } else {
@@ -499,10 +572,103 @@ final class _FullscreenState extends State<_Fullscreen> with WidgetsBindingObser
     if (twice) _leave();
   }
 
+  // Swiping down, upright on a touch screen.
+
+  /// Where the picture rests: as large as fits, in the middle.
+  Rect _resting(Size screen) {
+    final fitted = applyBoxFit(BoxFit.contain, Size(Services.of(context).watch.aspect, 1), screen).destination;
+    return Alignment.center.inscribe(fitted, Offset.zero & screen);
+  }
+
+  /// Now Playing's frame on the screen, if it's there.
+  Rect? _frame() {
+    final home = _home;
+    if (home == null || !home.mounted) return null;
+    final box = home.context.findRenderObject();
+    if (box is! RenderBox || !box.attached || !box.hasSize) return null;
+    return box.localToGlobal(Offset.zero) & box.size;
+  }
+
+  double get _homeRadius => _home?.widget.radius ?? 18;
+
+  void _grab(DragStartDetails d) {
+    _settle.stop();
+    _hide?.cancel();
+    _away.value = true;
+    setState(() {
+      _grip = d.globalPosition - _pose.offset;
+      _shown = false;
+      _choosing = null;
+    });
+  }
+
+  /// The picture goes where the finger takes it, shrinking as it goes down,
+  /// its corners rounding and the black thinning to Now Playing.
+  void _drag(DragUpdateDetails d) {
+    final grip = _grip;
+    if (grip == null) return;
+    final height = MediaQuery.sizeOf(context).height;
+    final moved = d.globalPosition - grip;
+    final down = max(0.0, moved.dy);
+    setState(() => _pose = (
+      offset: Offset(moved.dx, down),
+      scale: 1 - 0.4 * (down / height).clamp(0.0, 1.0),
+      radius: (down / 4).clamp(0.0, _homeRadius),
+      backdrop: 1 - (down / (height * 0.4)).clamp(0.0, 1.0),
+    ));
+  }
+
+  /// A flick goes its way; a finger that stopped goes the nearer way: home
+  /// past a fifth of the screen, else back.
+  void _let(Velocity velocity) {
+    if (_grip == null) return;
+    _grip = null;
+    final v = velocity.pixelsPerSecond;
+    final screen = MediaQuery.sizeOf(context);
+    final home = v.dy > 400 || (v.dy > -400 && _pose.offset.dy > screen.height * 0.2);
+    if (!home) return _settleTo(_still, v, _backSpring, leave: false);
+    final rest = _resting(screen);
+    final frame = _frame();
+    final _Pose to = frame == null || rest.isEmpty || !frame.overlaps(Offset.zero & screen)
+      // No frame in sight: down and away.
+      ? (offset: Offset(_pose.offset.dx, screen.height), scale: _pose.scale, radius: _pose.radius, backdrop: 0)
+      : (offset: frame.center - rest.center, scale: frame.width / rest.width, radius: _homeRadius, backdrop: 0);
+    _settleTo(to, v, _homeSpring, leave: true);
+  }
+
+  void _settleTo(_Pose to, Offset velocity, SpringDescription spring, {required bool leave}) {
+    void done() {
+      if (leave) {
+        _leave();
+      } else {
+        _away.value = false;
+        setState(() => _pose = _still);
+      }
+    }
+
+    if (MediaQuery.disableAnimationsOf(context)) {
+      setState(() => _pose = to);
+      return done();
+    }
+    final from = _pose;
+    final way = to.offset - from.offset;
+    // The finger's speed along the way the picture goes, in ways a second.
+    final speed = way.distanceSquared < 1 ? 0.0 : (velocity.dx * way.dx + velocity.dy * way.dy) / way.distanceSquared;
+    _from = from;
+    _to = to;
+    // The frame is where it lands, not past it.
+    _cap = leave ? 1 : double.infinity;
+    _settle.value = 0;
+    unawaited(_settle.animateWith(SpringSimulation(spring, 0, 1, speed)).then((_) {
+      if (mounted) done();
+    }));
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = Services.of(context);
     final still = MediaQuery.disableAnimationsOf(context);
+    final swipes = !_computer && MediaQuery.orientationOf(context) == Orientation.portrait;
     return Keys(
       bindings: [
         (on: const SingleActivator(LogicalKeyboardKey.escape), run: _leave, typing: true),
@@ -513,81 +679,102 @@ final class _FullscreenState extends State<_Fullscreen> with WidgetsBindingObser
       child: brand.bars(
         brand.Palette.ink,
         child: Material(
-          color: const Color(0xFF000000),
-          child: ListenableBuilder(
-            listenable: Listenable.merge([s.player, s.watch]),
-            builder: (context, _) {
-              final e = s.player.current;
-              // Another episode, without a picture; or nothing.
-              if (e == null || !s.watch.offered) {
-                WidgetsBinding.instance.addPostFrameCallback((_) {
-                  if (context.mounted && (ModalRoute.of(context)?.isCurrent ?? false)) Navigator.of(context).pop();
-                });
-              }
-              return MouseRegion(
-                cursor: _shown ? MouseCursor.defer : SystemMouseCursors.none,
-                onHover: (_) => _wake(),
-                child: Stack(fit: StackFit.expand, children: [
-                  GestureDetector(
+          type: MaterialType.transparency,
+          child: ColoredBox(
+            color: const Color(0xFF000000).withValues(alpha: _pose.backdrop),
+            child: ListenableBuilder(
+              listenable: Listenable.merge([s.player, s.watch]),
+              builder: (context, _) {
+                final e = s.player.current;
+                // Another episode, without a picture; or nothing.
+                if (e == null || !s.watch.offered) {
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (context.mounted && (ModalRoute.of(context)?.isCurrent ?? false)) Navigator.of(context).pop();
+                  });
+                }
+                final picture = Semantics(label: 'Video', child: const WatchPicture(cover: SizedBox.expand()));
+                final pose = _pose;
+                final scale = max(pose.scale, 0.01);
+                return MouseRegion(
+                  cursor: _shown ? MouseCursor.defer : SystemMouseCursors.none,
+                  onHover: (_) => _wake(),
+                  child: GestureDetector(
                     behavior: HitTestBehavior.opaque,
                     onTapUp: (d) => _click(d.kind),
-                    child: Semantics(label: 'Video', child: const WatchPicture(cover: SizedBox.expand())),
+                    onVerticalDragStart: swipes ? _grab : null,
+                    onVerticalDragUpdate: swipes ? _drag : null,
+                    onVerticalDragEnd: swipes ? (d) => _let(d.velocity) : null,
+                    onVerticalDragCancel: swipes ? () => _let(Velocity.zero) : null,
+                    child: Stack(fit: StackFit.expand, children: [
+                      if (_computer)
+                        picture
+                      else
+                        // Its own shape, so a swipe moves the picture and
+                        // not black around it.
+                        Positioned.fromRect(
+                          rect: _resting(MediaQuery.sizeOf(context)),
+                          child: Transform(
+                            alignment: Alignment.center,
+                            transform: Matrix4.translationValues(pose.offset.dx, pose.offset.dy, 0)..multiply(Matrix4.diagonal3Values(scale, scale, 1)),
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(pose.radius / scale),
+                              clipBehavior: pose.radius > 0 ? Clip.antiAlias : Clip.none,
+                              child: picture,
+                            ),
+                          ),
+                        ),
+                      if (!_swiping) const WatchNotice(),
+                      if (e != null)
+                        AnimatedOpacity(
+                          opacity: _shown ? 1 : 0,
+                          duration: still ? Duration.zero : const Duration(milliseconds: 200),
+                          child: IgnorePointer(
+                            ignoring: !_shown,
+                            child: Listener(
+                              onPointerDown: (_) => _wake(),
+                              child: _computer ? _controls(context, s) : _touchControls(context, s),
+                            ),
+                          ),
+                        ),
+                    ]),
                   ),
-                  const WatchNotice(),
-                  if (e != null)
-                    AnimatedOpacity(
-                      opacity: _shown ? 1 : 0,
-                      duration: still ? Duration.zero : const Duration(milliseconds: 200),
-                      child: IgnorePointer(
-                        ignoring: !_shown,
-                        child: Listener(onPointerDown: (_) => _wake(), child: _controls(context, s)),
-                      ),
-                    ),
-                ]),
-              );
-            },
+                );
+              },
+            ),
           ),
         ),
       ),
     );
   }
 
+  /// A computer's: the title at the top; the scrubber and one row of speed,
+  /// transport, sharpness and leaving at the bottom.
   Widget _controls(BuildContext context, Services s) {
     final text = Theme.of(context).textTheme;
     final settings = s.library.settings;
     final player = s.player;
     final e = player.current!;
-    Widget shade(AlignmentGeometry from, AlignmentGeometry to, Widget child) => DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(begin: from, end: to, colors: const [Color(0xCC000000), Color(0x00000000)]),
-      ),
-      child: child,
-    );
     return Column(children: [
-      shade(
+      _shade(
         Alignment.topCenter,
         Alignment.bottomCenter,
-        SafeArea(
+        Padding(
           // A full window has no title bar to keep clear of.
-          top: !_computer,
-          bottom: false,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
-            child: Row(children: [
-              inkIcon(Glyphs.chevronDown, 'Leave full screen (Esc)', () async => _leave(), size: 28),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(e.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.titleMedium!.copyWith(color: brand.snow)),
-                  Text(e.from, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.bodySmall!.copyWith(color: brand.snowSoft)),
-                ]),
-              ),
-            ]),
-          ),
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
+          child: Row(children: [
+            inkIcon(Glyphs.chevronDown, 'Leave full screen (Esc)', () async => _leave(), size: 28),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(e.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.titleMedium!.copyWith(color: brand.snow)),
+                Text(e.from, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.bodySmall!.copyWith(color: brand.snowSoft)),
+              ]),
+            ),
+          ]),
         ),
       ),
       const Spacer(),
-      shade(
+      _shade(
         Alignment.bottomCenter,
         Alignment.topCenter,
         SafeArea(
@@ -619,5 +806,169 @@ final class _FullscreenState extends State<_Fullscreen> with WidgetsBindingObser
         ),
       ),
     ]);
+  }
+
+  /// A phone's or tablet's: the title at the top, the transport in the
+  /// middle of the dimmed picture, and at the very bottom the bar under one
+  /// row of the time, speed, sharpness and leaving. Every target is 44
+  /// points at least.
+  Widget _touchControls(BuildContext context, Services s) {
+    final text = Theme.of(context).textTheme;
+    final settings = s.library.settings;
+    final player = s.player;
+    final watch = s.watch;
+    final e = player.current!;
+    final choosing = _choosing;
+    final still = MediaQuery.disableAnimationsOf(context);
+    return Stack(fit: StackFit.expand, children: [
+      // Enough to read the transport over any picture.
+      const IgnorePointer(child: ColoredBox(color: Color(0x59000000))),
+      Column(children: [
+        _shade(
+          Alignment.topCenter,
+          Alignment.bottomCenter,
+          SafeArea(
+            bottom: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(8, 4, 16, 24),
+              child: Row(children: [
+                inkIcon(Glyphs.chevronDown, 'Leave full screen', () async => _leave(), size: 28),
+                const SizedBox(width: 4),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(e.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.titleMedium!.copyWith(color: brand.snow)),
+                    Text(e.from, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.bodySmall!.copyWith(color: brand.snowSoft)),
+                  ]),
+                ),
+              ]),
+            ),
+          ),
+        ),
+        const Spacer(),
+        _shade(
+          Alignment.bottomCenter,
+          Alignment.topCenter,
+          SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 24, 12, 0),
+              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                if (choosing != null)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Align(alignment: AlignmentDirectional.centerEnd, child: IntrinsicWidth(child: _choices(context, s, choosing))),
+                  ),
+                Scrubber(player: player, actions: [
+                  _flat(speedLabel(player.speed), 'Playback speed', _Choosing.speed),
+                  if (watch.choices.length > 1)
+                    _flat(watch.pinned == null ? 'Auto' : watch.rendition?.name ?? '${watch.pinned}p', 'Video quality', _Choosing.quality),
+                  inkIcon(Glyphs.collapse, 'Leave full screen', () async => _leave(), size: 22),
+                ]),
+              ]),
+            ),
+          ),
+        ),
+      ]),
+      // Out of the way of the choices, on a phone held sideways.
+      AnimatedOpacity(
+        opacity: choosing == null ? 1 : 0,
+        duration: still ? Duration.zero : brand.quick,
+        child: IgnorePointer(
+          ignoring: choosing != null,
+          child: Center(
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              inkIcon(skipIcon(settings.skipBack, forward: false), 'Back ${settings.skipBack.inSeconds} seconds', player.rewind, size: 36),
+              const SizedBox(width: 36),
+              InkPlay(player: player, size: 68),
+              const SizedBox(width: 36),
+              inkIcon(skipIcon(settings.skipForward, forward: true), 'Forward ${settings.skipForward.inSeconds} seconds', player.fastForward, size: 36),
+            ]),
+          ),
+        ),
+      ),
+    ]);
+  }
+
+  /// Speed or sharpness in the bottom row: plain words, held while their
+  /// choices are open.
+  Widget _flat(String label, String tip, _Choosing which) {
+    final open = _choosing == which;
+    return Semantics(
+      label: tip,
+      expanded: open,
+      child: TextButton(
+        onPressed: () {
+          setState(() => _choosing = open ? null : which);
+          _wake();
+        },
+        style: TextButton.styleFrom(
+          foregroundColor: brand.snow,
+          // The Opaque Fade Rule: the held fill fades from itself at alpha 0.
+          backgroundColor: open ? _held : _held.withAlpha(0),
+          minimumSize: const Size(44, 44),
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          shape: const StadiumBorder(),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          textStyle: Theme.of(context).textTheme.labelLarge!.copyWith(fontSize: 15, fontWeight: FontWeight.w600, fontFeatures: const [FontFeature.tabularFigures()]),
+        ),
+        child: Text(label),
+      ),
+    );
+  }
+
+  /// The choices of [which] as one strip of 44-point chips, wrapping where
+  /// the screen is narrow: a menu of them wouldn't fit a phone held sideways.
+  Widget _choices(BuildContext context, Services s, _Choosing which) {
+    final player = s.player;
+    final watch = s.watch;
+    final style = Theme.of(context).textTheme.labelLarge!.copyWith(fontSize: 15, fontWeight: FontWeight.w600, fontFeatures: const [FontFeature.tabularFigures()]);
+    Widget chip(String label, bool on, VoidCallback pick) => Semantics(
+      selected: on,
+      child: TextButton(
+        onPressed: () {
+          pick();
+          setState(() => _choosing = null);
+          _wake();
+        },
+        style: TextButton.styleFrom(
+          foregroundColor: on ? brand.snow : brand.snowSoft,
+          backgroundColor: on ? _held : _held.withAlpha(0),
+          minimumSize: const Size(52, 44),
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          shape: const StadiumBorder(),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          textStyle: style,
+        ),
+        child: Text(label),
+      ),
+    );
+    final (title, chips) = switch (which) {
+      _Choosing.speed => ('Playback speed', [
+        for (final v in speeds) chip(speedLabel(v), (v - player.speed).abs() < 0.01, () => unawaited(player.setSpeed(v))),
+      ]),
+      _Choosing.quality => ('Video quality', [
+        chip(
+          watch.pinned == null && watch.rendition != null ? 'Auto · ${watch.rendition!.name}' : 'Auto',
+          watch.pinned == null,
+          () => watch.pin(null),
+        ),
+        for (final c in watch.choices) chip(c.name, watch.pinned == c.lines, () => watch.pin(c.lines)),
+      ]),
+    };
+    return DecoratedBox(
+      decoration: BoxDecoration(color: brand.inkFloat, borderRadius: BorderRadius.circular(14), border: Border.all(color: brand.inkLine)),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(6, 10, 6, 6),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Text(title, style: Theme.of(context).textTheme.labelSmall!.copyWith(color: brand.snowSoft, fontSize: 12.5, fontWeight: FontWeight.w600)),
+          ),
+          const SizedBox(height: 4),
+          // No spacing: a wrap's natural width leaves it out.
+          Wrap(children: chips),
+        ]),
+      ),
+    );
   }
 }

@@ -921,8 +921,12 @@ final class _PinnedBar extends SliverPersistentHeaderDelegate {
 
 /// The scrubber: drag to seek, the time gone and the time left.
 final class Scrubber extends StatefulWidget {
-  const Scrubber({super.key, required this.player});
+  const Scrubber({super.key, required this.player, this.actions});
   final Player player;
+
+  /// Full screen on a touch screen: one row of the time, the chapter and
+  /// these over the bar, which is as tall as a finger needs.
+  final List<Widget>? actions;
 
   @override
   State<Scrubber> createState() => _ScrubberState();
@@ -944,33 +948,63 @@ final class _ScrubberState extends State<Scrubber> {
         final value = _dragging ?? (ms == 0 ? 0.0 : at.inMilliseconds.clamp(0, ms).toDouble());
         final shown = Duration(milliseconds: value.round());
         final chapters = ms == 0 ? const <Chapter>[] : widget.player.chapters;
-        return Column(children: [
-          SliderTheme(
-            data: SliderTheme.of(context).copyWith(
-              trackHeight: 4,
-              activeTrackColor: brand.accentLight,
-              inactiveTrackColor: brand.inkLine,
-              thumbColor: brand.white,
-              overlayColor: brand.accentLight.withValues(alpha: 0.16),
-              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
-              // The track as wide as the cover, and only as tall as a finger
-              // needs: the default pads it by a whole overlay on every side.
-              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 13),
-              trackShape: chapters.isEmpty
-                ? const RoundedRectSliderTrackShape()
-                : _ChapterTrack([for (final c in chapters.skip(1)) c.start.inMilliseconds / ms]),
-            ),
-            child: Slider(
-              value: value,
-              max: ms == 0 ? 1 : ms,
-              onChanged: ms == 0 ? null : (v) => setState(() => _dragging = v),
-              onChangeEnd: (v) {
-                setState(() => _dragging = null);
-                unawaited(widget.player.seek(Duration(milliseconds: v.round())));
-              },
-              semanticFormatterCallback: (v) => clock(Duration(milliseconds: v.round())),
-            ),
+        final actions = widget.actions;
+        final slider = SliderTheme(
+          data: SliderTheme.of(context).copyWith(
+            trackHeight: 4,
+            activeTrackColor: brand.accentLight,
+            inactiveTrackColor: brand.inkLine,
+            thumbColor: brand.white,
+            overlayColor: brand.accentLight.withValues(alpha: 0.16),
+            thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
+            // The track as wide as the cover, and only as tall as a finger
+            // needs: the default pads it by a whole overlay on every side.
+            // Over a video, 44 points in all, as iOS asks of a target.
+            padding: EdgeInsets.symmetric(horizontal: 7, vertical: actions == null ? 13 : 20),
+            trackShape: chapters.isEmpty
+              ? const RoundedRectSliderTrackShape()
+              : _ChapterTrack([for (final c in chapters.skip(1)) c.start.inMilliseconds / ms]),
           ),
+          child: Slider(
+            value: value,
+            max: ms == 0 ? 1 : ms,
+            onChanged: ms == 0 ? null : (v) => setState(() => _dragging = v),
+            onChangeEnd: (v) {
+              setState(() => _dragging = null);
+              unawaited(widget.player.seek(Duration(milliseconds: v.round())));
+            },
+            semanticFormatterCallback: (v) => clock(Duration(milliseconds: v.round())),
+          ),
+        );
+        if (actions != null) {
+          final i = chapterAt(chapters, shown);
+          return Column(mainAxisSize: MainAxisSize.min, children: [
+            Padding(
+              padding: const EdgeInsets.only(left: 7),
+              child: Row(children: [
+                Text.rich(
+                  TextSpan(children: [
+                    TextSpan(text: clock(shown), style: time.copyWith(color: brand.snow)),
+                    TextSpan(text: ' / ${total == Duration.zero ? '--:--' : clock(total)}'),
+                  ]),
+                  style: time,
+                ),
+                Expanded(
+                  child: i < 0
+                    ? const SizedBox.shrink()
+                    : Semantics(
+                        label: 'Chapter ${i + 1} of ${chapters.length}',
+                        child: Text('  ·  ${chapters[i].title}', maxLines: 1, overflow: TextOverflow.ellipsis, style: time.copyWith(color: brand.snow)),
+                      ),
+                ),
+                ...actions,
+              ]),
+            ),
+            slider,
+          ]);
+        }
+        return Column(children: [
+          slider,
           Row(children: [
             Text(clock(shown), style: time),
             Expanded(
