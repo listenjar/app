@@ -16,7 +16,9 @@
 // staging track, where none of them look, and gives the patch's number to
 // GitHub Actions as `number`. `promote` puts every build's on the stable track,
 // once there are all six: Windows' x64 and arm64 are one each, and Linux has x64's
-// alone, as Shorebird has no arm64 Linux.
+// alone, as Shorebird has no arm64 Linux. It tries each three times, so a dropped
+// connection doesn't leave some platforms on the patch and the rest without it:
+// promoting a patch that's already on stable does nothing, and succeeds.
 //
 // A release and its patches are built with the Flutter mise.toml pins and the
 // same arguments: Shorebird refuses a patch whose --dart-defines differ, as when
@@ -43,20 +45,22 @@ const flutter = () => pinned("mise.toml", /^flutter = "(.+)"$/m)
 // Windows' are .bat files, which only its shell runs. Nothing here needs quoting there.
 // Failing, it exits as the command did, and doesn't say with what arguments, as
 // Node's own error would: anyone can read the release's log.
-function run(command: string, args: string[], output: "inherit" | "pipe" = "inherit"): string {
-  const { status, stdout, error } = spawnSync(command, args, {
-    cwd: app,
-    shell: process.platform === "win32",
-    stdio: ["inherit", output, "inherit"],
-    encoding: "utf8",
-    maxBuffer: 1 << 28,
-  })
-  if (status !== 0) {
+// Given tries, it runs it again 15 s, then 30 s after a failure.
+function run(command: string, args: string[], output: "inherit" | "pipe" = "inherit", tries = 1): string {
+  for (let tried = 1; ; tried++) {
+    const { status, stdout, error } = spawnSync(command, args, {
+      cwd: app,
+      shell: process.platform === "win32",
+      stdio: ["inherit", output, "inherit"],
+      encoding: "utf8",
+      maxBuffer: 1 << 28,
+    })
+    if (status === 0) return stdout
     if (stdout) console.error(stdout)
     console.error(`${command} ${args[0]} failed (${status ?? (error as NodeJS.ErrnoException | undefined)?.code})`)
-    process.exit(status || 1)
+    if (tried >= tries) process.exit(status || 1)
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, tried * 15_000)
   }
-  return stdout
 }
 
 /** Who the app counts its use as (lib/config.dart): no one, if not given. */
@@ -94,7 +98,7 @@ type Patched = { data: { patches: { patch_number: number }[] } }
 
 function promote(numbers: string[]) {
   for (const number of numbers) {
-    run("shorebird", ["patches", "promote", `--release-version=${version()}`, `--patch-number=${number}`])
+    run("shorebird", ["patches", "promote", `--release-version=${version()}`, `--patch-number=${number}`], "inherit", 3)
   }
 }
 
