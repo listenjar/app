@@ -36,6 +36,7 @@ Future<void> preparePlatform() async {
   HttpOverrides.global = BrowserHttp();
   PathProviderPlatform.instance = _Paths();
   tunnelPass = _tunnelPass;
+  tunnelOpen = () => tunnel();
   // The service worker keeps the app for when there's no network, and plays
   // what the app fetches: registered now, so it has the page by then.
   unawaited(readyStreams().catchError((Object _) {}));

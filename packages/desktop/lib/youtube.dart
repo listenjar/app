@@ -19,6 +19,7 @@ import 'package:youtubei/yt.dart' as YT; // ignore: library_prefixes
 import 'package:youtubei/yt_nodes.dart' as YTNodes; // ignore: library_prefixes
 
 import 'chapters.dart';
+import 'human_check.dart';
 import 'links.dart' show ChannelTab, tabOfList;
 import 'log.dart';
 import 'net.dart' show closeIdle, silence;
@@ -465,7 +466,12 @@ final class YouTube {
 
   /// Starts YouTube.js and opens a session. [http] carries every request.
   static Future<YouTube> start(HttpClient http, CancellationToken token, {Uint8List? bundle}) async {
-    final fetch = httpClientFetch(http, silence: silence);
+    final timed = httpClientFetch(http, silence: silence);
+    // YouTube's hosts are all behind the tunnel in a browser.
+    Future<FetchResponse> fetch(FetchRequest request, CancellationToken token) async {
+      await tunnelOpen().asCancellable(token);
+      return timed(request, token);
+    }
     final cache = '${(await getApplicationCacheDirectory()).path}/youtube';
     Future<Innertube> open({required bool player}) => Innertube.create(
       bundle: bundle,

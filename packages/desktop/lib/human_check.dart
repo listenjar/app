@@ -18,6 +18,12 @@ final class HumanCheckFailed implements Exception {
 /// What the app says of a [HumanCheckFailed].
 const notConfirmed = 'Cloudflare couldn’t confirm you’re a person. Try again in a minute, or sign in and it won’t ask.';
 
+/// Done when the way to hosts the browser can't ask itself is open, through
+/// Cloudflare's check if it shows; nothing to wait for in the installed apps
+/// (platform_start_web.dart sets it). A person takes as long as they take to
+/// press it, so a request waits for this before its own time limit starts.
+Future<void> Function() tunnelOpen = () async {};
+
 /// Whether [error] is a [HumanCheckFailed], or YouTube.js failed for one.
 bool notAPerson(Object? error) => switch (error) {
   HumanCheckFailed() => true,
