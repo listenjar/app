@@ -86,7 +86,9 @@ Future<TunnelPass?> _tunnelPass() async {
   if (answer?.statusCode != HttpStatus.created) {
     // Not again so soon after it failed: every request would show the check.
     if (_checkFailed case final at? when DateTime.now().difference(at) < _checkPause) throw const HumanCheckFailed();
-    final human = await humanToken();
+    // Over before a YouTube search or page gives up (30 seconds), so one
+    // nobody answers fails as the check, with the way past it.
+    final human = await humanToken(timeout: _checkWait);
     if (human == null) {
       _checkFailed = DateTime.now();
       throw const HumanCheckFailed();
@@ -106,6 +108,7 @@ const _passKey = 'tunnel-pass';
 /// When Cloudflare last couldn't say a person is here, for [_checkPause].
 DateTime? _checkFailed;
 const _checkPause = Duration(minutes: 1);
+const _checkWait = Duration(seconds: 20);
 
 /// The pass in what `POST /tunnel/passes` answered; null if that doesn't
 /// read as one.
