@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
   <!--
     If you are serving your web app in a path other than the root, change the
@@ -18,7 +18,8 @@
 
   <meta charset="UTF-8">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
-  <meta name="description" content="A new Flutter project.">
+  <meta name="description" content="Podcasts and YouTube in one place: follow, download and listen.">
+  <meta name="theme-color" content="#F5F4F0">
 
   <!--
     Uncomment the tag below to lay the app out underneath the parts of the
@@ -34,25 +35,75 @@
 
   <!-- iOS meta tags & icons -->
   <meta name="mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black">
-  <meta name="apple-mobile-web-app-title" content="desktop">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Listenjar">
   <link rel="apple-touch-icon" href="icons/Icon-192.png">
 
   <!-- Favicon -->
   <link rel="icon" type="image/png" href="favicon.png"/>
 
-  <title>desktop</title>
+  <title>Listenjar</title>
   <link rel="manifest" href="manifest.json">
+  <style>
+    /* The app's paper (lib/theme.dart), from the first paint. */
+    html, body { margin: 0; height: 100%; background: #F5F4F0; }
+    #boot {
+      position: fixed; inset: 0; z-index: 1;
+      display: flex; align-items: center; justify-content: center;
+      font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      color: #1C1D20;
+    }
+    #boot [hidden] { display: none; }
+    /* Only once loading takes a moment, so a quick start doesn't flash it. */
+    .spinner {
+      width: 28px; height: 28px; box-sizing: border-box; border-radius: 50%;
+      border: 3px solid #E7E4FC; border-top-color: #5165EE;
+      animation: spin .8s linear infinite, appear .2s ease-out .3s both;
+    }
+    @keyframes spin { to { transform: rotate(1turn); } }
+    @keyframes appear { from { opacity: 0; } }
+    @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2.4s, .2s; } }
+    .elsewhere { max-width: 340px; padding: 24px; text-align: center; }
+    .elsewhere h1 { margin: 0 0 6px; font-size: 17px; font-weight: 600; }
+    .elsewhere p { margin: 0 0 20px; color: #5B5E69; }
+    .elsewhere button {
+      min-height: 44px; padding: 0 22px; border: 0; border-radius: 10px;
+      background: #5165EE; color: #FFFFFF; font: inherit; font-weight: 600; cursor: pointer;
+    }
+    .elsewhere button:hover { background: #4054E0; }
+    .elsewhere button:focus-visible { outline: 2px solid #5165EE; outline-offset: 2px; }
+  </style>
 </head>
 <body>
-  <!--
-    You can customize the "flutter_bootstrap.js" script.
-    This is useful to provide a custom configuration to the Flutter loader
-    or to give the user feedback during the initialization process.
-
-    For more details:
-    * https://docs.flutter.dev/platform-integration/web/initialization
-  -->
+  <div id="boot">
+    <div class="spinner" role="progressbar" aria-label="Loading Listenjar"></div>
+    <div class="elsewhere" role="alert" hidden>
+      <h1>Listenjar is open in another tab</h1>
+      <p>Your library opens in one tab at a time.</p>
+      <button type="button">Use it here</button>
+    </div>
+  </div>
+  <script>
+    // While the app loads, a spinner, until its first frame. And when another
+    // tab has its library (lib/web/opfs.dart), a notice that says so, until
+    // the person would rather use it here: the app waits on
+    // `listenjarElsewhere` (lib/platform_start_web.dart).
+    (() => {
+      const boot = document.getElementById("boot")
+      const spinner = boot.querySelector(".spinner")
+      const elsewhere = boot.querySelector(".elsewhere")
+      window.listenjarElsewhere = () => new Promise(useHere => {
+        spinner.hidden = true
+        elsewhere.hidden = false
+        elsewhere.querySelector("button").onclick = () => {
+          elsewhere.hidden = true
+          spinner.hidden = false
+          useHere()
+        }
+      })
+      addEventListener("flutter-first-frame", () => boot.remove(), { once: true })
+    })()
+  </script>
   <script src="flutter_bootstrap.js" async></script>
 </body>
 </html>

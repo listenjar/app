@@ -2,10 +2,13 @@
 // app before it starts, so the rest of it runs as it does installed:
 // dart:io's files over IndexedDB (web/files.dart), its HttpClient over the
 // browser's fetch (web/http.dart), path_provider's directories in those
-// files, and SQLite's WebAssembly build (db_web.dart).
+// files, and SQLite's WebAssembly build (db_web.dart), which one tab at a
+// time has.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:js_interop';
+import 'dart:js_interop_unsafe';
 
 import 'package:http/http.dart' as http;
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
@@ -16,18 +19,31 @@ import 'signin.dart' show loadToken;
 import 'web/files.dart';
 import 'web/http.dart';
 import 'web/human.dart';
+import 'web/opfs.dart' show takeOver;
 import 'web/stream_host.dart';
 import 'web/tunnel.dart';
 
 Future<void> preparePlatform() async {
+  // The databases first: a tab whose other tab has them goes no further
+  // until it may (web/opfs.dart).
+  while (!await prepareDatabases()) {
+    await _openElsewhere();
+    await takeOver();
+  }
   IOOverrides.global = await BrowserFiles.open();
   HttpOverrides.global = BrowserHttp();
   PathProviderPlatform.instance = _Paths();
   tunnelPass = _tunnelPass;
-  await prepareDatabases();
   // The service worker keeps the app for when there's no network, and plays
   // what the app fetches: registered now, so it has the page by then.
   unawaited(readyStreams().catchError((Object _) {}));
+}
+
+/// Says the app is open in another tab (index.html's `listenjarElsewhere`),
+/// until the person would rather use it in this one.
+Future<void> _openElsewhere() async {
+  if (!globalContext.has('listenjarElsewhere')) return;
+  await globalContext.callMethod<JSPromise<JSAny?>>('listenjarElsewhere'.toJS).toDart;
 }
 
 final class _Paths extends PathProviderPlatform {

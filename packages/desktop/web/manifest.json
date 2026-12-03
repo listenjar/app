@@ -1,12 +1,11 @@
 {
-    "name": "desktop",
-    "short_name": "desktop",
+    "name": "Listenjar",
+    "short_name": "Listenjar",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
-    "orientation": "portrait-primary",
+    "background_color": "#F5F4F0",
+    "theme_color": "#F5F4F0",
+    "description": "Podcasts and YouTube in one place: follow, download and listen.",
     "prefer_related_applications": false,
     "icons": [
         {

@@ -56,21 +56,59 @@ Future<void> main([List<String> arguments = const []]) async {
   // (addresses.dart).
   usePathUrlStrategy();
   WidgetsFlutterBinding.ensureInitialized();
-  await preparePlatform();
-  unawaited(keepLog());
-  links = IncomingLinks(arguments);
-  // The YouTube session starts now, so the first search doesn't wait for it.
-  final youtube = YouTubeService()..warmUp();
-  // A browser gets its YouTube.js with the page, not from the fork's releases.
-  if (!kIsWeb) youtube.watchReleases();
-  final s = await startServices(youtube);
-  Tray.start(s.account, s.feeds);
-  s.watch.windowOpen = windowOpen;
-  unawaited(SyncSchedule().start(s.feeds, s.podcasts));
-  unawaited(startUpdates());
-  unawaited(startPatches());
-  services = s;
-  runApp(App(links: links, services: s));
+  try {
+    await preparePlatform();
+    unawaited(keepLog());
+    links = IncomingLinks(arguments);
+    // The YouTube session starts now, so the first search doesn't wait for it.
+    final youtube = YouTubeService()..warmUp();
+    // A browser gets its YouTube.js with the page, not from the fork's releases.
+    if (!kIsWeb) youtube.watchReleases();
+    final s = await startServices(youtube);
+    Tray.start(s.account, s.feeds);
+    s.watch.windowOpen = windowOpen;
+    unawaited(SyncSchedule().start(s.feeds, s.podcasts));
+    unawaited(startUpdates());
+    unawaited(startPatches());
+    services = s;
+    runApp(App(links: links, services: s));
+  } catch (error, stack) {
+    Logger('app').severe('Couldn’t start', error, stack);
+    runApp(_CouldNotStart(error));
+  }
+}
+
+/// What the window shows when the app couldn't start, in place of nothing.
+final class _CouldNotStart extends StatelessWidget {
+  const _CouldNotStart(this.error);
+
+  final Object error;
+
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+    title: 'Listenjar',
+    debugShowCheckedModeBanner: false,
+    theme: brand.theme(),
+    home: Scaffold(
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 480),
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Builder(builder: (context) => Text('Listenjar couldn’t start', style: Theme.of(context).textTheme.titleMedium)),
+                const SizedBox(height: 8),
+                SelectableText('$error'),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
 /// Everything under the window, running. What's the process's, the tray, the
