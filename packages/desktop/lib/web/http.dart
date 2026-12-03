@@ -259,6 +259,10 @@ final class _Response extends Stream<List<int>> implements HttpClientResponse {
   @override
   HttpClientResponseCompressionState get compressionState => HttpClientResponseCompressionState.notCompressed;
 
+  /// A browser never says which address it reached.
+  @override
+  HttpConnectionInfo? get connectionInfo => null;
+
   /// The browser followed them and says only where it ended up.
   @override
   List<RedirectInfo> get redirects => switch (Uri.tryParse(_response.url)) {

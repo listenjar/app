@@ -113,7 +113,7 @@ final class _HttpBytes extends _Bytes {
     if (response.statusCode != HttpStatus.partialContent) {
       // The whole file instead, or an error: not something to read a tag
       // from, so not read at all.
-      (await response.detachSocket()).destroy();
+      unawaited(response.listen((_) {}).cancel());
       return (Uint8List(0), null);
     }
     final total = int.tryParse(response.headers.value(HttpHeaders.contentRangeHeader)?.split('/').last ?? '');
