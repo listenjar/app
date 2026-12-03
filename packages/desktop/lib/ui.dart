@@ -4,7 +4,7 @@
 // notes, and how times and dates read. Screens are in shell.dart and the
 // files it names.
 import 'dart:async';
-import 'dart:io';
+import 'dart:io' hide Platform;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart' show RenderObject, RenderParagraph;
@@ -16,8 +16,10 @@ import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'account.dart';
+import 'addresses.dart' show sharedEpisodeAddress;
 import 'analytics.dart';
 import 'backend_sync.dart';
+import 'config.dart';
 import 'directory.dart';
 import 'downloads.dart';
 import 'feeds.dart';
@@ -27,6 +29,8 @@ import 'library.dart';
 import 'links.dart';
 import 'marks.dart';
 import 'menu.dart';
+import 'net_image.dart';
+import 'os.dart';
 import 'player.dart';
 import 'shared_links.dart' show openChannelOf, openWebLink;
 import 'podcasts.dart';
@@ -77,6 +81,10 @@ final class Navigation {
   Navigation();
   NavigationTarget? target;
 
+  /// The episode whose sheet is open, by id: its address is the window's
+  /// (shell.dart).
+  final episode = ValueNotifier<int?>(null);
+
   void openShow(int podcastId) => target?.openShow(podcastId);
   void openYouTube(YouTubeLink link) => target?.openYouTube(link);
   void openNowPlaying() => target?.openNowPlaying();
@@ -86,6 +94,7 @@ final class Navigation {
   void openSettings() => target?.openSettings();
   void openPlans({String? title}) => target?.openPlans(title: title);
   void openNewPodcast() => target?.openNewPodcast();
+  void openSection(String path) => target?.openSection(path);
 
   static Navigation of(BuildContext context) => context.getInheritedWidgetOfExactType<NavigationScope>()!.navigation;
 }
@@ -110,6 +119,10 @@ abstract interface class NavigationTarget {
 
   /// Making a podcast of the listener's own (cloud.dart's createPodcast).
   void openNewPodcast();
+
+  /// The section at [path], one of the app's addresses (links.dart); Listen
+  /// Now for a path that's none.
+  void openSection(String path);
 }
 
 final class NavigationScope extends InheritedWidget {
@@ -220,10 +233,9 @@ final class Artwork extends StatelessWidget {
         errorBuilder: (_, _, _) => otherwise,
         frameBuilder: loading,
       ),
-      final url? when url.isNotEmpty => Image.network(
-        url,
+      final url? when url.isNotEmpty => Image(
+        image: netImage(url, cacheWidth: cacheWidth),
         fit: BoxFit.cover,
-        cacheWidth: cacheWidth,
         gaplessPlayback: true,
         errorBuilder: (_, _, _) => otherwise,
         frameBuilder: loading,
@@ -489,6 +501,8 @@ List<Widget> episodeActions(BuildContext context, PodcastEpisode e, {bool showLi
         onPressed: () => Navigation.of(context).openShow(e.podcastId),
       ),
     if (hasChannel(e, show)) MenuEntry('Go to channel', icon: Glyphs.podcast, onPressed: () => unawaited(openChannelOf(context, e))),
+    if (sharedEpisodeAddress(context, e, show) case final address?)
+      MenuEntry('Copy link', icon: Glyphs.link, onPressed: () => unawaited(copyText(context, appUrl(address), 'Link copied.'))),
     if (episodeUrl(e) case final url?) MenuEntry('Share…', icon: Glyphs.share, onPressed: () => unawaited(shareLink(context, url, title: e.title))),
     if (e.link case final link? when Uri.tryParse(link)?.hasScheme ?? false)
       MenuEntry(
@@ -838,6 +852,14 @@ Widget problem(BuildContext context, String message, [Object? error]) => Tooltip
   }),
 );
 
+/// Where the installed app is: what the web app offers when a browser can't do
+/// something the app can (YouTube refusing Listenjar's address, say).
+Widget getTheApp(BuildContext context, {bool onInk = false}) => TextButton(
+  style: brand.button(onInk ? brand.Tone.quietOnInk : brand.Tone.accent, brand.ButtonSize.sm),
+  onPressed: () => unawaited(launchUrl(currentConfig().web.resolve('/download'), mode: LaunchMode.externalApplication)),
+  child: const Text('Get the app'),
+);
+
 /// The network is gone: said once, calmly, with what still works.
 final class OfflineLine extends StatelessWidget {
   const OfflineLine({super.key, this.message = 'Offline · showing what’s saved here'});
@@ -909,8 +931,20 @@ void tell(BuildContext context, String message) {
 // The episode sheet.
 
 /// Opens [episode]'s page over the window: its show, when, how long, the
-/// actions, and the show notes, whose timestamps seek.
-Future<void> showEpisode(BuildContext context, PodcastEpisode episode) {
+/// actions, and the show notes, whose timestamps seek. While it's open, its
+/// address (addresses.dart) is the window's.
+Future<void> showEpisode(BuildContext context, PodcastEpisode episode) async {
+  final open = Navigation.of(context).episode;
+  final before = open.value;
+  open.value = episode.id;
+  try {
+    await _showEpisode(context, episode);
+  } finally {
+    if (open.value == episode.id) open.value = before;
+  }
+}
+
+Future<void> _showEpisode(BuildContext context, PodcastEpisode episode) {
   final wide = MediaQuery.sizeOf(context).width >= 760;
   final sheet = EpisodeSheet(episodeId: episode.id);
   if (wide) {

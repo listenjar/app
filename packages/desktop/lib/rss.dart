@@ -7,13 +7,13 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:cancellation_token/cancellation_token.dart';
 import 'package:xml/xml.dart';
 
 import 'log.dart';
+import 'os.dart';
 
 final _log = Logger('rss');
 
@@ -229,7 +229,7 @@ Future<FeedFetch> _fetchFeed(
       if (bytes.length > _maxFeedBytes) throw const NotAFeed('The feed is too big to be a podcast');
     }
     final body = bytes.takeBytes();
-    final feed = await Isolate.run(() => parseFeed(body));
+    final feed = await offThread(() => parseFeed(body));
     return FeedFetch(feed: feed, etag: newEtag, lastModified: newModified, url: permanent);
   }
   throw const NotAFeed('The feed redirects too many times');

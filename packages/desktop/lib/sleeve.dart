@@ -20,6 +20,7 @@ import 'free_plan.dart';
 import 'library.dart';
 import 'marks.dart';
 import 'menu.dart';
+import 'net_image.dart';
 import 'shell.dart' show Shown, wideWidth;
 import 'theme.dart' as brand;
 import 'ui.dart';
@@ -53,7 +54,7 @@ Future<Sample> sample(String? artwork) async {
 
 ImageProvider? _provider(String? url) => switch (url) {
   final u? when u.startsWith('file:') => FileImage(File.fromUri(Uri.parse(u))),
-  final u? when u.isNotEmpty => NetworkImage(u),
+  final u? when u.isNotEmpty => netImage(u),
   _ => null,
 };
 

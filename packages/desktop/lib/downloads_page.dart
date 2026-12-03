@@ -1,12 +1,12 @@
 // Downloads: what's on this device to play offline, and what's on its way,
 // with the space it takes.
 import 'dart:async';
-import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 
 import 'library.dart';
 import 'marks.dart';
+import 'os.dart';
 import 'plans.dart' show formatBytes;
 import 'shell.dart';
 import 'storage_page.dart';

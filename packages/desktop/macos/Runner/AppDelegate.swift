@@ -41,7 +41,9 @@ class AppDelegate: FlutterAppDelegate {
   // the front.
   override func application(_ application: NSApplication, open urls: [URL]) {
     super.application(application, open: urls)
-    urls.filter { $0.host == "open" }.forEach { SharedLinks.shared?.open($0.absoluteString) }
+    // A $(LISTENJAR_URL_SCHEME)://open?url=… link, or one of the app's
+    // addresses (lib/links.dart); sign-in's only brings the window.
+    urls.filter { $0.host != "sign-in" }.forEach { SharedLinks.shared?.open($0.absoluteString) }
     showWindow(takeFront: true)
   }
 

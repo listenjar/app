@@ -5,7 +5,10 @@
 // calls over JNI; a `<scheme>://open?url=…` link waits in SharedLinks.swift
 // on iOS, over FFI, and in macOS's runner, on the `listenjar/links` channel.
 // Linux and Windows pass a link as an argument: a first launch's to main(),
-// a second launch's on that channel.
+// a second launch's on that channel. In a browser the page's address carries
+// it, as `?url=…`. Besides `<scheme>://open?url=…`, the scheme opens the app's
+// own addresses (links.dart), listenjar://podcasts/youtube/video/… say, as the
+// web app opens them at app.listenjar.com.
 //
 // A YouTube video, channel or playlist opens, for anyone to look at and play
 // from; following a channel or playlist there takes a paid plan, and so does
@@ -15,25 +18,25 @@
 // (mayUseCloud). An Apple Podcasts link opens its show, and the episode it
 // names, through Apple's directory. Links in show notes open here too
 // (openWebLink), or in the browser, and so does the channel a video or a
-// playlist is from (openChannelOf, openChannelOfShow).
+// playlist is from (openChannelOf, openChannelOfShow). listenjar.com/pricing
+// opens the plans, and a link to the app's own address (links.dart) opens
+// what it names (openAppAddress).
 import 'dart:async';
-import 'dart:io';
 
 import 'package:cancellation_token/cancellation_token.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
-import 'package:jni/jni.dart';
-import 'package:objective_c/objective_c.dart' as objc;
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'backend/api.dart' show Feed, SourceKind;
 import 'library.dart' show Podcast, PodcastEpisode, PodcastKind;
-import 'config.dart' show appScheme;
+import 'config.dart' show appScheme, currentConfig;
 import 'links.dart';
 import 'log.dart';
+import 'os.dart';
 import 'plans.dart' show askNewPodcast, hasCloud, isPaid, showPlans;
-import 'runner_ios.g.dart' as ios;
-import 'shared_links.g.dart' as android;
+import 'shared_links_native.dart' if (dart.library.js_interop) 'shared_links_web.dart';
 import 'sync.dart' show PlanLimit;
 import 'theme.dart' as brand;
 import 'ui.dart';
@@ -49,10 +52,12 @@ final class IncomingLinks extends ChangeNotifier {
     for (final argument in arguments) {
       _take(argument);
     }
-    if (Platform.isAndroid) {
-      _listenAndroid();
+    if (kIsWeb) {
+      takePageLink(_take);
+    } else if (Platform.isAndroid) {
+      listenAndroidLinks(_take);
     } else if (Platform.isIOS) {
-      _listenIOS();
+      listenIOSLinks(_take);
     } else {
       _listenChannel();
     }
@@ -60,33 +65,6 @@ final class IncomingLinks extends ChangeNotifier {
 
   static const _channel = MethodChannel('listenjar/links');
   Uri? _waiting;
-
-  // SharedLinks.java pings from the activity, on the main thread, which is
-  // also the UI thread: the ping comes here as a message (async), after the
-  // activity's callback returns. take() is quick enough for that thread.
-  void _listenAndroid() {
-    void arrived() {
-      final links = android.SharedLinks.take()!;
-      for (final link in links.asDart()) {
-        _take(link!.toDartString(releaseOriginal: true));
-      }
-      links.release();
-    }
-
-    android.SharedLinks.listen(android.SharedLinks$Listener.implement(
-      android.$SharedLinks$Listener(arrived: arrived, arrived$async: true),
-    ));
-  }
-
-  // SharedLinks.swift pings on the main thread, which is the UI thread; the
-  // ping comes here as a message, after the scene callback returns.
-  void _listenIOS() {
-    ios.LJSharedLinks.listen(ios.ObjCBlock_ffiVoid.listener(() {
-      for (final link in ios.LJSharedLinks.take().asDart()) {
-        _take(objc.NSString.as(link).toDartString());
-      }
-    }, keepIsolateAlive: false));
-  }
 
   // macOS's runner, and a second launch on Linux and Windows.
   void _listenChannel() {
@@ -118,26 +96,36 @@ final class IncomingLinks extends ChangeNotifier {
   }
 }
 
-/// The web link in [text]: a link, a `<scheme>://open?url=…` wrapper, or
-/// the first link in shared text ("Watch this: https://youtu.be/…").
+/// The link in [text]: a web link, a `<scheme>://open?url=…` wrapper, one of
+/// the app's addresses at the scheme, or the first link in shared text
+/// ("Watch this: https://youtu.be/…").
 Uri? linkIn(String text) {
-  final match = RegExp(r'[a-z][a-z0-9+.-]*://\S+', caseSensitive: false).firstMatch(text);
+  final match = RegExp(r'[a-z][a-z0-9+.-]*://\S*', caseSensitive: false).firstMatch(text);
   if (match == null) return null;
   final uri = Uri.tryParse(match[0]!);
   if (uri == null) return null;
   if (uri.scheme == appScheme) {
-    // Sign-in brings the window back; signin.dart handles the rest.
-    if (uri.host != 'open') return null;
-    return switch (uri.queryParameters['url']) {
-      final inner? => linkIn(inner),
-      null => null,
-    };
+    if (uri.host == 'open') {
+      return switch (uri.queryParameters['url']) {
+        final inner? => linkIn(inner),
+        null => null,
+      };
+    }
+    // Sign-in and Checkout bring the window back; signin.dart and plans.dart
+    // handle the rest.
+    return parseAppLink(uri.toString()) == null ? null : uri;
   }
   return uri.scheme == 'http' || uri.scheme == 'https' ? uri : null;
 }
 
+/// Whether [link] is the website's pricing page.
+bool _isPricing(Uri link) =>
+  link.path == '/pricing' && {'listenjar.com', 'www.listenjar.com', currentConfig().web.host}.contains(link.host);
+
 /// Opens [link], as the rules at the top of this file say.
 Future<void> openLink(BuildContext context, Uri link) async {
+  if (_isPricing(link)) return showPlans(context);
+  if (parseAppLink(link.toString()) case final address?) return openAppAddress(_window(context), address);
   if (parseApplePodcastsLink(link.toString()) case final apple?) {
     await openApplePodcasts(context, apple, link);
     return;
@@ -234,6 +222,57 @@ Future<void> openApplePodcasts(BuildContext context, ApplePodcastsLink link, Uri
       });
     } else if (link.episodeId != null) {
       tell(root.context, 'Couldn’t find that episode in “${show.title}”.');
+    }
+  });
+}
+
+/// Opens [address], one of the app's own (links.dart): a section, a YouTube
+/// page, or a podcast's, with the episode it names in its sheet over it. A
+/// podcast of the listener's own on Listenjar opens as theirs; any other is
+/// looked at, as a link to its feed would open it.
+Future<void> openAppAddress(BuildContext context, AppAddress address) async {
+  final s = Services.of(context);
+  final navigation = Navigation.of(context);
+  final root = Navigator.of(context, rootNavigator: true);
+  switch (address) {
+    case SectionAddress(:final path):
+      navigation.openSection(path);
+    case YouTubeAddress(:final link):
+      navigation.openYouTube(link);
+    case PodcastAddress(:final hostedId?) when s.feeds.feeds.any((f) => f.id == hostedId):
+      switch (s.library.podcasts.where((p) => p.cloudFeedId == hostedId).firstOrNull) {
+        case final show?:
+          navigation.openShow(show.id);
+          openEpisodeOver(root, show, address.episode);
+        case null:
+          navigation.openFeed(hostedId);
+      }
+    case PodcastAddress(:final feed, :final episode):
+      _log.info('Opening $feed${episode == null ? '' : ', episode $episode'}');
+      await _guard(context, () async {
+        if (s.library.podcastByUrl(feed.toString()) == null) tell(context, 'Opening it…');
+        final token = CancellationToken().merge(TimeoutCancellationToken(const Duration(minutes: 1)));
+        final show = await s.podcasts.open(feed, token);
+        if (!root.mounted) return;
+        ScaffoldMessenger.maybeOf(root.context)?.hideCurrentSnackBar();
+        navigation.openShow(show.id);
+        openEpisodeOver(root, show, episode);
+      });
+  }
+}
+
+/// [show]'s episode [guid], if one, in its sheet over the show's page once
+/// that's pushed.
+void openEpisodeOver(NavigatorState root, Podcast show, String? guid) {
+  if (guid == null) return;
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (!root.mounted) return;
+    final s = Services.of(root.context);
+    switch (s.library.episodes(show.id).where((e) => e.guid == guid).firstOrNull) {
+      case final episode?:
+        unawaited(showEpisode(root.context, episode));
+      case null:
+        tell(root.context, 'Couldn’t find that episode in “${show.title}”.');
     }
   });
 }

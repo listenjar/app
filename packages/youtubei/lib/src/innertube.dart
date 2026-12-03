@@ -9,7 +9,7 @@ import 'dart:typed_data';
 import 'package:cancellation_token/cancellation_token.dart';
 import 'package:meta/meta.dart';
 
-import 'engine.dart';
+import 'engine.dart' if (dart.library.js_interop) 'engine_web.dart';
 import 'fetch.dart';
 import 'json.dart';
 import 'misc.dart' show Author;

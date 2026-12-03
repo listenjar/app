@@ -21,10 +21,10 @@
 // when another has them, and otherwise opens the kept account and the
 // library cold, syncs and refreshes, and closes them again.
 import 'dart:async';
-import 'dart:io';
 import 'dart:isolate';
 import 'dart:ui' show IsolateNameServer;
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:workmanager/workmanager.dart';
 
 import 'account.dart';
@@ -33,6 +33,7 @@ import 'download_records.dart';
 import 'downloads.dart';
 import 'feeds.dart';
 import 'library.dart';
+import 'os.dart';
 import 'podcasts.dart';
 import 'youtube.dart';
 
@@ -138,6 +139,11 @@ final class _TimerSchedule implements SyncSchedule {
 
   @override
   Future<void> start(Feeds feeds, Podcasts podcasts) async {
+    // A browser tab has no other isolate to hand the job to: it runs here.
+    if (kIsWeb) {
+      _timer ??= Timer.periodic(_every, (_) => unawaited(Future.wait([feeds.sync(), podcasts.refreshAll(force: true)]).catchError((_) => const <void>[])));
+      return;
+    }
     _serve(feeds, podcasts);
     _timer ??= Timer.periodic(_every, (_) => unawaited(runSyncJob().catchError((_) {})));
   }

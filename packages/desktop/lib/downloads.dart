@@ -4,7 +4,9 @@
 // file of its own, which never leaves the device. A feed's file downloads
 // through background_downloader, which goes on while the app is in the
 // background (URLSession on iOS, WorkManager on Android) and resumes after a
-// restart. A YouTube video downloads in the app, in the 1 MiB ranges
+// restart; in a browser, which has no such downloader, in the app, into one
+// of the browser's own files ([Downloads._feedFile]). A YouTube video
+// downloads in the app, in the 1 MiB ranges
 // YouTube's media servers expect (transfer.dart, the sync's own downloader),
 // and resumes the same way. The library (library.dart) keeps each episode's
 // state; this file only moves bytes, and deletes them again when the
@@ -12,17 +14,21 @@
 // several shows downloads once, for the episode it was first downloaded as
 // ([PodcastEpisode.downloadId]). No widgets here.
 import 'dart:async';
-import 'dart:io';
+import 'dart:io' hide Platform;
 import 'dart:math';
 import 'dart:ui' show PlatformDispatcher;
 
 import 'package:background_downloader/background_downloader.dart';
 import 'package:cancellation_token/cancellation_token.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 
 import 'faststart.dart';
 import 'library.dart';
 import 'log.dart';
-import 'rss.dart' show userAgent;
+import 'net.dart' as net;
+import 'os.dart';
+import 'picture.dart' show playsCodec;
+import 'rss.dart' show Enclosure, userAgent;
 import 'transfer.dart' as transfer;
 import 'youtube.dart';
 
@@ -69,8 +75,11 @@ final class Downloads {
 
   /// Picks up downloads the system finished or the app left running.
   Future<void> start() async {
-    _updates = FileDownloader().updates.listen(_update);
-    await FileDownloader().start(autoCleanDatabase: true);
+    // A browser has no downloader under the app: every download runs here.
+    if (!kIsWeb) {
+      _updates = FileDownloader().updates.listen(_update);
+      await FileDownloader().start(autoCleanDatabase: true);
+    }
     for (final episode in _library.unfinishedDownloads()) {
       unawaited(_resume(episode));
     }
@@ -86,7 +95,7 @@ final class Downloads {
   /// Goes on with a download the app left running, unless the system has it
   /// or there's no plan for it any more.
   Future<void> _resume(PodcastEpisode episode) async {
-    if ((episode.downloaded ? episode.pictureVideoId : episode.youtubeId) == null) {
+    if (!kIsWeb && (episode.downloaded ? episode.pictureVideoId : episode.youtubeId) == null) {
       // A feed's: the system's own, unless what came finished and the
       // picture after it hadn't started.
       if (!episode.downloaded) return;
@@ -134,14 +143,15 @@ final class Downloads {
       unawaited(tidyDownloads(_library, this));
       return;
     }
-    if (!episode.downloaded && episode.youtubeId != null) return _fromYouTube(episode, _youtubeSound);
-    if (picture && episode.pictureVideoId != null && episode.downloaded) return _fromYouTube(episode, _youtubePicture);
+    if (!episode.downloaded && episode.youtubeId != null) return _inApp(episode, _youtubeSound);
+    if (picture && episode.pictureVideoId != null && episode.downloaded) return _inApp(episode, _youtubePicture);
     // A video has the sound too.
     final file = picture && episode.pictureVideoId == null ? episode.pictureFile : episode.soundFile;
     if (file == null) {
       _library.setDownload(id, DownloadState.failed, error: 'This episode only streams: there’s no file to download');
       return;
     }
+    if (kIsWeb) return _inApp(episode, (episode, journal, token) => _feedFile(episode, file, journal, token));
     final task = DownloadTask(
       taskId: _taskId(id, video: file.isVideo),
       url: file.url,
@@ -217,7 +227,7 @@ final class Downloads {
   Future<void> _stop(PodcastEpisode episode) async {
     _youtubeRunning.remove(episode.id)?.cancel();
     for (final video in const [false, true]) {
-      if (episode.youtubeId == null) await FileDownloader().cancelTaskWithId(_taskId(episode.id, video: video));
+      if (episode.youtubeId == null && !kIsWeb) await FileDownloader().cancelTaskWithId(_taskId(episode.id, video: video));
       await _journal?.forget(_youtubeKey(episode.id, video: video));
     }
   }
@@ -293,10 +303,10 @@ final class Downloads {
   Future<transfer.Journal> _openJournal() =>
     _opening ??= transfer.Journal.open(Directory('${_library.directory.path}/offline')).then((journal) => _journal = journal);
 
-  /// Runs [part] of [episode]'s download from YouTube, here in the app, and
-  /// then what's left of it. It goes into this device's files and nowhere
-  /// else.
-  Future<void> _fromYouTube(
+  /// Runs [part] of [episode]'s download here in the app (from YouTube, or
+  /// in a browser from its feed too), and then what's left of it. It goes
+  /// into this device's files and nowhere else.
+  Future<void> _inApp(
     PodcastEpisode episode,
     Future<void> Function(PodcastEpisode episode, transfer.Journal journal, CancellationToken token) part,
   ) async {
@@ -311,13 +321,54 @@ final class Downloads {
       // Deleted, or the app is closing; a restart resumes the latter.
       return;
     } catch (e, stack) {
-      _log.warning('YouTube download of ${episode.id} failed', e, stack);
+      _log.warning('Download of ${episode.id} failed', e, stack);
       _library.setDownload(episode.id, DownloadState.failed, error: '$e');
       return;
     } finally {
       if (identical(_youtubeRunning[episode.id], token)) _youtubeRunning.remove(episode.id);
     }
     unawaited(_next(episode.id));
+  }
+
+  /// A feed's [file], in a browser: fetched through the app's own HttpClient,
+  /// which knows each host's way out (web/http.dart), a chunk at a time into
+  /// one of the browser's files (web/big_files.dart), so no more of it is in
+  /// memory than is on its way to the disk. One that's cut short starts
+  /// over.
+  Future<void> _feedFile(PodcastEpisode episode, Enclosure file, transfer.Journal journal, CancellationToken token) async {
+    _library.setDownload(episode.id, DownloadState.downloading);
+    final what = file.isVideo ? 'video' : 'audio';
+    final response = await net.get(_http, Uri.parse(file.url), const {HttpHeaders.userAgentHeader: userAgent}, token);
+    final chunks = StreamIterator(net.audible(_http, response));
+    final key = _youtubeKey(episode.id, video: file.isVideo);
+    final part = journal.file(key);
+    try {
+      if (response.statusCode == HttpStatus.notFound) throw StateError('The episode’s $what is gone (HTTP 404)');
+      if (response.statusCode != HttpStatus.ok) throw transfer.TransferStatusException('The episode’s $what', response.statusCode);
+      final total = response.contentLength;
+      final out = await part.open(mode: FileMode.write);
+      var done = 0;
+      try {
+        while (await chunks.moveNext().asCancellable(token)) {
+          await out.writeFrom(chunks.current);
+          done += chunks.current.length;
+          if (total > 0) _progress(episode.id, done / total);
+        }
+      } finally {
+        await out.close();
+      }
+      if (total > 0 && done != total) throw const HttpException('The download was cut short');
+    } finally {
+      await chunks.cancel();
+    }
+    final path = '$_folder/${episode.id}${file.isVideo ? _videoMark : ''}${_extension(file.url, file.type)}';
+    await part.rename('${_library.directory.path}/$path');
+    _library.setDownload(
+      episode.id,
+      DownloadState.downloading,
+      path: _library.episode(episode.id)?.downloaded ?? false ? null : path,
+      videoPath: file.isVideo ? path : null,
+    );
   }
 
   Future<void> _youtubeSound(PodcastEpisode episode, transfer.Journal journal, CancellationToken token) async {
@@ -394,7 +445,7 @@ final class Downloads {
 
   PictureFormat? _pictureFor(List<PictureFormat> pictures) {
     final display = PlatformDispatcher.instance.displays.firstOrNull?.size.shortestSide ?? 1080;
-    final usual = pictures.where((p) => min(p.width, p.height) <= 1080).toList();
+    final usual = pictures.where((p) => min(p.width, p.height) <= 1080 && playsCodec(p.codec)).toList();
     final h264 = usual.where((p) => p.codec == PictureCodec.h264).toList();
     // Sharpest first: the last that's enough.
     final usable = h264.isNotEmpty ? h264 : usual;

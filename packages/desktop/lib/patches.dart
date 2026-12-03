@@ -23,7 +23,8 @@ const _every = Duration(hours: 1);
 final _log = Logger('patches');
 
 Future<void> startPatches() async {
-  if (!kReleaseMode) return;
+  // A browser has no patches: the page is whatever the server has.
+  if (!kReleaseMode || kIsWeb) return;
   await _read(look: false);
   if (patches.value != null) Timer.periodic(_every, (_) => unawaited(_read(look: true)));
 }

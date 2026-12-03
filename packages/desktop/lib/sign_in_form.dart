@@ -3,15 +3,16 @@
 // order and the same words. Google and a passkey first, then the email form,
 // which also signs up and asks for a password link; both links open on
 // listenjar.com, and the person comes back here to sign in with the password.
+// In a browser Google's page takes the app's place, and comes back to it.
 // Signing up and asking for a password link pass Cloudflare Turnstile first,
 // as on listenjar.com/auth/signup and /auth/forgot-password (turnstile.dart): its widget
 // sits above Create account or Email me a link, or, without a WebView, opens
 // in the browser when the button is pressed.
 // The way this device signed in last wears listenjar.com's "Last used" mark.
 import 'dart:async';
-import 'dart:io' show Platform;
 
 import 'package:cancellation_token/cancellation_token.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -20,10 +21,11 @@ import 'package:url_launcher/url_launcher.dart';
 import 'account.dart';
 import 'config.dart';
 import 'marks.dart';
-import 'sign_in_page.dart';
+import 'os.dart';
+import 'sign_in_page.dart' if (dart.library.js_interop) 'sign_in_page_web.dart';
 import 'signin.dart';
 import 'theme.dart' as brand;
-import 'turnstile.dart';
+import 'turnstile.dart' if (dart.library.js_interop) 'turnstile_web.dart';
 
 /// What the email form is for.
 enum _Mode { signIn, signUp, forgot }
@@ -55,6 +57,20 @@ String _after(Duration wait) {
     _ when minutes < 90 => 'in $minutes minutes',
     _ => 'in ${(minutes / 60).ceil()} hours',
   };
+}
+
+/// Opens Google's page: over the app on iOS (sign_in_page.dart), where
+/// [onCancelled] hears the person close it, else in the browser.
+Future<void> openGooglePage(Uri url, {required void Function() onCancelled}) async {
+  final opened = Platform.isIOS
+    ? openSignInPage(url, onCancelled: onCancelled)
+    : await launchUrl(url, mode: LaunchMode.externalApplication);
+  if (!opened) throw StateError('open the browser');
+}
+
+/// Takes Google's page off the app, where it was over it.
+void closeGooglePage() {
+  if (Platform.isIOS) closeSignInPage();
 }
 
 /// Draws in the tone of the surface it's on ([brand.Surface]): paper on the
@@ -176,14 +192,9 @@ final class _SignInFormState extends State<SignInForm> {
 
   Future<void> _google() async {
     try {
-      await _account.signInWithGoogle((url) async {
-        final opened = Platform.isIOS
-          ? openSignInPage(url, onCancelled: () => _account.signingIn?.token.cancel())
-          : await _openBrowser(url);
-        if (!opened) throw StateError('open the browser');
-      });
+      await _account.signInWithGoogle((url) => openGooglePage(url, onCancelled: () => _account.signingIn?.token.cancel()));
     } finally {
-      if (Platform.isIOS) closeSignInPage();
+      closeGooglePage();
     }
   }
 
@@ -198,6 +209,22 @@ final class _SignInFormState extends State<SignInForm> {
         setState(() => _problem = null);
         TextInput.finishAutofillContext();
         await _account.signInWithPassword(email, password);
+        // Too many wrong passwords lately: once more, with Cloudflare's word
+        // that a person is trying.
+        if (_account.authError is HumanCheckNeeded) {
+          final check = turnstileEmbeds ? (_check ??= TurnstileCheck()) : null;
+          try {
+            final turnstile = await _turnstileToken();
+            await _account.signInWithPassword(email, password, turnstileToken: turnstile);
+          } on _Unchecked {
+            // Left as it is: the form says what the check needs.
+          } on _Abandoned {
+            // The listener closed the check.
+          } finally {
+            check?.spend();
+          }
+          if (mounted) setState(() {});
+        }
       case _Mode.signUp:
         if (email.isEmpty) return _emailFocus.requestFocus();
         if (password.characters.length < 8) {
@@ -273,8 +300,10 @@ final class _SignInFormState extends State<SignInForm> {
         ((method: SignInMethod.google, :final token), _) => _waitingForBrowser(
           text,
           token,
-          title: 'Finish in your browser',
-          body: 'Pick your Google account on the page that opened. The app signs in when you do.',
+          title: kIsWeb ? 'Signing in with Google' : 'Finish in your browser',
+          body: kIsWeb
+            ? 'Google’s page opens here, and brings you back signed in.'
+            : 'Pick your Google account on the page that opened. The app signs in when you do.',
         ),
         (null, final sent?) => _sentView(text, sent),
         _ => _form(text),
@@ -356,7 +385,7 @@ final class _SignInFormState extends State<SignInForm> {
       ),
       _Mode.signUp => (
         'Create your account',
-        'We’ll email you a link to confirm the address. The same account works on listenjar.com.',
+        'We’ll email you a link to confirm the address. The same account signs you in on every device.',
       ),
       _Mode.forgot => (
         'Set a new password',
@@ -482,14 +511,15 @@ final class _SignInFormState extends State<SignInForm> {
     WrongPassword() =>
       'That email and password don’t match. If you signed up with Google, continue with Google, or reset your password.',
     TooManyPasswords() => 'Too many wrong passwords for this email. Wait 15 minutes, or reset your password.',
+    HumanCheckNeeded() => 'Cloudflare hasn’t confirmed you’re a person yet. Try again in a moment.',
     TooManySignIns(:final retryAfter) =>
       'Too many sign-ins from this network didn’t work, so they’re paused. Try again ${_after(retryAfter)}.',
     GoogleRefused() => 'Google didn’t confirm your account. Try again, or pick another account.',
     AccessDenied() => 'You chose Cancel on Google’s page, so you’re not signed in.',
     UnknownPasskey() =>
       'That passkey isn’t connected to a Listenjar account; it may have been removed. '
-        'Sign in another way, then add a new one on listenjar.com.',
-    NoPasskey() => 'There’s no Listenjar passkey here. Sign in another way, then add one on listenjar.com.',
+        'Sign in another way, then add a new one in Settings.',
+    NoPasskey() => 'There’s no Listenjar passkey here. Sign in another way, then add one in Settings.',
     PasskeysUnavailable() => 'This copy of Listenjar can’t use passkeys. Sign in another way.',
     _ => widget.describe(error),
   };

@@ -65,7 +65,7 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:developer' as developer;
-import 'dart:io';
+import 'dart:io' hide Platform;
 import 'dart:ui' as ui;
 
 import 'package:cancellation_token/cancellation_token.dart';
@@ -74,6 +74,8 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:logging/logging.dart';
 import 'package:path_provider/path_provider.dart';
+
+import 'os.dart';
 
 export 'package:logging/logging.dart' show Level, Logger;
 

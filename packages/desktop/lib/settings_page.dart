@@ -1,9 +1,9 @@
-// Settings: the Listenjar Cloud account (cloud.dart), how the player skips and downloads, the space downloads take
+// Settings: the Listenjar Cloud account (cloud.dart) and the ways to sign in to it (sign_in_methods.dart), how the player skips and downloads, the space downloads take
 // (storage_page.dart), moving shows in and out, updates (updates.dart), support (support.dart), and what the app sends
 // where, with the switch for counting its use (analytics.dart).
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
+import 'dart:io' hide Platform;
 
 import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
@@ -16,10 +16,12 @@ import 'log.dart' show diagnosticLog;
 import 'marks.dart';
 import 'menu.dart';
 import 'now_playing.dart' show speedLabel;
+import 'os.dart';
 import 'patches.dart';
 import 'player.dart' show speeds;
 import 'plans.dart' show formatBytes;
 import 'shell.dart';
+import 'sign_in_methods.dart';
 import 'storage_page.dart';
 import 'support.dart';
 import 'theme.dart' as brand;
@@ -45,6 +47,7 @@ final class SettingsPage extends StatelessWidget {
           pageTitle(context, 'Settings'),
           sectionHeading(context, 'Listenjar Cloud', top: 20),
           const AccountPanel(),
+          if (s.account.user case final user?) SignInMethodsSection(key: ValueKey(user.id)),
           sectionHeading(context, 'Playback'),
           _group([
             _choice(

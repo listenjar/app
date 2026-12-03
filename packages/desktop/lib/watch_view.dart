@@ -1,7 +1,6 @@
 // What shows the picture (watch.dart): its frame in Now Playing and the mini
 // player, the Video and Audio tabs over it, and the whole screen of it.
 import 'dart:async';
-import 'dart:io';
 import 'dart:math';
 import 'dart:ui' show lerpDouble;
 
@@ -15,6 +14,7 @@ import 'keys.dart';
 import 'marks.dart';
 import 'menu.dart';
 import 'now_playing.dart';
+import 'os.dart';
 import 'player.dart' show speeds;
 import 'theme.dart' as brand;
 import 'ui.dart';

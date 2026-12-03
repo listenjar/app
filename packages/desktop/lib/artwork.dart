@@ -2,10 +2,11 @@
 // square JPEG podcast apps ask for (Apple's spec: 1400 to 3000 pixels a side,
 // RGB). The middle of the picture is kept, transparency goes on white, and
 // the camera's orientation is applied. Runs off the UI thread. No widgets.
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:image/image.dart' as img;
+
+import 'os.dart';
 
 /// Picture files the listener can pick from.
 const artworkExtensions = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'tif', 'tiff'];
@@ -21,7 +22,7 @@ final class UnreadablePicture implements Exception {
 }
 
 /// [picture] as podcast artwork: a square image/jpeg.
-Future<Uint8List> podcastArtwork(Uint8List picture) => Isolate.run(() {
+Future<Uint8List> podcastArtwork(Uint8List picture) => offThread(() {
   final decoded = img.decodeImage(picture);
   if (decoded == null) throw const UnreadablePicture();
   final upright = img.bakeOrientation(decoded);

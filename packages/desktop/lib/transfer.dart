@@ -10,7 +10,7 @@ import 'dart:typed_data';
 
 import 'package:cancellation_token/cancellation_token.dart';
 import 'package:crypto/crypto.dart';
-import 'package:sqlite3/sqlite3.dart';
+import 'db.dart';
 import 'package:youtubei/youtubei.dart' show InnertubeError;
 
 import 'log.dart';
@@ -57,7 +57,7 @@ final class Journal {
 
   static Future<Journal> open(Directory support) async {
     final directory = Directory('${support.path}/downloads')..createSync(recursive: true);
-    final db = sqlite3.open('${support.path}/sync.sqlite')
+    final db = openDatabase('${support.path}/sync.sqlite')
       ..execute('pragma journal_mode = wal')
       ..execute('pragma foreign_keys = on');
     await migrate(db, 'sync', support);

@@ -11,6 +11,7 @@ import 'dart:async';
 
 import 'package:cancellation_token/cancellation_token.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
 
 import 'backend/api.dart' show SourceKind;
@@ -440,6 +441,8 @@ final class _SearchPageState extends State<SearchPage> {
     Expanded(child: problem(context, what, error)),
     const SizedBox(width: 8),
     TextButton(style: _plainButton, onPressed: () => unawaited(_search(now: true)), child: const Text('Try again')),
+    // In a browser YouTube answers Listenjar's address, and may refuse it.
+    if (kIsWeb && what.contains('YouTube')) ...[const SizedBox(width: 8), getTheApp(context)],
   ]);
 
   List<Widget> _chartsList(BuildContext context) {

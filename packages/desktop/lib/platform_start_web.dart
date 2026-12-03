@@ -1,0 +1,69 @@
+// A browser has no files, no sockets and no SQLite. This puts each under the
+// app before it starts, so the rest of it runs as it does installed:
+// dart:io's files over IndexedDB (web/files.dart), its HttpClient over the
+// browser's fetch (web/http.dart), path_provider's directories in those
+// files, and SQLite's WebAssembly build (db_web.dart).
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:http/http.dart' as http;
+import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
+
+import 'config.dart';
+import 'db.dart';
+import 'signin.dart' show loadToken;
+import 'web/files.dart';
+import 'web/http.dart';
+import 'web/human.dart';
+import 'web/stream_host.dart';
+import 'web/tunnel.dart';
+
+Future<void> preparePlatform() async {
+  IOOverrides.global = await BrowserFiles.open();
+  HttpOverrides.global = BrowserHttp();
+  PathProviderPlatform.instance = _Paths();
+  tunnelPass = _tunnelPass;
+  await prepareDatabases();
+  // The service worker keeps the app for when there's no network, and plays
+  // what the app fetches: registered now, so it has the page by then.
+  unawaited(readyStreams().catchError((Object _) {}));
+}
+
+final class _Paths extends PathProviderPlatform {
+  @override
+  Future<String?> getApplicationSupportPath() async => '/support';
+  @override
+  Future<String?> getApplicationCachePath() async => '/cache';
+  @override
+  Future<String?> getApplicationDocumentsPath() async => '/documents';
+  @override
+  Future<String?> getTemporaryPath() async => temporary;
+  @override
+  Future<String?> getDownloadsPath() async => null;
+}
+
+/// A pass for the backend's tunnel (apps/backend's tunnel.ts): the session's,
+/// when there is one, else for Cloudflare's word that a person is here. The
+/// dev backend asks for none.
+Future<String?> _tunnelPass() async {
+  final api = currentConfig().api;
+  if (!api.isScheme('https')) return null;
+  Future<http.Response> ask({String? session, String? human}) => http.post(
+    api.resolve('/tunnel/passes'),
+    headers: {'content-type': 'application/json', 'authorization': ?switch (session) {
+      final token? => 'Bearer $token',
+      null => null,
+    }},
+    body: jsonEncode({'turnstileToken': ?human}),
+  );
+  final session = await loadToken();
+  var answer = session == null ? null : await ask(session: session);
+  if (answer?.statusCode != HttpStatus.created) {
+    final human = await humanToken();
+    if (human == null) throw const SocketException('Cloudflare couldn’t confirm you’re a person');
+    answer = await ask(human: human);
+  }
+  if (answer!.statusCode != HttpStatus.created) throw SocketException('The tunnel refused a pass (HTTP ${answer.statusCode})');
+  return (jsonDecode(answer.body) as Map)['pass'] as String;
+}

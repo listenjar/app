@@ -1,12 +1,12 @@
 // Writing to Listenjar's support, from Settings, Library's menu on phones and
 // the Mac's Help menu.
-import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'os.dart';
 import 'patches.dart';
 import 'ui.dart';
 

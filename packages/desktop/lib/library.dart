@@ -11,7 +11,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:sqlite3/sqlite3.dart';
+import 'db.dart';
 
 import 'backend/api.dart' show SourceKind;
 import 'chapters.dart';
@@ -457,7 +457,7 @@ final class Library extends ChangeNotifier {
   static Future<Library> open() async {
     final support = await getApplicationSupportDirectory();
     await support.create(recursive: true);
-    final db = sqlite3.open('${support.path}/library.sqlite')
+    final db = openDatabase('${support.path}/library.sqlite')
       ..execute('pragma journal_mode = wal')
       ..execute('pragma foreign_keys = on');
     await migrate(db, 'library', support);

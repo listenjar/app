@@ -4,20 +4,20 @@
 // player.dart finds them.
 import 'dart:async';
 import 'dart:convert';
-import 'dart:ffi' show Abi;
 import 'dart:io';
 import 'dart:math';
 
 import 'package:cancellation_token/cancellation_token.dart';
 
 import 'net.dart' as net;
+import 'picture.dart' show drawsPictures;
 import 'rss.dart' show userAgent;
 import 'youtube.dart' show PictureCodec;
 
 /// Whether pictures draw here. Not on Windows on Arm, where media_kit_video
 /// builds without its renderer (windows/CMakeLists.txt): there, everything is
 /// listened to.
-final showsPictures = Abi.current() != Abi.windowsArm64;
+final showsPictures = drawsPictures;
 
 /// A picture of the episode playing, at one sharpness.
 final class Rendition {

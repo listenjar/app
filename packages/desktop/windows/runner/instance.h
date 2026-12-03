@@ -4,8 +4,9 @@
 // One Listenjar window per build. The sign-in page in the browser opens
 // <kUrlScheme>://sign-in (appScheme in lib/config.dart); Windows starts a
 // second process for it, which focuses the running window and exits. So does
-// a <kUrlScheme>://open?url=… link, or Listenjar.exe with a link, which the
-// second process hands to the window first (lib/shared_links.dart).
+// a <kUrlScheme>://open?url=… link, one of the app's addresses
+// (<kUrlScheme>://podcasts/…, lib/links.dart), or Listenjar.exe with a link,
+// which the second process hands to the window first (lib/shared_links.dart).
 // Debug builds use their own scheme and window class, so a dev build and an
 // installed release don't take each other's links or windows.
 #ifdef _DEBUG

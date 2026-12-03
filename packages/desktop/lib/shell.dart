@@ -5,6 +5,10 @@
 // a show opened from search comes back with the search behind it. A show
 // picked in the sidebar is a destination of its own, like a section: it
 // takes the middle's place rather than going on a stack.
+//
+// In a browser the address bar says where the window is (addresses.dart):
+// the page in front's address, or its section's, and Back and Forward go
+// back to a page still on a stack or open it afresh.
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -14,6 +18,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'addresses.dart';
 import 'backend/models.dart' show Feed;
 import 'cloud.dart';
 import 'downloads_page.dart';
@@ -21,7 +26,7 @@ import 'home_page.dart';
 import 'keys.dart';
 import 'library.dart' show Library, Podcast;
 import 'library_page.dart';
-import 'links.dart' show YouTubeLink, channelLink;
+import 'links.dart' show PodcastAddress, SectionAddress, YouTubeLink, channelLink, parseAppAddress;
 import 'marks.dart';
 import 'now_playing.dart';
 import 'plans.dart';
@@ -36,16 +41,19 @@ import 'theme.dart' as brand;
 import 'ui.dart';
 
 enum Section {
-  home('Listen Now', Glyphs.headphones),
-  library('Library', Glyphs.grid),
-  search('Search', Glyphs.search),
-  queue('Up Next', Glyphs.queue),
-  downloads('Downloads', Glyphs.download),
-  settings('Settings', Glyphs.gear);
+  home('Listen Now', Glyphs.headphones, '/'),
+  library('Library', Glyphs.grid, '/library'),
+  search('Search', Glyphs.search, '/search'),
+  queue('Up Next', Glyphs.queue, '/up-next'),
+  downloads('Downloads', Glyphs.download, '/downloads'),
+  settings('Settings', Glyphs.gear, '/settings');
 
-  const Section(this.label, this.icon);
+  const Section(this.label, this.icon, this.path);
   final String label;
   final Glyph icon;
+
+  /// Its address (links.dart).
+  final String path;
 }
 
 /// Phones' bottom bar: Downloads and Settings are a tap away in Library.
@@ -99,6 +107,10 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
   bool _resizing = false;
   final _navigators = {for (final s in Section.values) s: GlobalKey<NavigatorState>()};
 
+  /// Each section's pages, and the sidebar show's.
+  late final _pages = {for (final s in Section.values) s: _Pages(_frontChanged)};
+  late var _showPages = _Pages(_frontChanged);
+
   /// The show the sidebar opened, in front of every section; null while a
   /// section shows.
   int? _sidebarShow;
@@ -148,18 +160,33 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
     },
   );
 
-  late Navigation _navigation;
+  Navigation? _navigation;
   Library? _library;
+
+  /// The browser's address bar, in one.
+  AddressRouter? _router;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _navigation = Navigation.of(context)..target = this;
+    final navigation = Navigation.of(context)..target = this;
+    if (navigation != _navigation) {
+      _navigation?.episode.removeListener(_frontChanged);
+      _navigation = navigation..episode.addListener(_frontChanged);
+    }
     final library = Services.of(context).library;
     if (library != _library) {
       _library?.removeListener(_libraryChanged);
       _library = library..addListener(_libraryChanged);
       _railWidth = library.sidebarWidth;
+    }
+    final router = switch (Router.maybeOf(context)?.routerDelegate) {
+      final AddressRouter router => router,
+      _ => null,
+    };
+    if (router != _router) {
+      _router?.onBrowse = null;
+      _router = router?..onBrowse = (address) => unawaited(_browse(address));
     }
     _lifecycle;
     final s = Services.of(context);
@@ -172,7 +199,111 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
   void _libraryChanged() {
     final id = _sidebarShow;
     if (id != null && _library?.podcast(id) == null) _go(Section.library);
+    // A show's address may say what it's called.
+    _frontChanged();
   }
+
+  bool _reporting = false;
+
+  /// Addresses the browser went to being opened: what's in front on the way
+  /// there isn't where the listener is going.
+  int _browsing = 0;
+
+  /// Tells the address bar, after the frame, where the window is now.
+  void _frontChanged() {
+    if (_router == null || _reporting) return;
+    _reporting = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _reporting = false;
+      if (mounted && _browsing == 0) _router?.show(_address());
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  /// Where the window is: the open episode's address, or the page in
+  /// front's, or the nearest under it with one, or its section's.
+  String _address() {
+    final s = Services.of(context);
+    if (_navigation?.episode.value case final id?) {
+      if (s.library.episode(id) case final e?) {
+        if (episodeAddress(e, s.library.podcast(e.podcastId)) case final address?) return address;
+      }
+    }
+    final pages = _sidebarShow == null ? _pages[_section]! : _showPages;
+    return _addressAt(pages, pages.routes.length - 1);
+  }
+
+  /// The address of [pages]' route [at] once it's in front.
+  String _addressAt(_Pages pages, int at) {
+    for (var i = at; i >= 0; i--) {
+      if (pages.routes[i].settings.arguments case final Widget page) {
+        if (pageAddress(context, page) case final address?) return address;
+      }
+    }
+    if (pages == _showPages) return Section.library.path;
+    return _pages.entries.firstWhere((e) => e.value == pages).key.path;
+  }
+
+  /// Opens [address], where the browser went: back to its page if a stack
+  /// still has it, the one in front first, or afresh.
+  Future<void> _browse(String address) async {
+    final named = parseAppAddress(Uri.parse(address)) ?? const SectionAddress('/');
+    final to = switch (named) {
+      SectionAddress(:final path) => path,
+      _ => address,
+    };
+    if (_address() == to) return;
+    _browsing++;
+    try {
+      // Now Playing, a dialog over the window close.
+      Navigator.of(context).popUntil((r) => r.isFirst);
+      // An episode's page is its show's, with its sheet over it.
+      final (page, episode) = switch (named) {
+        PodcastAddress(episode: final guid?) => (Uri.parse(to).path, guid),
+        _ => (to, null),
+      };
+      final stacks = [
+        if (_sidebarShow != null) (section: null, pages: _showPages, navigator: _showNavigator),
+        for (final section in [if (_sidebarShow == null) _section, ...Section.values.where((s) => _sidebarShow != null || s != _section)])
+          (section: section, pages: _pages[section]!, navigator: _navigators[section]!),
+      ];
+      for (final (:section, :pages, :navigator) in stacks) {
+        for (var i = pages.routes.length - 1; i >= 0; i--) {
+          final route = pages.routes[i];
+          if (route is! PageRoute || _addressAt(pages, i) != page) continue;
+          if (section != null) {
+            setState(() {
+              _section = section;
+              _sidebarShow = null;
+            });
+          }
+          // A sheet over it closes too.
+          navigator.currentState?.popUntil((r) => r == route);
+          if (episode != null && named is PodcastAddress) {
+            final s = Services.of(context);
+            final show = switch (named.hostedId) {
+              final id? => s.library.podcasts.where((p) => p.cloudFeedId == id).firstOrNull,
+              null => null,
+            } ?? s.library.podcastByUrl(named.feed.toString());
+            if (show != null) openEpisodeOver(Navigator.of(context), show, episode);
+          }
+          return;
+        }
+      }
+      await openAppAddress(context, named);
+    } finally {
+      // Where it opened, in place of the address it was asked for: its
+      // canonical spelling, or where the window stayed.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _browsing--;
+        if (mounted && _browsing == 0 && _router != null) Router.neglect(context, () => _router?.show(_address()));
+      });
+      WidgetsBinding.instance.ensureVisualUpdate();
+    }
+  }
+
+  @override
+  void openSection(String path) => _go(Section.values.where((s) => s.path == path).firstOrNull ?? Section.home);
 
   @override
   void initState() {
@@ -180,6 +311,19 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
     widget.links.addListener(_linksArrived);
     // Links from the launch wait for the first frame.
     WidgetsBinding.instance.addPostFrameCallback((_) => _linksArrived());
+    // Back from Google's page, in a browser: Settings, where the listener
+    // left from, says how it went.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && Services.of(context).account.cameFromGoogle) openSettings();
+    });
+    // The address the browser opened the app at.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (_router?.pending case final address?) {
+        _router?.pending = null;
+        unawaited(_browse(address));
+      }
+    });
     // The macOS menus' items (macos/Runner/AppDelegate.swift). Settings…
     // closes Now Playing and any dialog over the shell first.
     _menu.setMethodCallHandler((call) async {
@@ -227,7 +371,9 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
   void dispose() {
     widget.links.removeListener(_linksArrived);
     _menu.setMethodCallHandler(null);
-    if (_navigation.target == this) _navigation.target = null;
+    if (_navigation?.target == this) _navigation?.target = null;
+    _navigation?.episode.removeListener(_frontChanged);
+    _router?.onBrowse = null;
     _library?.removeListener(_libraryChanged);
     _lifecycle.dispose();
     search.dispose();
@@ -272,6 +418,7 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
     setState(() {
       _sidebarShow = show.id;
       _showNavigator = GlobalKey();
+      _showPages = _Pages(_frontChanged);
     });
   }
 
@@ -399,6 +546,8 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
   }
 
   static Route<void> _page(Widget page) => PageRouteBuilder<void>(
+    // What it is, for its address.
+    settings: RouteSettings(arguments: page),
     pageBuilder: (_, _, _) => pageSurface(page),
     transitionDuration: const Duration(milliseconds: 220),
     reverseTransitionDuration: const Duration(milliseconds: 160),
@@ -433,6 +582,7 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
         HeroControllerScope.none(
           child: Navigator(
             key: _navigators[section],
+            observers: [_pages[section]!],
             onGenerateRoute: (_) => _page(_root(section)),
           ),
         ),
@@ -440,6 +590,7 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
         HeroControllerScope.none(
           child: Navigator(
             key: _showNavigator,
+            observers: [_showPages],
             onGenerateRoute: (_) => _page(_sidebarShowPage(show)),
           ),
         ),
@@ -455,6 +606,8 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
     final railWidth = _railFit(_railWidth ?? _railDefault, window);
     // Where the sidebar ends: pages pad their left by this.
     final railEdge = _railInset + railWidth;
+    // A section or the sidebar's show may have come to the front.
+    _frontChanged();
     return Keys(
       bindings: [
         (on: SingleActivator(LogicalKeyboardKey.keyF, meta: mac, control: !mac), run: () => openSearch(), typing: true),
@@ -546,6 +699,45 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
         ),
       ),
     );
+  }
+}
+
+/// A stack's routes, bottom first, as its navigator says; [changed] on each
+/// change.
+final class _Pages extends NavigatorObserver {
+  _Pages(this.changed);
+  final VoidCallback changed;
+  final routes = <Route<Object?>>[];
+
+  @override
+  void didPush(Route<Object?> route, Route<Object?>? previousRoute) {
+    routes.add(route);
+    changed();
+  }
+
+  @override
+  void didPop(Route<Object?> route, Route<Object?>? previousRoute) {
+    routes.remove(route);
+    changed();
+  }
+
+  @override
+  void didRemove(Route<Object?> route, Route<Object?>? previousRoute) {
+    routes.remove(route);
+    changed();
+  }
+
+  @override
+  void didReplace({Route<Object?>? newRoute, Route<Object?>? oldRoute}) {
+    final at = oldRoute == null ? -1 : routes.indexOf(oldRoute);
+    if (newRoute == null) {
+      routes.remove(oldRoute);
+    } else if (at < 0) {
+      routes.add(newRoute);
+    } else {
+      routes[at] = newRoute;
+    }
+    changed();
   }
 }
 
@@ -1097,7 +1289,11 @@ final class PageBody extends StatelessWidget {
 
 /// A page pushed onto a section's stack, sliding in as the platform does
 /// (with iOS's back swipe).
-Route<void> pageRoute(Widget page) => MaterialPageRoute<void>(builder: (_) => pageSurface(page));
+Route<void> pageRoute(Widget page) => MaterialPageRoute<void>(
+  // What it is, for its address.
+  settings: RouteSettings(arguments: page),
+  builder: (_) => pageSurface(page),
+);
 
 // Each page is a Material of its own, so its ink (an InkWell's hover, focus
 // or pressed highlight) paints with the page. On the Scaffold's Material it

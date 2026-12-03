@@ -21,6 +21,7 @@ import 'feeds.dart';
 import 'marks.dart';
 import 'menu.dart';
 import 'net.dart';
+import 'net_image.dart';
 import 'plans.dart';
 import 'podcast_apps.dart';
 import 'shared_links.dart' show newOwnPodcast;
@@ -354,10 +355,9 @@ final class _AccountPanelState extends State<AccountPanel> {
       child: ClipOval(
         child: switch (user.pictureUrl) {
           null => initial,
-          final url => Image.network(
-            url,
+          final url => Image(
+            image: netImage(url, cacheWidth: (size * MediaQuery.devicePixelRatioOf(context)).round()),
             fit: BoxFit.cover,
-            cacheWidth: (size * MediaQuery.devicePixelRatioOf(context)).round(),
             errorBuilder: (_, _, _) => initial,
             frameBuilder: (_, child, frame, sync) => sync || frame != null ? child : initial,
           ),

@@ -760,6 +760,10 @@ final class NowPlaying extends StatelessWidget {
       if (player.problem case final problem?) ...[
         const SizedBox(height: 12),
         Text(problem, textAlign: TextAlign.center, style: Theme.of(context).textTheme.bodySmall!.copyWith(color: brand.dangerOnInk)),
+        if (player.wantsApp) ...[
+          const SizedBox(height: 10),
+          Center(child: getTheApp(context, onInk: true)),
+        ],
       ],
     ]);
   }

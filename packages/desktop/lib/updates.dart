@@ -6,13 +6,13 @@
 // key); debug and local builds have no key, so no updater. Linux and iOS
 // update elsewhere.
 import 'dart:async';
-import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
-import 'apk_updates.dart';
+import 'apk_updates.dart' if (dart.library.js_interop) 'apk_updates_web.dart';
 import 'log.dart';
+import 'os.dart';
 import 'plans.dart' show formatBytes;
 import 'theme.dart' as brand;
 

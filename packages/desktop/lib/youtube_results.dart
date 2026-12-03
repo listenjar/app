@@ -11,6 +11,7 @@ import 'library.dart' show PodcastEpisode;
 import 'links.dart';
 import 'marks.dart';
 import 'menu.dart';
+import 'net_image.dart';
 import 'podcasts.dart' show sourceOf;
 import 'shared_links.dart' show OwnPodcast, ownPodcasts;
 import 'theme.dart' as brand;
@@ -209,10 +210,9 @@ final class ResultThumbnail extends StatelessWidget {
     final placeholder = ColoredBox(color: brand.Surface.of(context).track);
     Widget image(double w) => switch (result.thumbnailUrl) {
       null => placeholder,
-      final url => Image.network(
-        url,
+      final url => Image(
+        image: netImage(url, cacheWidth: (w * dpr).round()),
         fit: BoxFit.cover,
-        cacheWidth: (w * dpr).round(),
         errorBuilder: (_, _, _) => placeholder,
         frameBuilder: (_, child, frame, sync) => sync || frame != null ? child : placeholder,
       ),

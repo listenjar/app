@@ -10,7 +10,7 @@
 import 'dart:io';
 
 import 'package:flutter/services.dart';
-import 'package:sqlite3/sqlite3.dart';
+import 'db.dart';
 
 import 'links.dart';
 

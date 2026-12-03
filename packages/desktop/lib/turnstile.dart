@@ -9,13 +9,13 @@
 // turnstileInBrowser), like signing in with Google.
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import 'config.dart';
+import 'os.dart';
 import 'theme.dart' as brand;
 
 /// Whether this platform shows the widget in a WebView.

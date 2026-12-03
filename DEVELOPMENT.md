@@ -87,6 +87,42 @@ which the hook links instead of compiling it again; moon caches them on QuickJS'
 cache every worktree shares, so each QuickJS version compiles once per machine. Android and
 Windows compile it in the hook.
 
+## In a browser
+
+The same app runs at app.listenjar.com, compiled to WebAssembly. Almost none of it knows: a browser
+gets what it lacks put under the app before it starts ([platform_start_web.dart](packages/desktop/lib/platform_start_web.dart)),
+and native-only code has a stand-in beside it, picked at compile time
+(`import 'x.dart' if (dart.library.js_interop) 'x_web.dart'`).
+
+| What a browser lacks | What stands in |
+| --- | --- |
+| Files | [web/files.dart](packages/desktop/lib/web/files.dart): `dart:io`'s `File` and `Directory` over an in-memory file system kept in IndexedDB (IOOverrides). For small files: everything is in memory |
+| Large files | [web/big_files.dart](packages/desktop/lib/web/big_files.dart): a `File` under `episodes/` or a journal's `downloads/` is one of the browser's own (the Origin Private File System), written and read in pieces, never in memory. A download plays from a blob address of it ([local_file_web.dart](packages/desktop/lib/local_file_web.dart)) |
+| A system downloader | [downloads.dart](packages/desktop/lib/downloads.dart)'s `_feedFile`: a feed's file is fetched in the page, through the app's `HttpClient`, while the tab is open |
+| Sockets | [web/http.dart](packages/desktop/lib/web/http.dart): `dart:io`'s `HttpClient` (HttpOverrides). Hosts known to allow any origin go through the browser's fetch; the rest, YouTube included, through the backend's tunnel, with [libcurl.js](https://github.com/ading2210/libcurl.js) speaking TLS in the page ([web/tunnel.dart](packages/desktop/lib/web/tunnel.dart)) |
+| SQLite over FFI | [db_web.dart](packages/desktop/lib/db_web.dart): package:sqlite3's WebAssembly build over IndexedDB, synchronous as on the other platforms |
+| QuickJS | [engine_web.dart](packages/youtubei/lib/src/engine_web.dart): a web worker runs the same YouTube.js scripts on the browser's own JavaScript engine ([worker.js](packages/youtubei/native/worker.js)) |
+| libmpv | [sound_web.dart](packages/desktop/lib/sound_web.dart) and [picture_web.dart](packages/desktop/lib/picture_web.dart): the browser's own players, an `<audio>` element and a muted `<video>` under Flutter's canvas, fed plain addresses. Only the pictures the browser says it decodes are offered (`playsCodec`) |
+| The loopback stream server | [web/stream_host.dart](packages/desktop/lib/web/stream_host.dart) and [sw.js](packages/desktop/web/sw.js): the page's service worker answers the player's range requests with what the app fetches |
+| `Platform`, isolates | [os.dart](packages/desktop/lib/os.dart): a `Platform` that answers in a browser, and `offThread` |
+| Turnstile in a WebView | [turnstile_web.dart](packages/desktop/lib/turnstile_web.dart): the widget in the page itself |
+| A loopback port for Google | [google_return_web.dart](packages/desktop/lib/google_return_web.dart): the page itself goes to Google, for the "Listenjar web" client (`client: web`), which comes back to the page's own address, `https://app.listenjar.com/?code=…&state=…` |
+| The platform's passkey prompt | [passkey_prompt_web.dart](packages/desktop/lib/passkey_prompt_web.dart): WebAuthn, for listenjar.com's passkeys from app.listenjar.com |
+| A window with no address | [addresses.dart](packages/desktop/lib/addresses.dart): Flutter's Router keeps the address bar and Back and Forward. Each show, episode and section has a path ([links.dart](packages/desktop/lib/links.dart), listenjar.com's where it has the page), the shell says which is in front, and one opened, typed or gone back to opens what it names. Files beside the app load from the page's base, not its address ([web/assets.dart](packages/desktop/lib/web/assets.dart)) |
+
+An upload leaves a browser by itself too, straight to the bucket ([upload_put_web.dart](packages/desktop/lib/upload_put_web.dart)), so the
+media bucket has to allow the page's origin to `PUT` (CORS).
+
+```sh
+moon run app:sqlite-wasm app:tunnel-client app:scripts-web   # what the page serves beside the app
+cd packages/desktop
+flutter build web --wasm --profile --dart-define=LISTENJAR_API=http://localhost:8787
+```
+
+Serve `build/web` from a static server that answers an address it has no file for with
+`index.html`, as Cloudflare Pages does, with `backend:dev` running for the API and the tunnel.
+The monorepo's `apps/app-web` builds and deploys what app.listenjar.com serves.
+
 ## Syncing
 
 There are two:
@@ -159,18 +195,27 @@ own engine: no window opens, no sound plays, and it needs no running backend and
 
 `moon run app:ui-test` runs them all inside one process, the test env
 ([ui_test/env/main.dart](packages/desktop/ui_test/env/main.dart)), which starts each mock once, runs
-`flutter test` with their addresses in its environment, in UTC and en_US, and stops them after:
+`flutter test` with their addresses in its environment, in UTC and en_US, and stops them after. The
+mocks are the listenjar monorepo's `packages/mock-servers` submodule
+([mocks.dart](packages/desktop/ui_test/env/mocks.dart)), built and run as their own processes, so UI
+tests run in the monorepo; in a checkout of this repo alone, set `LISTENJAR_MOCK_SERVERS` to a
+checkout of [mock-servers](https://github.com/meoyawn/mock-servers) that has run
+`moon run youtube-web-mock:generate-fixtures`:
 
-- the [backend](packages/desktop/ui_test/env/mock_backend.dart), which answers
-  [public.yaml](public.yaml)'s operations in the models generated from it, and a
-  [podcast host](packages/desktop/ui_test/env/podcast_host.dart). What either doesn't have answers 501
-  and fails the run: add it there when a test needs it.
+- [listenjar-api-mock](https://github.com/meoyawn/mock-servers/tree/master/listenjar-api-mock), the
+  operations of [public.yaml](public.yaml) the tests use, and the tunnel the app opens in a browser;
+  [duckfunnel-mock](https://github.com/meoyawn/mock-servers/tree/master/duckfunnel-mock), what
+  [duckfunnel.yaml](duckfunnel.yaml) takes; and
+  [podcast-host-mock](https://github.com/meoyawn/mock-servers/tree/master/podcast-host-mock), a
+  podcast's host and Apple's directory. What any of them doesn't have answers 501 and fails the run:
+  add it there when a test needs it. What tests tell them is in
+  [ui_test/env](packages/desktop/ui_test/env), in the models generated from the two specs.
 - [YouTube](packages/desktop/ui_test/env/youtube.dart):
   [youtube-web-mock](https://github.com/meoyawn/mock-servers/tree/master/youtube-web-mock), an HTTPS
-  proxy that answers for YouTube's hosts. It comes from the listenjar monorepo's
-  `packages/mock-servers` submodule, so UI tests run in the monorepo; in a checkout of this repo alone,
-  set `LISTENJAR_MOCK_SERVERS` to a checkout of mock-servers that has run
-  `moon run youtube-web-mock:generate-fixtures`.
+  proxy that answers for YouTube's hosts.
+
+The app in a browser runs its own tests against the same mocks: `moon run app-web:test` in the
+monorepo (apps/app-web's `test/`), in Chrome, on the release web build.
 
 Test files run side by side against the same mocks, each with what it names its own: an account's
 email, a show's title, a playlist's id. The
@@ -277,13 +322,18 @@ committed [pricing](pricing) catalog, which `moon run root:pricing-sync` in the 
 
 A YouTube or podcast link shared to the app opens the page of what it names: a video's, a playlist's
 or a channel's, on the tab it leads to; anything else is searched
-([shared_links.dart](packages/desktop/lib/shared_links.dart)). Nothing is added or played. Each platform hands links over on
-the `listenjar/links` channel:
+([shared_links.dart](packages/desktop/lib/shared_links.dart)). Nothing is added or played. So does one of the app's own
+addresses ([links.dart](packages/desktop/lib/links.dart)): a link to app.listenjar.com, or on the five installed
+platforms the same path at the app's scheme, `listenjar://podcasts/youtube/video/<id>`,
+`listenjar://podcasts/youtube/channel/<id>`, `listenjar://podcasts/youtube/playlist/<id>`,
+`listenjar://podcasts/<slug>-<id>` (a public podcast Listenjar hosts) or
+`listenjar://podcasts/feed/<feed address>`, `?episode=<guid>` for one of its episodes; debug builds take
+`listenjar-dev://`. Each platform hands links over on the `listenjar/links` channel:
 
 | Platform | How a link arrives |
 | --- | --- |
 | Android | The share sheet (`text/plain`) and YouTube's https links ([MainActivity.kt](packages/desktop/android/app/src/main/kotlin/com/listenjar/desktop/MainActivity.kt)); since Android 12, links open in the app only once its "Open supported links" setting is on, as the app can't verify youtube.com |
-| iOS, macOS | The share sheet and Share menu: a share extension ([ios/ShareExtension](packages/desktop/ios/ShareExtension), [macos/ShareExtension](packages/desktop/macos/ShareExtension)) that opens `listenjar://open?url=…`, which the website and shortcuts can open too (AppDelegate.swift) |
+| iOS, macOS | The share sheet and Share menu: a share extension ([ios/ShareExtension](packages/desktop/ios/ShareExtension), [macos/ShareExtension](packages/desktop/macos/ShareExtension)) that opens `listenjar://open?url=…`, which the website and shortcuts can open too, and the scheme's addresses (AppDelegate.swift) |
 | Windows | Command-line arguments, forwarded to the running instance with `WM_COPYDATA` ([instance.cpp](packages/desktop/windows/runner/instance.cpp)) |
 | Linux | Command-line arguments |
 

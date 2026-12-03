@@ -23,6 +23,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'addresses.dart' show sharedShowAddress;
 import 'artwork.dart' show UnreadablePicture, artworkExtensions;
 import 'backend/api.dart' show Episode, Feed, FeedVisibility, Plan, SourceKind;
 import 'channel_tabs.dart';
@@ -783,6 +784,9 @@ final class _ShowPageState extends State<ShowPage> {
         if (show.kind == PodcastKind.rss && feed == null)
           MenuEntry('Copy feed link', icon: Glyphs.link, onPressed: () => unawaited(copyText(context, show.feedUrl, 'Feed link copied.'))),
       ],
+      // The app's own link to it, which opens for anyone (addresses.dart).
+      if (show == null ? null : sharedShowAddress(context, show) case final address?)
+        MenuEntry('Copy link', icon: Glyphs.link, onPressed: () => unawaited(copyText(context, appUrl(address), 'Link copied.'))),
       if (link case final link? when !own && (Uri.tryParse(link)?.hasScheme ?? false))
         MenuEntry(youtube || feed?.source != null || (show?.fromYouTube ?? false) ? 'Open on YouTube' : 'Open website', icon: Glyphs.external, onPressed: () {
           unawaited(launchUrl(Uri.parse(link), mode: LaunchMode.externalApplication));

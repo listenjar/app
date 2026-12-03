@@ -19,7 +19,11 @@ info:
       address with that redirect, its `state` and its PKCE challenge, and opens
       it in the browser. Google comes back to the app's address with `code`
       and `state` (or `error=access_denied`), and the app trades the code with
-      `signInWithGoogle`. Google never shows in a web view.
+      `signInWithGoogle`. Google never shows in a web view. In a browser
+      (app.listenjar.com) there is no loopback address: the app says
+      `client: web`, the redirect is the page's own address,
+      `https://app.listenjar.com/`, and Google comes back to it with `code`
+      and `state` (or `error`) the same way.
 
     - Email and password: `signInWithPassword`. `signUp` and
       `requestPasswordLink` email a link that opens on listenjar.com, which
@@ -30,8 +34,16 @@ info:
     - Passkeys: the platform's own passkey prompt (macOS and iOS with the
       `webcredentials:listenjar.com` Associated Domain, Android's Credential
       Manager, Windows Hello) answers `passkeySignInOptions`, and
-      `signInWithPasskey` checks the answer. The passkeys are listenjar.com's,
-      so one made on the website signs in here too.
+      `signInWithPasskey` checks the answer; in a browser, WebAuthn does. The
+      passkeys are listenjar.com's, so one made on any device's app signs in
+      on the others too.
+
+    Sign-in methods: a signed-in listener sees theirs (`getSignInMethods`),
+    adds and removes passkeys (`passkeyRegistrationOptions`, `addPasskey`,
+    `deletePasskey`), connects and disconnects Google accounts (`linkGoogle`,
+    `unlinkGoogle`), and sets, changes or removes their password
+    (`emailMyPasswordLink`, `removePassword`). An account always keeps one
+    way to sign in: removing the last answers 409.
 
 
     Analytics: with `X-Install`, the app's random install ID, a signed-in call
@@ -151,23 +163,6 @@ servers:
 security:
   - token: []
 paths:
-  /feeds:
-    get:
-      operationId: listFeeds
-      summary: List feeds that belong to no listener
-      description: >-
-        Listeners' own feeds are never listed here; the app gets those from
-        `sync`.
-      security: []
-      responses:
-        "200":
-          description: Feeds, newest first.
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  $ref: "#/components/schemas/Feed"
   /feeds/{id}:
     get:
       operationId: getFeed
@@ -549,17 +544,26 @@ paths:
       description: >-
         For the "Listenjar desktop" Google client, which asks for `openid
         profile email` and sends the browser back to `redirectUri`, the app's
-        loopback address. The app keeps `state` and the PKCE verifier behind
-        `codeChallenge` (S256) until Google does.
+        loopback address; or, with `client: web`, for the "Listenjar web"
+        client and the app in a browser's own address. The app keeps `state`
+        and the PKCE verifier behind `codeChallenge` (S256) until Google does.
       security: []
       parameters:
         - name: redirectUri
           in: query
           required: true
-          description: "`http://127.0.0.1:<port>/`, `http://[::1]:<port>/` or `http://localhost:<port>/`."
+          description: >-
+            `http://127.0.0.1:<port>/`, `http://[::1]:<port>/` or
+            `http://localhost:<port>/`; with `client: web`, exactly
+            `https://app.listenjar.com/`.
           schema:
             type: string
             format: uri
+        - name: client
+          in: query
+          description: Which Google client; `desktop` when absent.
+          schema:
+            $ref: "#/components/schemas/GoogleClient"
         - name: state
           in: query
           required: true
@@ -578,7 +582,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/AuthUrl"
         "400":
-          description: A parameter is missing, or the redirect isn't a loopback address with a port.
+          description: >-
+            A parameter is missing, or the redirect isn't the `client`'s: a
+            loopback address with a port, or the web app's address.
   /desktop/google:
     post:
       operationId: signInWithGoogle
@@ -611,8 +617,10 @@ paths:
       operationId: signInWithPassword
       summary: Sign in with an email and password
       description: >-
-        Ten wrong passwords for an address within 15 minutes, on the website
-        or here, and it answers 429 until the oldest is that old.
+        After five wrong passwords for an address within 15 minutes, each
+        try needs a `turnstileToken` (428 without one),
+        so a person who knows the password is never locked out by someone
+        guessing it; an app that sends none gets 429 from the tenth.
         Past 30 failed sign-ins in 15 minutes from the caller's network (any way of signing in, any address), it answers 429 until the oldest is that old.
       security: []
       requestBody:
@@ -634,6 +642,12 @@ paths:
           description: >-
             No account with that email and password: none at all, one that
             signs in only with Google or passkeys, or a wrong password.
+        "403":
+          description: Turnstile refused the token (spent, expired, or not from Listenjar's widget).
+        "428":
+          description: Too many wrong passwords for the address lately; send a `turnstileToken` with the next try.
+        "503":
+          description: Turnstile couldn't check the token; try again.
         "429":
           description: >-
             Too many wrong passwords for the address lately, or failed
@@ -730,8 +744,9 @@ paths:
       summary: Sign in with a passkey
       description: >-
         Takes the platform's answer as AuthenticationResponseJSON. Its client
-        data must be signed for `https://<rpId>` (macOS, iOS, Windows) or by
-        an Android build that listenjar.com's assetlinks.json lists.
+        data must be signed for `https://<rpId>` (macOS, iOS, Windows), by
+        an Android build that listenjar.com's assetlinks.json lists, or for
+        `https://app.listenjar.com` (the app in a browser).
         Past 30 failed sign-ins in 15 minutes from the caller's network (any way of signing in, any address), it answers 429 until the oldest is that old.
       security: []
       requestBody:
@@ -807,6 +822,41 @@ paths:
           description: The token is missing, revoked or expired.
         "404":
           description: The user never subscribed.
+  /tunnel/passes:
+    post:
+      operationId: newTunnelPass
+      summary: A pass for the web app's tunnel
+      description: >-
+        The web app can't open connections to podcast hosts or YouTube from a
+        browser, so it opens them through `wss://api.listenjar.com/wisp/<pass>/`
+        (the Wisp protocol), speaking TLS to the far end itself: the server
+        carries bytes it can't read, to web ports on public addresses only. A
+        pass lasts a day and carries a day's bytes. A session gets one; anyone
+        else passes Turnstile first.
+      security:
+        - token: []
+        - {}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TunnelPassRequest"
+      responses:
+        "201":
+          description: The pass.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TunnelPass"
+        "400":
+          description: Not a JSON object.
+        "401":
+          description: No session and no Turnstile token.
+        "403":
+          description: Turnstile refused the token.
+        "503":
+          description: Turnstile couldn't check the token; try again.
   /me/sync:
     post:
       operationId: sync
@@ -874,6 +924,159 @@ paths:
           description: The account is deleted; the token no longer works.
         "401":
           description: The token is missing, revoked or expired, or the account is already deleted.
+  /me/security:
+    get:
+      operationId: getSignInMethods
+      summary: The signed-in user's ways to sign in
+      responses:
+        "200":
+          description: Google accounts, password and passkeys.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SignInMethods"
+        "401":
+          description: The token is missing, revoked or expired.
+  /me/password:
+    delete:
+      operationId: removePassword
+      summary: Remove the signed-in user's password
+      description: >-
+        Setting or changing it goes by email, through `emailMyPasswordLink`,
+        so a stolen session can't change it.
+      responses:
+        "204":
+          description: Removed, or there was none.
+        "401":
+          description: The token is missing, revoked or expired.
+        "409":
+          description: It is the user's only way to sign in.
+  /me/password-link:
+    post:
+      operationId: emailMyPasswordLink
+      summary: Email the signed-in user a link that sets their password
+      description: >-
+        Like `requestPasswordLink`, to the user's own address, with no
+        Turnstile token: the session proves a person. The link opens on
+        listenjar.com, which sets the password. The same email limits apply,
+        and count together with sign-ups and password links.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MyPasswordLinkRequest"
+      responses:
+        "202":
+          description: On its way to the user's address.
+        "400":
+          description: Not a JSON object.
+        "401":
+          description: The token is missing, revoked or expired.
+        "429":
+          $ref: "#/components/responses/EmailLimited"
+  /me/passkeys/options:
+    post:
+      operationId: passkeyRegistrationOptions
+      summary: Options for adding a passkey
+      description: >-
+        For the platform's passkey prompt, or `navigator.credentials.create()`
+        in a browser: a discoverable credential that verifies the person,
+        excluding the user's passkeys. The challenge works once, for five
+        minutes.
+      responses:
+        "200":
+          description: PublicKeyCredentialCreationOptionsJSON.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebAuthnJson"
+        "401":
+          description: The token is missing, revoked or expired.
+  /me/passkeys:
+    post:
+      operationId: addPasskey
+      summary: Keep a passkey the platform made
+      description: >-
+        Takes the platform's answer as RegistrationResponseJSON. Its client
+        data must be signed for one of the origins `signInWithPasskey` takes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewPasskey"
+      responses:
+        "201":
+          description: The passkey.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Passkey"
+        "400":
+          description: The answer doesn't check out, or the credential is already an account's.
+        "401":
+          description: The token is missing, revoked or expired.
+  /me/passkeys/{id}:
+    delete:
+      operationId: deletePasskey
+      summary: Remove a passkey
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: Removed; it signs in no more.
+        "401":
+          description: The token is missing, revoked or expired.
+        "404":
+          description: The user has no passkey with that id.
+        "409":
+          description: It is the user's only way to sign in.
+  /me/google:
+    post:
+      operationId: linkGoogle
+      summary: Add a Google account to the signed-in user
+      description: >-
+        Like `signInWithGoogle`, with a code from `desktopGoogleAuthUrl`, but
+        the Google account joins this user whatever its email.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GoogleSignIn"
+      responses:
+        "204":
+          description: Linked, or it was already.
+        "400":
+          description: Google refused the code, the account has no verified email, or the redirect isn't the `client`'s.
+        "401":
+          description: The token is missing, revoked or expired.
+        "409":
+          description: The Google account signs in to another Listenjar account.
+  /me/google/{sub}:
+    delete:
+      operationId: unlinkGoogle
+      summary: Remove a Google account from the signed-in user
+      parameters:
+        - name: sub
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: Removed; it signs in no more.
+        "401":
+          description: The token is missing, revoked or expired.
+        "404":
+          description: The user has no Google account with that id.
+        "409":
+          description: It is the user's only way to sign in.
   /logout:
     post:
       operationId: logout
@@ -1353,6 +1556,16 @@ components:
           type: string
           format: uri
           description: The `redirectUri` of `desktopGoogleAuthUrl`.
+        client:
+          $ref: "#/components/schemas/GoogleClient"
+          description: The `client` of `desktopGoogleAuthUrl`; `desktop` when absent.
+    GoogleClient:
+      type: string
+      enum: [desktop, web]
+      description: >-
+        The Google client a code is from: `desktop` for an installed app,
+        which Google sends back to a loopback address, `web` for the app in a
+        browser, which it sends back to `https://app.listenjar.com/`.
     PasswordSignIn:
       type: object
       required: [email, password]
@@ -1361,6 +1574,9 @@ components:
           type: string
         password:
           type: string
+        turnstileToken:
+          type: string
+          description: A Cloudflare Turnstile token, once `signInWithPassword` has answered 428; each works once.
     SignUp:
       type: object
       required: [email, password, turnstileToken]
@@ -1385,9 +1601,88 @@ components:
         turnstileToken:
           type: string
           description: The token listenjar.com/auth/app-check's Cloudflare Turnstile widget gave; each works once.
+    TunnelPassRequest:
+      type: object
+      properties:
+        turnstileToken:
+          type: string
+          description: A Cloudflare Turnstile token, when there is no session; each works once.
+    TunnelPass:
+      type: object
+      required: [pass, expiresAt]
+      properties:
+        pass:
+          type: string
+          description: The path segment after `/wisp/` in the tunnel's address.
+        expiresAt:
+          type: string
+          format: date-time
+    MyPasswordLinkRequest:
+      type: object
+      properties:
+        next:
+          type: string
+          description: A path on listenjar.com the emailed link goes on to once it sets the password. The app sends none.
     WebAuthnJson:
       type: object
       description: >-
         A WebAuthn options or credential object in its JSON form (WebAuthn
         Level 3), as SimpleWebAuthn's server takes and gives them.
       additionalProperties: true
+    NewPasskey:
+      type: object
+      required: [credential]
+      properties:
+        credential:
+          $ref: "#/components/schemas/WebAuthnJson"
+        name:
+          type: string
+          maxLength: 100
+          description: >-
+            What to call it, such as "Listenjar on Mac", when the authenticator
+            doesn't name its provider (iCloud Keychain, Google Password Manager…).
+    Passkey:
+      type: object
+      required: [id, name, synced, createdAt]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        synced:
+          type: boolean
+          description: Backed up by its provider and synced to the person's other devices.
+        createdAt:
+          type: string
+          format: date-time
+        lastUsedAt:
+          type: string
+          format: date-time
+          description: Absent until it signs in.
+    GoogleAccount:
+      type: object
+      required: [sub, email]
+      properties:
+        sub:
+          type: string
+        email:
+          type: string
+          format: email
+    SignInMethods:
+      type: object
+      required: [email, google, hasPassword, passkeys]
+      properties:
+        email:
+          type: string
+          format: email
+        google:
+          type: array
+          items:
+            $ref: "#/components/schemas/GoogleAccount"
+        hasPassword:
+          type: boolean
+        passkeys:
+          type: array
+          description: Newest first.
+          items:
+            $ref: "#/components/schemas/Passkey"

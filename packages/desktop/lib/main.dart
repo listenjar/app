@@ -11,11 +11,13 @@ import 'package:cancellation_token/cancellation_token.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_web_plugins/url_strategy.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:nativeapi/nativeapi.dart' as native show Size;
 import 'package:nativeapi_flutter/nativeapi_flutter.dart' show Application, WindowManager;
 
 import 'account.dart';
+import 'addresses.dart';
 import 'analytics.dart';
 import 'backend/api.dart' show FeedVisibility, Plan;
 import 'backend_sync.dart';
@@ -30,13 +32,14 @@ import 'library.dart';
 import 'links.dart' show parseYouTubeLink;
 import 'log.dart';
 import 'patches.dart';
+import 'platform_start.dart' if (dart.library.js_interop) 'platform_start_web.dart';
 import 'player.dart';
 import 'podcasts.dart';
 import 'schedule.dart';
 import 'shared_links.dart' show IncomingLinks;
 import 'shell.dart';
 import 'theme.dart' as brand;
-import 'tray.dart';
+import 'tray.dart' if (dart.library.js_interop) 'tray_web.dart';
 import 'ui.dart';
 import 'updates.dart';
 import 'watch.dart';
@@ -48,13 +51,17 @@ Future<void> main([List<String> arguments = const []]) async {
   AppServices? services;
   IncomingLinks? links;
   startLogging(state: () => appState(services, links), control: (parameters) => control(services, parameters));
+  // In a browser the address is a path, /podcasts/…, not a #fragment
+  // (addresses.dart).
+  usePathUrlStrategy();
   WidgetsFlutterBinding.ensureInitialized();
+  await preparePlatform();
   unawaited(keepLog());
   links = IncomingLinks(arguments);
   // The YouTube session starts now, so the first search doesn't wait for it.
-  final youtube = YouTubeService()
-    ..warmUp()
-    ..watchReleases();
+  final youtube = YouTubeService()..warmUp();
+  // A browser gets its YouTube.js with the page, not from the fork's releases.
+  if (!kIsWeb) youtube.watchReleases();
   final s = await startServices(youtube);
   Tray.start(s.account, s.feeds);
   s.watch.windowOpen = windowOpen;
@@ -407,6 +414,28 @@ final appNavigation = Navigation();
 class _AppState extends State<App> {
   final _navigation = appNavigation;
 
+  // Android asks about updates over the window (updates.dart). Where the law
+  // wants it, the app asks to count its use (count_prompt.dart).
+  late final _home = UpdatePrompt(child: CountPrompt(child: Shell(links: widget.links)));
+
+  /// A browser's address bar and history, under Flutter's Router.
+  late final _router = kIsWeb ? AddressRouter(_home) : null;
+
+  @override
+  void dispose() {
+    _router?.dispose();
+    super.dispose();
+  }
+
+  // macOS's window buttons are the status bar (shell.dart).
+  Widget _window(BuildContext context, Widget? child) => windowInsets(
+    context,
+    brand.bars(
+      brand.Palette.paper,
+      child: kDebugMode ? Banner(message: 'DEBUG', location: BannerLocation.topEnd, child: child!) : child!,
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     final s = widget.services;
@@ -426,24 +455,24 @@ class _AppState extends State<App> {
         navigation: _navigation,
         child: Keys(
           bindings: [(on: const SingleActivator(LogicalKeyboardKey.space, includeRepeats: false), run: () => unawaited(s.player.toggle()), typing: false)],
-          child: MaterialApp(
-            title: 'Listenjar',
-            debugShowCheckedModeBanner: false,
-            // macOS's window buttons are the status bar (shell.dart).
-            builder: (context, child) => windowInsets(
-              context,
-              brand.bars(
-                brand.Palette.paper,
-                child: kDebugMode ? Banner(message: 'DEBUG', location: BannerLocation.topEnd, child: child!) : child!,
-              ),
+          child: switch (_router) {
+            final router? => MaterialApp.router(
+              title: 'Listenjar',
+              debugShowCheckedModeBanner: false,
+              builder: _window,
+              // Light only, like listenjar.com: paper is the ground (DESIGN.md).
+              theme: brand.theme(),
+              routerDelegate: router,
+              routeInformationParser: const AddressParser(),
             ),
-            // Light only, like listenjar.com: paper is the ground (DESIGN.md).
-            theme: brand.theme(),
-            // Android asks about updates over the window (updates.dart).
-            // Where the law wants it, the app asks to count its use
-            // (count_prompt.dart).
-            home: UpdatePrompt(child: CountPrompt(child: Shell(links: widget.links))),
-          ),
+            null => MaterialApp(
+              title: 'Listenjar',
+              debugShowCheckedModeBanner: false,
+              builder: _window,
+              theme: brand.theme(),
+              home: _home,
+            ),
+          },
         ),
       ),
     );

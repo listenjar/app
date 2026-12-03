@@ -26,8 +26,9 @@ import UIKit
 }
 
 /// Hands links opened with Listenjar, a $(LISTENJAR_URL_SCHEME)://open?url=…
-/// link (Info.plist), to SharedLinks.swift. Sign-in links are left to
-/// signin.dart.
+/// link or one of the app's addresses, $(LISTENJAR_URL_SCHEME)://podcasts/…
+/// (Info.plist; lib/links.dart), to SharedLinks.swift. Sign-in links are left
+/// to signin.dart.
 final class LinkScenes: NSObject, FlutterPlugin, FlutterSceneLifeCycleDelegate {
   // The registrar may hold its scene delegates weakly.
   private static let shared = LinkScenes()
@@ -40,14 +41,20 @@ final class LinkScenes: NSObject, FlutterPlugin, FlutterSceneLifeCycleDelegate {
   func scene(
     _ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions?
   ) -> Bool {
-    connectionOptions?.urlContexts.filter { $0.url.host == "open" }.forEach { SharedLinks.add($0.url.absoluteString) }
+    connectionOptions?.urlContexts.filter { Self.forDart($0.url) }.forEach { SharedLinks.add($0.url.absoluteString) }
     return false
   }
 
   // A link while it runs.
   func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) -> Bool {
-    let links = URLContexts.filter { $0.url.host == "open" }
+    let links = URLContexts.filter { Self.forDart($0.url) }
     links.forEach { SharedLinks.add($0.url.absoluteString) }
     return !links.isEmpty
+  }
+
+  /// Every link of the scheme but sign-in's: lib/shared_links.dart opens what
+  /// it names.
+  private static func forDart(_ url: URL) -> Bool {
+    url.host != "sign-in"
   }
 }

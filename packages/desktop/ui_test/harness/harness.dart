@@ -14,7 +14,7 @@ import 'package:audio_service_platform_interface/audio_service_platform_interfac
 import 'package:audio_service_platform_interface/no_op_audio_service.dart';
 import 'package:desktop/analytics.dart' show Analytics;
 import 'package:desktop/backend/models.dart'
-    show EpisodeState, Feed, Follow, PasswordSignIn, Plan, PublicJsonValue, Session, SyncRequest, SyncResponse, User;
+    show EpisodeState, Feed, Follow, Passkey, PasswordSignIn, Plan, PublicJsonValue, Session, SyncRequest, SyncResponse, User;
 import 'package:desktop/config.dart';
 import 'package:desktop/main.dart' as app;
 import 'package:desktop/player.dart' show Player;
@@ -28,13 +28,13 @@ import 'package:path_provider_platform_interface/path_provider_platform_interfac
 import 'package:sqflite_common_ffi/sqflite_ffi.dart' show databaseFactory, databaseFactoryFfiNoIsolate;
 
 import '../env/addresses.dart' as env;
-import '../env/mock_backend.dart';
-import '../env/mock_duckfunnel.dart';
-import '../env/podcast_host.dart';
+import '../env/backend.dart';
+import '../env/duckfunnel.dart';
+import '../env/podcasts.dart';
 import 'silent_picture.dart';
 import 'silent_player.dart';
 
-export 'package:desktop/backend/models.dart' show EpisodeState, Feed, FeedVisibility, Follow, Plan, Source, SourceKind, SyncResponse;
+export 'package:desktop/backend/models.dart' show EpisodeState, Feed, FeedVisibility, Follow, Passkey, Plan, Source, SourceKind, SyncResponse;
 export 'package:flutter/services.dart' show LogicalKeyboardKey;
 export 'package:flutter_test/flutter_test.dart';
 
@@ -215,17 +215,21 @@ final class Ui {
 final class Backend {
   const Backend._();
 
-  /// Makes an account that signs in with [password]. No other test may have
-  /// its [email].
+  /// Makes an account that signs in with [password], or without one with
+  /// Google, and with its [passkeys]. No other test may have its [email].
   Future<User> account({
     required String email,
     required String password,
     Plan plan = Plan.free,
     int? storageLimitBytes,
     List<Feed> feeds = const [],
+    List<Passkey> passkeys = const [],
   }) async {
     final user = User(id: 'user-$email', email: email, name: '', plan: plan, storageLimitBytes: storageLimitBytes);
-    await _control(devConfig.api.resolve(accountsPath), encodeAccount((user: user, password: password, feeds: feeds)));
+    await _control(
+      devConfig.api.resolve(accountsPath),
+      encodeAccount((user: user, password: password, feeds: feeds, passkeys: passkeys)),
+    );
     return user;
   }
 

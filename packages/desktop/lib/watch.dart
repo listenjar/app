@@ -4,7 +4,6 @@
 // minimized, locked or on the Audio tab, there is no picture, and nothing of
 // it is fetched or decoded. Widgets that show it are in watch_view.dart.
 import 'dart:async';
-import 'dart:io';
 import 'dart:math';
 
 import 'package:cancellation_token/cancellation_token.dart';
@@ -12,6 +11,7 @@ import 'package:flutter/widgets.dart';
 
 import 'library.dart';
 import 'log.dart';
+import 'os.dart';
 import 'picture.dart';
 import 'player.dart';
 import 'transfer.dart' show network;
@@ -78,7 +78,7 @@ final class Watch extends ChangeNotifier with WidgetsBindingObserver {
   final Library _library;
 
   /// What draws a picture; in UI tests, nothing does.
-  static Picture Function() makePicture = MpvPicture.new;
+  static Picture Function() makePicture = openPicture;
 
   /// Whether the app's window is on screen, as far as the system says
   /// (tray.dart): a computer's says hidden of one that's merely covered.

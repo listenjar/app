@@ -7,28 +7,31 @@
 // client, and Google comes back to the port with a one-time code, which the
 // API trades, with the PKCE verifier only the app knows, for the app's
 // token. On iOS Google's page is over the app instead (sign_in_page.dart):
-// behind Safari iOS suspends the app, which then answers nobody. Passkeys are
-// listenjar.com's, through the platform's own prompt (package:passkeys'
-// platform halves): macOS and iOS with the app's Associated Domain, Android's
-// Credential Manager and Windows Hello. Linux has none.
+// behind Safari iOS suspends the app, which then answers nobody. In a browser
+// the page itself goes to Google and comes back (google_return_web.dart).
+// Passkeys are listenjar.com's, through the platform's own prompt
+// (passkey_prompt.dart), or the browser's.
+//
+// A signed-in listener changes their ways in here too: adding and removing
+// passkeys, connecting and disconnecting Google accounts, and their password,
+// which is set by an emailed link and can be removed.
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
+import 'dart:io' hide Platform;
 import 'dart:math';
 
 import 'package:cancellation_token/cancellation_token.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' show AppLifecycleListener;
 import 'package:http/http.dart' as http;
 import 'package:logging/logging.dart';
-import 'package:passkeys_platform_interface/passkeys_platform_interface.dart';
-import 'package:passkeys_platform_interface/types/types.dart';
 
 import 'backend/api.dart';
 import 'config.dart';
+import 'google_return.dart' if (dart.library.js_interop) 'google_return_web.dart';
 import 'kept.dart';
+import 'passkey_prompt.dart' if (dart.library.js_interop) 'passkey_prompt_web.dart';
 
 final _log = Logger('signin');
 
@@ -60,6 +63,12 @@ final class WrongPassword extends SignInRefused {
   const WrongPassword();
 }
 
+/// Several wrong passwords for the address lately: the next try takes
+/// Cloudflare's word that a person makes it (turnstile.dart).
+final class HumanCheckNeeded extends SignInRefused {
+  const HumanCheckNeeded();
+}
+
 /// Ten wrong passwords for the address in 15 minutes.
 final class TooManyPasswords extends SignInRefused {
   const TooManyPasswords();
@@ -89,6 +98,28 @@ final class NoPasskey extends SignInRefused {
 /// localhost's.
 final class PasskeysUnavailable extends SignInRefused {
   const PasskeysUnavailable();
+}
+
+/// This device already has one of the account's passkeys, so it makes no
+/// other.
+final class PasskeyExists extends SignInRefused {
+  const PasskeyExists();
+}
+
+/// The server didn't keep the passkey the device made: its answer didn't
+/// check out.
+final class PasskeyNotKept extends SignInRefused {
+  const PasskeyNotKept();
+}
+
+/// The Google account already signs in to another Listenjar account.
+final class GoogleTaken extends SignInRefused {
+  const GoogleTaken();
+}
+
+/// It is the account's only way to sign in, so it stays.
+final class LastWayIn extends SignInRefused {
+  const LastWayIn();
 }
 
 /// Turnstile refused the token listenjar.com/auth/app-check gave (turnstile.dart).
@@ -229,14 +260,20 @@ Future<({int port, Future<void> Function() close})> _loopback(Future<void> Funct
   );
 }
 
-/// Signs in with Google: opens Google's page with [open] and waits for it to
-/// come back to the app's loopback address.
-Future<Session> signInWithGoogle(
-  PublicApiClient api,
-  Future<void> Function(Uri) open,
-  CancellationToken cancellation,
-) async {
-  final token = cancellation.merge(TimeoutCancellationToken(signInTimeout));
+/// Google's one-time code for the app, and what trades it; [web] when it
+/// came to the page of the app in a browser, from Google's client for that.
+typedef _GoogleCode = ({String code, String verifier, String redirectUri, bool web});
+
+GoogleSignIn _trade(_GoogleCode google) => GoogleSignIn(
+  code: google.code,
+  codeVerifier: google.verifier,
+  redirectUri: google.redirectUri,
+  client: google.web ? GoogleClient.web : null,
+);
+
+/// Opens Google's page with [open] and waits for it to come back to the
+/// app's loopback address with a code.
+Future<_GoogleCode> _googleCode(PublicApiClient api, Future<void> Function(Uri) open, CancellationToken token) async {
   final verifier = _randomString();
   final state = _randomString();
   final challenge = base64Url.encode(sha256.convert(ascii.encode(verifier)).bytes).replaceAll('=', '');
@@ -268,25 +305,131 @@ Future<Session> signInWithGoogle(
       .desktopGoogleAuthUrl(redirectUri: redirectUri, state: state, codeChallenge: challenge)
       .asCancellable(token);
     await open(Uri.parse(google.url));
-    return await _refusing(
-      api.signInWithGoogle(body: GoogleSignIn(code: await code.future, codeVerifier: verifier, redirectUri: redirectUri)),
-      HttpStatus.badRequest,
-      const GoogleRefused(),
-    ).asCancellable(token);
+    return (code: await code.future, verifier: verifier, redirectUri: redirectUri, web: false);
   } finally {
     await loopback.close();
   }
 }
 
-/// Signs in with an email and password.
-Future<Session> signInWithPassword(PublicApiClient api, String email, String password, CancellationToken token) async {
+/// Signs in with Google: opens Google's page with [open] and waits for it to
+/// come back to the app's loopback address. In a browser the page itself
+/// goes there, and [googleReturnSignIn] finishes when it is back.
+Future<Session> signInWithGoogle(
+  PublicApiClient api,
+  Future<void> Function(Uri) open,
+  CancellationToken cancellation,
+) async {
+  final token = cancellation.merge(TimeoutCancellationToken(signInTimeout));
+  if (kIsWeb) return leaveForGoogle(api, link: false, token: token);
+  final google = await _googleCode(api, open, token);
+  return _refusing(api.signInWithGoogle(body: _trade(google)), HttpStatus.badRequest, const GoogleRefused()).asCancellable(token);
+}
+
+/// Signs in with what the page came [back] from Google with.
+Future<Session> googleReturnSignIn(PublicApiClient api, GoogleReturn back, CancellationToken token) {
+  final code = back.code;
+  if (code == null) throw const AccessDenied();
+  return _refusing(
+    api.signInWithGoogle(body: _trade((code: code, verifier: back.verifier, redirectUri: back.redirectUri, web: true))),
+    HttpStatus.badRequest,
+    const GoogleRefused(),
+  ).asCancellable(token);
+}
+
+/// Adds the Google account behind [google]'s code to whoever is signed in.
+Future<void> _link(PublicApiClient api, _GoogleCode google, CancellationToken token) async {
   try {
-    return await api.signInWithPassword(body: PasswordSignIn(email: email.trim(), password: password)).asCancellable(token);
+    await api.linkGoogle(body: _trade(google)).asCancellable(token);
+  } on ApiStatusException catch (e) {
+    throw switch (e.statusCode) {
+      HttpStatus.badRequest => const GoogleRefused(),
+      HttpStatus.conflict => const GoogleTaken(),
+      _ => e,
+    };
+  }
+}
+
+/// Connects a Google account to whoever is signed in, as [signInWithGoogle]
+/// reaches Google: it signs them in from then on. [GoogleTaken] when it
+/// already signs in to another account.
+Future<void> connectGoogle(PublicApiClient api, Future<void> Function(Uri) open, CancellationToken cancellation) async {
+  final token = cancellation.merge(TimeoutCancellationToken(signInTimeout));
+  if (kIsWeb) await leaveForGoogle(api, link: true, token: token);
+  await _link(api, await _googleCode(api, open, token), token);
+}
+
+/// Connects the Google account the page came [back] from Google with.
+Future<void> googleReturnConnect(PublicApiClient api, GoogleReturn back, CancellationToken token) {
+  final code = back.code;
+  if (code == null) throw const AccessDenied();
+  return _link(api, (code: code, verifier: back.verifier, redirectUri: back.redirectUri, web: true), token);
+}
+
+/// [removal], or [LastWayIn] when the API keeps what it would remove.
+Future<void> _removing(Future<void> removal, CancellationToken token) async {
+  try {
+    await removal.asCancellable(token);
+  } on ApiStatusException catch (e) {
+    if (e.statusCode == HttpStatus.conflict) throw const LastWayIn();
+    // Gone already, from another device.
+    if (e.statusCode != HttpStatus.notFound) rethrow;
+  }
+}
+
+/// Each takes away a way to sign in; [LastWayIn] when it is the only one.
+Future<void> disconnectGoogle(PublicApiClient api, String sub, CancellationToken token) =>
+  _removing(api.unlinkGoogle(sub: sub), token);
+
+Future<void> removePasskey(PublicApiClient api, String id, CancellationToken token) =>
+  _removing(api.deletePasskey(id: id), token);
+
+Future<void> removePassword(PublicApiClient api, CancellationToken token) => _removing(api.removePassword(), token);
+
+/// Emails the signed-in listener a link that sets their password, on
+/// listenjar.com; [TooManyEmails] past the email limits.
+Future<void> emailPasswordLink(PublicApiClient api, CancellationToken token) async {
+  try {
+    await api.emailMyPasswordLink(body: const MyPasswordLinkRequest()).asCancellable(token);
+  } on RetryLater catch (e) {
+    throw TooManyEmails(e.retryAfter ?? const Duration(minutes: 1));
+  }
+}
+
+/// Makes a passkey for whoever is signed in, in the platform's prompt, and
+/// has the API keep it. [PasskeyExists] when this device has one of theirs
+/// already, [PasskeyNotKept] when the API refuses what the device made.
+Future<Passkey> addPasskey(PublicApiClient api, CancellationToken cancellation) async {
+  final token = cancellation.merge(TimeoutCancellationToken(signInTimeout));
+  final options = await api.passkeyRegistrationOptions().asCancellable(token);
+  final made = await newPasskey(options, token);
+  try {
+    return await api.addPasskey(body: NewPasskey(credential: made, name: passkeyName)).asCancellable(token);
+  } on ApiStatusException catch (e) {
+    if (e.statusCode == HttpStatus.badRequest) throw const PasskeyNotKept();
+    rethrow;
+  }
+}
+
+/// Signs in with an email and password; with [turnstileToken] once the API
+/// has asked for one ([HumanCheckNeeded]).
+Future<Session> signInWithPassword(
+  PublicApiClient api,
+  String email,
+  String password,
+  CancellationToken token, {
+  String? turnstileToken,
+}) async {
+  try {
+    return await api
+      .signInWithPassword(body: PasswordSignIn(email: email.trim(), password: password, turnstileToken: turnstileToken))
+      .asCancellable(token);
   } on ApiStatusException catch (e) {
     throw switch (e) {
       // The network's budget says when; the address's own limit doesn't.
       RetryLater(retryAfter: final wait?) => TooManySignIns(wait),
       ApiStatusException(statusCode: HttpStatus.badRequest || HttpStatus.unauthorized) => const WrongPassword(),
+      ApiStatusException(statusCode: HttpStatus.preconditionRequired) => const HumanCheckNeeded(),
+      ApiStatusException(statusCode: HttpStatus.forbidden) => const HumanCheckRefused(),
       ApiStatusException(statusCode: HttpStatus.tooManyRequests) => const TooManyPasswords(),
       _ => e,
     };
@@ -347,75 +490,18 @@ Future<String> turnstileInBrowser(Future<void> Function(Uri) open, CancellationT
   }
 }
 
-/// Whether this device has a passkey prompt the app can use. iOS and Android
-/// have one at the app's minimums (iOS 18, Android 9 / API 28). macOS has one
-/// from 13.5, above the app's 13.0: below it the runner registers no plugin
-/// (macos/Runner/AppDelegate.swift), so asking throws. On all three it serves
-/// only listenjar.com, and only to a build listenjar.com vouches for
-/// (/.well-known/apple-app-site-association, assetlinks.json): a debug build
-/// signs in to localhost, which none of them will. Windows needs Windows
-/// Hello's WebAuthn.
-Future<bool> passkeysAvailable() async {
-  if (kIsWeb || Platform.isLinux) return false;
-  if (kDebugMode && !Platform.isWindows) return false;
-  if (Platform.isIOS || Platform.isAndroid) return true;
-  try {
-    return (await PasskeysPlatform.instance.getAvailability()).hasPasskeySupport;
-  } on PlatformException {
-    return false;
-  }
-}
-
-/// The platform's answer to listenjar.com's [options], or the
-/// [SignInRefused] its refusal means.
-Future<AuthenticateResponseType> _passkeyAnswer(WebAuthnJson options, CancellationToken token) async {
-  final platform = PasskeysPlatform.instance;
-  try {
-    return await platform
-      .authenticate(AuthenticateRequestType.fromJson(
-        Map<String, dynamic>.of(options),
-        preferImmediatelyAvailableCredentials: false,
-      ))
-      .asCancellable(token, onCancel: () => unawaited(platform.cancelCurrentAuthenticatorOperation()));
-  } on PlatformException catch (e) {
-    throw switch (e.code) {
-      // A build signed without its provisioning profile (tool/sign-macos.sh)
-      // has no application identifier to match the Associated Domain to.
-      'failed' when e.message?.contains('application identifier') ?? false => const PasskeysUnavailable(),
-      'cancelled' || 'user-cancelled' => const CancelledException(),
-      'android-no-credential' || 'no-credentials-available' || 'not-found' => const NoPasskey(),
-      'domain-not-associated' ||
-      'deviceNotSupported' ||
-      'android-passkey-unsupported' ||
-      'not-supported' => const PasskeysUnavailable(),
-      _ => e,
-    };
-  }
-}
+/// Whether this device has a passkey prompt the app can use
+/// (passkey_prompt.dart), or this browser passkeys.
+Future<bool> passkeysAvailable() => passkeyPromptAvailable();
 
 /// Signs in with a passkey the platform offers for listenjar.com. Cancelling
 /// the prompt cancels [cancellation]'s wait as if the person pressed Cancel.
 Future<Session> signInWithPasskey(PublicApiClient api, CancellationToken cancellation) async {
   final token = cancellation.merge(TimeoutCancellationToken(signInTimeout));
   final options = await api.passkeySignInOptions().asCancellable(token);
-  final answer = await _passkeyAnswer(options, token);
   // AuthenticationResponseJSON, as SimpleWebAuthn's server takes it.
-  return _refusing(
-    api.signInWithPasskey(body: {
-      'id': answer.id,
-      'rawId': answer.rawId,
-      'type': 'public-key',
-      'response': {
-        'clientDataJSON': answer.clientDataJSON,
-        'authenticatorData': answer.authenticatorData,
-        'signature': answer.signature,
-        if (answer.userHandle.isNotEmpty) 'userHandle': answer.userHandle,
-      },
-      'clientExtensionResults': <String, Object?>{},
-    }),
-    HttpStatus.unauthorized,
-    const UnknownPasskey(),
-  ).asCancellable(token);
+  final answer = await passkeyAnswer(options, token);
+  return _refusing(api.signInWithPasskey(body: answer), HttpStatus.unauthorized, const UnknownPasskey()).asCancellable(token);
 }
 
 /// The page the browser lands on, in listenjar.com's look (DESIGN.md): a

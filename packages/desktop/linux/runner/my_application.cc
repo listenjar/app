@@ -9,8 +9,9 @@
 // One Listenjar window per build. The sign-in page in the browser opens
 // <kUrlScheme>://sign-in (appScheme in lib/config.dart); the process the
 // desktop starts for it activates the running instance over D-Bus, which
-// presents its window, and exits. A <kUrlScheme>://open?url=… link, or a
-// link as the argument, goes on to the running instance's Dart side
+// presents its window, and exits. A <kUrlScheme>://open?url=… link, one of
+// the app's addresses (<kUrlScheme>://podcasts/…, lib/links.dart), or a link
+// as the argument, goes on to the running instance's Dart side
 // (lib/shared_links.dart) the same way. Debug builds use their own scheme and
 // application ID, so a dev build and an installed release don't take each
 // other's links or windows.

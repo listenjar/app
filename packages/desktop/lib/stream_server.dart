@@ -23,10 +23,12 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:cancellation_token/cancellation_token.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 
 import 'log.dart';
 import 'net.dart' as net;
 import 'rss.dart' show userAgent;
+import 'stream_host.dart' if (dart.library.js_interop) 'web/stream_host.dart' as host;
 import 'transfer.dart' as transfer;
 import 'youtube.dart';
 
@@ -90,18 +92,29 @@ final class StreamServer {
   /// until [token] is cancelled; [url] itself, for a host that doesn't send
   /// parts of it.
   Future<Uri> share(Uri url, CancellationToken token) async {
+    // A browser's players fetch a publisher's file themselves, as any page
+    // that plays it would, and its cache is what they share.
+    if (kIsWeb) return url;
     final file = await _Shared.open(_http, url, token);
     return file == null ? url : _serve(file, 'mp4');
   }
 
   /// Why what's served at [url] couldn't be fetched, however often it was
   /// asked for; null when it could, or isn't from here.
-  Object? failure(Uri url) => url.host == InternetAddress.loopbackIPv4.address ? _served[url.port]?.failure : null;
+  Object? failure(Uri url) => _served[_key(url)]?.failure;
+
+  /// What [url] is served as here: its port, or in a browser, which has no
+  /// ports to listen on, the number in its path. Null when it isn't from here.
+  static int? _key(Uri url) {
+    if (kIsWeb) return host.streamKey(url);
+    return url.host == InternetAddress.loopbackIPv4.address ? url.port : null;
+  }
 
   /// Whether libmpv can still ask for [url]: not from here, once the app was
   /// suspended.
   Future<bool> serves(Uri url) async {
-    if (url.host != InternetAddress.loopbackIPv4.address || !_served.containsKey(url.port)) return true;
+    // A browser's player asks the page itself, which is here while it runs.
+    if (kIsWeb || url.host != InternetAddress.loopbackIPv4.address || !_served.containsKey(url.port)) return true;
     try {
       (await Socket.connect(url.host, url.port)).destroy();
       return true;
@@ -111,6 +124,7 @@ final class StreamServer {
   }
 
   Future<Uri> _serve(_Served served, String extension) async {
+    if (kIsWeb) return _serveInPage(served, extension);
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     void close() {
       _served.remove(server.port);
@@ -126,41 +140,67 @@ final class StreamServer {
     return Uri(scheme: 'http', host: server.address.address, port: server.port, path: '/stream.$extension');
   }
 
+  /// In a browser the page's service worker stands where the loopback
+  /// listener does (web/stream_host.dart): the browser's player asks it for
+  /// ranges of a URL on the page's own origin, and it asks here.
+  Future<Uri> _serveInPage(_Served served, String extension) async {
+    served.token.throwIfCancelled();
+    final (key, url) = await host.serveStream(extension, (method, range) async => _answer(served, method, range));
+    void close() {
+      _served.remove(key);
+      host.closeStream(key);
+    }
+
+    _served[key] = served;
+    if (served.token.isCancelled) close();
+    served.token.throwIfCancelled();
+    CancellableCompleter<void>(served.token, onCancel: close).future.ignore();
+    return url;
+  }
+
+  /// What a request for [range] of [served] is answered with.
+  host.StreamAnswer _answer(_Served served, String method, String? range) {
+    final total = served.length;
+    final (start, end) = range == null ? (0, total) : _range(range, total) ?? (-1, -1);
+    if (start < 0) {
+      return (
+        status: HttpStatus.requestedRangeNotSatisfiable,
+        headers: {HttpHeaders.contentRangeHeader: 'bytes */$total'},
+        body: null,
+      );
+    }
+    if (method != 'HEAD') _log.finer('$method $start-$end of $total');
+    return (
+      status: range == null ? HttpStatus.ok : HttpStatus.partialContent,
+      headers: {
+        HttpHeaders.contentTypeHeader: served.contentType,
+        HttpHeaders.acceptRangesHeader: 'bytes',
+        HttpHeaders.contentLengthHeader: '${end - start}',
+        if (range != null) HttpHeaders.contentRangeHeader: 'bytes $start-${end - 1}/$total',
+      },
+      body: method == 'HEAD'
+        ? null
+        : served.bytes(start, end).map((bytes) {
+            served.failure = null;
+            return bytes;
+          }).handleError((Object e, StackTrace stack) {
+            if (e is! CancelledException) {
+              served.failure = e;
+              _log.warning('Fetching a stream failed', e, stack);
+            }
+            Error.throwWithStackTrace(e, stack);
+          }),
+    );
+  }
+
   Future<void> _handle(_Served served, HttpRequest request) async {
     final response = request.response;
     try {
-      final total = served.length;
-      response.headers
-        ..contentType = ContentType.parse(served.contentType)
-        ..set(HttpHeaders.acceptRangesHeader, 'bytes');
-      final range = request.headers.value(HttpHeaders.rangeHeader);
-      final (start, end) = range == null ? (0, total) : _range(range, total) ?? (-1, -1);
-      if (start < 0) {
-        response
-          ..statusCode = HttpStatus.requestedRangeNotSatisfiable
-          ..headers.set(HttpHeaders.contentRangeHeader, 'bytes */$total');
-        return;
-      }
-      if (range != null) {
-        response
-          ..statusCode = HttpStatus.partialContent
-          ..headers.set(HttpHeaders.contentRangeHeader, 'bytes $start-${end - 1}/$total');
-      }
-      response
-        ..contentLength = end - start
-        ..bufferOutput = false;
-      if (request.method == 'HEAD') return;
-      _log.finer('${request.method} $start-$end of $total');
-      await response.addStream(served.bytes(start, end).map((bytes) {
-        served.failure = null;
-        return bytes;
-      }).handleError((Object e, StackTrace stack) {
-        if (e is! CancelledException) {
-          served.failure = e;
-          _log.warning('Fetching a stream failed', e, stack);
-        }
-        Error.throwWithStackTrace(e, stack);
-      }));
+      final answer = _answer(served, request.method, request.headers.value(HttpHeaders.rangeHeader));
+      response.statusCode = answer.status;
+      answer.headers.forEach(response.headers.set);
+      response.bufferOutput = false;
+      if (answer.body case final body?) await response.addStream(body);
     } on CancelledException {
       // Another episode, or the app is closing.
     } on HttpException {

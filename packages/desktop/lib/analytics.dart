@@ -8,26 +8,28 @@
 // until the listener allows it (count_prompt.dart). Elsewhere it's on.
 // Settings has the switch; off, what this device sent is deleted.
 //
-// Only a build given a client (config.dart) counts. One per process; no
-// widgets here.
+// Only a build given a client (config.dart) counts, as duckfunnel's `app`
+// client on every platform, the web included. One per process; no widgets
+// here.
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
+import 'dart:io' hide Platform;
 import 'dart:math';
 
 import 'package:cancellation_token/cancellation_token.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
-import 'package:jni/jni.dart';
-import 'package:jni_flutter/jni_flutter.dart';
 import 'package:logging/logging.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'android_calls.dart' if (dart.library.js_interop) 'android_calls_web.dart';
+import 'browser.dart' if (dart.library.js_interop) 'browser_web.dart';
 import 'config.dart';
 import 'duckfunnel/api.dart';
 import 'kept.dart';
+import 'os.dart';
 
 final _log = Logger('analytics');
 
@@ -224,6 +226,7 @@ final class Analytics extends ChangeNotifier {
       time: DateTime.now().toUtc().toIso8601String(),
       install: install,
       os: _os,
+      userAgent: browserUserAgent,
       appVersion: _version,
       properties: properties,
     ));
@@ -239,7 +242,7 @@ final class Analytics extends ChangeNotifier {
     if (_saidOnline case final said? when now.difference(said).abs() < _soon) return;
     _saidOnline = now;
     unawaited(
-      _api.sayOnline(body: Online(install: install, os: _os)).asCancellable(_timeout())
+      _api.sayOnline(body: Online(install: install, os: _os, userAgent: browserUserAgent)).asCancellable(_timeout())
         .then((_) {}, onError: (Object e) => _log.fine('Couldn’t say the app is in use', e)),
     );
   }
@@ -334,7 +337,9 @@ _Answer _decodeAnswer(String kept) {
   return (install: install, forgetting: forgetting);
 }
 
-final _os = System.values.firstWhere((s) => s.name == Platform.operatingSystem);
+/// The system the app is built for; in a browser, none of them: duckfunnel
+/// reads it from the browser's User-Agent instead.
+final _os = System.values.where((s) => s.name == Platform.operatingSystem).firstOrNull;
 
 Future<String?> _appVersion() async {
   try {
@@ -351,25 +356,12 @@ Future<String?> _appVersion() async {
 Future<String> _newInstall() async {
   if (Platform.isAndroid) {
     try {
-      if (_androidId() case final id?) return _uuid(sha256.convert(utf8.encode('listenjar install $id')).bytes, version: 8);
+      if (androidId() case final id?) return _uuid(sha256.convert(utf8.encode('listenjar install $id')).bytes, version: 8);
     } catch (e) {
       _log.warning('Couldn’t read Android’s ID', e);
     }
   }
   return _uuid(_random(), version: 4);
-}
-
-String? _androidId() {
-  final context = androidApplicationContext;
-  final resolver = JClass.forName('android/content/Context')
-    .instanceMethodId('getContentResolver', '()Landroid/content/ContentResolver;')
-    .call(context, JObject.type, const []);
-  final settings = JClass.forName(r'android/provider/Settings$Secure');
-  final name = 'android_id'.toJString();
-  final id = settings
-    .staticMethodId('getString', '(Landroid/content/ContentResolver;Ljava/lang/String;)Ljava/lang/String;')
-    .callNullable(settings, JString.type, [resolver, name]);
-  return id?.toDartString(releaseOriginal: true);
 }
 
 List<int> _random() {

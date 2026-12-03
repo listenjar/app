@@ -9,7 +9,8 @@ import java.util.ArrayList;
  * Links shared to Listenjar, for lib/shared_links.dart, which calls this
  * through the JNIgen bindings in lib/shared_links.g.dart (tool/jnigen.dart
  * regenerates them): text from the share sheet, a YouTube link opened with
- * the app, or a {@code <scheme>://open?url=…} link. MainActivity hands over
+ * the app, a {@code <scheme>://open?url=…} link, or one of the app's addresses
+ * ({@code <scheme>://podcasts/…}, lib/links.dart). MainActivity hands over
  * each intent; the links wait here, even from before Dart runs, until Dart
  * takes them, which a ping tells it to do.
  */

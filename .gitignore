@@ -5,3 +5,10 @@ build/
 .claude/settings.local.json
 /.moon/cache/
 /.moon/docker/
+# SQLite's WebAssembly build, which app:sqlite-wasm downloads.
+/packages/desktop/web/sqlite3.wasm
+# libcurl.js, which app:tunnel-client downloads.
+/packages/desktop/web/libcurl.mjs
+/packages/desktop/web/libcurl.wasm
+# The YouTube.js worker's scripts, which app:scripts-web copies.
+/packages/desktop/web/youtubei/

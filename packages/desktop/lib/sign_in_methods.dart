@@ -1,0 +1,522 @@
+// Settings' sign-in methods, for whoever is signed in: their passkeys, the
+// Google accounts that sign them in and their password, each added and
+// removed here (signin.dart). A password is set or changed by an emailed
+// link, so a stolen session can't swap it. An account keeps at least one way
+// in: the API refuses to remove the last, and the panel says so.
+import 'dart:async';
+
+import 'package:cancellation_token/cancellation_token.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'account.dart';
+import 'backend/api.dart';
+import 'cloud.dart' show failure;
+import 'keys.dart';
+import 'marks.dart';
+import 'sign_in_form.dart' show closeGooglePage, openGooglePage, tooManyEmails;
+import 'signin.dart';
+import 'theme.dart' as brand;
+import 'ui.dart' show Services, rowsPanel, sectionHeading, spokenDate;
+
+/// What the panel last did, or couldn't.
+typedef _Said = ({bool ok, String text});
+
+const _lastOne = 'Keep at least one way to sign in. Add another before removing this one.';
+
+/// Below this the actions of a way in go under its words.
+const _narrow = 520.0;
+
+/// The heading and the panel. One per signed-in listener: key it by them.
+final class SignInMethodsSection extends StatefulWidget {
+  const SignInMethodsSection({super.key});
+
+  @override
+  State<SignInMethodsSection> createState() => _SignInMethodsState();
+}
+
+final class _SignInMethodsState extends State<SignInMethodsSection> {
+  final _life = CancellationToken();
+  late final Account _account = Services.of(context).account;
+
+  /// Null until the API says, and [_loadFailed] when it couldn't.
+  SignInMethods? _methods;
+  bool _loadFailed = false;
+
+  /// Whether this device can make a passkey, once it says.
+  bool _passkeys = false;
+
+  /// What is under way: `passkey:add`, `google:<sub>`, `password:link`…
+  String? _busy;
+
+  /// Cancels [_busy] while it waits for the browser.
+  CancellationToken? _waiting;
+
+  /// The row asking "Remove?" now.
+  String? _confirming;
+  _Said? _said;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(passkeysAvailable().then((available) {
+      if (available && mounted) setState(() => _passkeys = true);
+    }));
+    _account.addListener(_backFromGoogle);
+    unawaited(_load());
+    _backFromGoogle();
+  }
+
+  @override
+  void dispose() {
+    _account.removeListener(_backFromGoogle);
+    _life.cancel();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    try {
+      final methods = await _account.api.getSignInMethods().asCancellable(_life.merge(TimeoutCancellationToken(callTimeout)));
+      if (mounted) {
+        setState(() {
+          _methods = methods;
+          _loadFailed = false;
+        });
+      }
+    } on CancelledException {
+      if (mounted) setState(() => _loadFailed = _methods == null);
+    } on ApiStatusException catch (e) {
+      // Signed out elsewhere: the account says so.
+      if (e.statusCode == 401) return unawaited(_account.refresh(force: true));
+      if (mounted) setState(() => _loadFailed = _methods == null);
+    } catch (_) {
+      if (mounted) setState(() => _loadFailed = _methods == null);
+    }
+  }
+
+  /// In a browser, connecting Google left the page and came back
+  /// (account.dart): says how that went, once.
+  void _backFromGoogle() {
+    final back = _account.googleConnected;
+    if (back == null) return;
+    _account.googleConnected = null;
+    final said = switch (back.error) {
+      null => (ok: true, text: _googleConnected),
+      final error => (ok: false, text: _explain('Google wasn’t connected', error)),
+    };
+    // The account tells its listeners while they build.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      setState(() => _said = said);
+      unawaited(_load());
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  static const _googleConnected = 'Google is connected. It signs you in from now on.';
+
+  /// Does [action], says [done] or what went wrong ([what] wasn't done), and
+  /// reads the methods again either way.
+  Future<void> _run(String key, String what, Future<void> Function(CancellationToken) action, String Function() done, {bool waits = false}) async {
+    if (_busy != null) return;
+    final cancel = CancellationToken();
+    setState(() {
+      _busy = key;
+      _waiting = waits ? cancel : null;
+      _confirming = null;
+      _said = null;
+    });
+    _Said? said;
+    try {
+      await action(_life.merge(cancel).merge(waits ? TimeoutCancellationToken(signInTimeout) : TimeoutCancellationToken(callTimeout)));
+      said = (ok: true, text: done());
+    } on CancelledException catch (e) {
+      // The listener's own Cancel, or the prompt's, says nothing.
+      if (!cancel.isCancelled && !waits) said = (ok: false, text: _explain(what, e));
+    } on ApiStatusException catch (e) {
+      if (e.statusCode == 401) unawaited(_account.refresh(force: true));
+      said = (ok: false, text: _explain(what, e));
+    } catch (e) {
+      said = (ok: false, text: _explain(what, e));
+    }
+    if (!mounted) return;
+    setState(() {
+      _busy = null;
+      _waiting = null;
+      _said = said;
+    });
+    await _load();
+  }
+
+  String _explain(String what, Object error) => switch (error) {
+    LastWayIn() => _lastOne,
+    PasskeyExists() => 'This device already has a passkey for your account.',
+    PasskeyNotKept() || NoPasskey() => 'The passkey couldn’t be saved. Try again.',
+    PasskeysUnavailable() => 'This copy of Listenjar can’t use passkeys.',
+    GoogleTaken() =>
+      'That Google account already signs in to another Listenjar account. Remove it there first, or pick another.',
+    GoogleRefused() => 'Google didn’t confirm the account. Try again.',
+    AccessDenied() => 'You chose Cancel on Google’s page, so nothing was connected.',
+    TooManyEmails(:final retryAfter) => tooManyEmails(retryAfter),
+    ApiStatusException(statusCode: 401) => 'You’ve been signed out. Sign in again.',
+    _ => failure(what, error, other: 'Try again.'),
+  };
+
+  void _addPasskey() => unawaited(_run(
+    'passkey:add',
+    'The passkey wasn’t added',
+    (token) => addPasskey(_account.api, token),
+    () => 'Passkey added. Next time, choose “Sign in with a passkey”.',
+    waits: true,
+  ));
+
+  void _connectGoogle() => unawaited(_run(
+    'google:add',
+    'Google wasn’t connected',
+    (token) async {
+      try {
+        await connectGoogle(_account.api, (url) => openGooglePage(url, onCancelled: () => _waiting?.cancel()), token);
+      } finally {
+        closeGooglePage();
+      }
+    },
+    () => _googleConnected,
+    waits: true,
+  ));
+
+  void _emailLink(SignInMethods methods) => unawaited(_run(
+    'password:link',
+    'The link wasn’t sent',
+    (token) => emailPasswordLink(_account.api, token),
+    () =>
+      'Check your inbox: a link to ${methods.hasPassword ? 'change' : 'set'} your password is on its way to ${methods.email}. '
+      'It works for an hour.',
+  ));
+
+  @override
+  Widget build(BuildContext context) {
+    final methods = _methods;
+    final passkeys = methods?.passkeys ?? const <Passkey>[];
+    final google = methods?.google ?? const <GoogleAccount>[];
+    final busy = _busy != null || methods == null;
+    final text = Theme.of(context).textTheme;
+    return Keys(
+      bindings: [
+        if (_confirming != null)
+          (on: const SingleActivator(LogicalKeyboardKey.escape), run: () => setState(() => _confirming = null), typing: false),
+      ],
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        sectionHeading(context, 'Sign-in methods'),
+        if (_said case final said?) ...[
+          _Message(said),
+          const SizedBox(height: 12),
+        ],
+        if (_loadFailed)
+          rowsPanel([
+            _Method(
+              icon: const GlyphIcon(Glyphs.alert, size: 20, color: brand.fgSoft),
+              title: 'Couldn’t load your sign-in methods',
+              detail: 'Check your connection, then try again.',
+              actions: [
+                TextButton(
+                  style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm),
+                  onPressed: () {
+                    setState(() => _loadFailed = false);
+                    unawaited(_load());
+                  },
+                  child: const Text('Try again'),
+                ),
+              ],
+            ),
+          ])
+        else
+          rowsPanel([
+            _Method(
+              icon: const KeyMark(color: brand.fg),
+              title: 'Passkeys',
+              detail: switch ((passkeys.isEmpty, _passkeys)) {
+                (_, false) when methods != null =>
+                  'Sign in with Face ID, Touch ID, Windows Hello or your phone. This device can’t add one.',
+                (true, _) => 'The quickest way in: Face ID, Touch ID, Windows Hello or your phone. Nothing to type or remember.',
+                (false, _) => 'Sign in with Face ID, Touch ID, Windows Hello or your phone. Nothing to type or remember.',
+              },
+              actions: [
+                if (_passkeys)
+                  TextButton(
+                    style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm),
+                    onPressed: busy ? null : _addPasskey,
+                    child: Text(_busy == 'passkey:add' ? 'Waiting for your passkey…' : 'Add a passkey'),
+                  ),
+              ],
+              items: [
+                for (final passkey in passkeys)
+                  _item(
+                    'passkey:${passkey.id}',
+                    title: passkey.name,
+                    meta: [
+                      passkey.synced ? 'Synced to your devices' : 'On this device only',
+                      'added ${_when(passkey.createdAt)}',
+                      if (passkey.lastUsedAt case final used?) 'last used ${_when(used)}',
+                    ].join(' · '),
+                    what: '“${passkey.name}” wasn’t removed',
+                    remove: (token) => removePasskey(_account.api, passkey.id, token),
+                    removed: 'Removed “${passkey.name}”. It no longer signs you in.',
+                  ),
+              ],
+            ),
+            _Method(
+              icon: const GoogleMark(),
+              title: 'Google',
+              detail: google.isEmpty ? 'Sign in with your Google account, without a password.' : 'Continue with Google signs you in.',
+              actions: [
+                TextButton(
+                  style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm),
+                  onPressed: busy ? null : _connectGoogle,
+                  child: Text(switch (_busy) {
+                    'google:add' => 'Waiting for Google…',
+                    _ when google.isEmpty => 'Connect Google',
+                    _ => 'Connect another',
+                  }),
+                ),
+                if (_busy == 'google:add' && !kIsWeb) _quiet('Cancel', () => _waiting?.cancel()),
+              ],
+              items: [
+                for (final account in google)
+                  _item(
+                    'google:${account.sub}',
+                    title: account.email,
+                    meta: 'Google account',
+                    what: '${account.email} wasn’t removed',
+                    remove: (token) => disconnectGoogle(_account.api, account.sub, token),
+                    removed: '${account.email} no longer signs you in.',
+                  ),
+              ],
+            ),
+            _Method(
+              icon: const GlyphIcon(Glyphs.lock, size: 20, color: brand.fg),
+              title: 'Password',
+              detail: switch (methods?.hasPassword) {
+                null => 'Sign in with your email and a password.',
+                true => 'Sign in with your email and password. To change it, we email you a link.',
+                false => 'No password yet. We’ll email you a link to set one.',
+              },
+              actions: [
+                if (methods != null && _confirming != 'password')
+                  TextButton(
+                    style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm),
+                    onPressed: busy ? null : () => _emailLink(methods),
+                    child: Text(switch (_busy) {
+                      'password:link' => 'Sending…',
+                      _ when methods.hasPassword => 'Change password',
+                      _ => 'Set a password',
+                    }),
+                  ),
+                if (methods?.hasPassword ?? false)
+                  ..._removal(
+                    'password',
+                    name: 'password',
+                    what: 'Your password wasn’t removed',
+                    remove: (token) => removePassword(_account.api, token),
+                    removed: 'Password removed. Sign in with Google or a passkey.',
+                  ),
+              ],
+            ),
+          ]),
+        if (methods != null) ...[
+          const SizedBox(height: 10),
+          Text(
+            'Every way here signs in to ${methods.email}, on every device.',
+            style: text.bodySmall!.copyWith(color: brand.fgSoft, fontSize: 13.5),
+          ),
+        ],
+      ]),
+    );
+  }
+
+  /// A passkey or a Google account, under its way in.
+  Widget _item(
+    String key, {
+    required String title,
+    required String meta,
+    required String what,
+    required Future<void> Function(CancellationToken) remove,
+    required String removed,
+  }) {
+    final text = Theme.of(context).textTheme;
+    return DecoratedBox(
+      decoration: BoxDecoration(color: brand.paper, borderRadius: BorderRadius.circular(12)),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 8, 6, 8),
+        child: Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 12,
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(title, style: text.titleMedium!.copyWith(fontSize: 15), maxLines: 1, overflow: TextOverflow.ellipsis),
+                const SizedBox(height: 2),
+                Text(meta, style: text.bodySmall!.copyWith(color: brand.fgSoft, fontSize: 13)),
+              ]),
+            ),
+            Row(mainAxisSize: MainAxisSize.min, children: _removal(key, name: title, what: what, remove: remove, removed: removed)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Remove, which asks first in its own place: Remove again, or Cancel.
+  /// Read aloud with the [name] of what goes.
+  List<Widget> _removal(
+    String key, {
+    required String name,
+    required String what,
+    required Future<void> Function(CancellationToken) remove,
+    required String removed,
+  }) {
+    final removing = _busy == key;
+    if (_confirming != key && !removing) {
+      return [
+        TextButton.icon(
+          style: _plain,
+          onPressed: _busy != null ? null : () => setState(() => _confirming = key),
+          icon: const GlyphIcon(Glyphs.trash, size: 16),
+          label: Text('Remove', semanticsLabel: 'Remove $name'),
+        ),
+      ];
+    }
+    return [
+      TextButton(
+        style: _danger,
+        onPressed: removing ? null : () => unawaited(_run(key, what, remove, () => removed)),
+        child: Text(removing ? 'Removing…' : 'Remove', semanticsLabel: removing ? null : 'Yes, remove $name'),
+      ),
+      if (!removing) ...[
+        const SizedBox(width: 4),
+        _quiet('Cancel', () => setState(() => _confirming = null)),
+      ],
+    ];
+  }
+
+  Widget _quiet(String label, VoidCallback onPressed) => TextButton(style: _plain, onPressed: onPressed, child: Text(label));
+}
+
+/// Added today, yesterday, Tuesday, Nov 3.
+String _when(String date) {
+  final at = DateTime.tryParse(date);
+  if (at == null) return 'some time ago';
+  final said = spokenDate(at);
+  return said == 'Today' || said == 'Yesterday' ? said.toLowerCase() : said;
+}
+
+/// A button with no ground until it is pointed at.
+final _plain = brand.button(brand.Tone.quiet, brand.ButtonSize.sm).copyWith(
+  padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 12)),
+  backgroundColor: WidgetStateProperty.fromMap({
+    WidgetState.hovered | WidgetState.focused | WidgetState.pressed: brand.paperDeep,
+    WidgetState.any: Colors.transparent,
+  }),
+  foregroundColor: WidgetStateProperty.fromMap({
+    WidgetState.disabled: brand.fgSoft.withValues(alpha: 0.5),
+    WidgetState.any: brand.fgSoft,
+  }),
+  iconColor: WidgetStateProperty.fromMap({
+    WidgetState.disabled: brand.fgSoft.withValues(alpha: 0.5),
+    WidgetState.any: brand.fgSoft,
+  }),
+);
+
+/// The second Remove, which does it.
+final _danger = brand.button(brand.Tone.ink, brand.ButtonSize.sm).copyWith(
+  padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 14)),
+  backgroundColor: WidgetStateProperty.fromMap({
+    WidgetState.disabled: brand.danger.withValues(alpha: 0.6),
+    WidgetState.hovered: const Color(0xFFBD3B33),
+    WidgetState.any: brand.danger,
+  }),
+  foregroundColor: const WidgetStatePropertyAll(brand.white),
+);
+
+/// A way to sign in: what it is, what to do about it, and what there is of it.
+final class _Method extends StatelessWidget {
+  const _Method({required this.icon, required this.title, required this.detail, this.actions = const [], this.items = const []});
+  final Widget icon;
+  final String title;
+  final String detail;
+  final List<Widget> actions;
+  final List<Widget> items;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final buttons = Wrap(spacing: 4, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: actions);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final narrow = constraints.maxWidth < _narrow;
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(14, 14, 10, 14),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Row(children: [
+              Container(
+                width: 40,
+                height: 40,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(color: brand.paper, borderRadius: BorderRadius.circular(12)),
+                child: icon,
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(title, style: text.titleMedium!.copyWith(fontSize: 15)),
+                  const SizedBox(height: 3),
+                  Text(detail, style: text.bodySmall!.copyWith(color: brand.fgSoft, fontSize: 13.5)),
+                ]),
+              ),
+              if (!narrow && actions.isNotEmpty) ...[const SizedBox(width: 16), buttons],
+            ]),
+            if (narrow && actions.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 12), child: buttons),
+            for (final item in items) Padding(padding: EdgeInsets.only(top: 10, left: narrow ? 0 : 54), child: item),
+          ]),
+        );
+      },
+    );
+  }
+}
+
+/// What the panel last did, or couldn't, said aloud too.
+final class _Message extends StatelessWidget {
+  const _Message(this.said);
+  final _Said said;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    liveRegion: true,
+    child: DecoratedBox(
+      decoration: BoxDecoration(
+        color: said.ok ? const Color(0xFFE9F3EA) : brand.danger.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          if (said.ok) ...[
+            const Padding(padding: EdgeInsets.only(top: 1), child: GlyphIcon(Glyphs.check, size: 18, color: brand.ok)),
+            const SizedBox(width: 10),
+          ],
+          Expanded(
+            child: Text(
+              said.text,
+              style: Theme.of(context).textTheme.bodySmall!.copyWith(
+                fontSize: 14,
+                color: said.ok ? brand.ok : const Color(0xFF9E2F28),
+              ),
+            ),
+          ),
+        ]),
+      ),
+    ),
+  );
+}

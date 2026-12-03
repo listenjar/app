@@ -1,22 +1,44 @@
 import 'package:flutter/foundation.dart';
 
 /// Everything the app needs to know about its environment: where the
-/// Listenjar API (public.yaml) is, and the website it signs in through.
+/// Listenjar API (public.yaml) is, the website it signs in through, and where
+/// the podcasts Listenjar hosts have their feeds (links.dart's addresses).
 /// Besides these the app reaches only podcast hosts, Apple's podcast
 /// directory, YouTube, to count its use [currentAnalytics], and for its own
 /// patches Shorebird (patches.dart; README.md): no tracing or crash reports.
-typedef Config = ({Uri api, Uri web});
+typedef Config = ({Uri api, Uri web, Uri rss});
 
 /// Release and profile builds.
-final prodConfig = (api: Uri.parse('https://api.listenjar.com'), web: Uri.parse('https://listenjar.com'));
+final prodConfig = (
+  api: Uri.parse('https://api.listenjar.com'),
+  web: Uri.parse('https://listenjar.com'),
+  rss: Uri.parse('https://rss.listenjar.com'),
+);
 
-/// Debug builds: the backend's and the website's local dev servers
-/// (`moon run dev` in the listenjar monorepo).
-final devConfig = (api: Uri.parse('http://localhost:8787'), web: Uri.parse('http://localhost:3000'));
+/// Debug builds: the backend's and the website's local dev servers, and the
+/// backend's RSS through cloudflare-cache (`moon run dev` in the listenjar
+/// monorepo; its RSS_PUBLIC_URL).
+final devConfig = (
+  api: Uri.parse('http://localhost:8787'),
+  web: Uri.parse('http://localhost:3000'),
+  rss: Uri.parse('http://localhost:8085/rss'),
+);
 
 // The same switch as the token's storage (signin.dart), [appScheme] and each
 // platform's app ID: a debug build is a separate app from a release.
-Config currentConfig() => kDebugMode ? devConfig : prodConfig;
+Config currentConfig() {
+  // A build told where its servers are: a release build of the web app against
+  // the local dev servers, say (`--dart-define=LISTENJAR_API=http://localhost:8787`).
+  const api = String.fromEnvironment('LISTENJAR_API');
+  const web = String.fromEnvironment('LISTENJAR_WEB');
+  const rss = String.fromEnvironment('LISTENJAR_RSS');
+  final config = kDebugMode ? devConfig : prodConfig;
+  return (
+    api: api.isEmpty ? config.api : Uri.parse(api),
+    web: web.isEmpty ? config.web : Uri.parse(web),
+    rss: rss.isEmpty ? config.rss : Uri.parse(rss),
+  );
+}
 
 /// The duckfunnel (duckfunnel.yaml) that counts the app's use
 /// (analytics.dart), and the client it's counted as.

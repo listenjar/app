@@ -2,7 +2,29 @@
 // (apps/web/src/lib/youtube.ts in the listenjar monorepo): a video, a playlist
 // or a channel, rewritten to its canonical https form. A channel's may lead
 // to one of its tabs.
+//
+// And the app's own addresses, at app.listenjar.com, where it runs in a
+// browser: what a link shared from the app is, so it opens for anyone with
+// nothing installed, and what that browser's address bar says. The installed
+// apps open the same paths at their own scheme, listenjar://podcasts/… (the
+// first segment where a link's host would be). They are listenjar.com's
+// (apps/web's podcast pages) wherever listenjar.com has the page, so one path
+// names one show on both:
+//
+//   /podcasts/youtube/channel/UC…          a YouTube channel (…/shorts: a tab of it)
+//   /podcasts/youtube/playlist/PL…         a YouTube playlist
+//   /podcasts/youtube/video/dQw4w9WgXcQ    a YouTube video
+//   /podcasts/<title slug>-<feed id>       a podcast Listenjar hosts, of a listener's own
+//   /podcasts/feed/feeds.megaphone.fm/abc  any other podcast, by its feed: https://feeds.megaphone.fm/abc
+//   /podcasts/feed/http:/example.com/rss   a feed that isn't https
+//
+// `?episode=<guid>` is one of a podcast's episodes, by its guid in the feed;
+// a YouTube video is its own address. The sections are /, /library,
+// /search, /up-next, /downloads and /settings (shell.dart).
+import 'package:flutter/foundation.dart' show kIsWeb;
+
 import 'backend/api.dart' show SourceKind;
+import 'config.dart' show appScheme, currentConfig;
 
 /// The tabs of a channel's page, in their order: what YouTube's own call in
 /// links ([slug]) and the app calls them ([label]). YouTube keeps a channel's
@@ -35,6 +57,9 @@ final class YouTubeLink {
   /// The tab of a channel's page it leads to; null for the page itself.
   final ChannelTab? tab;
 }
+
+/// Where the app runs in a browser.
+const appHost = 'app.listenjar.com';
 
 const _hosts = {'youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com', 'youtu.be'};
 final _videoId = RegExp(r'^[\w-]{11}$');
@@ -130,6 +155,179 @@ String canonicalSourceUrl(String url) {
     path: path,
     fragment: null,
   ).removeFragment().toString();
+}
+
+// The app's own addresses.
+
+/// The feed of the podcast Listenjar hosts as [id], a listener's own, which
+/// anyone with its address may follow: at rss.listenjar.com (config.dart).
+Uri hostedFeed(String id) {
+  final rss = currentConfig().rss;
+  return rss.replace(path: '${rss.path.replaceFirst(RegExp(r'/$'), '')}/$id.xml');
+}
+
+/// The hosted feed's id in [feedUrl], if it's one.
+String? hostedFeedId(String feedUrl) {
+  final prefix = hostedFeed('').toString().replaceFirst(RegExp(r'\.xml$'), '');
+  if (!feedUrl.startsWith(prefix)) return null;
+  return RegExp(r'^([0-9a-z]{12})\.xml$').firstMatch(feedUrl.substring(prefix.length))?.group(1);
+}
+
+/// The sections' addresses (shell.dart's Section).
+const appSections = {'/', '/library', '/search', '/up-next', '/downloads', '/settings'};
+
+/// What one of the app's addresses names.
+sealed class AppAddress {
+  const AppAddress();
+}
+
+/// A section, by its path (`/library`).
+final class SectionAddress extends AppAddress {
+  const SectionAddress(this.path);
+  final String path;
+}
+
+/// A YouTube video, playlist or channel, on a tab of the channel's page if
+/// the link says.
+final class YouTubeAddress extends AppAddress {
+  const YouTubeAddress(this.link);
+  final YouTubeLink link;
+}
+
+/// A podcast by its [feed], at its [episode] if one, by guid; a feed
+/// Listenjar hosts says its id too.
+final class PodcastAddress extends AppAddress {
+  const PodcastAddress(this.feed, {this.hostedId, this.episode});
+  final Uri feed;
+
+  /// The Listenjar feed it is, for a listener's own podcast.
+  final String? hostedId;
+  final String? episode;
+}
+
+/// Where the app is in a browser: the page's own origin when it is the one
+/// there (a build against local servers says its own, not production's),
+/// app.listenjar.com from the installed apps.
+String get _appOrigin => kIsWeb ? Uri.base.origin : 'https://$appHost';
+
+/// The link to [path], an address in the app, for anyone to open.
+String appUrl(String path) => '$_appOrigin$path';
+
+/// [path] with `?episode=`[episode], if one.
+String _at(String path, String? episode) =>
+  episode == null ? path : '$path?${Uri(queryParameters: {'episode': episode}).query}';
+
+/// The address of the YouTube video, playlist or channel [link], on its tab
+/// if it leads to one.
+String youtubeAddress(YouTubeLink link) => [
+  '/podcasts/youtube/${link.kind.name}/${Uri.encodeComponent(link.id)}',
+  if (link.tab case final tab?) '/${tab.slug}',
+].join();
+
+/// The address of the podcast whose feed is at [feedUrl], at its [episode]
+/// if one: the feed's own address after `https://`, so it reads as what it is.
+String feedAddress(String feedUrl, {String? episode}) {
+  final feed = feedUrl.trim();
+  final secure = !feed.toLowerCase().startsWith('http://');
+  final rest = feed.replaceFirst(RegExp(r'^https?://', caseSensitive: false), '');
+  return _at(Uri(pathSegments: ['podcasts', 'feed', if (!secure) 'http:', ...rest.split('/')]).toString().replaceFirst(RegExp('^(?!/)'), '/'), episode);
+}
+
+/// The address of the podcast Listenjar hosts as feed [id], called [title],
+/// at its [episode] if one: listenjar.com's for its page.
+String hostedAddress(String id, String title, {String? episode}) {
+  final slug = slugify(title);
+  return _at('/podcasts/${slug.isEmpty ? id : '$slug-$id'}', episode);
+}
+
+/// What the app's address [url] names, its path and query read: null for
+/// one that names nothing here.
+AppAddress? parseAppAddress(Uri url) {
+  final parts = url.pathSegments.where((p) => p.isNotEmpty).toList();
+  final episode = switch (url.queryParameters['episode']) {
+    final guid? when guid.isNotEmpty => guid,
+    _ => null,
+  };
+  if (parts.isEmpty) return const SectionAddress('/');
+  if (parts.first != 'podcasts') {
+    return parts.length == 1 && appSections.contains('/${parts.first}') ? SectionAddress('/${parts.first}') : null;
+  }
+  return switch (parts.skip(1).toList()) {
+    ['youtube', final kind, final id, ...final tab] when tab.length <= 1 => switch (parseYouTubeLink(switch (kind) {
+      'video' => 'https://www.youtube.com/watch?v=$id',
+      'playlist' => 'https://www.youtube.com/playlist?list=$id',
+      'channel' when id.startsWith('@') => 'https://www.youtube.com/$id/${tab.firstOrNull ?? ''}',
+      'channel' => 'https://www.youtube.com/channel/$id/${tab.firstOrNull ?? ''}',
+      _ => '',
+    })) {
+      final link? => YouTubeAddress(link),
+      null => null,
+    },
+    ['feed', final first, ...final rest] => switch (Uri.tryParse(
+      first == 'http:' ? 'http://${rest.join('/')}' : 'https://${[first, ...rest].join('/')}',
+    )) {
+      final feed? when feed.host.isNotEmpty => PodcastAddress(feed, episode: episode),
+      _ => null,
+    },
+    [final segment] => switch (_hostedId.firstMatch(segment)?.group(1)) {
+      final id? => PodcastAddress(hostedFeed(id), hostedId: id, episode: episode),
+      null => null,
+    },
+    _ => null,
+  };
+}
+
+/// A hosted feed's id at the end of its page's segment, `<slug>-<id>` or
+/// `<id>`: 12 of Crockford's base32 (apps/web's podcastUrl.ts).
+final _hostedId = RegExp(r'^(?:[a-z0-9-]*-)?([0-9abcdefghjkmnpqrstvwxyz]{12})$');
+
+/// The app's address in [input]: a link to app.listenjar.com (in a browser,
+/// to the page's own origin too), or the same path at the installed apps'
+/// scheme, `listenjar://podcasts/youtube/video/…`; null for any other link,
+/// `listenjar://open?url=…` and the sign-in one among them.
+AppAddress? parseAppLink(String input) {
+  final text = input.trim();
+  if (Uri.tryParse(text) case final link? when link.scheme == appScheme) {
+    return parseAppAddress(Uri(
+      pathSegments: [if (link.host.isNotEmpty) link.host, ...link.pathSegments],
+      queryParameters: link.hasQuery ? link.queryParameters : null,
+    ));
+  }
+  final url = Uri.tryParse(RegExp(r'^https?://', caseSensitive: false).hasMatch(text) ? text : 'https://$text');
+  if (url == null || url.host.isEmpty || url.host.toLowerCase() != appHost && url.origin != _appOrigin) return null;
+  return parseAppAddress(url);
+}
+
+// Russian titles read as Latin in an address, not as percent escapes; so do
+// Latin letters with marks.
+const _latin = {
+  'а': 'a', 'б': 'b', 'в': 'v', 'г': 'g', 'д': 'd', 'е': 'e', 'ё': 'e', 'ж': 'zh', 'з': 'z', 'и': 'i', 'й': 'y',
+  'к': 'k', 'л': 'l', 'м': 'm', 'н': 'n', 'о': 'o', 'п': 'p', 'р': 'r', 'с': 's', 'т': 't', 'у': 'u', 'ф': 'f',
+  'х': 'kh', 'ц': 'ts', 'ч': 'ch', 'ш': 'sh', 'щ': 'shch', 'ъ': '', 'ы': 'y', 'ь': '', 'э': 'e', 'ю': 'yu', 'я': 'ya',
+  'à': 'a', 'á': 'a', 'â': 'a', 'ã': 'a', 'ä': 'a', 'å': 'a', 'æ': 'ae', 'ç': 'c', 'è': 'e', 'é': 'e', 'ê': 'e',
+  'ë': 'e', 'ì': 'i', 'í': 'i', 'î': 'i', 'ï': 'i', 'ñ': 'n', 'ò': 'o', 'ó': 'o', 'ô': 'o', 'õ': 'o', 'ö': 'o',
+  'ø': 'o', 'œ': 'oe', 'ß': 'ss', 'ù': 'u', 'ú': 'u', 'û': 'u', 'ü': 'u', 'ý': 'y', 'ÿ': 'y',
+};
+
+/// A title's slug, as listenjar.com makes it (apps/web's podcastUrl.ts):
+/// lowercase ASCII words joined by hyphens, up to 60 characters, maybe
+/// empty. Only people read it: the id after it finds the show.
+String slugify(String title) {
+  final words = title
+    .toLowerCase()
+    .split('')
+    .map((char) => _latin[char] ?? char)
+    .join()
+    .split(RegExp('[^a-z0-9]+'))
+    .where((word) => word.isNotEmpty)
+    .toList();
+  var slug = '';
+  for (final word in words) {
+    final next = slug.isEmpty ? word : '$slug-$word';
+    if (next.length > 60) break;
+    slug = next;
+  }
+  return slug.isNotEmpty ? slug : (words.firstOrNull ?? '').substring(0, (words.firstOrNull ?? '').length.clamp(0, 60));
 }
 
 String kindLabel(SourceKind kind) => switch (kind) {

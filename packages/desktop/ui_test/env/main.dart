@@ -1,26 +1,23 @@
-// The one process UI tests run in (`moon run app:ui-test`): it serves a
-// single Listenjar backend (mock_backend.dart), duckfunnel
-// (mock_duckfunnel.dart), podcast host (podcast_host.dart) and YouTube
-// (youtube.dart), then runs the command
-// after `--` with the way to them in its environment (addresses.dart). Every
-// test, however many run at once, talks to these and to nothing else, and is
-// kept from the others by what it names its own (its account's email, its
-// shows). The command runs in UTC and en_US, whatever this machine's, and
-// keeps everything in a directory that goes with the run.
+// The one process UI tests run in (`moon run app:ui-test`): it runs a single
+// Listenjar backend, duckfunnel, podcast host and YouTube, the monorepo's
+// mock-servers (mocks.dart), then runs the command after `--` with the way to
+// them in its environment (addresses.dart). Every test, however many run at
+// once, talks to these and to nothing else, and is kept from the others by
+// what it names its own (its account's email, its shows). The command runs in
+// UTC and en_US, whatever this machine's, and keeps everything in a directory
+// that goes with the run.
 //
 //   dart ui_test/env/main.dart -- flutter test ui_test
 //
 // Exits as the command does, or with 1 when a test asked the backend, the
-// duckfunnel or the podcast host for something it doesn't have. One at a time in a checkout: flutter test rewrites
-// build/native_assets, which another run may be loading, so a second run
-// waits for the first.
+// duckfunnel or the podcast host for something it doesn't have. One at a
+// time in a checkout: flutter test rewrites build/native_assets, which another
+// run may be loading, so a second run waits for the first.
 import 'dart:async';
 import 'dart:io';
 
 import 'addresses.dart';
-import 'mock_backend.dart';
-import 'mock_duckfunnel.dart';
-import 'podcast_host.dart';
+import 'mocks.dart';
 import 'youtube.dart';
 
 Future<void> main(List<String> args) async {
@@ -34,24 +31,30 @@ Future<void> main(List<String> args) async {
   final lock = await File('build/ui-test.lock').create(recursive: true).then((f) => f.open(mode: FileMode.append));
   await lock.lock(FileLock.blockingExclusive);
 
-  final unknown = <String>[];
   final home = await Directory.systemTemp.createTemp('listenjar-ui-test');
-  final servers = {
-    Address.backend: await serveBackend(unknown),
-    Address.podcasts: await servePodcasts(unknown),
-    Address.duckfunnel: await serveDuckfunnel(unknown),
-  };
+  final started = <Future<Object>>[
+    startMock('listenjar-api-mock', 'LISTENJAR_API_MOCK_ADDRESS'),
+    startMock('podcast-host-mock', 'PODCAST_HOST_MOCK_ADDRESS'),
+    startMock('duckfunnel-mock', 'DUCKFUNNEL_MOCK_ADDRESS'),
+    startYouTube(home),
+  ];
+  // Whichever started, stopped after, even when another didn't.
+  final running = [
+    for (final each in started) each.then<Object?>((mock) => mock, onError: (Object _) => null),
+  ];
   var code = 1;
-  YouTube? youtube;
+  final unknown = <String>[];
   try {
-    youtube = await startYouTube(home);
+    final [backend as Mock, podcasts as Mock, duckfunnel as Mock, youtube as YouTube] = await Future.wait(started);
     final command = await Process.start(
       executable,
       arguments,
       mode: ProcessStartMode.inheritStdio,
       environment: {
-        for (final MapEntry(key: address, value: server) in servers.entries) address.variable: '${server.port}',
-        Address.youtube.variable: '${youtube.port}',
+        Address.backend.variable: '${backend.port}',
+        Address.podcasts.variable: '${podcasts.port}',
+        Address.duckfunnel.variable: '${duckfunnel.port}',
+        Address.youtube.variable: '${youtube.mock.port}',
         youtubeCaVariable: youtube.ca.path,
         homeVariable: home.path,
         'TZ': 'UTC',
@@ -69,15 +72,22 @@ Future<void> main(List<String> args) async {
     for (final signal in signals) {
       unawaited(signal.cancel());
     }
+    for (final mock in [backend, podcasts, duckfunnel]) {
+      unknown.addAll(await unknownTo(mock));
+    }
   } finally {
-    if (youtube != null) await stopYouTube(youtube);
-    for (final server in servers.values) {
-      await server.close(force: true);
+    for (final each in await Future.wait(running)) {
+      switch (each) {
+        case final Mock mock:
+          await stopMock(mock);
+        case (mock: final Mock mock, ca: _):
+          await stopMock(mock);
+      }
     }
     await home.delete(recursive: true);
   }
   if (unknown.isNotEmpty) {
-    stderr.writeln('UI tests asked for what ui_test/env’s mocks don’t have; add it there:');
+    stderr.writeln('UI tests asked for what packages/mock-servers’ mocks don’t have; add it there:');
     for (final what in unknown.toSet()) {
       stderr.writeln('  $what');
     }

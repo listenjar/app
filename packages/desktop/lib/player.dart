@@ -8,26 +8,29 @@
 // keyboard next/previous skip within the episode by default, like most
 // podcast players. No widgets here.
 import 'dart:async';
-import 'dart:io';
+import 'dart:io' hide Platform;
 
 import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
 import 'package:cancellation_token/cancellation_token.dart';
 import 'package:flutter/foundation.dart';
 
-import 'android_app.g.dart' as android;
+import 'android_calls.dart' if (dart.library.js_interop) 'android_calls_web.dart';
 import 'chapters.dart';
 import 'downloads.dart';
 import 'library.dart';
+import 'local_file.dart' if (dart.library.js_interop) 'local_file_web.dart';
 import 'log.dart';
 import 'media_chapters.dart';
 import 'net.dart' show closeIdle;
+import 'os.dart';
+import 'picture.dart' show playsCodec;
 import 'rss.dart' show Enclosure;
 import 'sound.dart';
 import 'stream_server.dart';
 import 'transfer.dart' as transfer;
 import 'video.dart';
-import 'windows_media.dart';
+import 'windows_media.dart' if (dart.library.js_interop) 'windows_media_web.dart';
 import 'youtube.dart';
 
 final _log = Logger('player');
@@ -107,7 +110,7 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
     final settings = library.settings;
     // The hourly sync's engine may have asked for the player's service before
     // this one; Android's App.java made it wait for this.
-    if (Platform.isAndroid) android.App.playerStarts();
+    if (Platform.isAndroid) androidPlayerStarts();
     try {
       await AudioService.init(
         builder: () => player,
@@ -182,10 +185,16 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
   Object? get error => _error;
   Object? _error;
 
+  /// YouTube refused the episode in a browser, where every listener asks it
+  /// from Listenjar's address: the installed app, which asks from the
+  /// listener's own, is the way to play it.
+  bool get wantsApp => kIsWeb && (_error is SignInRequired || _error is RateLimited || _error is MediaUnavailable);
+
   /// [error] as the listener reads it.
   String? get problem => switch (_error) {
     null => null,
     StateError(:final message) => message,
+    _ when wantsApp => 'YouTube won’t play this in a browser right now. The Listenjar app plays it from your own device.',
     SignInRequired() => 'YouTube wants to confirm you’re not a bot before it plays this. Try again later.',
     RateLimited() => 'YouTube is limiting this device for now. Try again in a few minutes.',
     MediaUnavailable() => 'YouTube refused to stream this video. Try again in a few minutes.',
@@ -704,13 +713,13 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
       // Deleted since, YouTube's.
       pictures = () async => video != null && !await file.exists()
         ? await _youtubePictures(video, token)
-        : [Rendition(local: true, open: (_, _) async => file.uri)];
+        : [Rendition(local: true, open: (_, _) => playable(file, token))];
     } else if (video != null) {
       pictures = () => _youtubePictures(video, token);
     } else {
       pictures = null;
     }
-    if (local != null) return Source(id, local.uri, pictures: pictures);
+    if (local != null) return Source(id, await playable(local, token), pictures: pictures);
     if (id == episode.youtubeId) {
       final playback = await _look(id, token);
       final url = await _streams.serve(
@@ -773,7 +782,7 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
     Future<PictureStream> stream(Playback playback, PictureFormat format) async => (await _youtube.session(token)).picture(playback, format, token);
     return [
       for (final p in playback.pictures)
-        Rendition(
+        if (playsCodec(p.codec)) Rendition(
           width: p.width,
           height: p.height,
           fps: p.fps,

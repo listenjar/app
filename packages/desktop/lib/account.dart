@@ -14,6 +14,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'backend/api.dart';
 import 'config.dart';
+import 'google_return.dart' if (dart.library.js_interop) 'google_return_web.dart';
 import 'signin.dart' hide signInWithGoogle, signInWithPasskey, signInWithPassword, signUp, requestPasswordLink;
 import 'signin.dart' as auth;
 
@@ -75,6 +76,19 @@ final class Account extends ChangeNotifier {
   /// first time.
   SignInMethod? lastSignIn;
 
+  /// What the page came back from Google with, in a browser, where the page
+  /// itself goes there (google_return_web.dart): [restore] finishes it.
+  GoogleReturn? _fromGoogle = takeGoogleReturn();
+
+  /// Whether this start is the page's return from Google: Settings, where it
+  /// left from, says how it went.
+  late final bool cameFromGoogle = _fromGoogle != null;
+
+  /// How connecting a Google account went when the page came back from
+  /// Google for it, with what went wrong if anything did, until Settings'
+  /// sign-in methods say so (sign_in_methods.dart).
+  ({Object? error})? googleConnected;
+
   /// When Stripe's checkout or billing portal was last opened, until the plan
   /// changed: it may change any moment (backend_sync.dart).
   DateTime? stripeOpenedAt;
@@ -114,6 +128,27 @@ final class Account extends ChangeNotifier {
       authError = e;
     }
     restoring = false;
+    notifyListeners();
+    if (_fromGoogle case final back?) {
+      _fromGoogle = null;
+      await _finishGoogle(back);
+    }
+  }
+
+  /// Signs in with what the page came [back] from Google with, or connects
+  /// its Google account to whoever is signed in.
+  Future<void> _finishGoogle(GoogleReturn back) async {
+    if (!back.link) return _signIn(SignInMethod.google, (token) => googleReturnSignIn(api, back, token));
+    try {
+      await googleReturnConnect(api, back, timeout());
+      googleConnected = (error: null);
+    } on CancelledException {
+      if (_life.isCancelled) return;
+      googleConnected = (error: const CancelledException());
+    } catch (e) {
+      _log.info('Connecting Google failed: ${e.runtimeType}');
+      googleConnected = (error: e);
+    }
     notifyListeners();
   }
 
@@ -226,8 +261,10 @@ final class Account extends ChangeNotifier {
   /// Signs in with a passkey from the platform's prompt.
   Future<void> signInWithPasskey() => _signIn(SignInMethod.passkey, (token) => auth.signInWithPasskey(api, token));
 
-  Future<void> signInWithPassword(String email, String password) =>
-    _signIn(SignInMethod.password, (token) => auth.signInWithPassword(api, email, password, token));
+  Future<void> signInWithPassword(String email, String password, {String? turnstileToken}) => _signIn(
+    SignInMethod.password,
+    (token) => auth.signInWithPassword(api, email, password, token, turnstileToken: turnstileToken),
+  );
 
   /// Emails a sign-up link, with Turnstile's [turnstileToken]; false when
   /// the address or password won't do.

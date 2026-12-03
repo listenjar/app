@@ -33,7 +33,7 @@ import 'dart:convert';
 
 import 'package:cancellation_token/cancellation_token.dart';
 import 'package:logging/logging.dart';
-import 'package:sqlite3/sqlite3.dart';
+import 'db.dart';
 
 import 'account.dart';
 import 'backend/api.dart';

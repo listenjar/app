@@ -66,6 +66,24 @@ tasks:
     outputs: [packages/youtubei/native/scripts.g.c]
     options:
       cache: true
+  scripts-web:
+    description: >-
+      Copy the scripts the web app's YouTube.js worker runs (worker.js, host.js, the bundle,
+      bindings.js) into packages/desktop/web/youtubei/, where Flutter serves them beside the app
+      (packages/youtubei/lib/src/engine_web.dart).
+    deps: [~:bundle]
+    script: |-
+      set -euo pipefail
+      mkdir -p packages/desktop/web/youtubei
+      cp packages/youtubei/native/{worker,host,bindings,youtubejs}.js packages/desktop/web/youtubei/
+    inputs:
+      - packages/youtubei/native/worker.js
+      - packages/youtubei/native/host.js
+      - packages/youtubei/native/bindings.js
+      - packages/youtubei/native/youtubejs.js
+    outputs: [packages/desktop/web/youtubei/**/*]
+    options:
+      cache: true
   # QuickJS prebuilt per target into packages/youtubei/native/engine/, which
   # youtubei's build hook links instead of compiling QuickJS on every build
   # (hook/engine.dart). Cached on QuickJS's sources, in the cache every
@@ -100,6 +118,49 @@ tasks:
       cache: true
       os: linux
       outputStyle: buffer-only-failure
+  sqlite-wasm:
+    description: >-
+      Download SQLite's WebAssembly build for the web app, the one package:sqlite3's release of the
+      version pubspec.lock has publishes, into packages/desktop/web/sqlite3.wasm, where Flutter
+      serves it beside the app (lib/db_web.dart).
+    inputs: [pubspec.lock]
+    outputs: [packages/desktop/web/sqlite3.wasm]
+    # A new sqlite3 version needs its own sqlite3.wasm: update both lines together.
+    script: |-
+      set -euo pipefail
+      version=3.9.2
+      sha256=e7451780e78c56ff864fe9317a0fbcd6aeb2e8de3beba7f5efd963202f7ec3d9
+      locked=$(awk '/^  sqlite3:$/ {found=1} found && /version:/ {gsub(/"/, "", $2); print $2; exit}' pubspec.lock)
+      if [[ $locked != "$version" ]]; then
+        echo "pubspec.lock has sqlite3 $locked, this task sqlite3.wasm $version: update moon.yml's sqlite-wasm" >&2
+        exit 1
+      fi
+      out=packages/desktop/web/sqlite3.wasm
+      curl -sSL --fail -o "$out.part" "https://github.com/simolus3/sqlite3.dart/releases/download/sqlite3-$version/sqlite3.wasm"
+      echo "$sha256  $out.part" | shasum -a 256 -c - >/dev/null
+      mv "$out.part" "$out"
+    options:
+      cache: true
+  tunnel-client:
+    description: >-
+      Download libcurl.js (LGPL-3.0-or-later; curl, mbedTLS and a Wisp client as WebAssembly) for
+      the web app, from its npm release, into packages/desktop/web/, where Flutter serves it
+      beside the app: it speaks TLS and HTTP in the browser over the backend's tunnel
+      (lib/web/http.dart). Served as its own files, never compiled into the app.
+    inputs: [moon.yml]
+    outputs: [packages/desktop/web/libcurl.mjs, packages/desktop/web/libcurl.wasm]
+    script: |-
+      set -euo pipefail
+      version=0.7.5
+      sha256=6c3b43241ef36571cee908d31992d5eca4e44663628d4e8437680725399e23bc
+      tmp=$(mktemp -d)
+      trap 'rm -rf "$tmp"' EXIT
+      curl -sSL --fail -o "$tmp/libcurl.tgz" "https://registry.npmjs.org/libcurl.js/-/libcurl.js-$version.tgz"
+      echo "$sha256  $tmp/libcurl.tgz" | shasum -a 256 -c - >/dev/null
+      tar -xzf "$tmp/libcurl.tgz" -C "$tmp" package/libcurl.mjs package/libcurl.wasm
+      mv "$tmp/package/libcurl.mjs" "$tmp/package/libcurl.wasm" packages/desktop/web/
+    options:
+      cache: true
   codegen:
     description: >-
       Generate with oasmith the Dart clients in packages/desktop/lib/backend, of the API, from
@@ -274,9 +335,10 @@ tasks:
   ui-test:
     description: >-
       Run the UI tests (packages/desktop/ui_test) headless on macOS, inside the test env
-      (ui_test/env): the app against one mock each of Listenjar's API, YouTube and a podcast host,
-      with nothing else running and no internet (DEVELOPMENT.md's UI tests). Arguments after `--`
-      go to flutter test in place of every test.
+      (ui_test/env): the app against one mock each of Listenjar's API, its duckfunnel, YouTube and
+      a podcast host, the monorepo's packages/mock-servers, with nothing else running and no
+      internet (DEVELOPMENT.md's UI tests). Arguments after `--` go to flutter test in place of
+      every test.
     deps:
       - ~:codegen
       - ~:scripts
@@ -295,8 +357,8 @@ tasks:
     inputs:
       - "@group(sources)"
       - packages/desktop/ui_test/**/*
-      - /packages/mock-servers/youtube-web-mock/**/*.go
-      - /packages/mock-servers/youtube-web-mock/go.*
+      - /packages/mock-servers/{youtube-web-mock,listenjar-api-mock,duckfunnel-mock,podcast-host-mock}/**/*.go
+      - /packages/mock-servers/{youtube-web-mock,listenjar-api-mock,duckfunnel-mock,podcast-host-mock}/go.*
     options:
       cache: true
       runInCI: false

@@ -5,13 +5,14 @@
 // types. No widgets here.
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
+import 'dart:io' hide Platform;
 
 import 'package:cancellation_token/cancellation_token.dart';
 import 'package:logging/logging.dart';
 
 import 'links.dart' show ApplePodcastsLink, canonicalSourceUrl;
 import 'net.dart' as net;
+import 'os.dart';
 import 'rss.dart' show userAgent;
 
 final _log = Logger('directory');

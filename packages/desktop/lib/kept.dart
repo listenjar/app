@@ -4,11 +4,13 @@
 // Debug builds use files in the app's support directory instead: each rebuild
 // is signed afresh, so the Keychain would ask for the login password on every
 // run to hand an item to the "new" app.
-import 'dart:io';
+import 'dart:io' hide Platform;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path_provider/path_provider.dart';
+
+import 'os.dart';
 
 // The legacy file-based keychain on macOS needs no Keychain Sharing
 // provisioning, so unsigned and ad-hoc builds can keep things too.
