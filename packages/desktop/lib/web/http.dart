@@ -133,8 +133,12 @@ final class _Request implements HttpClientRequest {
       // "Only if it changed" doesn't go through the tunnel as asked: libcurl.js
       // never answers a request the server answers 304 (it gives the answer a
       // body, which a browser's Response refuses for that status, and the
-      // fetch never settles). So the tunnel asks for the head alone first, and
-      // says 304 itself when it names what the app already has.
+      // fetch never settles), nor a HEAD the server gives a length (it waits
+      // for that many bytes: curl's error 18 when the server ends the
+      // stream, and no answer at all on a connection it keeps). So the tunnel asks
+      // for the whole thing, and when its head names what the app already
+      // has, says 304 itself and lets go of the body, which libcurl.js hands
+      // over only as it's read.
       final ifNoneMatch = headers.value(HttpHeaders.ifNoneMatchHeader);
       final ifModifiedSince = headers.value(HttpHeaders.ifModifiedSinceHeader);
       final conditional = method == 'GET' && !_direct(uri) && (ifNoneMatch != null || ifModifiedSince != null);
@@ -145,27 +149,6 @@ final class _Request implements HttpClientRequest {
           sending.append(name, value);
         }
       });
-      if (conditional) {
-        final head = await (await tunnel())
-          .fetch(
-            '$uri'.toJS,
-            web.RequestInit(method: 'HEAD', headers: sending, signal: _abort.signal, redirect: 'follow', credentials: 'omit'),
-          )
-          .toDart;
-        final unchanged = head.status == HttpStatus.ok &&
-          (ifNoneMatch != null
-            ? head.headers.get(HttpHeaders.etagHeader) == ifNoneMatch
-            : head.headers.get(HttpHeaders.lastModifiedHeader) == ifModifiedSince);
-        if (unchanged) {
-          final same = _answered = _Response(
-            uri,
-            web.Response(null, web.ResponseInit(status: HttpStatus.notModified, headers: head.headers)),
-            _abort,
-          );
-          if (_done.isCompleted) return same.drop();
-          return _done.complete(same);
-        }
-      }
       final body = _body.takeBytes();
       final init = web.RequestInit(
         method: method,
@@ -181,7 +164,16 @@ final class _Request implements HttpClientRequest {
         // a request that names another site.
         referrerPolicy: 'no-referrer',
       );
-      final response = await (_direct(uri) ? web.window.fetch('$uri'.toJS, init) : (await tunnel()).fetch('$uri'.toJS, init)).toDart;
+      var response = await (_direct(uri) ? web.window.fetch('$uri'.toJS, init) : (await tunnel()).fetch('$uri'.toJS, init)).toDart;
+      final unchanged = conditional &&
+        response.status == HttpStatus.ok &&
+        (ifNoneMatch != null
+          ? response.headers.get(HttpHeaders.etagHeader) == ifNoneMatch
+          : response.headers.get(HttpHeaders.lastModifiedHeader) == ifModifiedSince);
+      if (unchanged) {
+        _Response(uri, response, _abort).drop();
+        response = web.Response(null, web.ResponseInit(status: HttpStatus.notModified, headers: response.headers));
+      }
       final answered = _answered = _Response(uri, response, _abort);
       // Aborted while the answer was on its way: nobody will read it.
       if (_done.isCompleted) return answered.drop();
