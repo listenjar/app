@@ -110,6 +110,10 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
 
   /// Each section's pages, and the sidebar show's.
   late final _pages = {for (final s in Section.values) s: _Pages(_frontChanged)};
+
+  /// Pages opened before the first frame, each over its section's own page
+  /// as its stack starts ([_push]).
+  final _starting = <Section, Widget>{};
   late var _showPages = _Pages(_frontChanged);
 
   /// The show the sidebar opened, in front of every section; null while a
@@ -188,6 +192,14 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
     if (router != _router) {
       _router?.onBrowse = null;
       _router = router?..onBrowse = (address) => unawaited(_browse(address));
+      // The address the browser opened the app at, now, before the first
+      // frame: that frame is its page, not Listen Now under its address until
+      // a later one, which a page the browser stops drawing (a tab out of
+      // sight) may never get to.
+      if (router?.pending case final address?) {
+        router!.pending = null;
+        unawaited(_browse(address));
+      }
     }
     _lifecycle;
     final s = Services.of(context);
@@ -246,7 +258,8 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
   }
 
   /// Opens [address], where the browser went: back to its page if a stack
-  /// still has it, the one in front first, or afresh.
+  /// still has it, the one in front first, or afresh. What opens at once
+  /// opens before this returns, the first frame's address before that frame.
   Future<void> _browse(String address) async {
     final named = parseAppAddress(Uri.parse(address)) ?? const SectionAddress('/');
     final to = switch (named) {
@@ -291,7 +304,12 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
           return;
         }
       }
-      await openAppAddress(context, named);
+      if (!openAppAddressNow(context, named)) {
+        // A podcast whose feed comes first, which Opening it… says once the
+        // frame being built is out.
+        await WidgetsBinding.instance.endOfFrame;
+        if (mounted) await openAppAddress(context, named);
+      }
     } finally {
       // Where it opened, in place of the address it was asked for: its
       // canonical spelling, or where the window stayed.
@@ -316,14 +334,6 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
     // left from, says how it went.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && Services.of(context).account.cameFromGoogle) openSettings();
-    });
-    // The address the browser opened the app at.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      if (_router?.pending case final address?) {
-        _router?.pending = null;
-        unawaited(_browse(address));
-      }
     });
     // The macOS menus' items (macos/Runner/AppDelegate.swift). Settings…
     // closes Now Playing and any dialog over the shell first.
@@ -509,6 +519,12 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
       _section = section;
       _sidebarShow = null;
     });
+    // Before the first frame, while the stack isn't there yet: it starts
+    // with the page on its first one, so that frame shows it.
+    if (_navigators[section]!.currentState == null) {
+      _starting[section] = page;
+      return;
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final navigator = _navigators[section]!.currentState;
       if (fresh) navigator?.popUntil((r) => r.isFirst);
@@ -579,7 +595,10 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
           child: Navigator(
             key: _navigators[section],
             observers: [_pages[section]!],
-            onGenerateRoute: (_) => _page(_root(section)),
+            onGenerateInitialRoutes: (_, _) => [
+              _page(_root(section)),
+              if (_starting.remove(section) case final page?) _route(page),
+            ],
           ),
         ),
       if (_sidebarShow case final show?)

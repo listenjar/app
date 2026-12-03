@@ -233,6 +233,28 @@ Future<void> openApplePodcasts(BuildContext context, ApplePodcastsLink link, Uri
 /// podcast of the listener's own on Listenjar opens as theirs; any other is
 /// looked at, as a link to its feed would open it.
 Future<void> openAppAddress(BuildContext context, AppAddress address) async {
+  if (openAppAddressNow(context, address)) return;
+  final PodcastAddress(:feed, :episode) = address as PodcastAddress;
+  final s = Services.of(context);
+  final navigation = Navigation.of(context);
+  final root = Navigator.of(context, rootNavigator: true);
+  _log.info('Opening $feed${episode == null ? '' : ', episode $episode'}');
+  await _guard(context, () async {
+    tell(context, 'Opening it…');
+    final token = CancellationToken().merge(TimeoutCancellationToken(const Duration(minutes: 1)));
+    final show = await s.podcasts.open(feed, token);
+    if (!root.mounted) return;
+    ScaffoldMessenger.maybeOf(root.context)?.hideCurrentSnackBar();
+    navigation.openShow(show.id);
+    openEpisodeOver(root, show, episode);
+  });
+}
+
+/// Opens [address] at once, as [openAppAddress] would, when nothing has to
+/// come first: anything but a podcast this device doesn't have yet, whose
+/// feed does (false). Before the window's first frame too, so that frame is
+/// already the address's page (shell.dart).
+bool openAppAddressNow(BuildContext context, AppAddress address) {
   final s = Services.of(context);
   final navigation = Navigation.of(context);
   final root = Navigator.of(context, rootNavigator: true);
@@ -250,17 +272,12 @@ Future<void> openAppAddress(BuildContext context, AppAddress address) async {
           navigation.openFeed(hostedId);
       }
     case PodcastAddress(:final feed, :final episode):
-      _log.info('Opening $feed${episode == null ? '' : ', episode $episode'}');
-      await _guard(context, () async {
-        if (s.library.podcastByUrl(feed.toString()) == null) tell(context, 'Opening it…');
-        final token = CancellationToken().merge(TimeoutCancellationToken(const Duration(minutes: 1)));
-        final show = await s.podcasts.open(feed, token);
-        if (!root.mounted) return;
-        ScaffoldMessenger.maybeOf(root.context)?.hideCurrentSnackBar();
-        navigation.openShow(show.id);
-        openEpisodeOver(root, show, episode);
-      });
+      final show = s.library.podcastByUrl(feed.toString());
+      if (show == null) return false;
+      navigation.openShow(show.id);
+      openEpisodeOver(root, show, episode);
   }
+  return true;
 }
 
 /// [show]'s episode [guid], if one, in its sheet over the show's page once
