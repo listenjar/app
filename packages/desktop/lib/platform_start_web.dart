@@ -22,6 +22,7 @@ import 'web/http.dart';
 import 'web/human.dart';
 import 'web/opfs.dart' show takeOver;
 import 'web/stream_host.dart';
+import 'human_check.dart';
 import 'web/tunnel.dart';
 
 Future<void> preparePlatform() async {
@@ -62,7 +63,8 @@ final class _Paths extends PathProviderPlatform {
 
 /// A pass for the backend's tunnel (apps/backend's tunnel.ts): the session's,
 /// when there is one, else for Cloudflare's word that a person is here. Kept
-/// for the day it lasts, so a person is asked once a day, not on every visit.
+/// for the two weeks it lasts, so a person is asked once a fortnight, not on
+/// every visit.
 /// The dev backend asks for none.
 Future<TunnelPass?> _tunnelPass() async {
   final api = currentConfig().api;

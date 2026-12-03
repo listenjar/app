@@ -28,6 +28,7 @@ import 'sign_in_form.dart';
 import 'sync.dart';
 import 'theme.dart' as brand;
 import 'ui.dart' show Navigation, Services, syncStamps, tell;
+import 'human_check.dart';
 import 'youtube.dart' show RateLimited, refusedInBrowser, wantsApp;
 
 /// Makes a podcast of the listener's own, named by them, and opens it to
@@ -123,6 +124,8 @@ DateTime? _time(String? date) => date == null ? null : DateTime.tryParse(date);
       return ('Paused: takes a Cloud plan', true);
     case FeedSync(phase: FeedPhase.failed, :final error) when unreachable(error):
       return ('Offline · syncs when you’re back online', false);
+    case FeedSync(phase: FeedPhase.failed, :final error) when notAPerson(error):
+      return (notConfirmed, true);
     case FeedSync(phase: FeedPhase.failed, :final error) when wantsApp(error):
       return (refusedInBrowser, true);
     case FeedSync(phase: FeedPhase.failed, error: RateLimited()):

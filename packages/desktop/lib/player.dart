@@ -32,6 +32,7 @@ import 'stream_server.dart';
 import 'transfer.dart' as transfer;
 import 'video.dart';
 import 'windows_media.dart' if (dart.library.js_interop) 'windows_media_web.dart';
+import 'human_check.dart';
 import 'youtube.dart';
 
 final _log = Logger('player');
@@ -190,6 +191,7 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
   String? get problem => switch (_error) {
     null => null,
     StateError(:final message) => message,
+    final e when notAPerson(e) => notConfirmed,
     final e when wantsApp(e) => refusedInBrowser,
     SignInRequired() => 'YouTube wants to confirm you’re not a bot before it plays this. Try again later.',
     RateLimited() => 'YouTube is limiting this device for now. Try again in a few minutes.',

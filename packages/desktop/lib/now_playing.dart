@@ -21,6 +21,7 @@ import 'sleeve.dart' show Glass;
 import 'theme.dart' as brand;
 import 'ui.dart';
 import 'watch_view.dart';
+import 'human_check.dart';
 import 'youtube.dart' show wantsApp;
 
 /// Opens Now Playing over the window, rising from the mini player.
@@ -761,7 +762,10 @@ final class NowPlaying extends StatelessWidget {
       if (player.problem case final problem?) ...[
         const SizedBox(height: 12),
         Text(problem, textAlign: TextAlign.center, style: Theme.of(context).textTheme.bodySmall!.copyWith(color: brand.dangerOnInk)),
-        if (wantsApp(player.error)) ...[
+        if (notAPerson(player.error)) ...[
+          const SizedBox(height: 10),
+          Center(child: signInInstead(context, onInk: true)),
+        ] else if (wantsApp(player.error)) ...[
           const SizedBox(height: 10),
           Center(child: getTheApp(context, onInk: true)),
         ],

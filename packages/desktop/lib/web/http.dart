@@ -26,6 +26,7 @@ import 'dart:typed_data';
 import 'package:web/web.dart' as web;
 
 import '../config.dart';
+import '../human_check.dart';
 import 'tunnel.dart';
 
 final class BrowserHttp extends HttpOverrides {
@@ -164,7 +165,7 @@ final class _Request implements HttpClientRequest {
         // a request that names another site.
         referrerPolicy: 'no-referrer',
       );
-      var response = await (_direct(uri) ? web.window.fetch('$uri'.toJS, init) : (await tunnel()).fetch('$uri'.toJS, init)).toDart;
+      var response = await (_direct(uri) ? _fetch(uri, init) : (await tunnel()).fetch('$uri'.toJS, init).toDart);
       final unchanged = conditional &&
         response.status == HttpStatus.ok &&
         (ifNoneMatch != null
@@ -190,6 +191,20 @@ final class _Request implements HttpClientRequest {
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// What the browser answers [uri], asked once more after a GET whose
+/// connection failed: one connection carries all of a host's requests at once
+/// (HTTP/2), so when it drops (a slow, flaky way to YouTube's pictures) they
+/// all fail together, and the browser tries none of them again.
+Future<web.Response> _fetch(Uri uri, web.RequestInit init) async {
+  try {
+    return await web.window.fetch('$uri'.toJS, init).toDart;
+  } catch (_) {
+    if (init.method != 'GET' || init.signal!.aborted) rethrow;
+  }
+  await Future<void>.delayed(const Duration(milliseconds: 500));
+  return web.window.fetch('$uri'.toJS, init).toDart;
 }
 
 /// Hosts that answer any origin (`Access-Control-Allow-Origin: *`, checked

@@ -16,6 +16,7 @@ import 'picture.dart';
 import 'player.dart';
 import 'transfer.dart' show network;
 import 'video.dart';
+import 'human_check.dart';
 import 'youtube.dart';
 
 final _log = Logger('watch');
@@ -152,6 +153,7 @@ final class Watch extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Why there's no picture, as the listener reads it.
   String? get problem => _failure == null || !offered ? null : switch (_failure) {
+    final failure when notAPerson(failure) => notConfirmed,
     final failure when wantsApp(failure) => refusedInBrowser,
     SignInRequired() => 'YouTube wants to confirm you’re not a bot before it shows this. The sound plays on.',
     StateError(:final message) => '$message. The sound plays on.',

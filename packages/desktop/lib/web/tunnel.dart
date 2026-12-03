@@ -39,15 +39,6 @@ Future<TunnelPass?> Function() tunnelPass = () async => null;
 /// How long before its pass runs out the tunnel takes another.
 const passSpare = Duration(hours: 1);
 
-/// Cloudflare couldn't say a person is here, so the tunnel has no pass: not a
-/// far host that didn't answer, and said as it is.
-final class HumanCheckFailed implements Exception {
-  const HumanCheckFailed();
-
-  @override
-  String toString() => 'Cloudflare couldn’t confirm you’re a person: sign in, or try again in a minute';
-}
-
 Future<Tunnel>? _opening;
 DateTime? _opened;
 

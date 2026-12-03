@@ -24,6 +24,7 @@ import 'directory.dart';
 import 'downloads.dart';
 import 'feeds.dart';
 import 'free_plan.dart';
+import 'human_check.dart';
 import 'keys.dart' show listenerTypes;
 import 'library.dart';
 import 'links.dart';
@@ -839,24 +840,47 @@ final class EmptyState extends StatelessWidget {
 
 /// A quiet notice of something that went wrong, with what it said; in the
 /// colors of the surface it lands on, paper or ink. One the installed app
-/// wouldn't have ([wantsApp]) says so instead, with the way to it.
+/// wouldn't have ([wantsApp]), or Cloudflare not taking the browser for a
+/// person ([notAPerson]), says so instead, with the way past it.
 Widget problem(BuildContext context, String message, [Object? error]) => Tooltip(
   message: error == null ? '' : '$error',
   child: Builder(builder: (context) {
     final p = brand.Surface.of(context);
-    final app = wantsApp(error);
+    final (said, way) = switch (error) {
+      final e when notAPerson(e) => (notConfirmed, signInInstead(context, onInk: p.onInk)),
+      final e when wantsApp(e) => (refusedInBrowser, getTheApp(context, onInk: p.onInk)),
+      _ => (message, null),
+    };
     return Container(
-      padding: EdgeInsets.fromLTRB(14, app ? 6 : 10, app ? 6 : 14, app ? 6 : 10),
+      padding: EdgeInsets.fromLTRB(14, way != null ? 6 : 10, way != null ? 6 : 14, way != null ? 6 : 10),
       decoration: BoxDecoration(color: p.danger.withValues(alpha: p.onInk ? 0.12 : 0.08), borderRadius: BorderRadius.circular(12)),
       child: Row(children: [
         GlyphIcon(Glyphs.alert, size: 18, color: p.danger),
         const SizedBox(width: 10),
-        Expanded(child: Text(app ? refusedInBrowser : message, style: Theme.of(context).textTheme.bodySmall!.copyWith(color: p.fg))),
-        if (app) ...[const SizedBox(width: 10), getTheApp(context, onInk: p.onInk)],
+        Expanded(child: Text(said, style: Theme.of(context).textTheme.bodySmall!.copyWith(color: p.fg))),
+        if (way != null) ...[const SizedBox(width: 10), way],
       ]),
     );
   }),
 );
+
+/// Settings, whose account panel signs in: a session needs no word from
+/// Cloudflare that a person is here, so it's the way past [notAPerson].
+Widget signInInstead(BuildContext context, {bool onInk = false}) => TextButton(
+  style: brand.button(onInk ? brand.Tone.quietOnInk : brand.Tone.accent, brand.ButtonSize.sm),
+  onPressed: _toSignIn(context),
+  child: const Text('Sign in'),
+);
+
+/// Closes what's over the window (Now Playing, a sheet) for Settings.
+VoidCallback _toSignIn(BuildContext context) {
+  final navigation = Navigation.of(context);
+  final root = Navigator.of(context, rootNavigator: true);
+  return () {
+    root.popUntil((route) => route.isFirst);
+    navigation.openSettings();
+  };
+}
 
 /// The installed apps' download page.
 void openDownload() => unawaited(launchUrl(currentConfig().web.resolve('/download'), mode: LaunchMode.externalApplication));
@@ -931,16 +955,17 @@ final class _EveryMinuteState extends State<EveryMinute> {
 }
 
 /// Says what happened, at the bottom of the window; what went wrong, when
-/// given an [error] the installed app wouldn't have ([wantsApp]), as
-/// [problem] does.
+/// given an [error] the installed app wouldn't have ([wantsApp]) or one of
+/// Cloudflare's ([notAPerson]), as [problem] does.
 void tell(BuildContext context, String message, [Object? error]) {
-  final app = wantsApp(error);
+  final (said, action) = switch (error) {
+    final e when notAPerson(e) => (notConfirmed, SnackBarAction(label: 'Sign in', onPressed: _toSignIn(context))),
+    final e when wantsApp(e) => (refusedInBrowser, SnackBarAction(label: 'Get the app', onPressed: openDownload)),
+    _ => (message, null),
+  };
   ScaffoldMessenger.maybeOf(context)
     ?..hideCurrentSnackBar()
-    ..showSnackBar(SnackBar(
-      content: Text(app ? refusedInBrowser : message),
-      action: app ? SnackBarAction(label: 'Get the app', onPressed: openDownload) : null,
-    ));
+    ..showSnackBar(SnackBar(content: Text(said), action: action));
 }
 
 // The episode sheet.
