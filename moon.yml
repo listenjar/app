@@ -430,4 +430,4 @@ tasks:
     inputs: []
     options:
       cache: false
-      runInCI: false
+      runInCI: true
