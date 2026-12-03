@@ -81,8 +81,14 @@ Future<TunnelPass?> _tunnelPass() async {
   final session = await loadToken();
   var answer = session == null ? null : await ask(session: session);
   if (answer?.statusCode != HttpStatus.created) {
+    // Not again so soon after it failed: every request would show the check.
+    if (_checkFailed case final at? when DateTime.now().difference(at) < _checkPause) throw const HumanCheckFailed();
     final human = await humanToken();
-    if (human == null) throw const SocketException('Cloudflare couldn’t confirm you’re a person');
+    if (human == null) {
+      _checkFailed = DateTime.now();
+      throw const HumanCheckFailed();
+    }
+    _checkFailed = null;
     answer = await ask(human: human);
   }
   if (answer!.statusCode != HttpStatus.created) throw SocketException('The tunnel refused a pass (HTTP ${answer.statusCode})');
@@ -93,6 +99,10 @@ Future<TunnelPass?> _tunnelPass() async {
 }
 
 const _passKey = 'tunnel-pass';
+
+/// When Cloudflare last couldn't say a person is here, for [_checkPause].
+DateTime? _checkFailed;
+const _checkPause = Duration(minutes: 1);
 
 /// The pass in what `POST /tunnel/passes` answered; null if that doesn't
 /// read as one.

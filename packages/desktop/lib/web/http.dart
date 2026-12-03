@@ -180,6 +180,7 @@ final class _Request implements HttpClientRequest {
       _done.complete(answered);
     } catch (e, stack) {
       if (_done.isCompleted) return;
+      if (e is HumanCheckFailed) return _done.completeError(_aborted ?? e, stack);
       if (!_direct(uri)) tunnelFailed();
       // fetch says no more than "failed": no network, a refused connection
       // and a server that doesn't allow this origin all look alike.
