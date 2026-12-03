@@ -421,7 +421,12 @@ tasks:
         echo "No build/site/: moon run app:web first" >&2
         exit 1
       fi
-      npx --yes wrangler@4.170.0 pages deploy build/site --project-name listenjar-app --branch main --commit-dirty=true
+      # From an empty folder: inside the monorepo, npx would take its package.json as the project
+      # and run whatever wrangler is on PATH instead of this one.
+      site="$PWD/build/site" commit="$(git rev-parse HEAD)" subject="$(git log -1 --format=%s)"
+      cd "$(mktemp -d)"
+      npx --yes wrangler@4.170.0 pages deploy "$site" --project-name listenjar-app --branch main \
+        --commit-hash "$commit" --commit-message "$subject" --commit-dirty=true
     inputs: []
     options:
       cache: false
