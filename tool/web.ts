@@ -37,14 +37,16 @@ const ROOT = new Set([
   "icons",
 ])
 /**
- * Flutter's own, which the app doesn't use: its deprecated service worker,
- * source maps.
+ * What the app doesn't use: Flutter's deprecated service worker, source maps;
+ * media_kit's hls.js, since a browser plays with its own players (sound_web,
+ * picture_web) and HLS only where they do.
  */
 const DROPPED = [
   /^flutter_service_worker\.js$/,
   /^flutter\.js(\.map)?$/,
   /\.symbols$/,
   /^\.last_build_id$/,
+  /^assets\/packages\/media_kit\/assets\/web\//,
 ]
 /**
  * What only a browser without WebAssembly garbage collection loads: Flutter's
