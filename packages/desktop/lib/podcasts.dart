@@ -17,7 +17,6 @@ import 'backend/api.dart' show SourceKind;
 import 'artwork.dart';
 import 'directory.dart';
 import 'downloads.dart';
-import 'features.dart' show asksYouTube;
 import 'library.dart';
 import 'links.dart';
 import 'log.dart';
@@ -251,9 +250,8 @@ final class Podcasts extends ChangeNotifier {
   /// to. Failures are kept on the show, not thrown.
   Future<void> refresh(Podcast podcast) async {
     // A playlist or channel here waits for a plan ([paused]), or for the
-    // account to be known; a browser leaves it to the installed apps, whose
-    // new videos sync here.
-    if (podcast.kind == PodcastKind.youtubeFeed && (!asksYouTube || paid() != true)) return;
+    // account to be known.
+    if (podcast.kind == PodcastKind.youtubeFeed && paid() != true) return;
     if (!podcast.refreshes || !refreshing.add(podcast.id)) return;
     notifyListeners();
     // Its feed's server did: from then on, only YouTube may not.
@@ -294,7 +292,6 @@ final class Podcasts extends ChangeNotifier {
   /// Asks YouTube whether the single videos kept here that were live, or
   /// still to come, have ended and play.
   Future<void> _askWaiting() async {
-    if (!asksYouTube) return;
     for (final e in library.waiting()) {
       if (_life.isCancelled) return;
       // Not before it starts.

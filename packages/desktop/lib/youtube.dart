@@ -19,7 +19,6 @@ import 'package:youtubei/yt.dart' as YT; // ignore: library_prefixes
 import 'package:youtubei/yt_nodes.dart' as YTNodes; // ignore: library_prefixes
 
 import 'chapters.dart';
-import 'features.dart' show asksYouTube;
 import 'links.dart' show ChannelTab, tabOfList;
 import 'log.dart';
 import 'net.dart' show closeIdle, silence;
@@ -312,42 +311,34 @@ final class Playback {
 /// What a video's page says of it.
 typedef VideoDetails = ({String description, DateTime publishedAt, List<Chapter> chapters});
 
-/// YouTube turning away the address it was asked from, or, in a browser, not
-/// asked at all ([AsksInApp]).
+/// YouTube turning away the address it was asked from: the listener's own in
+/// the installed app, Listenjar's server's in a browser, which every listener
+/// there shares and YouTube turns away far sooner (ui.dart's [wantsApp]).
 sealed class YouTubeRefusal implements Exception {
   const YouTubeRefusal();
 
   static const _rateLimited = 'YouTube is rate-limiting this computer';
   static const _mediaUnavailable = 'YouTube refused the media stream';
   static const _signInRequired = 'YouTube wants a signed-in account';
-  static const _inApp = 'YouTube plays in the Listenjar app';
 
   /// Whether [error] is one, or the text of one kept, as a show's last
   /// refresh is (library.dart).
   static bool among(Object? error) => switch (error) {
     YouTubeRefusal() => true,
-    final String text => [_rateLimited, _mediaUnavailable, _signInRequired, _inApp].any(text.startsWith),
+    final String text => [_rateLimited, _mediaUnavailable, _signInRequired].any(text.startsWith),
     _ => false,
   };
 }
 
-/// What a browser answers in YouTube's place: it never asks it
-/// ([asksYouTube]), since everything a browser asks goes out from Listenjar's
-/// address, which YouTube turns away.
-final class AsksInApp extends YouTubeRefusal {
-  const AsksInApp();
-  @override
-  String toString() => YouTubeRefusal._inApp;
-}
-
-/// Whether [error] is YouTube, which a browser leaves to the installed app.
-/// Wherever one shows, it says [refusedInBrowser] with ui.dart's `getTheApp`
-/// beside it: `problem`, `tell`, a feed's sync line (hosted_feed.dart), Now
-/// Playing and the video.
+/// Whether [error] is YouTube turning away what a browser asked for: in a
+/// browser every listener asks YouTube from Listenjar's address, while the
+/// installed app asks from their own. Wherever one shows, it says
+/// [refusedInBrowser] with ui.dart's `getTheApp` beside it: `problem`, `tell`,
+/// a feed's sync line (hosted_feed.dart), Now Playing and the video.
 bool wantsApp(Object? error) => kIsWeb && YouTubeRefusal.among(error);
 
 /// What a browser says of an error that [wantsApp].
-const refusedInBrowser = 'YouTube plays in the Listenjar app, which asks YouTube from your own device.';
+const refusedInBrowser = 'YouTube won’t answer Listenjar in a browser right now. The app asks YouTube from your own device.';
 
 /// YouTube says this computer is asking too often; nothing more will work
 /// until a later sync.
@@ -405,9 +396,7 @@ final class YouTubeService {
   Future<YouTube>? _starting;
 
   /// Starts the session now, so the first search doesn't wait for it.
-  void warmUp() {
-    if (asksYouTube) unawaited(session(_life).then<void>((_) {}, onError: (_) {}));
-  }
+  void warmUp() => unawaited(session(_life).then<void>((_) {}, onError: (_) {}));
 
   /// Checks for YouTube.js releases every few seconds; once one verifies,
   /// the next call starts a session with it.
@@ -418,7 +407,6 @@ final class YouTubeService {
   });
 
   Future<YouTube> session(CancellationToken token) async {
-    if (!asksYouTube) throw const AsksInApp();
     if (_session case final session?) return session;
     final starting = _starting ??= traced(_log, 'start session', _start)
       .then((session) => _session = session)

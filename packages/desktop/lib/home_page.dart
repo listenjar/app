@@ -5,7 +5,6 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
-import 'features.dart' show asksYouTube;
 import 'free_plan.dart';
 import 'library.dart';
 import 'marks.dart';
@@ -103,11 +102,8 @@ final class _Welcome extends StatelessWidget {
         ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 560),
           child: Text(
-            asksYouTube
-              ? 'Find a show, paste any podcast’s RSS link, or play a YouTube video as an episode. '
-                'Following, downloading and listening are free, with no account.'
-              : 'Find a show or paste any podcast’s RSS link. '
-                'Following, downloading and listening are free, with no account.',
+            'Find a show, paste any podcast’s RSS link, or play a YouTube video as an episode. '
+            'Following, downloading and listening are free, with no account.',
             style: text.bodyMedium!.copyWith(color: brand.fgSoft),
           ),
         ),
@@ -122,13 +118,12 @@ final class _Welcome extends StatelessWidget {
               label: const Text('Find a podcast'),
             ),
           ),
-          if (asksYouTube)
-            TextButton.icon(
-              style: brand.button(brand.Tone.quiet),
-              onPressed: () => navigation.openSearch(youtube: true),
-              icon: const GlyphIcon(Glyphs.video, size: 20),
-              label: const Text('Search YouTube'),
-            ),
+          TextButton.icon(
+            style: brand.button(brand.Tone.quiet),
+            onPressed: () => navigation.openSearch(youtube: true),
+            icon: const GlyphIcon(Glyphs.video, size: 20),
+            label: const Text('Search YouTube'),
+          ),
         ]),
       ]),
     );

@@ -15,7 +15,6 @@ import 'package:material_ui/material_ui.dart';
 
 import 'backend/api.dart' show SourceKind;
 import 'directory.dart';
-import 'features.dart' show asksYouTube;
 import 'free_plan.dart' show startEpisode;
 import 'library.dart' show PodcastEpisode;
 import 'links.dart';
@@ -78,7 +77,7 @@ final class _SearchPageState extends State<SearchPage> {
   void initState() {
     super.initState();
     final library = Services.of(context).library;
-    _mode = asksYouTube && library.searchesYouTube ? _Mode.youtube : _Mode.podcasts;
+    _mode = library.searchesYouTube ? _Mode.youtube : _Mode.podcasts;
     _episodes = library.searchesEpisodes;
     widget.request.addListener(_asked);
     _field.addListener(_typed);
@@ -142,10 +141,7 @@ final class _SearchPageState extends State<SearchPage> {
     unawaited(_search());
   }
 
-  /// Searches [mode] from now on, here and the next time; in a browser, which
-  /// never asks YouTube, only podcasts.
   void _keepMode(_Mode mode) {
-    if (!asksYouTube) return;
     _mode = mode;
     Services.of(context).library.searchesYouTube = mode == _Mode.youtube;
   }
@@ -175,7 +171,7 @@ final class _SearchPageState extends State<SearchPage> {
     final query = _query;
     final episodes = _episodes;
     unawaited(_youtube.ask(_mode == _Mode.youtube && _feed == null ? query : '', kind: _kind, now: now));
-    if (_mode == _Mode.youtube || query.isEmpty || _feed != null || _youtubeLink != null) return setState(() {});
+    if (_mode == _Mode.youtube || query.isEmpty || _feed != null) return setState(() {});
     if (episodes ? _foundEpisodes.containsKey(query) : _foundShows.containsKey(query)) return setState(() {});
     final asked = (query, episodes: episodes);
     _failed.remove(asked);
@@ -307,7 +303,7 @@ final class _SearchPageState extends State<SearchPage> {
         const SizedBox(height: 12),
         _searchField(context),
         const SizedBox(height: 12),
-        if (asksYouTube) _modes(context),
+        _modes(context),
         if (_query.isEmpty || _youtubeLink != null || _feed != null)
           const SizedBox(height: 24)
         else
@@ -392,7 +388,6 @@ final class _SearchPageState extends State<SearchPage> {
   Widget _modes(BuildContext context) => _SourceSwitch(youtube: _mode == _Mode.youtube, onChanged: (youtube) => _setMode(youtube ? _Mode.youtube : _Mode.podcasts));
 
   List<Widget> _results(BuildContext context) {
-    if (_youtubeLink != null && !asksYouTube) return [problem(context, refusedInBrowser, const AsksInApp())];
     if (_youtubeLink case final link?) {
       // Should YouTube not say, the link still plays or follows as it is.
       if (_youtube.error != null) return [_linkCard(context, link)];
