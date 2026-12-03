@@ -16,6 +16,7 @@ import 'db.dart';
 import 'backend/api.dart' show SourceKind;
 import 'chapters.dart';
 import 'directory.dart' show AppleEpisodeArt;
+import 'features.dart' show asksYouTube;
 import 'links.dart';
 import 'migrations.dart';
 
@@ -293,7 +294,11 @@ final class PodcastEpisode {
   /// differently: not that.
   String? get pictureVideoId => youtubeId ?? (hosted ? videoId : null);
 
-  bool get hasVideo => showsPictures && (pictureVideoId != null || videoPath != null || videos.isNotEmpty);
+  bool get hasVideo => showsPictures && (_youtubePicture || videoPath != null || videos.isNotEmpty);
+
+  /// It has a picture on YouTube that plays here: not in a browser, which
+  /// never asks YouTube.
+  bool get _youtubePicture => asksYouTube && pictureVideoId != null;
 
   /// What of its feed downloads as its sound: a file, so not a stream in
   /// parts (HLS), and without the picture where there's one.
@@ -310,8 +315,12 @@ final class PodcastEpisode {
     return (usual.isEmpty ? files : usual).fold(null, (best, v) => (v.height ?? 0) > (best?.height ?? -1) ? v : best);
   }
 
+  /// Whether it downloads here: a YouTube video's sound comes from YouTube,
+  /// which a browser never asks.
+  bool get downloadsHere => asksYouTube || youtubeId == null || downloaded;
+
   /// Whether its picture can download.
-  bool get videoDownloads => showsPictures && (pictureVideoId != null || pictureFile != null);
+  bool get videoDownloads => showsPictures && (_youtubePicture || pictureFile != null);
   bool get started => position > Duration.zero && !played;
 
   /// The YouTube video the episode is: a video added on its own, or a feed

@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 import 'backend/api.dart' show Feed;
 import 'cloud.dart';
 import 'downloads_page.dart';
+import 'features.dart' show asksYouTube;
 import 'home_page.dart' show unplayedLabel;
 import 'cloud_shows.dart' show feedOf, showOf;
 import 'library.dart';
@@ -43,15 +44,17 @@ final class LibraryPage extends StatelessWidget {
         final count = shows.length + pending.length;
         return PageBody(maxWidth: 1100, children: [
           pageTitle(context, 'Library', actions: [
-            if (wide)
+            // A podcast of one's own is YouTube's videos, which a browser
+            // never asks for.
+            if (!wide)
+              const _PhoneActions()
+            else if (asksYouTube)
               TextButton.icon(
                 style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm),
                 onPressed: () => unawaited(createPodcast(context)),
                 icon: const GlyphIcon(Glyphs.plus, size: 18),
                 label: const Text('New podcast'),
-              )
-            else
-              const _PhoneActions(),
+              ),
           ]),
           if (s.account.user != null && s.feeds.storageFull) ...[const SizedBox(height: 8), const StorageFullNotice(), const SizedBox(height: 16)],
           if (s.feeds.feedsError case final error? when s.account.user != null) ...[
@@ -317,13 +320,14 @@ final class _PhoneActions extends StatelessWidget {
         child: IconTheme.merge(
           data: const IconThemeData(color: brand.fg, size: 22),
           child: Row(mainAxisSize: MainAxisSize.min, children: [
-            IconButton(
-              tooltip: 'New podcast',
-              constraints: const BoxConstraints.tightFor(width: 42, height: 44),
-              padding: EdgeInsets.zero,
-              onPressed: () => unawaited(createPodcast(context)),
-              icon: const GlyphIcon(Glyphs.plus),
-            ),
+            if (asksYouTube)
+              IconButton(
+                tooltip: 'New podcast',
+                constraints: const BoxConstraints.tightFor(width: 42, height: 44),
+                padding: EdgeInsets.zero,
+                onPressed: () => unawaited(createPodcast(context)),
+                icon: const GlyphIcon(Glyphs.plus),
+              ),
             Dropdown(
               align: MenuAlign.end,
               items: [

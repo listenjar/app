@@ -420,6 +420,7 @@ final class DownloadButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (!episode.downloadsHere) return const SizedBox.shrink();
     final downloads = Services.of(context).downloads;
     final p = brand.Surface.of(context);
     final (tip, icon, action) = switch (episode.downloadState) {
@@ -521,6 +522,7 @@ List<Widget> episodeActions(BuildContext context, PodcastEpisode e, {bool showLi
 bool hasChannel(PodcastEpisode e, Podcast? show) => e.videoId != null && !(show?.isChannel ?? false) && show?.tabOf == null;
 
 List<Widget> _downloadActions(BuildContext context, PodcastEpisode e) {
+  if (!e.downloadsHere) return const [];
   final downloads = Services.of(context).downloads;
   MenuEntry download(String label, {bool? video}) => MenuEntry(
     label,

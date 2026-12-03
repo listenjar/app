@@ -51,7 +51,7 @@ import 'sleeve.dart';
 import 'theme.dart' as brand;
 import 'ui.dart';
 import 'video_page.dart';
-import 'youtube.dart' show ChannelPage, SearchResult, VideoPage;
+import 'youtube.dart' show ChannelPage, SearchResult, VideoPage, wantsApp;
 import 'youtube_listing.dart';
 import 'youtube_results.dart';
 
@@ -314,8 +314,9 @@ final class _ShowPageState extends State<ShowPage> {
             ChannelTab.shorts || ChannelTab.live => _tabRows(context, channel!.videos(tab), tab),
             ChannelTab.playlists || ChannelTab.releases => _playlistRows(context, show!, channel!.playlists(tab), tab),
           },
-          field: !own ? null : OwnSearchField(search: _youtube, field: _youtubeField, focus: _youtubeFocus),
-          typing: own && (searching || _youtubeFocus.hasFocus),
+          // A browser never asks YouTube, so it adds no videos.
+          field: !own || !asksYouTube ? null : OwnSearchField(search: _youtube, field: _youtubeField, focus: _youtubeFocus),
+          typing: own && asksYouTube && (searching || _youtubeFocus.hasFocus),
           results: !searching ? null : OwnSearchResults(
             search: _youtube,
             title: show?.title ?? feed!.title,
@@ -358,7 +359,8 @@ final class _ShowPageState extends State<ShowPage> {
                       EpisodeFilter.unplayed => 'No unplayed episodes match “$query”.',
                       EpisodeFilter.downloaded => 'No downloaded episodes match “$query”.',
                     },
-                    EpisodeFilter.all when own => 'No videos here yet. Search YouTube above, or paste a link, to add some.',
+                    EpisodeFilter.all when own && asksYouTube => 'No videos here yet. Search YouTube above, or paste a link, to add some.',
+                    EpisodeFilter.all when own => 'No videos here yet. Add some in the Listenjar app.',
                     EpisodeFilter.all when show?.kind == PodcastKind.youtubeFeed => 'No videos here yet.',
                     EpisodeFilter.all when show == null => 'Its videos arrive here in a moment.',
                     EpisodeFilter.all => 'This feed lists no episodes with audio.',
@@ -511,8 +513,11 @@ final class _ShowPageState extends State<ShowPage> {
 
   Widget _listFailed(BuildContext context, Object error, String message, VoidCallback retry) => Row(children: [
     Expanded(child: problem(context, unreachable(error) ? '$message: YouTube didn’t answer.' : '$message.', error)),
-    const SizedBox(width: 8),
-    TextButton(style: brand.button(brand.Tone.quietOnInk, brand.ButtonSize.sm), onPressed: retry, child: const Text('Try again')),
+    // A browser asks YouTube no more the second time.
+    if (!wantsApp(error)) ...[
+      const SizedBox(width: 8),
+      TextButton(style: brand.button(brand.Tone.quietOnInk, brand.ButtonSize.sm), onPressed: retry, child: const Text('Try again')),
+    ],
   ]);
 
   /// A video, or a channel by its @handle, while YouTube says which it is.
@@ -636,13 +641,14 @@ final class _ShowPageState extends State<ShowPage> {
       const SizedBox(height: 20),
       Wrap(spacing: 10, runSpacing: 10, crossAxisAlignment: WrapCrossAlignment.center, children: [
         if (newest != null) PlayPill(episode: newest),
-        if (own)
+        // A browser never asks YouTube, so it adds no videos.
+        if (own && asksYouTube)
           SleeveCircle(
             icon: Glyphs.plus,
             tooltip: 'Add videos',
             onPressed: _youtubeFocus.requestFocus,
           )
-        else if (show == null)
+        else if (own || show == null)
           const SizedBox.shrink()
         else if (show.followed)
           SleeveCircle(
@@ -650,6 +656,9 @@ final class _ShowPageState extends State<ShowPage> {
             tooltip: 'Following · Unfollow',
             onPressed: () => unawaited(removeShow(context, show, feed)),
           )
+        // A browser follows no YouTube: it would never list a video.
+        else if (show.kind != PodcastKind.rss && !asksYouTube)
+          const SizedBox.shrink()
         else if (show.kind == PodcastKind.youtubeFeed && cloud)
           Dropdown(
             tone: MenuTone.ink,
