@@ -20,6 +20,9 @@ final _log = Logger('sound');
 /// What [NoSound] says when asked to play.
 const noSound = 'libmpv isn’t installed';
 
+/// libmpv plays HLS.
+const playsHls = true;
+
 /// libmpv; without it (Linux, not installed) the library still opens, and
 /// each play says so.
 Sound openSound() {

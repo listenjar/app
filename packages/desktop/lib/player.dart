@@ -673,13 +673,19 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
       : episode.position;
 
   /// The feed's file that [episode] plays on the tab it's on: with the
-  /// picture, or without.
+  /// picture, or without. Without it, a file of the sound alone is the least
+  /// to fetch. Where there's none, or with the picture, HLS comes before a
+  /// file wherever the players take it: it streams at the sharpness the
+  /// network allows, and its sound alone rather than a whole video. Both tabs
+  /// then play the same sound, so moving between them doesn't load it again.
   Enclosure? _enclosure(PodcastEpisode episode) {
+    final audio = episode.audio;
     final video = episode.pictureVideoId == null && watches(episode) && canWatch(episode);
-    if (!video) return episode.audio;
-    // The least of them, for its sound: the picture is chosen apart.
-    final videos = [...episode.videos]..sort((a, b) => (a.height ?? 0).compareTo(b.height ?? 0));
-    return videos.where((v) => v.isHls).firstOrNull ?? videos.firstOrNull ?? episode.audio;
+    if (!video && audio != null && !audio.isVideo) return audio;
+    final videos = [for (final v in episode.videos) if (playsHls || !v.isHls) v];
+    // The least of the files, for its sound: the picture is chosen apart.
+    final files = videos.where((v) => !v.isHls).toList()..sort((a, b) => (a.height ?? 0).compareTo(b.height ?? 0));
+    return videos.where((v) => v.isHls).firstOrNull ?? files.firstOrNull ?? audio;
   }
 
   /// What [episode] plays on the tab it's on: the [Source.id] of it.

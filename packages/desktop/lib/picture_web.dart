@@ -15,6 +15,7 @@ import 'package:web/web.dart' as web;
 import 'log.dart';
 import 'picture.dart';
 import 'sound.dart' show SoundException;
+import 'web/media.dart';
 import 'youtube.dart' show PictureCodec;
 
 final _log = Logger('picture');
@@ -157,6 +158,7 @@ final class _BrowserPicture implements Picture {
     loaded = ready = _broken = false;
     _from = from;
     _video
+      ..crossOrigin = crossOriginOf(url)
       ..src = '$url'
       ..load();
     return loading.future;

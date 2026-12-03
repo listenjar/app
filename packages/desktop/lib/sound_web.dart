@@ -9,11 +9,16 @@ import 'package:web/web.dart' as web;
 
 import 'log.dart';
 import 'sound.dart';
+import 'web/media.dart';
 
 final _log = Logger('sound');
 
 /// What [NoSound] says when asked to play.
 const noSound = 'This browser can’t play sound';
+
+/// Whether the browser's own player plays HLS, as Safari and Chrome do and
+/// Firefox doesn't; the picture's is the same browser's.
+final playsHls = web.HTMLAudioElement().canPlayType('application/vnd.apple.mpegurl').isNotEmpty;
 
 Sound openSound() {
   try {
@@ -265,6 +270,7 @@ final class _BrowserSound implements Sound {
     _landed = false;
     _to(SoundState.loading);
     _audio
+      ..crossOrigin = crossOriginOf(url)
       ..src = '$url'
       ..playbackRate = _speed
       ..load();

@@ -58,6 +58,9 @@ abstract class Sound {
 /// The platform's player; where it has none, one that says so on each play.
 Sound openSound() => impl.openSound();
 
+/// Whether the platform's players play HLS.
+final bool playsHls = impl.playsHls;
+
 /// Where there's no player.
 final class NoSound implements Sound {
   @override
