@@ -1,6 +1,6 @@
-// The menu that adds a YouTube video to a podcast of the listener's own has
-// the ones Listenjar hosts too, also while the listener is signed out: their
-// shows stay in the library.
+// On a plan with the Cloud, the podcasts of the listener's own made on another
+// device come here, and the menu that adds a YouTube video to one has them,
+// also while the listener is signed out: their shows stay in the library.
 import 'package:desktop/shell.dart' show Section;
 import 'package:material_ui/material_ui.dart';
 
@@ -15,6 +15,8 @@ Feed _feed(String title, {Source? source}) => Feed(
   id: title,
   title: title,
   createdAt: '2026-11-25T00:00:00Z',
+  libraryUrl: source?.url ?? 'listenjar:podcasts/$title',
+  inCloud: true,
   source: source,
   episodeCount: 1,
   rssUrl: '${_podcasts.feedOf(title, link: source?.url)}',
@@ -22,7 +24,7 @@ Feed _feed(String title, {Source? source}) => Feed(
 );
 
 void main() => uiTest(
-  'a video can go to the podcasts of the listener’s own that Listenjar hosts, signed in or out',
+  'a video can go to the podcasts of the listener’s own made on another device, signed in or out',
   before: (backend) async {
     // Nothing for this device to upload.
     await const YouTube().playlist(_playlist, const []);

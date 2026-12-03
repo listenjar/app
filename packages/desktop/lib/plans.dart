@@ -6,10 +6,11 @@
 // backend decides what a plan allows (public.yaml); this only shows it.
 //
 // Free is the whole podcast player, single YouTube videos included, on this
-// device. Every plan adds YouTube on this device: following playlists and
-// channels, and podcasts of the listener's own. Local YouTube stops there;
-// Cloud 10 GB and Cloud 100 GB add Listenjar Cloud, which hosts them for any
-// podcast app.
+// device. Every plan adds YouTube: following playlists and channels, and
+// podcasts of the listener's own, with the library on every device. Cloud
+// 10 GB and Cloud 100 GB add Listenjar Cloud: the shows the listener puts
+// there keep their audio, with a feed for any podcast app, and their own
+// podcasts come to every device too.
 import 'dart:async';
 
 import 'package:cancellation_token/cancellation_token.dart';
@@ -34,6 +35,7 @@ import 'ui.dart' show Services;
 const _planPerks = [
   'YouTube playlists and channels, kept in sync',
   'Podcasts of your own: any videos, one show',
+  'What you follow and where you are, on every device',
 ];
 
 /// Whether the listener's plan unlocks the paid features on this device:
@@ -281,8 +283,8 @@ Future<void> showPlans(BuildContext context, {String title = 'Whole channels, wi
 
 /// What Listenjar Cloud adds to every plan's perks, as the pricing page puts it.
 const _cloudPerks = [
-  'Feeds for any podcast app that follows by URL',
-  'Your whole library, classic podcasts too, on every device',
+  'Shows you put in your Cloud keep their audio, with a feed for any podcast app',
+  'Podcasts of your own on every device',
   'Storage counts YouTube audio only, never classic podcasts',
 ];
 
@@ -749,14 +751,17 @@ final class _PlanTileState extends State<_PlanTile> {
 /// Asks for a podcast of the listener's own's name; null if they cancel.
 /// Asks what to call a new podcast of the listener's own, offering [name].
 /// Whether Listenjar also hosts it is the plan's to say, not a question.
-Future<String?> askNewPodcast(BuildContext context, {String? name}) =>
-  showDialog<String>(context: context, builder: (context) => _NewPodcastSheet(name: name));
+Future<({String title, bool inCloud})?> askNewPodcast(BuildContext context, {String? name, bool cloud = false}) =>
+  showDialog<({String title, bool inCloud})>(context: context, builder: (context) => _NewPodcastSheet(name: name, cloud: cloud));
 
 final class _NewPodcastSheet extends StatefulWidget {
-  const _NewPodcastSheet({this.name});
+  const _NewPodcastSheet({this.name, required this.cloud});
 
   /// The name it starts with, selected to type over.
   final String? name;
+
+  /// The plan has the Cloud: it can be made there at once.
+  final bool cloud;
 
   @override
   State<_NewPodcastSheet> createState() => _NewPodcastSheetState();
@@ -782,9 +787,9 @@ final class _NewPodcastSheetState extends State<_NewPodcastSheet> {
 
   void _changed() => setState(() {});
 
-  void _done() {
+  void _done({bool inCloud = false}) {
     final title = _title.text.trim();
-    if (title.isNotEmpty) Navigator.pop(context, title);
+    if (title.isNotEmpty) Navigator.pop(context, (title: title, inCloud: inCloud));
   }
 
   @override
@@ -797,12 +802,27 @@ final class _NewPodcastSheetState extends State<_NewPodcastSheet> {
       onPressed: () => Navigator.pop(context),
       child: const Text('Cancel'),
     );
-    final create = brand.accentShadow(
+    final create = widget.cloud
+      ? TextButton(
+          style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm),
+          onPressed: ready ? _done : null,
+          child: const Text('Create'),
+        )
+      : brand.accentShadow(
+          enabled: ready,
+          child: TextButton(
+            style: brand.button(brand.Tone.accent, brand.ButtonSize.sm),
+            onPressed: ready ? _done : null,
+            child: const Text('Create'),
+          ),
+        );
+    final inCloud = brand.accentShadow(
       enabled: ready,
-      child: TextButton(
+      child: TextButton.icon(
         style: brand.button(brand.Tone.accent, brand.ButtonSize.sm),
-        onPressed: ready ? _done : null,
-        child: const Text('Create'),
+        onPressed: ready ? () => _done(inCloud: true) : null,
+        icon: const GlyphIcon(Glyphs.cloud, size: 17),
+        label: const Text('Create in Cloud'),
       ),
     );
     return _sheet(
@@ -818,7 +838,10 @@ final class _NewPodcastSheetState extends State<_NewPodcastSheet> {
               Text('New podcast', style: text.titleLarge),
               const SizedBox(height: 6),
               Text(
-                'Any videos you pick, as one podcast. Its page searches YouTube for them.',
+                widget.cloud
+                  ? 'Any videos you pick, as one podcast. Its page searches YouTube for them. '
+                    'In your Cloud, their audio is kept, with a feed for any podcast app.'
+                  : 'Any videos you pick, as one podcast. Its page searches YouTube for them.',
                 style: text.bodySmall!.copyWith(color: brand.fgSoft),
               ),
               const SizedBox(height: 16),
@@ -852,93 +875,65 @@ final class _NewPodcastSheetState extends State<_NewPodcastSheet> {
           ),
         ),
         const SizedBox(height: 20),
-        if (narrow)
+        if (narrow && widget.cloud)
+          Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            inCloud,
+            const SizedBox(height: 8),
+            Row(children: [Expanded(child: cancel), const SizedBox(width: 8), Expanded(child: create)]),
+          ])
+        else if (narrow)
           Row(children: [Expanded(child: cancel), const SizedBox(width: 8), Expanded(child: create)])
         else
-          Row(mainAxisAlignment: MainAxisAlignment.end, children: [cancel, const SizedBox(width: 8), create]),
+          Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+            cancel,
+            const SizedBox(width: 8),
+            create,
+            if (widget.cloud) ...[const SizedBox(width: 8), inCloud],
+          ]),
       ]),
     );
   }
 }
 
-/// Making room in a full plan: the listener's podcasts by how much they
-/// store, each removable; the episodes of their own podcasts one by one. A
-/// playlist's or channel's episodes come back with the next sync, so those
-/// go whole.
-Future<void> showMakeRoom(
-  BuildContext context, {
-  required Account account,
-  required Feeds feeds,
-  required Future<void> Function(Feed) onRemove,
-}) => showDialog<void>(
+/// Making room in a full plan: the shows in the listener's Cloud by how much
+/// they hold, each taken out whole. A show taken out stays followed, on
+/// every device, and plays from YouTube.
+Future<void> showMakeRoom(BuildContext context, {required Account account, required Feeds feeds}) => showDialog<void>(
   context: context,
-  builder: (context) => _MakeRoomSheet(account: account, feeds: feeds, onRemove: onRemove),
+  builder: (context) => _MakeRoomSheet(account: account, feeds: feeds),
 );
 
 final class _MakeRoomSheet extends StatefulWidget {
-  const _MakeRoomSheet({required this.account, required this.feeds, required this.onRemove});
+  const _MakeRoomSheet({required this.account, required this.feeds});
   final Account account;
   final Feeds feeds;
-  final Future<void> Function(Feed) onRemove;
 
   @override
   State<_MakeRoomSheet> createState() => _MakeRoomSheetState();
 }
 
 final class _MakeRoomSheetState extends State<_MakeRoomSheet> {
-  /// Each feed's uploaded episodes, as they load.
-  final _episodes = <String, List<Episode>>{};
   Object? _error;
   final _removing = <String>{};
   late final _shown = Listenable.merge([widget.account, widget.feeds]);
 
-  /// The storage use the list was added up at: when it moves (an upload
-  /// landed, something was removed), the list adds up again.
-  int? _counted;
-
   @override
   void initState() {
     super.initState();
-    widget.account.addListener(_recount);
     unawaited(widget.account.refresh(force: true));
-    unawaited(_load());
   }
 
-  @override
-  void dispose() {
-    widget.account.removeListener(_recount);
-    super.dispose();
-  }
-
-  void _recount() {
-    if (widget.account.user?.storageUsedBytes != _counted) unawaited(_load());
-  }
-
-  Future<void> _load() async {
-    _counted = widget.account.user?.storageUsedBytes;
+  Future<void> _takeOut(Feed feed) async {
+    setState(() {
+      _removing.add(feed.id);
+      _error = null;
+    });
     try {
-      for (final feed in [...widget.feeds.feeds]) {
-        final episodes = await widget.feeds.episodes(feed);
-        if (!mounted) return;
-        setState(() => _episodes[feed.id] = [for (final e in episodes) if (e.uploadedAt != null) e]);
-      }
-      if (mounted) setState(() => _episodes.removeWhere((id, _) => !widget.feeds.feeds.any((f) => f.id == id)));
-    } catch (e) {
-      if (mounted) setState(() => _error = e);
-    }
-  }
-
-  int _bytes(Feed feed) => (_episodes[feed.id] ?? const []).fold(0, (n, e) => n + (e.byteLength ?? 0));
-
-  Future<void> _removeEpisode(Feed feed, Episode episode) async {
-    setState(() => _removing.add(episode.id));
-    try {
-      await widget.feeds.removeEpisode(feed, episode);
-      if (mounted) setState(() => _episodes[feed.id]?.removeWhere((e) => e.id == episode.id));
+      await widget.feeds.takeOut(feed);
     } catch (e) {
       if (mounted) setState(() => _error = e);
     } finally {
-      if (mounted) setState(() => _removing.remove(episode.id));
+      if (mounted) setState(() => _removing.remove(feed.id));
     }
   }
 
@@ -951,9 +946,7 @@ final class _MakeRoomSheetState extends State<_MakeRoomSheet> {
       final used = user?.storageUsedBytes ?? 0;
       final limit = user?.storageLimitBytes ?? 0;
       final waiting = widget.feeds.waitingForRoom;
-      final feeds = [...widget.feeds.feeds.where((f) => _episodes.containsKey(f.id))]
-        ..sort((a, b) => _bytes(b).compareTo(_bytes(a)));
-      final loading = _episodes.length < widget.feeds.feeds.length && _error == null;
+      final feeds = [...widget.feeds.cloud]..sort((a, b) => (b.heldBytes ?? 0).compareTo(a.heldBytes ?? 0));
       return _sheet(
         context: context,
         width: 560,
@@ -962,7 +955,6 @@ final class _MakeRoomSheetState extends State<_MakeRoomSheet> {
             Expanded(child: Text('Make room', style: text.titleLarge)),
             IconButton(
               tooltip: 'Close',
-              visualDensity: VisualDensity.compact,
               onPressed: () => Navigator.pop(context),
               icon: const GlyphIcon(Glyphs.close, size: 18, color: brand.fgSoft),
             ),
@@ -984,15 +976,15 @@ final class _MakeRoomSheetState extends State<_MakeRoomSheet> {
           ],
           const SizedBox(height: 6),
           Text(
-            'A video’s audio counts once, however many of your podcasts have it. Playlists and '
-            'channels refill from YouTube, so they go whole.',
+            'A show you remove from your Cloud stays followed and plays from YouTube. A video’s audio counts once, '
+            'however many of your shows have it.',
             style: text.bodySmall!.copyWith(color: brand.fgSoft),
           ),
           const SizedBox(height: 16),
           if (_error case final error?)
             Padding(
               padding: const EdgeInsets.only(bottom: 12),
-              child: Text('Couldn’t load everything: $error', style: text.bodySmall!.copyWith(color: brand.danger)),
+              child: Text('Couldn’t remove it: $error', style: text.bodySmall!.copyWith(color: brand.danger)),
             ),
           Flexible(
             child: ClipRRect(
@@ -1006,13 +998,11 @@ final class _MakeRoomSheetState extends State<_MakeRoomSheet> {
                     for (final (i, feed) in feeds.indexed) ...[
                       if (i > 0) const Divider(height: 1, thickness: 1, indent: 16, endIndent: 16, color: brand.line),
                       _feed(text, feed),
-                      if (feed.source == null)
-                        for (final episode in _episodes[feed.id]!) _episode(text, feed, episode),
                     ],
-                    if (loading)
+                    if (feeds.isEmpty)
                       Padding(
                         padding: const EdgeInsets.all(16),
-                        child: Text('Adding up your podcasts…', style: text.bodySmall!.copyWith(color: brand.fgSoft)),
+                        child: Text('Nothing in your Cloud.', style: text.bodySmall!.copyWith(color: brand.fgSoft)),
                       ),
                   ],
                 ),
@@ -1051,15 +1041,16 @@ final class _MakeRoomSheetState extends State<_MakeRoomSheet> {
       final source? => kindLabel(source.kind),
       null => 'Podcast of your own',
     };
-    final count = _episodes[feed.id]!.length;
+    final count = feed.episodeCount ?? 0;
+    final removing = _removing.contains(feed.id);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 10, 8, 10),
+      padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
       child: Row(children: [
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(
               feed.title,
-              style: text.bodySmall!.copyWith(color: brand.fg, fontWeight: FontWeight.w600),
+              style: text.bodySmall!.copyWith(color: removing ? brand.fgFaint : brand.fg, fontWeight: FontWeight.w600),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
@@ -1070,41 +1061,15 @@ final class _MakeRoomSheetState extends State<_MakeRoomSheet> {
           ]),
         ),
         const SizedBox(width: 12),
-        _bytesLabel(text, _bytes(feed)),
+        _bytesLabel(text, feed.heldBytes ?? 0),
         const SizedBox(width: 8),
         TextButton(
           style: whiteButton().copyWith(
-            minimumSize: const WidgetStatePropertyAll(Size(0, 32)),
+            minimumSize: const WidgetStatePropertyAll(Size(0, 44)),
             padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 14)),
           ),
-          onPressed: () => widget.onRemove(feed),
-          child: const Text('Remove'),
-        ),
-      ]),
-    );
-  }
-
-  Widget _episode(TextTheme text, Feed feed, Episode episode) {
-    final removing = _removing.contains(episode.id);
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(32, 0, 8, 6),
-      child: Row(children: [
-        Expanded(
-          child: Text(
-            episode.title,
-            style: text.bodySmall!.copyWith(color: removing ? brand.fgFaint : brand.fg, fontSize: 13),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-        ),
-        const SizedBox(width: 12),
-        _bytesLabel(text, episode.byteLength ?? 0),
-        const SizedBox(width: 4),
-        IconButton(
-          tooltip: 'Remove this episode',
-          visualDensity: VisualDensity.compact,
-          onPressed: removing ? null : () => _removeEpisode(feed, episode),
-          icon: const GlyphIcon(Glyphs.close, size: 16, color: brand.fgSoft),
+          onPressed: removing ? null : () => unawaited(_takeOut(feed)),
+          child: const Text('Remove from Cloud'),
         ),
       ]),
     );

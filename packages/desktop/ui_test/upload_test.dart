@@ -6,6 +6,7 @@
 import 'dart:io';
 
 import 'package:desktop/faststart.dart' show NotRewritable;
+import 'package:desktop/links.dart' show youTubeVideoUrl;
 import 'package:desktop/shell.dart' show Section;
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
@@ -31,6 +32,8 @@ Feed _feed(_Shape shape) => Feed(
   id: 'upload-${shape.name}',
   title: 'Two seconds, ${shape.name}',
   createdAt: '2026-11-25T00:00:00Z',
+  libraryUrl: 'https://www.youtube.com/playlist?list=${_playlist(shape)}',
+  inCloud: true,
   source: Source(kind: SourceKind.playlist, url: 'https://www.youtube.com/playlist?list=${_playlist(shape)}'),
   episodeCount: 1,
   rssUrl: '${const Podcasts().feedOf('Two seconds, ${shape.name}')}',
@@ -38,11 +41,14 @@ Feed _feed(_Shape shape) => Feed(
 
 String _playlist(_Shape shape) => 'PLupload${shape.name}'.padRight(18, 'a');
 
+/// Each shape's one video, of its own.
+String _video(_Shape shape) => 'aupload000${_shapes.indexOf(shape)}';
+
 void main() => uiTest(
   'a video’s audio goes to the Cloud as a regular M4A that plays as YouTube’s does, or not at all',
   before: (backend) async {
-    for (final (i, shape) in _shapes.indexed) {
-      await const YouTube().playlist(_playlist(shape), [(id: 'aupload000$i', title: 'Two seconds')], audio: shape.audio);
+    for (final shape in _shapes) {
+      await const YouTube().playlist(_playlist(shape), [(id: _video(shape), title: 'Two seconds')], audio: shape.audio);
     }
     await backend.account(
       email: _email,
@@ -71,7 +77,7 @@ void main() => uiTest(
         return status?.added == 1;
       });
 
-      final audio = await ui.backend.audio(feed);
+      final audio = await ui.backend.audio(youTubeVideoUrl(_video(shape)));
       if (shape.seconds == null) {
         expect(feeds.statusOf(feed)!.error, isA<NotRewritable>(), reason: shape.name);
         expect(audio, isNull, reason: shape.name);

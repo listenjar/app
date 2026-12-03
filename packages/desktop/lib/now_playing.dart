@@ -21,6 +21,7 @@ import 'sleeve.dart' show Glass;
 import 'theme.dart' as brand;
 import 'ui.dart';
 import 'watch_view.dart';
+import 'youtube.dart' show wantsApp;
 
 /// Opens Now Playing over the window, rising from the mini player.
 Future<void> showNowPlaying(BuildContext context) => Navigator.of(context, rootNavigator: true).push(_NowPlayingRoute());
@@ -760,7 +761,7 @@ final class NowPlaying extends StatelessWidget {
       if (player.problem case final problem?) ...[
         const SizedBox(height: 12),
         Text(problem, textAlign: TextAlign.center, style: Theme.of(context).textTheme.bodySmall!.copyWith(color: brand.dangerOnInk)),
-        if (player.wantsApp) ...[
+        if (wantsApp(player.error)) ...[
           const SizedBox(height: 10),
           Center(child: getTheApp(context, onInk: true)),
         ],

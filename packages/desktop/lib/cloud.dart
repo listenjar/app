@@ -1,13 +1,13 @@
-// Listenjar Cloud inside the one player: the signed-in listener's own
+// Listenjar Cloud inside the one player: the signed-in listener's
 // Listenjar feeds (account.dart) and how each syncs from this device
 // (feeds.dart, sync.dart) through the Listenjar API (public.yaml) and its
 // oasmith client in lib/backend (`moon run app:codegen`). There is no
-// Cloud section and no Cloud page: a feed is a show like any other, in the
-// Library (library_page.dart) and on its show page (show_page.dart), which
-// also says how its uploads go (hosted_feed.dart). Library makes podcasts
-// of the listener's own, where the plan says; Search (search_page.dart)
-// adds YouTube links and videos to them; Settings holds the account
-// (AccountPanel).
+// Cloud section and no Cloud page: a show is in the Cloud or not, and is
+// the same show either way, in the Library (library_page.dart) and on its
+// show page (show_page.dart), whose Cloud circle puts it in or takes it
+// out, and which says how its uploads go (hosted_feed.dart). Library makes
+// podcasts of the listener's own; Search (search_page.dart) adds YouTube
+// links and videos to them; Settings holds the account (AccountPanel).
 import 'dart:async';
 
 import 'package:cancellation_token/cancellation_token.dart';
@@ -17,7 +17,6 @@ import 'package:material_ui/material_ui.dart';
 import 'account.dart';
 import 'backend/api.dart';
 import 'features.dart';
-import 'feeds.dart';
 import 'marks.dart';
 import 'menu.dart';
 import 'net.dart';
@@ -29,50 +28,26 @@ import 'sign_in_form.dart';
 import 'sync.dart';
 import 'theme.dart' as brand;
 import 'ui.dart' show Navigation, Services, syncStamps, tell;
+import 'youtube.dart' show RateLimited, refusedInBrowser, wantsApp;
 
 /// Makes a podcast of the listener's own, named by them, and opens it to
 /// fill from Search. Asks them to sign in or pick a plan first if they need
 /// to.
 Future<void> createPodcast(BuildContext context) async {
   final navigation = Navigation.of(context);
-  final made = await newOwnPodcast(context);
-  if (made?.feed case final feed?) navigation.openFeed(feed.id);
-  if (made?.show case final show?) navigation.openShow(show.id);
+  if (await newOwnPodcast(context) case final show?) navigation.openShow(show.id);
 }
 
-/// What removing [feed] does, in its own terms: what leaves the podcast
-/// app, and that its audio goes. Audio is shared, so when another feed of
-/// the listener's may have the same videos, it says those keep theirs.
-String _removeConsequence(Feeds feeds, Feed feed) {
-  final shared = feeds.feeds.any((f) => f.id != feed.id);
-  return switch (feed.source?.kind) {
-    SourceKind.video => [
-      'It leaves your podcast app, and its audio is deleted.',
-      if (shared) 'If another podcast of yours has this video, it stays there.',
-    ],
-    SourceKind.playlist || SourceKind.channel => [
-      'Listenjar stops following it. Its episodes leave your podcast app, and their audio is deleted.',
-      if (shared) 'Videos another podcast of yours also has stay there.',
-    ],
-    null => [
-      'Its episodes leave your podcast app, and their audio is deleted.',
-      if (shared) 'Videos another podcast of yours also has stay there.',
-    ],
-  }.join(' ');
-}
-
-/// Asks, then removes the feed and everything uploaded to it, and leaves
-/// its page.
-Future<void> removeCloudFeed(BuildContext context, Feed feed) async {
-  final feeds = Services.of(context).feeds;
+/// Asks [title] with [body], and whether to [act]; true when they're sure.
+Future<bool> confirm(BuildContext context, {required String title, required String body, required String act}) async {
   final text = Theme.of(context).textTheme;
   final sure = await showDialog<bool>(
     context: context,
     builder: (context) => AlertDialog(
       backgroundColor: brand.white,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(brand.radiusSheet)),
-      title: Text('Remove “${feed.title}”?', style: text.titleLarge),
-      content: Text(_removeConsequence(feeds, feed), style: text.bodyMedium!.copyWith(color: brand.fgSoft)),
+      title: Text(title, style: text.titleLarge),
+      content: Text(body, style: text.bodyMedium!.copyWith(color: brand.fgSoft)),
       actions: [
         TextButton(
           style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm),
@@ -82,18 +57,29 @@ Future<void> removeCloudFeed(BuildContext context, Feed feed) async {
         TextButton(
           style: brand.button(brand.Tone.ink, brand.ButtonSize.sm),
           onPressed: () => Navigator.pop(context, true),
-          child: const Text('Remove'),
+          child: Text(act),
         ),
       ],
     ),
   );
-  if (sure != true || !context.mounted) return;
-  final navigator = Navigator.of(context);
+  return sure ?? false;
+}
+
+/// What leaving the Cloud does to [feed]: its show stays, its audio goes.
+String cloudLeaving(Feed feed) => feed.source == null
+  ? 'It stays yours on all your devices and plays from YouTube. Its audio stops counting toward your storage, '
+    'and its feed link stops getting episodes.'
+  : 'You keep following it on all your devices, and it plays from YouTube. Its audio stops counting toward your storage.';
+
+/// Asks, then takes [feed] out of the listener's Cloud.
+Future<void> takeOutOfCloud(BuildContext context, Feed feed) async {
+  final feeds = Services.of(context).feeds;
+  if (!await confirm(context, title: 'Remove “${feed.title}” from your Cloud?', body: cloudLeaving(feed), act: 'Remove from Cloud')) return;
   try {
-    await feeds.remove(feed);
-    if (navigator.canPop()) navigator.pop();
+    await feeds.takeOut(feed);
+    if (context.mounted) tell(context, '“${feed.title}” is out of your Cloud.');
   } catch (e) {
-    if (context.mounted) tell(context, failure('Couldn’t remove it', e, other: 'Try again.'));
+    if (context.mounted) tell(context, failure('Couldn’t remove it from your Cloud', e, other: 'Try again.'));
   }
 }
 
@@ -137,6 +123,10 @@ DateTime? _time(String? date) => date == null ? null : DateTime.tryParse(date);
       return ('Paused: takes a Cloud plan', true);
     case FeedSync(phase: FeedPhase.failed, :final error) when unreachable(error):
       return ('Offline · syncs when you’re back online', false);
+    case FeedSync(phase: FeedPhase.failed, :final error) when wantsApp(error):
+      return (refusedInBrowser, true);
+    case FeedSync(phase: FeedPhase.failed, error: RateLimited()):
+      return ('YouTube is limiting this computer for now. Trying again in an hour.', true);
     case FeedSync(phase: FeedPhase.upToDate, episodes: 0) when feed.source == null:
       return ('No episodes yet', false);
   }
@@ -201,7 +191,7 @@ final class StorageFullNotice extends StatelessWidget {
       },
       body: [
         if (waiting > 0) waiting == 1 ? '1 episode is waiting to upload.' : '$waiting episodes are waiting to upload.',
-        'Remove podcasts or episodes you’ve heard${bigger == null ? '' : ', or move to a bigger plan'}, and they upload by themselves.',
+        'Remove shows from your Cloud${bigger == null ? '' : ', or move to a bigger plan'}, and they upload by themselves.',
       ].join(' '),
       actions: [
         if (bigger != null)
@@ -212,12 +202,7 @@ final class StorageFullNotice extends StatelessWidget {
           ),
         TextButton(
           style: brand.button(brand.Tone.ink, brand.ButtonSize.sm),
-          onPressed: () => unawaited(showMakeRoom(
-            context,
-            account: s.account,
-            feeds: s.feeds,
-            onRemove: (feed) => removeCloudFeed(context, feed),
-          )),
+          onPressed: () => unawaited(showMakeRoom(context, account: s.account, feeds: s.feeds)),
           child: const Text('Make room'),
         ),
       ],

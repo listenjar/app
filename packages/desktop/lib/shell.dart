@@ -24,6 +24,7 @@ import 'cloud.dart';
 import 'downloads_page.dart';
 import 'home_page.dart';
 import 'keys.dart';
+import 'cloud_shows.dart' show showOf;
 import 'library.dart' show Library, Podcast;
 import 'library_page.dart';
 import 'links.dart' show PodcastAddress, SectionAddress, YouTubeLink, channelLink, parseAppAddress;
@@ -282,7 +283,7 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
           if (episode != null && named is PodcastAddress) {
             final s = Services.of(context);
             final show = switch (named.hostedId) {
-              final id? => s.library.podcasts.where((p) => p.cloudFeedId == id).firstOrNull,
+              final id? => s.library.ownByFeed(id),
               null => null,
             } ?? s.library.podcastByUrl(named.feed.toString());
             if (show != null) openEpisodeOver(Navigator.of(context), show, episode);
@@ -446,7 +447,7 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
     final rows = [
       for (final section in _railSections) _sectionRow(section),
       for (final show in shows) _showRow(show.id),
-      for (final feed in _pendingFeeds(shows, s.feeds.feeds)) _feedRow(feed.id),
+      for (final feed in _pendingFeeds(s.library, s.feeds.feeds)) _feedRow(feed.id),
       _sectionRow(Section.settings),
     ];
     final to = (rows.indexOf(_railAt(rows)) + by) % rows.length;
@@ -474,13 +475,8 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
     WidgetsBinding.instance.ensureVisualUpdate();
   }
 
-  /// The sidebar show's first page: a podcast of the listener's own on
-  /// Listenjar Cloud by its feed.
-  Widget _sidebarShowPage(int id) {
-    final s = Services.of(context);
-    final feed = s.library.podcast(id)?.cloudFeedId;
-    return feed != null && s.feeds.feeds.any((f) => f.id == feed) ? ShowPage.feed(feedId: feed) : ShowPage(podcastId: id);
-  }
+  /// The sidebar show's first page.
+  Widget _sidebarShowPage(int id) => ShowPage(podcastId: id);
 
   @override
   void openShow(int podcastId) => switch (Services.of(context).library.podcast(podcastId)?.tabOf) {
@@ -774,14 +770,11 @@ _RailRow _feedRow(String id) => (section: null, show: null, feed: id);
 /// The sections over the sidebar's shows; Settings is under them.
 const _railSections = [Section.home, Section.library, Section.search, Section.queue, Section.downloads];
 
-/// The listener's podcasts in Listenjar Cloud that aren't a show here yet.
-/// As in the Library: one is a show once its first episode is up, and until
-/// then it's its feed, so it never goes missing, made on another device or
-/// not.
-List<Feed> _pendingFeeds(List<Podcast> shows, List<Feed> feeds) {
-  final linked = {for (final p in shows) ?p.cloudFeedId};
-  return [for (final f in feeds) if (!linked.contains(f.id)) f];
-}
+/// The listener's feeds that aren't a show here yet: made on another
+/// device, each is one a moment later (cloud_shows.dart), and till then its
+/// feed, so it never goes missing.
+List<Feed> _pendingFeeds(Library library, List<Feed> feeds) =>
+  [for (final f in feeds) if (!(showOf(library, f)?.followed ?? false)) f];
 
 // The sidebar: a glass panel floating over the page's left, inset from the
 // window's edges (DESIGN.md "Sidebar"). It takes the page's tone: light
@@ -983,7 +976,7 @@ final class _Sidebar extends StatelessWidget {
                 final queued = s.library.queue.length;
                 final downloading = s.library.unfinishedDownloads().length;
                 final shows = s.library.podcasts;
-                final pending = _pendingFeeds(shows, s.feeds.feeds);
+                final pending = _pendingFeeds(s.library, s.feeds.feeds);
                 return ListView(controller: scroll, padding: const EdgeInsets.fromLTRB(8, 0, 8, 8), children: [
                   for (final item in _railSections)
                     _RailItem(

@@ -43,19 +43,27 @@ and the listener's own podcasts, once a plan ends: what is already downloaded or
 Free stays 100% on the device: nothing is uploaded, so nothing a listener adds ever expires.
 Paying makes the player YouTube-charged. A paid plan adds YouTube playlists and channels,
 followed like any show, YouTube downloads, and podcasts of the listener's own: YouTube videos they
-gather under their own name and artwork. Every one starts on the device, in the app's library: its videos
-list at once and stream from YouTube. The plans differ in what happens next:
+gather under their own name and artwork. A show's videos list at once and stream from YouTube. On
+every paid plan the library syncs between the listener's devices: the shows they follow, YouTube
+playlists and channels too, and where they are in each episode; what plays and Up Next are each
+device's own.
 
-- Local YouTube: that's all. The library stays on this device.
-- Cloud (Cloud 10 GB or Cloud 100 GB): the same device sync also uploads each video's audio to
-  Listenjar, and the show becomes a classic podcast: an RSS feed Listenjar hosts, for any podcast
-  app. From there the library syncs between the listener's devices the classic way, the shows they
-  follow and where they are in each episode, with nothing in it about YouTube; what plays and Up Next
-  are each device's own. The plan's storage pays for the audio.
+- Local YouTube: that's all. Podcasts of the listener's own stay on the device they were made on.
+- Cloud (Cloud 10 GB or Cloud 100 GB): podcasts of the listener's own come to every device too,
+  and the listener can put a show in their Cloud, asked when they follow it or make it, or later
+  from its page. A show in the Cloud goes in whole: the devices upload each video's audio to
+  Listenjar, and it gets an RSS feed for any podcast app. It stays the same show in the app.
+  Taking it out leaves it followed, streaming from YouTube; unfollowing takes it out too. The
+  plan's storage pays for the audio, counted per listener as if nobody else had any of it.
+
+One feed per YouTube playlist or channel serves every listener who has it in their Cloud, with
+the same link whenever it comes back. Every signed-in listener plays Listenjar's stored copy of a
+video before YouTube's, so the more paying listeners there are, the more plays come from
+Listenjar's own storage.
 
 Shows, episodes and stored audio all match by source URL, rewritten to one canonical form per
 source (YouTube's short and mobile links become its watch link), so another source than YouTube
-fits the same way. The listener never picks where a show lives: the plan says.
+fits the same way.
 
 Success: a listener who came for a podcast player stays for one that is quiet, fast and
 complete; a Cloud listener sets their feeds up once and forgets them.

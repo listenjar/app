@@ -34,6 +34,8 @@ import 'library.dart' show Podcast, PodcastEpisode, PodcastKind;
 import 'config.dart' show appScheme, currentConfig;
 import 'links.dart';
 import 'log.dart';
+import 'marks.dart';
+import 'menu.dart';
 import 'os.dart';
 import 'plans.dart' show askNewPodcast, hasCloud, isPaid, showPlans;
 import 'shared_links_native.dart' if (dart.library.js_interop) 'shared_links_web.dart';
@@ -240,7 +242,7 @@ Future<void> openAppAddress(BuildContext context, AppAddress address) async {
     case YouTubeAddress(:final link):
       navigation.openYouTube(link);
     case PodcastAddress(:final hostedId?) when s.feeds.feeds.any((f) => f.id == hostedId):
-      switch (s.library.podcasts.where((p) => p.cloudFeedId == hostedId).firstOrNull) {
+      switch (s.library.ownByFeed(hostedId)) {
         case final show?:
           navigation.openShow(show.id);
           openEpisodeOver(root, show, address.episode);
@@ -278,27 +280,60 @@ void openEpisodeOver(NavigatorState root, Podcast show, String? guid) {
 }
 
 /// Follows the YouTube playlist or channel [link], called [what], with a
-/// plan: its videos list here and stream from YouTube at once. On a plan
-/// with Listenjar Cloud this device then uploads them too, and it becomes a
-/// podcast for any podcast app (cloud_shows.dart). Its page opens unless
-/// it's the one the listener is [onPage].
-Future<void> followYouTube(BuildContext context, YouTubeLink link, String what, {SearchResult? found, bool onPage = false}) async {
+/// plan: its videos list here and stream from YouTube at once, on every
+/// device. [inCloud], it goes in the listener's Cloud too: its audio is
+/// uploaded, with a feed for any podcast app (cloud_shows.dart). Its page
+/// opens unless it's the one the listener is [onPage].
+Future<void> followYouTube(
+  BuildContext context,
+  YouTubeLink link,
+  String what, {
+  SearchResult? found,
+  bool onPage = false,
+  bool inCloud = false,
+}) async {
   if (!await mayFollowInCloud(context, what) || !context.mounted) return;
+  if (inCloud && (!await mayUseCloud(context, 'Follow $what in your Cloud') || !context.mounted)) return;
   final s = Services.of(context);
   final navigation = Navigation.of(context);
   await _guard(context, () async {
-    final show = await s.podcasts.followYouTube(link, TimeoutCancellationToken(const Duration(minutes: 1)), found: found);
+    final token = TimeoutCancellationToken(const Duration(minutes: 1));
+    final show = await s.podcasts.followYouTube(link, token, found: found);
     if (!onPage) navigation.openShow(show.id);
-    if (context.mounted) tell(context, 'Following “${show.title}”.');
+    if (inCloud) await s.feeds.add(show.feedUrl, token);
+    if (context.mounted) tell(context, inCloud ? 'Following “${show.title}”, in your Cloud.' : 'Following “${show.title}”.');
   });
 }
 
 /// Follows [show], looked at so far: any podcast, or with a plan a YouTube
-/// playlist or channel.
-Future<void> followShow(BuildContext context, Podcast show) async {
+/// playlist or channel, [inCloud] or not.
+Future<void> followShow(BuildContext context, Podcast show, {bool inCloud = false}) async {
   final s = Services.of(context);
   if (show.kind != PodcastKind.youtubeFeed) return s.podcasts.followShow(show);
-  await followYouTube(context, parseYouTubeLink(show.feedUrl)!, '“${show.title}”', onPage: true);
+  await followYouTube(context, parseYouTubeLink(show.feedUrl)!, '“${show.title}”', onPage: true, inCloud: inCloud);
+}
+
+/// What following a YouTube playlist or channel offers on a plan with the
+/// Cloud: following it, or following it in the Cloud.
+List<Widget> followChoices(void Function({required bool inCloud}) follow) => [
+  MenuEntry('Follow', icon: Glyphs.plus, onPressed: () => follow(inCloud: false)),
+  MenuEntry('Follow in Cloud', icon: Glyphs.cloud, onPressed: () => follow(inCloud: true)),
+];
+
+/// Puts [show], followed, in the listener's Cloud: a YouTube playlist's or
+/// channel's audio uploads from here on, and a podcast of their own's.
+Future<void> putInCloud(BuildContext context, Podcast show, Feed? feed) async {
+  if (!await mayUseCloud(context, 'Put “${show.title}” in your Cloud') || !context.mounted) return;
+  final s = Services.of(context);
+  await _guard(context, () async {
+    if (show.isOwn) {
+      if (feed == null) throw StateError('“${show.title}” is still on its way to your account. Try again in a moment.');
+      await s.feeds.putInCloud(feed);
+    } else {
+      await s.feeds.add(show.feedUrl, TimeoutCancellationToken(const Duration(minutes: 1)));
+    }
+    if (context.mounted) tell(context, '“${show.title}” is in your Cloud.');
+  });
 }
 
 /// Whether the listener's plan has Listenjar Cloud (Cloud 10 GB, 100 GB). On
@@ -322,8 +357,8 @@ Future<bool> mayFollowInCloud(BuildContext context, String what) async {
       context,
       title: 'Follow $what',
       body: 'You can play its episodes for free, one at a time. Following a playlist or a channel takes a plan: '
-        'with Local YouTube, its new videos stream here from YouTube; with Cloud, '
-        'they also become a feed for any podcast app. Sign in to pick a plan.',
+        'with Local YouTube, its new videos stream from YouTube on all your devices; with Cloud, '
+        'you can also keep their audio, with a feed for any podcast app. Sign in to pick a plan.',
     );
     return false;
   }
@@ -355,60 +390,54 @@ Future<bool> mayMakePodcast(BuildContext context) async {
   return true;
 }
 
-/// A podcast of the listener's own: on this device, where its videos
-/// stream from YouTube, or in Listenjar Cloud, which uploads them for any
-/// podcast app. Where the videos they pick can go.
-/// A podcast of the listener's own: a show in the library, or, made on a
-/// plan with Listenjar Cloud, a feed Listenjar hosts. Which one is the
-/// plan's business; it lists, opens and fills the same either way.
+/// A podcast of the listener's own: a show in the library, or, made on
+/// another device, a feed that is one here a moment later
+/// (cloud_shows.dart). It lists, opens and fills the same either way.
 final class OwnPodcast {
   const OwnPodcast.show(Podcast this.show) : feed = null;
   const OwnPodcast.feed(Feed this.feed) : show = null;
   final Podcast? show;
   final Feed? feed;
 
-  /// Listenjar hosts it already: adding to it takes a plan with the Cloud.
-  bool get hosted => feed != null || show!.isHostedOwn;
   String get title => feed?.title ?? show!.title;
 }
 
-/// The listener's podcasts of their own: those here, then those Listenjar
-/// hosts that aren't one of them on its way up. Without the listener's feeds
-/// (signed out, offline since the start, or still loading) the hosted ones
-/// are known by their shows, which the library keeps.
+/// The listener's podcasts of their own: those here, then those made on
+/// another device that aren't here yet.
 List<OwnPodcast> ownPodcasts(BuildContext context) {
   final s = Services.of(context);
   final here = [for (final p in s.library.podcasts) if (p.isOwn) p];
   final linked = {for (final p in here) ?p.cloudFeedId};
-  final feeds = {for (final f in s.feeds.feeds) f.id};
   return [
     for (final p in here) OwnPodcast.show(p),
     for (final f in s.feeds.own) if (!linked.contains(f.id)) OwnPodcast.feed(f),
-    for (final p in s.library.podcasts) if (p.isHostedOwn && !feeds.contains(p.cloudFeedId)) OwnPodcast.show(p),
   ];
 }
 
 /// Makes a podcast of the listener's own, asking its name, offered as
-/// [name]. It starts here; on a plan with Listenjar Cloud it becomes a
-/// feed Listenjar hosts too (cloud_shows.dart). Null when they cancel or
-/// it fails, which it says.
-Future<OwnPodcast?> newOwnPodcast(BuildContext context, {String? name}) async {
+/// [name], and on a plan with the Cloud whether it goes there at once. On
+/// such a plan it is their Listenjar feed, on every device; on Local
+/// YouTube it stays on this one. Null when they cancel or it fails, which
+/// it says.
+Future<Podcast?> newOwnPodcast(BuildContext context, {String? name}) async {
   if (!await mayMakePodcast(context) || !context.mounted) return null;
-  final title = await askNewPodcast(context, name: name);
-  if (title == null || !context.mounted) return null;
-  return OwnPodcast.show(Services.of(context).library.createOwn(title));
+  final s = Services.of(context);
+  final cloud = hasCloud(s.account.user);
+  final asked = await askNewPodcast(context, name: name, cloud: cloud);
+  if (asked == null || !context.mounted) return null;
+  if (!cloud) return s.library.createOwn(asked.title);
+  Podcast? made;
+  await _guard(context, () async {
+    final feed = await s.feeds.create(asked.title, inCloud: asked.inCloud);
+    made = s.library.ownByFeed(feed.id) ?? s.library.createOwn(asked.title, cloudFeedId: feed.id);
+  });
+  return made;
 }
 
-/// The podcast of the listener's own called [title] isn't here to add to:
-/// signed out, offers to sign in; signed in, its feed is still on its way.
-Future<void> explainNoOwnPodcast(BuildContext context, String title) async {
-  if (Services.of(context).account.user != null) return tell(context, 'Still loading “$title”. Try again in a moment.');
-  await _askToSignIn(
-    context,
-    title: 'Sign in to add to “$title”',
-    body: 'It’s one of your Listenjar feeds, so adding to it takes the account it’s in.',
-  );
-}
+/// The podcast of the listener's own called [title] isn't here to add to
+/// yet: its feed is still on its way.
+void explainNoOwnPodcast(BuildContext context, String title) =>
+  tell(context, 'Still loading “$title”. Try again in a moment.');
 
 /// Adds the YouTube video at [url] to [own], a podcast of the listener's
 /// own, or, when [own] is null, to a new one they make; returns where it
@@ -417,31 +446,33 @@ Future<void> explainNoOwnPodcast(BuildContext context, String title) async {
 Future<OwnPodcast?> addVideoToOwnPodcast(BuildContext context, String url, OwnPodcast? own, {String? title, Duration? duration}) async {
   final link = parseYouTubeLink(url);
   if (link == null || link.kind != SourceKind.video) return null;
-  if (own != null && own.hosted && Services.of(context).account.user == null) {
-    await explainNoOwnPodcast(context, own.title);
+  if (own != null && Services.of(context).account.user == null) {
+    await _askToSignIn(
+      context,
+      title: 'Sign in to add to “${own.title}”',
+      body: 'Adding videos to your podcasts takes the account and the plan they’re in.',
+    );
     return null;
   }
   if (own != null && !await mayMakePodcast(context)) return null;
   if (!context.mounted) return null;
-  final target = own ?? await newOwnPodcast(context, name: title);
+  final target = own ?? switch (await newOwnPodcast(context, name: title)) {
+    final show? => OwnPodcast.show(show),
+    null => null,
+  };
   if (target == null || !context.mounted) return null;
-  // One of theirs in the Cloud from when the plan had it.
-  if (target.hosted && !await mayUseCloud(context, 'Add to “${target.title}”')) return null;
-  if (!context.mounted) return null;
   final s = Services.of(context);
   final token = TimeoutCancellationToken(const Duration(minutes: 2));
   var added = false;
   await _guard(context, () async {
-    // Here first, streaming at once; then in its Listenjar feed, if it has
-    // one, which uploads it.
-    final feed = target.feed ?? s.feeds.feeds.where((f) => f.id == target.show!.cloudFeedId).firstOrNull;
-    final show = target.show ?? s.library.podcasts.where((p) => p.cloudFeedId == feed!.id).firstOrNull;
-    final episode = show == null ? null : await s.podcasts.addToOwn(show, link, token, title: title, duration: duration);
-    // One episode per video: one it has already, it has in its feed too.
-    final there = show != null && episode == null;
-    if (feed != null && !there) await s.feeds.addVideo(feed, link.url, token);
+    // Here, streaming at once; its Listenjar feed, if it has one, gets it
+    // next (cloud_shows.dart), and in the Cloud uploads it.
+    final show = target.show ?? switch (target.feed!) {
+      final feed => s.library.ownByFeed(feed.id) ?? s.library.createOwn(feed.title, cloudFeedId: feed.id, artworkUrl: feed.imageUrl),
+    };
+    final episode = await s.podcasts.addToOwn(show, link, token, title: title, duration: duration);
     if (context.mounted) {
-      tell(context, there ? 'It’s already in “${target.title}”.' : 'Added to “${target.title}”.');
+      tell(context, episode == null ? 'It’s already in “${target.title}”.' : 'Added to “${target.title}”.');
     }
     added = true;
   });
@@ -455,7 +486,7 @@ Future<void> _guard(BuildContext context, Future<void> Function() action) async 
     if (context.mounted) await showPlans(context, title: 'Your storage is full', cloud: true);
   } catch (e, stack) {
     _log.warning('Couldn’t add a shared link', e, stack);
-    if (context.mounted) tell(context, 'Couldn’t add that: $e');
+    if (context.mounted) tell(context, 'Couldn’t add that: $e', e);
   }
 }
 

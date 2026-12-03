@@ -1,6 +1,5 @@
 // A podcast of the listener's own searches all of YouTube from the top of
 // its page, and takes what they add.
-import 'package:cancellation_token/cancellation_token.dart';
 import 'package:desktop/library.dart' show PodcastKind;
 import 'package:desktop/shell.dart' show Section;
 import 'package:material_ui/material_ui.dart';
@@ -15,9 +14,6 @@ void main() => uiTest(
     const silence = (id: 'aaaaaaaaaaa', title: 'On silence', channel: 'Quiet Talks', length: '1:02:03');
     const noise = (id: 'bbbbbbbbbbb', title: 'On noise', channel: 'Loud Talks', length: '4:05');
     const rest = (id: 'ccccccccccc', title: 'On rest', channel: 'Quiet Talks', length: '6:07');
-    // One Listenjar hosts, whose feed isn't here signed out.
-    final hosted = await ui.services.podcasts.follow(ui.podcast.feed, CancellationToken());
-    library.setCloudFeed(hosted.id, 'feed-1');
     final talks = library.createOwn('Talks');
     await ui.until('its row', () => find.text('Talks').evaluate().isNotEmpty);
 
@@ -35,23 +31,13 @@ void main() => uiTest(
       await ui.until('the results', () => find.text(first.title).evaluate().isNotEmpty && add.evaluate().length == 2);
     }
 
-    await ui.sidebar(Podcasts.show);
-    await ui.until('the field', () => field.evaluate().length == 1);
-    await ui.click(field);
-    await search('quiet', silence);
-    await ui.click(add.first);
-    expect(find.text('Sign in to add to “${Podcasts.show}”'), findsOneWidget);
-    await ui.click(find.text('Not now'));
-    await ui.press(LogicalKeyboardKey.escape);
-    library.setCloudFeed(hosted.id, null);
-    await ui.until('no field', () => field.evaluate().isEmpty);
-
     // Signed out, searching is free; adding asks to sign in.
     await ui.sidebar('Talks');
     await ui.until('the field', () => field.evaluate().length == 1);
     await ui.click(field);
     await search('talks', rest);
     await ui.click(add.first);
+    expect(find.text('Sign in to add to “Talks”'), findsOneWidget);
     expect(find.widgetWithText(TextButton, 'Sign in'), findsOneWidget);
     expect(library.episodes(talks.id), isEmpty);
     await ui.click(find.widgetWithText(TextButton, 'Sign in'));

@@ -12,6 +12,7 @@ import 'backend/api.dart' show Feed;
 import 'cloud.dart';
 import 'downloads_page.dart';
 import 'home_page.dart' show unplayedLabel;
+import 'cloud_shows.dart' show feedOf, showOf;
 import 'library.dart';
 import 'links.dart' show kindLabel;
 import 'marks.dart';
@@ -36,11 +37,9 @@ final class LibraryPage extends StatelessWidget {
       listenable: Listenable.merge([s.library, s.podcasts, s.feeds, s.account]),
       builder: (context, _) {
         final shows = s.library.podcasts;
-        final feeds = {for (final f in s.feeds.feeds) f.id: f};
-        // Feeds with no RSS yet aren't followed; they wait, first, until
-        // their first episode is uploaded.
-        final followed = {for (final p in shows) ?p.cloudFeedId};
-        final pending = [for (final f in s.feeds.feeds) if (!followed.contains(f.id)) f];
+        // A feed made on another device is a show here a moment later
+        // (cloud_shows.dart); till then, its feed.
+        final pending = [for (final f in s.feeds.feeds) if (!(showOf(s.library, f)?.followed ?? false)) f];
         final count = shows.length + pending.length;
         return PageBody(maxWidth: 1100, children: [
           pageTitle(context, 'Library', actions: [
@@ -95,7 +94,7 @@ final class LibraryPage extends StatelessWidget {
                 final tile = (box.maxWidth - gap * (columns - 1)) / columns;
                 return Wrap(spacing: gap, runSpacing: 26, children: [
                   for (final feed in pending) _feedTile(context, feed, tile),
-                  for (final show in shows) _showTile(context, show, feeds[show.cloudFeedId], tile),
+                  for (final show in shows) _showTile(context, show, feedOf(s.feeds, show), tile),
                 ]);
               },
             ),
@@ -105,9 +104,11 @@ final class LibraryPage extends StatelessWidget {
     );
   }
 
-  /// A show, saying what its Listenjar feed's sync is doing when it has one.
-  Widget _showTile(BuildContext context, Podcast show, Feed? feed, double size) {
+  /// A show, saying what its sync is doing while it's in the listener's
+  /// Cloud.
+  Widget _showTile(BuildContext context, Podcast show, Feed? cloudFeed, double size) {
     final s = Services.of(context);
+    final feed = cloudFeed != null && cloudFeed.inCloud ? cloudFeed : null;
     final sync = feed == null ? null : s.feeds.statusOf(feed);
     final status = feed == null ? null : feedTileStatus(feed, sync, playable: true);
     final unplayed = unplayedLabel(show);

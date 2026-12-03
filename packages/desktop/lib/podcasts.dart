@@ -13,7 +13,7 @@ import 'package:cancellation_token/cancellation_token.dart';
 import 'package:flutter/foundation.dart';
 import 'package:xml/xml.dart';
 
-import 'backend/api.dart' show Feed, SourceKind;
+import 'backend/api.dart' show SourceKind;
 import 'artwork.dart';
 import 'directory.dart';
 import 'downloads.dart';
@@ -94,7 +94,6 @@ final class Podcasts extends ChangeNotifier {
   /// videos and podcasts aren't.
   bool playsAlone(PodcastEpisode episode) => paid() == false && switch (library.podcast(episode.podcastId)) {
     Podcast(kind: PodcastKind.youtubeFeed || PodcastKind.own) => true,
-    Podcast(cloudFeedId: _?) => episode.youtubeId != null,
     _ => false,
   };
 
@@ -112,10 +111,7 @@ final class Podcasts extends ChangeNotifier {
         for (final show in library.podcasts.where((p) => p.kind == PodcastKind.youtubeFeed)) {
           unawaited(refresh(show));
         }
-        unawaited(_forgetCloudArtwork());
-      case false:
-        unawaited(_keepCloudArtwork());
-      case null:
+      case false || null:
     }
   }
 
@@ -277,13 +273,6 @@ final class Podcasts extends ChangeNotifier {
       final added = library.refreshed(podcast.id, fetch);
       unawaited(_appleArtwork(podcast.id));
       if (added.isNotEmpty) await _downloads.downloadNew(added);
-      // A playlist or channel Listenjar hosts still lists here first: its
-      // new videos stream from YouTube until their uploads reach the feed.
-      if (podcast.cloudFeedId != null && paid() == true) {
-        if (parseYouTubeLink(podcast.link ?? '') case final source? when source.kind != SourceKind.video) {
-          await _refreshYouTube(podcast.id, source, token, named: false, first: false);
-        }
-      }
     } on CancelledException {
       if (!_life.isCancelled) {
         library.refreshFailed(podcast.id, podcast.kind == PodcastKind.rss ? 'The feed took too long to answer' : 'YouTube took too long to answer');
@@ -612,8 +601,7 @@ final class Podcasts extends ChangeNotifier {
     'follow YouTube ${link.kind.name} ${link.id}',
     () async {
       if (paid() != true) throw StateError('Following YouTube playlists and channels takes a plan');
-      // Followed already, here or as the feed Listenjar hosts of it: that
-      // show, not a second one.
+      // Followed already: that show, not a second one.
       final show = openYouTubeNow(link, found: found) ?? (await openChannel(link, token)).$1;
       if (show.followed) {
         _log.info('${link.url} is show ${show.id} already');
@@ -667,121 +655,12 @@ final class Podcasts extends ChangeNotifier {
 
   // The listener's Listenjar feeds.
 
-  /// Follows each of the signed-in listener's Listenjar feeds once it has an
-  /// RSS address, and lets go of ones they removed. A playlist, channel or
-  /// podcast of their own here that the feed was made of ([CloudShows])
-  /// becomes that RSS show in place ([Library.hostedAt]); one made on
-  /// another device or the website is followed. Signed out, the shows
-  /// stay: their addresses still work in any podcast app. Without a plan,
-  /// a playlist, channel or podcast of their own the cleanup removed stays
-  /// on this device ([keepOnDevice]); one they removed here ([removed])
-  /// goes.
-  Future<void> followCloud(List<Feed> feeds, {Set<String> removed = const {}}) async {
-    final live = {for (final f in feeds) f.id};
-    for (final show in library.podcasts.where((p) => p.cloudFeedId != null && !live.contains(p.cloudFeedId))) {
-      if (paid() == false && !removed.contains(show.cloudFeedId)) {
-        // Never hosted: it stays the show it is.
-        if (show.kind != PodcastKind.rss) {
-          library.setCloudFeed(show.id, null);
-          continue;
-        }
-        if (await keepOnDevice(show)) continue;
-      }
-      await unfollow(show);
-    }
-    if (paid() == false) unawaited(_keepCloudArtwork());
-    for (final feed in feeds) {
-      final rss = feed.rssUrl;
-      if (rss == null) continue;
-      final source = library.podcasts.where((p) => p.cloudFeedId == feed.id && p.kind != PodcastKind.rss).firstOrNull;
-      if (source != null && library.hostedAt(source.id, rss)) {
-        _log.info('Show ${source.id} is Listenjar feed ${feed.id} now');
-        await refresh(library.podcast(source.id)!);
-        continue;
-      }
-      final known = library.podcastByUrl(rss);
-      if (known != null) {
-        if (known.cloudFeedId != feed.id) library.setCloudFeed(known.id, feed.id);
-        if (!known.followed) library.follow(known.id);
-        continue;
-      }
-      try {
-        final fetch = await fetchFeed(_http, Uri.parse(rss), _life);
-        library.subscribe(rss, fetch.feed!, etag: fetch.etag, lastModified: fetch.lastModified, cloudFeedId: feed.id);
-      } catch (e) {
-        _log.warning('Couldn’t follow Listenjar feed ${feed.id}', e);
-      }
-    }
-  }
-
   /// The account was deleted, and its feeds with it: lets go of every
-  /// Listenjar Cloud show, its downloads and the artwork kept for it.
+  /// podcast of the listener's own that was one, and its downloads.
   Future<void> forgetCloud() async {
-    for (final show in library.podcasts.where((p) => p.cloudFeedId != null).toList()) {
+    for (final show in library.podcasts.where((p) => p.isOwn && p.cloudFeedId != null).toList()) {
       await unfollow(show);
     }
-    await _forgetCloudArtwork();
-  }
-
-  /// Keeps [show], a Listenjar Cloud playlist, channel or podcast of the
-  /// listener's own whose feed is gone, on this device, with the artwork
-  /// [_keepCloudArtwork] kept; false for a single video, which goes as on
-  /// the free plan.
-  Future<bool> keepOnDevice(Podcast show) async {
-    final feedId = show.cloudFeedId!;
-    final link = parseYouTubeLink(show.link ?? '');
-    if (link?.kind == SourceKind.video) return false;
-    // A playlist or channel, or with no YouTube link a podcast of their own.
-    final source = link?.url;
-    final kept = _cloudArtwork(feedId);
-    String? artwork;
-    if (await kept.exists()) {
-      final dir = Directory('${library.directory.path}/artwork');
-      final file = await kept.rename('${dir.path}/own-${show.id}-${DateTime.now().millisecondsSinceEpoch}.jpg');
-      artwork = file.uri.toString();
-    }
-    if (library.keepOnDevice(show.id, source: source, artworkUrl: artwork)) {
-      _log.info('Kept Listenjar feed $feedId on this device as show ${show.id}');
-      return true;
-    }
-    if (artwork != null) await File.fromUri(Uri.parse(artwork)).delete();
-    return false;
-  }
-
-  /// Where the artwork of the Listenjar feed [feedId] is kept while there's
-  /// no plan: the cleanup deletes the feed's own with it.
-  File _cloudArtwork(String feedId) => File('${library.directory.path}/artwork/cloud-$feedId.jpg');
-
-  /// Keeps the artwork of each Listenjar playlist, channel and podcast of
-  /// the listener's own here, for [keepOnDevice].
-  Future<void> _keepCloudArtwork() async {
-    for (final show in library.podcasts) {
-      final feedId = show.cloudFeedId;
-      if (feedId == null || show.artworkUrl == null) continue;
-      if (parseYouTubeLink(show.link ?? '')?.kind == SourceKind.video) continue;
-      final file = _cloudArtwork(feedId);
-      if (await file.exists()) continue;
-      final picture = await artworkBytes(show.artworkUrl);
-      if (picture == null) continue;
-      await file.parent.create(recursive: true);
-      await file.writeAsBytes(picture, flush: true);
-    }
-  }
-
-  /// On a plan again: the feeds stay, and so does their artwork.
-  Future<void> _forgetCloudArtwork() async {
-    final dir = Directory('${library.directory.path}/artwork');
-    if (!await dir.exists()) return;
-    await for (final f in dir.list()) {
-      if (f is File && f.uri.pathSegments.last.startsWith('cloud-')) await f.delete();
-    }
-  }
-
-  /// A Listenjar feed published new episodes: refresh its show now rather
-  /// than on the next pass.
-  Future<void> cloudPublished(String feedId) async {
-    final show = library.podcasts.where((p) => p.cloudFeedId == feedId).firstOrNull;
-    if (show != null) await refresh(show);
   }
 
   // OPML.

@@ -34,6 +34,7 @@ import 'os.dart';
 import 'player.dart';
 import 'shared_links.dart' show openChannelOf, openWebLink;
 import 'podcasts.dart';
+import 'stored_audio.dart';
 import 'theme.dart' as brand;
 import 'watch.dart';
 import 'youtube.dart';
@@ -53,6 +54,7 @@ final class Services extends InheritedWidget {
     required this.downloads,
     required this.directory,
     required this.analytics,
+    required this.stored,
     required super.child,
   });
 
@@ -67,6 +69,7 @@ final class Services extends InheritedWidget {
   final Downloads downloads;
   final PodcastDirectory directory;
   final Analytics analytics;
+  final StoredAudioLookup stored;
 
   static Services of(BuildContext context) => context.getInheritedWidgetOfExactType<Services>()!;
 
@@ -835,28 +838,34 @@ final class EmptyState extends StatelessWidget {
 }
 
 /// A quiet notice of something that went wrong, with what it said; in the
-/// colors of the surface it lands on, paper or ink.
+/// colors of the surface it lands on, paper or ink. One the installed app
+/// wouldn't have ([wantsApp]) says so instead, with the way to it.
 Widget problem(BuildContext context, String message, [Object? error]) => Tooltip(
   message: error == null ? '' : '$error',
   child: Builder(builder: (context) {
     final p = brand.Surface.of(context);
+    final app = wantsApp(error);
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      padding: EdgeInsets.fromLTRB(14, app ? 6 : 10, app ? 6 : 14, app ? 6 : 10),
       decoration: BoxDecoration(color: p.danger.withValues(alpha: p.onInk ? 0.12 : 0.08), borderRadius: BorderRadius.circular(12)),
       child: Row(children: [
         GlyphIcon(Glyphs.alert, size: 18, color: p.danger),
         const SizedBox(width: 10),
-        Expanded(child: Text(message, style: Theme.of(context).textTheme.bodySmall!.copyWith(color: p.fg))),
+        Expanded(child: Text(app ? refusedInBrowser : message, style: Theme.of(context).textTheme.bodySmall!.copyWith(color: p.fg))),
+        if (app) ...[const SizedBox(width: 10), getTheApp(context, onInk: p.onInk)],
       ]),
     );
   }),
 );
 
-/// Where the installed app is: what the web app offers when a browser can't do
-/// something the app can (YouTube refusing Listenjar's address, say).
+/// The installed apps' download page.
+void openDownload() => unawaited(launchUrl(currentConfig().web.resolve('/download'), mode: LaunchMode.externalApplication));
+
+/// Where the installed app is: what the web app offers beside an error that
+/// [wantsApp].
 Widget getTheApp(BuildContext context, {bool onInk = false}) => TextButton(
   style: brand.button(onInk ? brand.Tone.quietOnInk : brand.Tone.accent, brand.ButtonSize.sm),
-  onPressed: () => unawaited(launchUrl(currentConfig().web.resolve('/download'), mode: LaunchMode.externalApplication)),
+  onPressed: openDownload,
   child: const Text('Get the app'),
 );
 
@@ -921,11 +930,17 @@ final class _EveryMinuteState extends State<EveryMinute> {
   Widget build(BuildContext context) => widget.builder(context);
 }
 
-/// Says what happened, at the bottom of the window.
-void tell(BuildContext context, String message) {
+/// Says what happened, at the bottom of the window; what went wrong, when
+/// given an [error] the installed app wouldn't have ([wantsApp]), as
+/// [problem] does.
+void tell(BuildContext context, String message, [Object? error]) {
+  final app = wantsApp(error);
   ScaffoldMessenger.maybeOf(context)
     ?..hideCurrentSnackBar()
-    ..showSnackBar(SnackBar(content: Text(message)));
+    ..showSnackBar(SnackBar(
+      content: Text(app ? refusedInBrowser : message),
+      action: app ? SnackBarAction(label: 'Get the app', onPressed: openDownload) : null,
+    ));
 }
 
 // The episode sheet.

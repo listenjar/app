@@ -1,41 +1,46 @@
 // The library and the signed-in listener's Listenjar feeds (feeds.dart), in
-// step. Every show starts on this device: a YouTube playlist or channel
-// lists its videos here and streams them, a podcast of the listener's own
-// takes the videos they add (podcasts.dart). On a plan with Listenjar
-// Cloud, each also gets a Listenjar feed ([CloudShows._host]): this device
-// fetches its videos from YouTube and uploads their audio (sync.dart), and
-// once the feed has an RSS address the show becomes that RSS show in place
-// ([Podcasts.followCloud]), a classic podcast that syncs between the
-// listener's devices like any other (backend_sync.dart). Shows and feeds
-// match by source URL ([canonicalSourceUrl]), whatever the source.
+// step, on a plan with the Cloud. A show is the same show here whether or not it is in
+// their Cloud: the Cloud only adds uploads (sync.dart), and Listenjar's
+// copies play first (stored_audio.dart).
+//
+// A YouTube playlist or channel in their Cloud is a feed of its source,
+// shared by everyone who has it there; it is followed here too
+// ([CloudShows._followCloud]). Following syncs between devices through the
+// library (backend_sync.dart), in the Cloud or not.
+//
+// A podcast of the listener's own is their Listenjar feed on every device,
+// in the Cloud or not, on a plan with the Cloud (on Local YouTube it stays on
+// the device it was made on): one made here gets one ([CloudShows._link]), the
+// videos added here go to it ([CloudShows._push]), and those added on
+// another device come from it ([CloudShows._pull]). Removing one removes it
+// there too ([removeOwnVideo]).
 import 'dart:async';
 import 'dart:io';
 
 import 'package:cancellation_token/cancellation_token.dart';
-import 'package:flutter/foundation.dart';
 import 'package:logging/logging.dart';
 
 import 'account.dart';
 import 'backend/api.dart';
 import 'feeds.dart';
 import 'library.dart';
-import 'links.dart' show canonicalSourceUrl;
+import 'links.dart' show canonicalSourceUrl, parseYouTubeLink;
 import 'podcasts.dart';
-import 'sync.dart' show PlanLimit;
+import 'sync.dart' show PlanLimit, episodeIdOf;
 
 final _log = Logger('cloud shows');
 
-/// A show that couldn't get a feed is tried again after this.
-const _retryHost = Duration(minutes: 30);
+/// A show that couldn't be brought in step is tried again after this.
+const _retry = Duration(minutes: 30);
 
-/// How long the library settles before shows new to it get feeds.
+/// How long the library settles before what changed in it goes up.
 const _settle = Duration(seconds: 2);
 
 final class CloudShows {
   CloudShows(this._account, this._feeds, this._podcasts) {
-    _feeds.addListener(_changed);
-    _podcasts.library.addListener(_hostSoon);
-    _account.addListener(_hostSoon);
+    _feeds.addListener(_feedsChanged);
+    _podcasts.library.addListener(_soon);
+    _account.addListener(_soon);
   }
 
   final Account _account;
@@ -43,141 +48,233 @@ final class CloudShows {
   final Podcasts _podcasts;
   Library get _library => _podcasts.library;
 
-  /// Each feed's RSS address, and when its episodes last changed, as last
-  /// seen.
-  Map<String, (String?, String?)> _seen = const {};
+  /// When each feed's episodes last changed, and whether it was in the
+  /// Cloud, as last pulled.
+  final _pulled = <String, (String?, bool)>{};
 
-  void _changed() {
-    if (_account.user == null) {
-      _seen = const {};
+  /// Signed in on a plan with the Cloud, with the feeds loaded so a show
+  /// isn't given a second one, nor let go over a list that is out of date.
+  bool get _ready => switch (_account.user) {
+    User(plan: Plan.paid, storageLimitBytes: _?) => _podcasts.paid() == true && _feeds.loaded,
+    _ => false,
+  };
+
+  String? _user;
+
+  void _feedsChanged() {
+    if (_account.user?.id != _user) {
+      _user = _account.user?.id;
+      _pulled.clear();
+    }
+    _soon();
+  }
+
+  Timer? _timer;
+  void _soon() {
+    _timer?.cancel();
+    _timer = Timer(_settle, () => unawaited(_run()));
+  }
+
+  /// One pass at a time: pushing and pulling the same show at once would
+  /// take a video one just added for one the other removed.
+  bool _again = false;
+  bool _running = false;
+
+  Future<void> _run() async {
+    if (_running) {
+      _again = true;
       return;
     }
-    // What this device kept may be out of date: a show isn't let go over it.
-    if (!_feeds.loaded) return;
-    _hostSoon();
-    final now = {for (final f in _feeds.feeds) f.id: (f.rssUrl, f.changedAt)};
-    if (mapEquals(now, _seen)) return;
-    final before = _seen;
-    _seen = now;
-    unawaited(_podcasts.followCloud(_feeds.feeds, removed: _feeds.removed).then((_) async {
-      for (final MapEntry(key: id, value: (_, changedAt)) in now.entries) {
-        final was = before[id];
-        if (was != null && was.$2 != changedAt) await _podcasts.cloudPublished(id);
-      }
-    }));
-  }
-
-  // Hosting.
-
-  Timer? _soon;
-  Future<void>? _hosting;
-  final _failed = <int, DateTime>{};
-
-  void _hostSoon() {
-    _soon?.cancel();
-    _soon = Timer(_settle, () => unawaited(_host()));
-  }
-
-  /// Whether the plan uploads: signed in, on Listenjar Cloud, with the
-  /// feeds loaded so a show isn't given a second one.
-  bool get _uploads => _account.user?.storageLimitBytes != null && _account.user?.plan == Plan.paid && _feeds.loaded;
-
-  /// Gives each YouTube playlist, channel and podcast of the listener's own
-  /// followed here, but not hosted yet, its Listenjar feed, and each
-  /// podcast of their own hosted already the videos added to it here that
-  /// its feed lacks.
-  Future<void> _host() async {
-    if (_hosting != null || !_uploads) return;
-    final pass = () async {
-      for (final show in [..._library.podcasts]) {
-        if (!_uploads) return;
-        if (!show.followed) continue;
-        final own = _feeds.own.where((f) => f.id == show.cloudFeedId).firstOrNull;
-        if (show.cloudFeedId != null && own == null) continue;
-        if (show.cloudFeedId == null && show.kind != PodcastKind.youtubeFeed && show.kind != PodcastKind.own) continue;
-        if (_failed[show.id] case final at? when DateTime.now().difference(at) < _retryHost) continue;
-        try {
-          await (own == null ? _feedFor(show) : _addMissing(show, own));
-          _failed.remove(show.id);
-        } catch (e) {
-          _log.warning('Couldn’t bring show ${show.id} to Listenjar Cloud', e);
-          _failed[show.id] = DateTime.now();
-        }
-      }
-    }();
-    _hosting = pass;
+    _running = true;
     try {
-      await pass;
+      do {
+        _again = false;
+        await _pass();
+      } while (_again);
     } finally {
-      _hosting = null;
+      _running = false;
     }
   }
 
-  /// Makes [show]'s Listenjar feed, or finds the listener's feed of the
-  /// same source, and links the two.
-  Future<void> _feedFor(Podcast show) async {
-    final token = CancellationToken();
-    if (show.kind == PodcastKind.youtubeFeed) {
-      final source = canonicalSourceUrl(show.feedUrl);
-      final feed = _feeds.feeds.where((f) => f.source != null && canonicalSourceUrl(f.source!.url) == source).firstOrNull
-        ?? await _feeds.add(show.feedUrl, token);
-      _library.setCloudFeed(show.id, feed.id);
-      _log.info('Show ${show.id} is Listenjar feed ${feed.id}');
-      return;
-    }
-    // A podcast of the listener's own: its name, its picture and its videos.
-    final feed = await _feeds.create(show.title);
-    _library.setCloudFeed(show.id, feed.id);
-    _log.info('Show ${show.id} is Listenjar feed ${feed.id}');
-    if (show.artworkUrl case final url? when url.startsWith('file:')) {
-      try {
-        await _feeds.setArtwork(feed, await File.fromUri(Uri.parse(url)).readAsBytes());
-      } catch (e) {
-        _log.warning('Couldn’t upload the artwork of show ${show.id}', e);
+  final _failed = <String, DateTime>{};
+
+  bool _resting(String key) => switch (_failed[key]) {
+    final at? => DateTime.now().difference(at) < _retry,
+    null => false,
+  };
+
+  Future<void> _pass() async {
+    if (!_ready) return;
+    await _followCloud();
+    // Gone from the list: deleted on another device, or another
+    // listener's, from before they signed in here.
+    final live = {for (final f in _feeds.own) f.id};
+    for (final show in [..._library.podcasts]) {
+      final id = show.cloudFeedId;
+      if (show.isOwn && id != null && !live.contains(id)) {
+        _log.info('Show ${show.id}, Listenjar feed $id, is gone');
+        await _podcasts.unfollow(show);
       }
     }
-    await _addMissing(show, feed);
+    for (final feed in _feeds.own) {
+      if (!_ready) return;
+      await _step('pull ${feed.id}', () => _pull(feed));
+    }
+    for (final show in [..._library.podcasts]) {
+      if (!_ready) return;
+      if (!show.isOwn || !show.followed) continue;
+      await _step('push ${show.id}', () => _push(show));
+    }
   }
 
-  /// Videos of podcasts of the listener's own their feeds have, by feed
-  /// and source, so a pass doesn't ask about them again.
-  final _inFeed = <(String, String)>{};
+  Future<void> _step(String key, Future<void> Function() step) async {
+    if (_resting(key)) return;
+    try {
+      await step();
+      _failed.remove(key);
+    } on PlanLimit {
+      _failed[key] = DateTime.now();
+    } catch (e) {
+      _log.warning('Couldn’t $key', e);
+      _failed[key] = DateTime.now();
+    }
+  }
 
-  /// Adds to [feed] the videos added here to [show], a podcast of the
-  /// listener's own, that the feed lacks, oldest first so they list in the
-  /// same order. A video added here stays here alone until its feed has
-  /// it: one that couldn't be added then (offline, YouTube not answering)
-  /// is added on a later pass.
-  Future<void> _addMissing(Podcast show, Feed feed) async {
-    // Streaming from YouTube under the guid it was added with
-    // ([Library.addOwnVideo]), not yet the feed's.
-    final here = [
-      for (final e in _library.episodes(show.id, oldestFirst: true))
-        if (e.guid.startsWith('yt:') && e.link != null && !_inFeed.contains((feed.id, canonicalSourceUrl(e.link!)))) e.link!,
+  /// Follows here each YouTube playlist and channel in the listener's Cloud
+  /// that isn't yet: put there on another device, or the website.
+  Future<void> _followCloud() async {
+    for (final feed in _feeds.cloud) {
+      final source = feed.source;
+      if (source == null) continue;
+      if (_library.podcastBySource(source.url)?.followed ?? false) continue;
+      final link = parseYouTubeLink(source.url);
+      if (link == null) continue;
+      await _step('follow ${feed.id}', () async {
+        _log.info('Following ${source.url}, in the Cloud');
+        await _podcasts.followYouTube(link, TimeoutCancellationToken(const Duration(minutes: 1)));
+      });
+    }
+  }
+
+  /// Brings [feed], a podcast of the listener's own, here: made here if it
+  /// isn't, with the videos added on another device, less those removed
+  /// there. In their Cloud, the videos this device has that never got
+  /// their audio go up from here too.
+  Future<void> _pull(Feed feed) async {
+    var show = _library.ownByFeed(feed.id);
+    if (show == null) {
+      show = _library.createOwn(feed.title, cloudFeedId: feed.id, artworkUrl: feed.imageUrl);
+      _log.info('Listenjar feed ${feed.id} is show ${show.id}');
+    } else if (feed.imageUrl case final url? when url != show.artworkUrl) {
+      _library.setArtwork(show.id, url);
+    }
+    if (_pulled[feed.id] == (feed.changedAt, feed.inCloud)) return;
+    final there = await _feeds.episodes(feed);
+    final here = _library.ownVideos(show.id);
+    final sources = {for (final e in there) canonicalSourceUrl(e.sourceUrl)};
+    for (final MapEntry(key: source, value: video) in here.entries) {
+      if (video.inFeed && !sources.contains(source)) _library.removeEpisode(video.id);
+    }
+    // Oldest first, so they list in the same order.
+    final added = [...there]..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+    for (final e in added) {
+      if (here.containsKey(canonicalSourceUrl(e.sourceUrl))) continue;
+      final link = parseYouTubeLink(e.sourceUrl);
+      if (link == null) continue;
+      _library.addOwnVideo(
+        show.id,
+        videoId: link.id,
+        title: e.title,
+        duration: e.durationSeconds == null ? null : Duration(seconds: e.durationSeconds!),
+        addedAt: DateTime.tryParse(e.createdAt),
+        inFeed: true,
+      );
+    }
+    _library.inFeed([
+      for (final MapEntry(key: source, value: video) in here.entries) if (sources.contains(source)) video.id,
+    ]);
+    if (feed.inCloud) {
+      for (final e in there) {
+        // Its upload never landed, or waits for room: every device races
+        // to upload it (sync.dart).
+        if (e.uploadedAt == null) await _feeds.upload(feed, e);
+      }
+    }
+    _pulled[feed.id] = (feed.changedAt, feed.inCloud);
+  }
+
+  /// Sends [show], a podcast of the listener's own, to its Listenjar feed:
+  /// made first if it has none, with its name and picture, then the videos
+  /// added here that the feed doesn't have yet, oldest first. One that
+  /// can't go now (offline, YouTube not answering) goes on a later pass.
+  Future<void> _push(Podcast show) async {
+    final feed = switch (show.cloudFeedId) {
+      null => await _link(show),
+      final id => _feeds.own.where((f) => f.id == id).firstOrNull,
+    };
+    if (feed == null) return;
+    final pending = [
+      for (final MapEntry(key: source, value: video) in _library.ownVideos(show.id).entries)
+        if (!video.inFeed) (source: source, id: video.id),
     ];
-    if (here.isEmpty) return;
-    final there = {for (final e in await _feeds.episodes(feed)) canonicalSourceUrl(e.sourceUrl): e};
+    if (pending.isEmpty) return;
+    final there = {for (final e in await _feeds.episodes(feed)) canonicalSourceUrl(e.sourceUrl)};
     final token = CancellationToken();
     Object? failed;
-    for (final link in here) {
-      final source = canonicalSourceUrl(link);
-      if (there[source] case final episode?) {
-        // Its upload never landed, and this is the device that has it.
-        if (episode.uploadedAt == null) await _feeds.upload(feed, episode);
-      } else {
+    for (final video in pending) {
+      if (!there.contains(video.source)) {
         try {
-          _log.info('Adding $source of show ${show.id} to Listenjar feed ${feed.id}');
-          await _feeds.addVideo(feed, link, token);
-        } on PlanLimit {
-          rethrow;
+          _log.info('Adding ${video.source} of show ${show.id} to Listenjar feed ${feed.id}');
+          await _feeds.addVideo(feed, video.source, token);
         } catch (e) {
-          _log.warning('Couldn’t add $source to Listenjar feed ${feed.id}', e);
           failed = e;
           continue;
         }
       }
-      _inFeed.add((feed.id, source));
+      _library.inFeed([video.id]);
     }
     if (failed != null) throw failed;
   }
+
+  /// Makes the Listenjar feed of [show], a podcast of the listener's own
+  /// made on this device, out of their Cloud, with its picture.
+  Future<Feed> _link(Podcast show) async {
+    var feed = await _feeds.create(show.title);
+    _library.setCloudFeed(show.id, feed.id);
+    _log.info('Show ${show.id} is Listenjar feed ${feed.id}');
+    if (show.artworkUrl case final url? when url.startsWith('file:')) {
+      try {
+        feed = await _feeds.setArtwork(feed, await File.fromUri(Uri.parse(url)).readAsBytes());
+      } catch (e) {
+        _log.warning('Couldn’t upload the artwork of show ${show.id}', e);
+      }
+    }
+    return feed;
+  }
+}
+
+/// The listener's Listenjar feed of [show]: a podcast of their own's, or a
+/// YouTube playlist's or channel's while it is in their Cloud.
+Feed? feedOf(Feeds feeds, Podcast show) {
+  if (show.isOwn) return feeds.own.where((f) => f.id == show.cloudFeedId).firstOrNull;
+  if (show.kind != PodcastKind.youtubeFeed) return null;
+  final source = canonicalSourceUrl(show.feedUrl);
+  return feeds.feeds.where((f) => f.source != null && canonicalSourceUrl(f.source!.url) == source).firstOrNull;
+}
+
+/// The show of [feed] in the library, if it is there.
+Podcast? showOf(Library library, Feed feed) => switch (feed.source) {
+  null => library.ownByFeed(feed.id),
+  final source => library.podcastBySource(source.url),
+};
+
+/// Removes [episode] from [show], a podcast of the listener's own: from its
+/// Listenjar feed first, when it has one, so no device brings it back.
+Future<void> removeOwnVideo(Feeds feeds, Library library, Podcast show, PodcastEpisode episode) async {
+  if (show.cloudFeedId != null) {
+    final feed = feedOf(feeds, show);
+    if (feed == null) throw StateError('Sign in to remove it from “${show.title}”');
+    if (episode.link case final link?) await feeds.removeVideo(feed, episodeIdOf(canonicalSourceUrl(link)));
+  }
+  library.removeEpisode(episode.id);
 }

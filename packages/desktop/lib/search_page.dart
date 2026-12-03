@@ -11,7 +11,6 @@ import 'dart:async';
 
 import 'package:cancellation_token/cancellation_token.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
 
 import 'backend/api.dart' show SourceKind;
@@ -21,7 +20,7 @@ import 'library.dart' show PodcastEpisode;
 import 'links.dart';
 import 'marks.dart';
 import 'menu.dart';
-import 'shared_links.dart' show OwnPodcast, addVideoToOwnPodcast, followYouTube, openApplePodcasts;
+import 'shared_links.dart' show OwnPodcast, addVideoToOwnPodcast, followChoices, followYouTube, openApplePodcasts;
 import 'plans.dart';
 import 'podcasts.dart' show feedUrl;
 import 'shell.dart';
@@ -271,12 +270,12 @@ final class _SearchPageState extends State<SearchPage> {
     }
   }, 'Couldn’t play that video');
 
-  /// Playlists and channels take a plan; they stream here at once, and on
-  /// a plan with Listenjar Cloud they upload too.
-  Future<void> _follow(String url, String title, {SearchResult? found}) async {
+  /// Playlists and channels take a plan; they stream here at once, and
+  /// [inCloud] they upload too.
+  Future<void> _follow(String url, String title, {SearchResult? found, bool inCloud = false}) async {
     final link = parseYouTubeLink(url);
     if (link == null) return;
-    await _run(url, () => followYouTube(context, link, '“$title”', found: found), 'Couldn’t follow that');
+    await _run(url, () => followYouTube(context, link, '“$title”', found: found, inCloud: inCloud), 'Couldn’t follow that');
   }
 
   /// Opens a video, playlist or channel to look at, at once with what search
@@ -441,8 +440,6 @@ final class _SearchPageState extends State<SearchPage> {
     Expanded(child: problem(context, what, error)),
     const SizedBox(width: 8),
     TextButton(style: _plainButton, onPressed: () => unawaited(_search(now: true)), child: const Text('Try again')),
-    // In a browser YouTube answers Listenjar's address, and may refuse it.
-    if (kIsWeb && what.contains('YouTube')) ...[const SizedBox(width: 8), getTheApp(context)],
   ]);
 
   List<Widget> _chartsList(BuildContext context) {
@@ -596,27 +593,33 @@ final class _SearchPageState extends State<SearchPage> {
     ),
   );
 
-  /// Follow: it lists here at once, and uploads on a plan with Listenjar
-  /// Cloud. Without a plan, says what following takes. Followed already, it
-  /// opens the show.
+  /// Follow: it lists here at once. On a plan with the Cloud, a menu asks
+  /// whether it goes in the Cloud too. Without a plan, says what following
+  /// takes. Followed already, it opens the show.
   Widget _followButton(BuildContext context, String url, String title, {SearchResult? found, bool compact = false}) {
-    final known = Services.of(context).library.podcastBySource(url);
+    final s = Services.of(context);
+    final known = s.library.podcastBySource(url);
     final following = known != null && known.followed;
     final label = following ? 'Following' : 'Follow';
     final icon = following ? Glyphs.check : Glyphs.plus;
-    void press() => following ? Navigation.of(context).openShow(known.id) : unawaited(_follow(url, title, found: found));
-    if (compact) {
-      return IconButton(
-        tooltip: label,
-        onPressed: press,
-        icon: GlyphIcon(icon, color: following ? brand.accent : brand.fgSoft),
-      );
-    }
-    return TextButton.icon(
-      style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm),
-      onPressed: press,
-      icon: GlyphIcon(icon, size: 18),
-      label: Text(label),
+    Widget button(VoidCallback press) => compact
+      ? IconButton(
+          tooltip: label,
+          onPressed: press,
+          icon: GlyphIcon(icon, color: following ? brand.accent : brand.fgSoft),
+        )
+      : TextButton.icon(
+          style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm),
+          onPressed: press,
+          icon: GlyphIcon(icon, size: 18),
+          label: Text(label),
+        );
+    if (following) return button(() => Navigation.of(context).openShow(known.id));
+    if (!hasCloud(s.account.user)) return button(() => unawaited(_follow(url, title, found: found)));
+    return Dropdown(
+      align: MenuAlign.end,
+      items: followChoices(({required inCloud}) => unawaited(_follow(url, title, found: found, inCloud: inCloud))),
+      builder: (context, menu) => button(menu.toggle),
     );
   }
 
@@ -641,7 +644,7 @@ final class _SearchPageState extends State<SearchPage> {
               video
                 ? 'Plays here as an episode of its own. Free, on this device.'
                 : hasCloud(Services.of(context).account.user)
-                  ? 'Open it to listen here, or follow it as a podcast for any podcast app.'
+                  ? 'Open it to listen here, or follow it, in your Cloud as a podcast for any podcast app if you like.'
                   : 'Open it to listen. Its videos stream from YouTube.',
               style: text.bodySmall!.copyWith(color: brand.fgSoft),
             ),

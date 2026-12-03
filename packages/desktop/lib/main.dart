@@ -38,6 +38,7 @@ import 'podcasts.dart';
 import 'schedule.dart';
 import 'shared_links.dart' show IncomingLinks;
 import 'shell.dart';
+import 'stored_audio.dart';
 import 'theme.dart' as brand;
 import 'tray.dart' if (dart.library.js_interop) 'tray_web.dart';
 import 'ui.dart';
@@ -93,9 +94,11 @@ Future<AppServices> startServices(YouTubeService youtube, {Analytics? analytics}
     wasPaid = podcasts.paid();
     podcasts.planChanged();
   });
+  final stored = StoredAudioLookup(account, feeds);
   final player = await Player.start(library, youtube, downloads)
     ..playsOn = ((episode) => !podcasts.playsAlone(episode))
-    ..offline = () => podcasts.offline;
+    ..offline = (() => podcasts.offline)
+    ..stored = stored.of;
   counting.playing = () => switch (player.current) {
     final e? when player.advancing =>
       (episode: e.id, youtube: e.youtubeId != null, downloaded: e.downloadState == DownloadState.done),
@@ -127,6 +130,7 @@ Future<AppServices> startServices(YouTubeService youtube, {Analytics? analytics}
     downloads: downloads,
     directory: PodcastDirectory(),
     analytics: counting,
+    stored: stored,
   );
 }
 
@@ -397,6 +401,7 @@ typedef AppServices = ({
   Downloads downloads,
   PodcastDirectory directory,
   Analytics analytics,
+  StoredAudioLookup stored,
 });
 
 class App extends StatefulWidget {
@@ -451,6 +456,7 @@ class _AppState extends State<App> {
       downloads: s.downloads,
       directory: s.directory,
       analytics: s.analytics,
+      stored: s.stored,
       child: NavigationScope(
         navigation: _navigation,
         child: Keys(

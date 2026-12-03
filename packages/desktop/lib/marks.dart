@@ -254,6 +254,7 @@ abstract final class Glyphs {
   static const image = Glyph('M4.5 4.5h15v15h-15zM4.5 16l4.5-4.5 4 4 2.5-2.5 4 4M16.5 9a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0z');
   static const globe = Glyph('M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0zM3.5 12h17M12 3a13.5 13.5 0 0 1 0 18M12 3a13.5 13.5 0 0 0 0 18');
   static const cloud = Glyph('M7 18.5a4.5 4.5 0 0 1-.6-8.96 6 6 0 0 1 11.6 1.46 3.75 3.75 0 0 1-.5 7.5z');
+  static const cloudFilled = Glyph('M7 18.5a4.5 4.5 0 0 1-.6-8.96 6 6 0 0 1 11.6 1.46 3.75 3.75 0 0 1-.5 7.5z', filled: true);
   static const cloudOff = Glyph('M7 18.5a4.5 4.5 0 0 1-.6-8.96M9.3 5.7A6 6 0 0 1 18 11a3.75 3.75 0 0 1 1.9 6.1M3.5 3.5l17 17M15 18.5H7');
   static const minusCircle = Glyph('M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0zM8 12h8');
   static const checkCircle = Glyph('M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0zM8 12.5l2.7 2.7L16 10');

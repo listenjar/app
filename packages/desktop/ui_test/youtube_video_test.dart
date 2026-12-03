@@ -3,6 +3,7 @@
 import 'dart:io';
 
 import 'package:desktop/library.dart' show DownloadState;
+import 'package:desktop/links.dart' show youTubeVideoUrl;
 import 'package:desktop/now_playing.dart' show NowPlaying;
 import 'package:desktop/shell.dart' show Section;
 import 'package:desktop/uploads.dart' show NotAudio, UploadFile;
@@ -22,6 +23,8 @@ final _feed = Feed(
   id: 'youtube-video-feed',
   title: 'Seen here',
   createdAt: '2026-11-25T00:00:00Z',
+  libraryUrl: 'https://www.youtube.com/playlist?list=$_playlist',
+  inCloud: true,
   source: const Source(kind: SourceKind.playlist, url: 'https://www.youtube.com/playlist?list=$_playlist'),
   episodeCount: 1,
   rssUrl: '${const Podcasts().feedOf('Seen here', link: 'https://www.youtube.com/playlist?list=$_playlist')}',
@@ -97,7 +100,7 @@ void main() => uiTest(
       if (status?.failed case final failed? when failed > 0) fail('The sync failed: ${status!.error}');
       return status?.added == 1;
     });
-    expect(_tracks((await ui.backend.audio(_feed))!), ['soun']);
+    expect(_tracks((await ui.backend.audio(youTubeVideoUrl(_video)))!), ['soun']);
     await expectLater(UploadFile.audio(picture, 'audio/mp4'), throwsA(isA<NotAudio>()), reason: 'not even as audio');
 
     await ui.services.downloads.delete(library.episode(id)!);

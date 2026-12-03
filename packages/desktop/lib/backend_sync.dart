@@ -1,16 +1,18 @@
 // This device and the listener's Listenjar account, in step, in one call
 // (sync, public.yaml). It answers the account, its plan and storage
-// (account.dart), and its feeds (feeds.dart); and on a Listenjar Cloud plan
-// (10 GB, 100 GB) it keeps the library the same on each of the listener's
-// devices: a classic podcast library, the RSS shows they follow, and where
-// they are in each of their episodes, by feed URL and episode guid. A show
-// they only looked at isn't in it, and nothing of one is sent. What plays and
-// Up Next are each device's own. Nothing here is YouTube's: a YouTube playlist,
-// channel or podcast of the listener's own comes to every device as its feed
-// once Listenjar hosts it, an RSS show like any other (cloud_shows.dart);
-// until then, and for a single video, it stays on the device it was made on.
-// Downloads and settings stay each device's. None of it counts against the
-// plan's storage, which is uploaded audio only.
+// (account.dart), and its feeds (feeds.dart); and on every paid plan (Local
+// YouTube, Cloud 10 GB, Cloud 100 GB) it keeps the library the same on each
+// of the listener's devices: the RSS shows they follow, by feed URL, and the
+// YouTube playlists and channels, by their canonical URL; and where they are
+// in each of their episodes, an RSS episode by its guid and a YouTube video
+// by its id (sync.dart's episodeIdOf), which any device works out from the
+// video alone. On a plan with the Cloud, podcasts of the listener's own come
+// to every device as their feeds (cloud_shows.dart), and where they are in
+// them goes under each one's `Feed.libraryUrl`; on Local YouTube they stay
+// on the device they were made on. A single video, and a show they only
+// looked at, isn't in it, and nothing of one is sent. What plays and Up Next
+// are each device's own, and so are downloads and settings. None of it counts
+// against the plan's storage, which is uploaded audio only.
 //
 // Nothing is pushed here: the app asks when it has reason to. On signing in
 // and at launch; on coming to the front, and going away from it with changes
@@ -39,9 +41,10 @@ import 'account.dart';
 import 'backend/api.dart';
 import 'feeds.dart';
 import 'library.dart';
-import 'links.dart' show canonicalSourceUrl;
+import 'links.dart' show canonicalSourceUrl, parseYouTubeLink;
 import 'player.dart';
 import 'podcasts.dart';
+import 'sync.dart' show episodeIdOf;
 
 final _log = Logger('backend sync');
 
@@ -77,8 +80,17 @@ typedef _Changes = ({List<Follow> follows, List<({int id, EpisodeState state})> 
 
 const _Changes _none = (follows: [], episodes: [], unsent: {}, all: true);
 
-/// The RSS shows followed here: their feeds, and whether Listenjar hosts them.
-typedef _Shows = Map<String, ({int id, String url, int followedAt, bool hosted})>;
+/// The shows followed here that the library has, by [_key]: an RSS show by
+/// its feed, a YouTube playlist or channel by its source, and on a plan with
+/// the Cloud a podcast of the listener's own by its `Feed.libraryUrl`, which
+/// comes and goes with its feed instead of as a follow.
+typedef _Shows = Map<String, ({int id, String url, int followedAt, PodcastKind kind})>;
+
+/// A show's URL as the library keys it: one of the listener's own podcasts'
+/// as it is, any other canonical.
+String _key(String url) => url.startsWith(_ownPrefix) ? url : canonicalSourceUrl(url);
+
+const _ownPrefix = 'listenjar:podcasts/';
 
 final class BackendSync {
   BackendSync(this._account, this._feeds, this._podcasts, this._player) {
@@ -115,8 +127,12 @@ final class BackendSync {
   Object? error;
 
   /// Whether the library syncs between the listener's devices: signed in, on
-  /// a Listenjar Cloud plan.
-  bool get library => _account.user?.storageLimitBytes != null;
+  /// a paid plan.
+  bool get library => _account.user?.plan == Plan.paid;
+
+  /// Whether podcasts of the listener's own are in it: on a plan with the
+  /// Cloud, where they are feeds.
+  bool get _own => library && _account.user?.storageLimitBytes != null;
 
   // When.
 
@@ -265,8 +281,8 @@ final class BackendSync {
         if (_account.user?.id != user.id) return;
         _account.take(answer.user);
         _feeds.take(answer.feeds, edits: edits);
-        // Without the Cloud nothing sent was kept, and nothing is answered.
-        cloud = answer.user.storageLimitBytes != null;
+        // Without a plan nothing sent was kept, and nothing is answered.
+        cloud = answer.user.plan == Plan.paid;
         if (!cloud) break;
         _startFor(user.id);
         _agree(mine, answer, shows);
@@ -320,36 +336,55 @@ final class BackendSync {
 
   int get _version => int.tryParse(_setting('sync_version') ?? '') ?? 0;
 
-  /// The RSS shows followed here, by their canonical URL.
-  _Shows _shows() => {
-    for (final p in _library.podcasts)
-      if (p.kind == PodcastKind.rss)
-        canonicalSourceUrl(p.feedUrl): (
-          id: p.id,
-          url: p.feedUrl,
-          followedAt: p.subscribedAt.millisecondsSinceEpoch,
-          hosted: p.cloudFeedId != null,
-        ),
-  };
+  /// The shows followed here that the library has.
+  _Shows _shows() {
+    final own = _own;
+    return {
+      for (final p in _library.podcasts)
+        if (p.kind == PodcastKind.rss || p.kind == PodcastKind.youtubeFeed)
+          canonicalSourceUrl(p.feedUrl): (
+            id: p.id,
+            url: p.kind == PodcastKind.rss ? p.feedUrl : canonicalSourceUrl(p.feedUrl),
+            followedAt: p.subscribedAt.millisecondsSinceEpoch,
+            kind: p.kind,
+          )
+        else if (p.isOwn && own && p.cloudFeedId != null)
+          '$_ownPrefix${p.cloudFeedId}': (
+            id: p.id,
+            url: '$_ownPrefix${p.cloudFeedId}',
+            followedAt: p.subscribedAt.millisecondsSinceEpoch,
+            kind: p.kind,
+          ),
+    };
+  }
 
   /// What changed here since the Cloud had it, [most] of each kind, leaving
   /// the episode [but] be.
   _Changes _changes(_Shows shows, {int most = _most, int? but}) {
     final follows = _changedFollows(shows);
-    // Episodes of followed RSS shows, by the guid their feed gives them: not
-    // one still streaming from its source until its upload is in its show's
-    // feed ([Library.hostedAt]). The lengths are what the API takes of a key.
-    // While follows are left for another call, they wait for that one.
+    // Episodes of followed RSS shows by the guid their feed gives them, and
+    // YouTube videos by their id, of the show they were played in. The
+    // lengths are what the API takes of a key. While follows are left for
+    // another call, they wait for that one.
     final rows = follows.length > most ? const <Row>[] : _db.select('''
-      select e.id, p.feed_url, e.guid, e.position_ms, e.played, e.played_at
+      select e.id, p.kind, p.feed_url, p.cloud_feed_id, e.guid, e.source_url, e.position_ms, e.played, e.played_at
       from episodes e join podcasts p on p.id is e.podcast_id
       where e.played_at is not null and e.cloud_played_at is not e.played_at
-        and p.followed is 1 and p.kind is 'rss' and e.audio_url is not null and e.id is not ?
-        and length(p.feed_url) <= 1000 and length(e.guid) between 1 and 1000
+        and p.followed is 1 and e.id is not ? and length(p.feed_url) <= 1000
+        and (
+          (p.kind is 'rss' and e.audio_url is not null and length(e.guid) between 1 and 1000)
+          or (p.kind is 'youtubeFeed' and e.source_url is not null)
+          or (p.kind is 'own' and ? and p.cloud_feed_id is not null and e.source_url is not null)
+        )
       order by e.played_at desc limit ?
-    ''', [but, most + 1]);
+    ''', [but, _own ? 1 : 0, most + 1]);
     if (follows.isEmpty && rows.isEmpty) return _none;
     final known = _cloudUrls();
+    String showOf(Row r) => switch (r['kind']) {
+      'own' => '$_ownPrefix${r['cloud_feed_id']}',
+      'youtubeFeed' => canonicalSourceUrl(r['feed_url'] as String),
+      _ => known[canonicalSourceUrl(r['feed_url'] as String)] ?? r['feed_url'] as String,
+    };
     return (
       follows: follows.take(most).toList(),
       episodes: [
@@ -357,8 +392,8 @@ final class BackendSync {
           (
             id: r['id'] as int,
             state: EpisodeState(
-              show: known[canonicalSourceUrl(r['feed_url'] as String)] ?? r['feed_url'] as String,
-              guid: r['guid'] as String,
+              show: showOf(r),
+              guid: r['kind'] == 'rss' ? r['guid'] as String : episodeIdOf(canonicalSourceUrl(r['source_url'] as String)),
               positionMs: r['position_ms'] as int,
               played: r['played'] == 1,
               playedAt: r['played_at'] as int,
@@ -375,7 +410,6 @@ final class BackendSync {
   Map<String, String> _cloudUrls() => {
     for (final r in _db.select('select url from cloud_follows order by removed desc'))
       canonicalSourceUrl(r['url'] as String): r['url'] as String,
-    for (final url in _feeds.feeds.map((f) => f.rssUrl).nonNulls) canonicalSourceUrl(url): url,
   };
 
   List<Follow> _changedFollows(_Shows shows) {
@@ -384,20 +418,20 @@ final class BackendSync {
     final changed = <Follow>[];
     for (final r in _db.select('select url, changed_at, removed, waiting from cloud_follows')) {
       final url = r['url'] as String;
-      final show = shows[canonicalSourceUrl(url)];
+      final show = shows[_key(url)];
       final removed = r['removed'] == 1;
-      known.add(canonicalSourceUrl(url));
+      known.add(_key(url));
       if (r['waiting'] == 1 || removed == (show == null)) continue;
       final after = (r['changed_at'] as int) + 1;
       if (show == null) {
         changed.add(Follow(url: url, changedAt: now > after ? now : after, removed: true));
-      } else if (!show.hosted) {
+      } else if (show.kind != PodcastKind.own) {
         changed.add(Follow(url: url, changedAt: show.followedAt > after ? show.followedAt : after));
       }
     }
     for (final MapEntry(key: url, value: show) in shows.entries) {
-      // One Listenjar hosts comes and goes with its feed.
-      if (show.hosted || known.contains(url) || show.url.length > 1000) continue;
+      // A podcast of the listener's own comes and goes with its feed.
+      if (show.kind == PodcastKind.own || known.contains(url) || show.url.length > 1000) continue;
       changed.add(Follow(url: show.url, changedAt: show.followedAt));
     }
     return changed;
@@ -424,7 +458,7 @@ final class BackendSync {
     for (final f in answer.follows) {
       // Changed here as well, and next to be sent: the Cloud then says.
       if (mine.unsent.contains(f.url)) continue;
-      final url = canonicalSourceUrl(f.url);
+      final url = _key(f.url);
       // Nor is it undone here when the listener changed it meanwhile.
       final here = now.containsKey(url);
       follow(f, waiting: here == before.containsKey(url) && here == (f.removed == true));
@@ -446,13 +480,14 @@ final class BackendSync {
   });
 
   /// Forgets the places waiting here for shows that left the library, once the
-  /// Cloud has said all it has: what is followed, and the [feeds] it hosts.
+  /// Cloud has said all it has: what is followed, and the listener's own
+  /// podcasts among the [feeds].
   void _forgetGone(List<Feed> feeds) => _db.execute(
     '''
       delete from cloud_episodes
       where show not in (select url from cloud_follows where removed is 0) and show not in (select value from json_each(?))
     ''',
-    [jsonEncode([for (final f in feeds) ?f.rssUrl])],
+    [jsonEncode([for (final f in feeds) if (f.source == null) f.libraryUrl])],
   );
 
   /// Puts the places the Cloud has on their episodes, once they are here and
@@ -466,27 +501,43 @@ final class BackendSync {
       (select s.id from now_playing n join episodes o on o.id is n.episode_id
         join episodes s on s.id = o.id or s.source_url = o.source_url where n.id is 1)
     ''';
-    const here = 'w.show is ? and e.podcast_id is ? and e.guid is w.guid and e.audio_url is not null';
+    const rss = 'w.show is ? and e.podcast_id is ? and e.guid is w.guid and e.audio_url is not null';
+    // A video by its id, worked out here from its source.
+    const video = 'w.show is ? and w.guid is ? and e.id is ?';
     var moved = 0;
+    void apply(String here, List<Object?> args, int show) {
+      _db.execute('''
+        update episodes as e set
+          position_ms = w.position_ms, played = w.played, played_at = w.played_at, cloud_played_at = w.played_at
+        from cloud_episodes w
+        where $here and e.cloud_played_at is e.played_at and e.id not in $loaded
+      ''', args);
+      moved += _db.updatedRows;
+      if (_db.updatedRows > 0) _library.sharePlaces(show);
+      _db.execute('''
+        delete from cloud_episodes as w where exists (
+          select 1 from episodes e
+          where $here and (e.id not in $loaded or e.cloud_played_at is not e.played_at)
+        )
+      ''', args);
+    }
     _transaction(() {
       for (final r in waiting) {
         final url = r['show'] as String;
-        final show = shows[canonicalSourceUrl(url)];
+        final show = shows[_key(url)];
         if (show == null) continue;
-        _db.execute('''
-          update episodes as e set
-            position_ms = w.position_ms, played = w.played, played_at = w.played_at, cloud_played_at = w.played_at
-          from cloud_episodes w
-          where $here and e.cloud_played_at is e.played_at and e.id not in $loaded
-        ''', [url, show.id]);
-        moved += _db.updatedRows;
-        if (_db.updatedRows > 0) _library.sharePlaces(show.id);
-        _db.execute('''
-          delete from cloud_episodes as w where exists (
-            select 1 from episodes e
-            where $here and (e.id not in $loaded or e.cloud_played_at is not e.played_at)
-          )
-        ''', [url, show.id]);
+        if (show.kind == PodcastKind.rss) {
+          apply(rss, [url, show.id], show.id);
+          continue;
+        }
+        final videos = {
+          for (final e in _db.select('select id, source_url from episodes where podcast_id is ? and source_url is not null', [show.id]))
+            episodeIdOf(canonicalSourceUrl(e['source_url'] as String)): e['id'] as int,
+        };
+        for (final w in _db.select('select guid from cloud_episodes where show is ?', [url])) {
+          final guid = w['guid'] as String;
+          if (videos[guid] case final id?) apply(video, [url, guid, id], show.id);
+        }
       }
     });
     if (moved > 0) _library.reload();
@@ -526,16 +577,19 @@ final class BackendSync {
     }
   }
 
-  /// A show Listenjar hosts comes and goes with its feed
-  /// ([Podcasts.followCloud]), and one here that isn't RSS yet is this
-  /// device's alone.
+  /// Follows an RSS show, or a YouTube playlist or channel, as another
+  /// device did, or lets go of it. A single video here is this device's
+  /// alone.
   Future<void> _applyFollow(String url, {required bool removed}) async {
-    final here = _library.podcastByUrl(url);
-    if (here != null && (here.cloudFeedId != null || here.kind != PodcastKind.rss)) return;
+    final youtube = parseYouTubeLink(url);
+    if (youtube?.kind == SourceKind.video) return;
+    final here = youtube == null ? _library.podcastByUrl(url) : _library.podcastBySource(url);
+    if (here != null && here.kind != PodcastKind.rss && here.kind != PodcastKind.youtubeFeed) return;
+    final token = _life.merge(TimeoutCancellationToken(const Duration(minutes: 2)));
     if (removed) {
       if (here != null && here.followed) await _podcasts.unfollow(here);
     } else if (here == null || !here.followed) {
-      await _podcasts.follow(Uri.parse(url), _life.merge(TimeoutCancellationToken(const Duration(minutes: 2))));
+      await (youtube == null ? _podcasts.follow(Uri.parse(url), token) : _podcasts.followYouTube(youtube, token));
     }
   }
 

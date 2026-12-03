@@ -1,5 +1,6 @@
 // A sync with YouTube that runs while there's no network, as when a laptop
 // wakes before its Wi-Fi: it says so, and syncs by itself once there is one.
+import 'package:desktop/links.dart' show youTubeVideoUrl;
 import 'package:desktop/shell.dart' show Section;
 import 'package:desktop/sync.dart' show FeedPhase;
 import 'package:material_ui/material_ui.dart';
@@ -9,11 +10,14 @@ import 'harness/harness.dart';
 const _email = 'youtube-offline@example.com';
 const _password = 'correct horse';
 const _playlist = 'PLyoutubeofflineaa';
+const _video = 'aoffline001';
 
 final _feed = Feed(
   id: 'youtube-offline',
   title: 'Synced later',
   createdAt: '2026-11-25T00:00:00Z',
+  libraryUrl: 'https://www.youtube.com/playlist?list=$_playlist',
+  inCloud: true,
   source: Source(kind: SourceKind.playlist, url: 'https://www.youtube.com/playlist?list=$_playlist'),
   episodeCount: 1,
   rssUrl: '${const Podcasts().feedOf('Synced later')}',
@@ -22,7 +26,7 @@ final _feed = Feed(
 void main() => uiTest(
   'a podcast whose sync met no network syncs by itself once it’s back',
   before: (backend) async {
-    await const YouTube().playlist(_playlist, [(id: 'aoffline001', title: 'Uploaded later')]);
+    await const YouTube().playlist(_playlist, [(id: _video, title: 'Uploaded later')]);
     await backend.account(
       email: _email,
       password: _password,
@@ -55,6 +59,6 @@ void main() => uiTest(
 
     MediaNetwork.gone = false;
     await ui.until('the sync by itself', () => feeds.statusOf(_feed)?.phase == FeedPhase.upToDate);
-    expect(await ui.backend.audio(_feed), isNotNull);
+    expect(await ui.backend.audio(youTubeVideoUrl(_video)), isNotNull);
   },
 );

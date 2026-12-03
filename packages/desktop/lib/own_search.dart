@@ -176,7 +176,7 @@ final class _OwnSearchResultsState extends State<OwnSearchResults> {
     try {
       await s.player.playEpisode(known ?? s.podcasts.youtubeVideoNow(link, found));
     } catch (e) {
-      if (mounted) tell(context, 'Couldn’t play that video: $e');
+      if (mounted) tell(context, 'Couldn’t play that video: $e', e);
     } finally {
       _opening.remove(link.url);
     }

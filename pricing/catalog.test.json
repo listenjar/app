@@ -3,7 +3,7 @@
     {
       "product_id": "prod_listenjar_local",
       "name": "Local YouTube",
-      "description": "YouTube playlists and channels, and podcasts of your own, in the Listenjar app on your device: nothing uploaded.",
+      "description": "YouTube playlists and channels, and podcasts of your own, in the Listenjar app, with what you follow and where you are on every device. Audio stays on your devices.",
       "storage_bytes": 0,
       "prices": [
         {

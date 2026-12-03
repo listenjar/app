@@ -19,6 +19,7 @@ import 'android_calls.dart' if (dart.library.js_interop) 'android_calls_web.dart
 import 'chapters.dart';
 import 'downloads.dart';
 import 'library.dart';
+import 'links.dart' show youTubeVideoUrl;
 import 'local_file.dart' if (dart.library.js_interop) 'local_file_web.dart';
 import 'log.dart';
 import 'media_chapters.dart';
@@ -185,16 +186,11 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
   Object? get error => _error;
   Object? _error;
 
-  /// YouTube refused the episode in a browser, where every listener asks it
-  /// from Listenjar's address: the installed app, which asks from the
-  /// listener's own, is the way to play it.
-  bool get wantsApp => kIsWeb && (_error is SignInRequired || _error is RateLimited || _error is MediaUnavailable);
-
   /// [error] as the listener reads it.
   String? get problem => switch (_error) {
     null => null,
     StateError(:final message) => message,
-    _ when wantsApp => 'YouTube won’t play this in a browser right now. The Listenjar app plays it from your own device.',
+    final e when wantsApp(e) => refusedInBrowser,
     SignInRequired() => 'YouTube wants to confirm you’re not a bot before it plays this. Try again later.',
     RateLimited() => 'YouTube is limiting this device for now. Try again in a few minutes.',
     MediaUnavailable() => 'YouTube refused to stream this video. Try again in a few minutes.',
@@ -234,6 +230,11 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
 
   /// Whether the device is offline. Set where that's known.
   bool Function() offline = () => false;
+
+  /// Where Listenjar stores the YouTube video at a source URL, if it does
+  /// (stored_audio.dart): played before YouTube's stream. Set where that's
+  /// known.
+  Future<Uri?> Function(String sourceUrl, CancellationToken token) stored = (_, _) async => null;
 
   /// Whether [episode] has a picture to show now: offline, only one that's
   /// on the device.
@@ -721,6 +722,11 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
     }
     if (local != null) return Source(id, await playable(local, token), pictures: pictures);
     if (id == episode.youtubeId) {
+      // Listenjar's copy first, YouTube's while it has none.
+      if (await stored(youTubeVideoUrl(id), token) case final url?) {
+        _log.info('“${episode.title}” plays from Listenjar');
+        return Source(id, url, pictures: pictures);
+      }
       final playback = await _look(id, token);
       final url = await _streams.serve(
         playback.audio,

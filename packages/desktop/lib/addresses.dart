@@ -23,7 +23,7 @@ String? showAddress(Podcast show, {ChannelTab? tab, String? episode}) {
   if (show.source case final source?) {
     return youtubeAddress(tab == null ? source : YouTubeLink(source.kind, source.id, source.url, tab: tab));
   }
-  if (show.isHostedOwn) return hostedAddress(show.cloudFeedId!, show.title, episode: episode);
+  if (show.isOwn && show.cloudFeedId != null) return hostedAddress(show.cloudFeedId!, show.title, episode: episode);
   // Someone else's podcast on Listenjar, at its page's address.
   if (hostedFeedId(show.feedUrl) case final id?) return hostedAddress(id, show.title, episode: episode);
   if (show.kind == PodcastKind.rss) return feedAddress(show.feedUrl, episode: episode);
@@ -54,8 +54,8 @@ String? sharedEpisodeAddress(BuildContext context, PodcastEpisode episode, Podca
 };
 
 bool _shared(BuildContext context, Podcast show) =>
-  !show.isHostedOwn ||
-  Services.of(context).feeds.feeds.any((f) => f.id == show.cloudFeedId && f.visibility == FeedVisibility.public);
+  !show.isOwn ||
+  Services.of(context).feeds.own.any((f) => f.id == show.cloudFeedId && f.visibility == FeedVisibility.public);
 
 /// The address of [page], one the shell shows; null for a page with none of
 /// its own, which is at its section's.

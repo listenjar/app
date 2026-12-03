@@ -4,7 +4,14 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:desktop/config.dart';
 import 'package:desktop/sound.dart';
+
+import '../env/addresses.dart' as env;
+
+/// The port that [port] on this machine stands for in UI tests: the app's
+/// API is the env's.
+int localPort(int port) => port == devConfig.api.port ? env.Address.backend.port : port;
 
 final class SilentSound implements Sound {
   static const _length = Duration(minutes: 10);
@@ -61,7 +68,7 @@ final class SilentSound implements Sound {
   Future<void> load(Uri url, {required Duration from}) async {
     loaded.add(url);
     try {
-      if (!url.isScheme('file')) (await Socket.connect(url.host, url.port)).destroy();
+      if (!url.isScheme('file')) (await Socket.connect(url.host, localPort(url.port))).destroy();
     } on SocketException {
       // As libmpv says it.
       throw const SoundException('loading failed', transient: true);

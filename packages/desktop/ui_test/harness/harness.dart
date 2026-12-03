@@ -19,6 +19,7 @@ import 'package:desktop/config.dart';
 import 'package:desktop/main.dart' as app;
 import 'package:desktop/player.dart' show Player;
 import 'package:desktop/shared_links.dart' show IncomingLinks;
+import 'package:desktop/sync.dart' show episodeIdOf;
 import 'package:desktop/watch.dart' show Watch;
 import 'package:desktop/youtube.dart' show YouTubeService;
 import 'package:flutter/services.dart';
@@ -243,12 +244,12 @@ final class Backend {
     return Device._(Session.fromJson(session).token);
   }
 
-  /// Another device uploads [audio] for [feed]'s first episode, unless its
-  /// audio landed already.
-  Future<void> land(Feed feed, Uint8List audio) async {
+  /// Another device uploads [audio] of the video at [sourceUrl], unless its
+  /// audio landed already: one copy for every feed that has it.
+  Future<void> land(String sourceUrl, Uint8List audio) async {
     final client = HttpClient();
     try {
-      final request = await client.putUrl(devConfig.api.resolve('$uploadsPath/${feed.id}-1'));
+      final request = await client.putUrl(devConfig.api.resolve('$uploadsPath/${episodeIdOf(sourceUrl)}'));
       request.headers.contentType = ContentType('audio', 'mp4');
       request.add(audio);
       await (await request.close()).drain<void>();
@@ -257,11 +258,11 @@ final class Backend {
     }
   }
 
-  /// The audio uploaded for [feed]'s first episode; null until it is live.
-  Future<Uint8List?> audio(Feed feed) async {
+  /// The audio uploaded of the video at [sourceUrl]; null until there is.
+  Future<Uint8List?> audio(String sourceUrl) async {
     final client = HttpClient();
     try {
-      final response = await (await client.getUrl(devConfig.api.resolve('$uploadsPath/${feed.id}-1'))).close();
+      final response = await (await client.getUrl(devConfig.api.resolve('$uploadsPath/${episodeIdOf(sourceUrl)}'))).close();
       final bytes = await response.fold(BytesBuilder(copy: false), (all, chunk) => all..add(chunk));
       return response.statusCode == HttpStatus.ok ? bytes.takeBytes() : null;
     } finally {
@@ -450,7 +451,7 @@ final class _Network extends HttpOverrides {
             }
           }
           return Socket.startConnect(InternetAddress.loopbackIPv4, proxyPort ?? switch (url) {
-          Uri(host: 'localhost' || '127.0.0.1', :final port) => port == devConfig.api.port ? env.Address.backend.port : port,
+          Uri(host: 'localhost' || '127.0.0.1', :final port) => localPort(port),
           // In the clear: what a connection factory makes isn't secured.
           Uri(host: 'itunes.apple.com') => env.Address.podcasts.port,
           Uri(:final host) => throw SocketException('$host is off in UI tests'),

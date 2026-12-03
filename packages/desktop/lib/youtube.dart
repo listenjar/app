@@ -11,6 +11,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:cancellation_token/cancellation_token.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:path_provider/path_provider.dart';
 import 'package:youtubei/misc.dart' as Misc; // ignore: library_prefixes
 import 'package:youtubei/youtubei.dart';
@@ -310,28 +311,57 @@ final class Playback {
 /// What a video's page says of it.
 typedef VideoDetails = ({String description, DateTime publishedAt, List<Chapter> chapters});
 
+/// YouTube turning away the address it was asked from: the listener's own in
+/// the installed app, Listenjar's server's in a browser, which every listener
+/// there shares and YouTube turns away far sooner (ui.dart's [wantsApp]).
+sealed class YouTubeRefusal implements Exception {
+  const YouTubeRefusal();
+
+  static const _rateLimited = 'YouTube is rate-limiting this computer';
+  static const _mediaUnavailable = 'YouTube refused the media stream';
+  static const _signInRequired = 'YouTube wants a signed-in account';
+
+  /// Whether [error] is one, or the text of one kept, as a show's last
+  /// refresh is (library.dart).
+  static bool among(Object? error) => switch (error) {
+    YouTubeRefusal() => true,
+    final String text => [_rateLimited, _mediaUnavailable, _signInRequired].any(text.startsWith),
+    _ => false,
+  };
+}
+
+/// Whether [error] is YouTube turning away what a browser asked for: in a
+/// browser every listener asks YouTube from Listenjar's address, while the
+/// installed app asks from their own. Wherever one shows, it says
+/// [refusedInBrowser] with ui.dart's `getTheApp` beside it: `problem`, `tell`,
+/// a feed's sync line (hosted_feed.dart), Now Playing and the video.
+bool wantsApp(Object? error) => kIsWeb && YouTubeRefusal.among(error);
+
+/// What a browser says of an error that [wantsApp].
+const refusedInBrowser = 'YouTube won’t answer Listenjar in a browser right now. The app asks YouTube from your own device.';
+
 /// YouTube says this computer is asking too often; nothing more will work
 /// until a later sync.
-final class RateLimited implements Exception {
+final class RateLimited extends YouTubeRefusal {
   const RateLimited(this.reason);
   final String reason;
   @override
-  String toString() => 'YouTube is rate-limiting this computer: $reason';
+  String toString() => '${YouTubeRefusal._rateLimited}: $reason';
 }
 
 /// YouTube's media server refused a stream (HTTP 403): try another.
-final class MediaUnavailable implements Exception {
+final class MediaUnavailable extends YouTubeRefusal {
   const MediaUnavailable();
   @override
-  String toString() => 'YouTube refused the media stream';
+  String toString() => YouTubeRefusal._mediaUnavailable;
 }
 
 /// The video needs a signed-in YouTube account.
-final class SignInRequired implements Exception {
+final class SignInRequired extends YouTubeRefusal {
   const SignInRequired(this.reason);
   final String reason;
   @override
-  String toString() => 'YouTube wants a signed-in account: $reason';
+  String toString() => '${YouTubeRefusal._signInRequired}: $reason';
 }
 
 const _liveReason = 'It’s live or yet to start, and plays here once it has ended';

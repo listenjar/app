@@ -1,4 +1,4 @@
-// The sync engine: keeps each of the listener's feeds in step with its
+// The sync engine: keeps each feed in the listener's Cloud in step with its
 // YouTube source. Ported from the Listenbox client's Go sync engine
 // (crates/sync-engine/sync.go), against the Listenjar API (public.yaml):
 //
@@ -19,8 +19,10 @@
 // added, and the device each was added on uploads its audio. What's still to
 // upload is in the journal (transfer.dart).
 //
-// Feeds take a Cloud plan; a plan that's full, or gone, stops the feed until
-// there's room (PlanLimit).
+// Only the feeds in the listener's Cloud sync (feeds.dart hands those over);
+// a plan that's full, or gone, stops the feed until there's room
+// (PlanLimit): an episode the backend holds no room for comes back
+// `waiting`.
 //
 // A source's audio is stored once, for every listener and feed that has it,
 // and nothing is locked: no device waits for another, the listener's own or
@@ -145,7 +147,7 @@ typedef _Upload = ({Video video, int? number, String? episodeId});
 typedef _Live = Map<String, ({String sourceUrl, int? number})>;
 
 /// The id of the episode made from [sourceUrl], in every feed.
-String _episodeId(String sourceUrl) =>
+String episodeIdOf(String sourceUrl) =>
   base64Url.encode(sha256.convert(utf8.encode(sourceUrl)).bytes).replaceAll('=', '');
 
 final class SyncEngine {
@@ -250,15 +252,12 @@ final class SyncEngine {
     unawaited(_pass());
   }
 
-  /// Resolves what the listener pasted with YouTube and adds it to the listener's feeds.
+  /// Resolves the YouTube playlist or channel the listener follows with
+  /// YouTube and puts it in their Cloud.
   Future<Feed> add(String input, CancellationToken token) async {
     final link = parseYouTubeLink(input);
-    if (link == null) throw const FormatException('That isn’t a YouTube video, playlist or channel link.');
-    final kind = switch (link.kind) {
-      SourceKind.video => SourceRefKind.video,
-      SourceKind.playlist => SourceRefKind.playlist,
-      SourceKind.channel => SourceRefKind.channel,
-    };
+    if (link == null || link.kind == SourceKind.video) throw const FormatException('That isn’t a YouTube playlist or channel link.');
+    final kind = link.kind == SourceKind.playlist ? SourceRefKind.playlist : SourceRefKind.channel;
     final merged = _life.merge(token);
     final resolved = await (await _youtube.session(merged)).resolve(SourceRef(kind, link.id, link.url), merged);
     final Feed feed;
@@ -278,8 +277,8 @@ final class SyncEngine {
   }
 
   /// Adds the pasted video to [feed], a podcast of the listener's own:
-  /// reads its details from YouTube and records the episode; the next pass,
-  /// started now, downloads and uploads its audio.
+  /// reads its details from YouTube and records the episode; in the Cloud,
+  /// the next pass, started now, downloads and uploads its audio.
   Future<void> addVideo(Feed feed, String input, CancellationToken token) async {
     final link = parseYouTubeLink(input);
     if (link == null || link.kind != SourceKind.video) {
@@ -298,10 +297,12 @@ final class SyncEngine {
         durationSeconds: media.durationSeconds,
       ),
       merged,
+      stop: false,
     );
     if (episode.uploadedAt != null) {
       onPublished?.call(feed.id);
-    } else {
+    } else if (feed.inCloud) {
+      // Waiting for room, it uploads once there is.
       await upload(feed, episode);
     }
   }
@@ -422,7 +423,7 @@ final class SyncEngine {
             if (status.phase != FeedPhase.upToDate || other.id == feed.id) {
               status
                 ..phase = FeedPhase.failed
-                ..error = '$e. Trying again in an hour.';
+                ..error = e;
             }
           }
           _changed();
@@ -497,7 +498,7 @@ final class SyncEngine {
       if (snapshot.canRemove) {
         for (final MapEntry(key: url, value: episode) in live.entries) {
           if (present.contains(url)) continue;
-          await _retry(() => _api.deleteEpisode(feedId: feed.id, episodeId: _episodeId(episode.sourceUrl)).asCancellable(token), token);
+          await _retry(() => _api.deleteEpisode(feedId: feed.id, episodeId: episodeIdOf(episode.sourceUrl)).asCancellable(token), token);
           await journal.forget(_key(feed, url));
         }
       }
@@ -759,13 +760,18 @@ final class SyncEngine {
     }
   }
 
-  /// Adds the episode [body] to [feed], or refreshes the one it has.
-  Future<Episode> _addEpisode(Feed feed, NewEpisode body, CancellationToken token) async {
+  /// Adds the episode [body] to [feed], or refreshes the one it has. In the
+  /// Cloud, one the listener's storage has no room for stops the feed
+  /// ([PlanLimit]) until there is, unless told not to [stop].
+  Future<Episode> _addEpisode(Feed feed, NewEpisode body, CancellationToken token, {bool stop = true}) async {
+    final Episode episode;
     try {
-      return await _api.createEpisode(feedId: feed.id, body: body).asCancellable(token);
+      episode = await _api.createEpisode(feedId: feed.id, body: body).asCancellable(token);
     } on ApiStatusException catch (e) {
       throw PlanLimit.of(e) ?? e;
     }
+    if (episode.waiting == true && feed.inCloud && stop) throw PlanLimit.of(const ApiStatusException(507))!;
+    return episode;
   }
 
   /// Runs [action] up to five times while it fails in a way worth retrying.

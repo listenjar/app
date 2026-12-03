@@ -19,6 +19,7 @@ import 'player.dart' show speeds;
 import 'theme.dart' as brand;
 import 'ui.dart';
 import 'watch.dart';
+import 'youtube.dart' show wantsApp;
 
 /// Video or Audio, for the show of the episode playing.
 final class WatchTabs extends StatelessWidget {
@@ -291,6 +292,7 @@ final class WatchNotice extends StatelessWidget {
                     style: TextButton.styleFrom(foregroundColor: brand.accentLight),
                     child: const Text('Try again'),
                   ),
+                  if (wantsApp(s.watch.failure)) getTheApp(context, onInk: true),
                 ]),
               ),
             ),

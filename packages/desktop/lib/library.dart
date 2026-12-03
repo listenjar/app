@@ -32,14 +32,15 @@ enum PodcastKind {
   /// only.
   youtube,
 
-  /// A YouTube playlist or channel followed on this device only: its videos
-  /// stream from YouTube, and refreshing lists the new ones. In Listenjar
-  /// Cloud instead, it is an [rss] show.
+  /// A YouTube playlist or channel: its videos stream from YouTube, or from
+  /// Listenjar where it stores them, and refreshing lists the new ones. In
+  /// the listener's Cloud too, it stays this show (cloud_shows.dart).
   youtubeFeed,
 
-  /// A podcast of the listener's own on this device only: YouTube videos
-  /// they gathered, which stream from YouTube as they play. In Listenjar
-  /// Cloud instead, it is an [rss] show.
+  /// A podcast of the listener's own: YouTube videos they gathered, which
+  /// stream from YouTube, or from Listenjar where it stores them. Signed in
+  /// on a plan, it is their Listenjar feed ([Podcast.cloudFeedId]) on every
+  /// device, in their Cloud or not.
   own,
 }
 
@@ -93,7 +94,7 @@ final class Podcast {
   /// Why the last refresh failed, until one succeeds.
   final String? refreshError;
 
-  /// The listener's Listenjar feed this is, while they are signed in.
+  /// The Listenjar feed a podcast of the listener's own is, once it has one.
   final String? cloudFeedId;
   final bool autoDownload;
 
@@ -126,11 +127,9 @@ final class Podcast {
   /// The tabs of a YouTube channel's page, once YouTube said.
   final Set<ChannelTab>? tabs;
 
-  /// The YouTube video, playlist or channel it is, on this device or as a
-  /// feed Listenjar hosts; null for any other.
+  /// The YouTube video, playlist or channel it is; null for any other.
   YouTubeLink? get source => switch (kind) {
     PodcastKind.youtube || PodcastKind.youtubeFeed => parseYouTubeLink(feedUrl),
-    PodcastKind.rss when cloudFeedId != null => parseYouTubeLink(link ?? ''),
     _ => null,
   };
 
@@ -147,12 +146,8 @@ final class Podcast {
   /// playlist or channel.
   bool get fromYouTube => kind != PodcastKind.rss;
 
-  /// A podcast of the listener's own on this device.
+  /// A podcast of the listener's own.
   bool get isOwn => kind == PodcastKind.own;
-
-  /// A podcast of the listener's own that Listenjar hosts, an RSS show here
-  /// (cloud_shows.dart). A hosted video, playlist or channel links to YouTube.
-  bool get isHostedOwn => kind == PodcastKind.rss && cloudFeedId != null && parseYouTubeLink(link ?? '') == null;
 
   /// Gets new episodes by refreshing: a feed, a playlist or a channel.
   bool get refreshes => kind == PodcastKind.rss || kind == PodcastKind.youtubeFeed;
@@ -245,7 +240,7 @@ final class PodcastEpisode {
   /// another show. One download for all of them.
   final int downloadId;
 
-  /// In a show that Listenjar hosts for this listener.
+  /// In a podcast of the listener's own that is their Listenjar feed.
   final bool hosted;
 
   /// What it was made from, in a show made of sources
@@ -702,14 +697,9 @@ final class Library extends ChangeNotifier {
       ?? _podcasts.where((p) => canonicalSourceUrl(p.feedUrl) == url).firstOrNull;
   }
 
-  /// The show of the YouTube playlist or channel at [url]: followed here
-  /// as it is, or the RSS show Listenjar hosts of it, whose `<link>` is
-  /// its source (apps/backend/src/rss.ts). One show per source.
-  Podcast? podcastBySource(String url) {
-    final source = canonicalSourceUrl(url);
-    return podcastByUrl(source)
-      ?? _podcasts.where((p) => p.cloudFeedId != null && p.link != null && canonicalSourceUrl(p.link!) == source).firstOrNull;
-  }
+  /// The show of the YouTube playlist or channel at [url]. One show per
+  /// source.
+  Podcast? podcastBySource(String url) => podcastByUrl(canonicalSourceUrl(url));
 
   /// Follows a show the listener was only looking at.
   void follow(int podcast) {
@@ -790,7 +780,7 @@ final class Library extends ChangeNotifier {
   PodcastEpisode? youtubeVideo(String videoId) {
     final url = _watchUrl(videoId);
     if (_episodes('p.feed_url is ?', [url]).firstOrNull case final alone?) return alone;
-    final own = [for (final p in _followed) if (p.isOwn || p.isHostedOwn) p.id];
+    final own = [for (final p in _followed) if (p.isOwn) p.id];
     return _episodes(
       'e.podcast_id in (select value from json_each(?)) and e.source_url is not null and e.source_url is ?',
       [jsonEncode(own), url],
@@ -1364,18 +1354,42 @@ final class Library extends ChangeNotifier {
 
   // Podcasts of the listener's own on this device.
 
-  /// Makes a podcast of the listener's own, empty until they add videos. On
-  /// a plan with Listenjar Cloud it becomes a feed Listenjar hosts
-  /// ([hostedAt]).
-  Podcast createOwn(String title) {
+  /// Makes a podcast of the listener's own, empty until they add videos:
+  /// the Listenjar feed [cloudFeedId] already, when it has one, else this
+  /// device's until it gets one (cloud_shows.dart).
+  Podcast createOwn(String title, {String? cloudFeedId, String? artworkUrl}) {
     final now = DateTime.now();
     final rows = _db.select('''
-      insert into podcasts (feed_url, kind, title, author, subscribed_at, refreshed_at, followed)
-      values (?, 'own', ?, 'Podcast of your own', ?, ?, 1)
+      insert into podcasts (feed_url, kind, title, author, artwork_url, subscribed_at, refreshed_at, followed, cloud_feed_id)
+      values (?, 'own', ?, 'Podcast of your own', ?, ?, ?, 1, ?)
       returning id
-    ''', ['listenjar:own:${now.microsecondsSinceEpoch}', title, now.millisecondsSinceEpoch, now.millisecondsSinceEpoch]);
+    ''', [
+      'listenjar:own:${cloudFeedId ?? now.microsecondsSinceEpoch}', title, artworkUrl, now.millisecondsSinceEpoch,
+      now.millisecondsSinceEpoch, cloudFeedId,
+    ]);
     _changed();
     return podcast(rows.first['id'] as int)!;
+  }
+
+  /// The podcast of the listener's own that is the Listenjar feed [feedId].
+  Podcast? ownByFeed(String feedId) => _podcasts.where((p) => p.isOwn && p.cloudFeedId == feedId).firstOrNull;
+
+  /// The videos of [podcast], a podcast of the listener's own, by their
+  /// source, and whether its Listenjar feed was seen to have each.
+  Map<String, ({int id, bool inFeed})> ownVideos(int podcast) => {
+    for (final r in _db.select('select id, source_url, feed_at from episodes where podcast_id = ? and source_url is not null', [podcast]))
+      r['source_url'] as String: (id: r['id'] as int, inFeed: r['feed_at'] != null),
+  };
+
+  /// [episodes] of a podcast of the listener's own are in its Listenjar
+  /// feed: a video it loses after this was removed on another device.
+  void inFeed(Iterable<int> episodes) {
+    final ids = [...episodes];
+    if (ids.isEmpty) return;
+    _db.execute(
+      'update episodes set feed_at = ? where feed_at is null and id in (select value from json_each(?))',
+      [DateTime.now().millisecondsSinceEpoch, jsonEncode(ids)],
+    );
   }
 
   /// Adds the YouTube video [videoId] to [podcast], a podcast of the
@@ -1385,7 +1399,15 @@ final class Library extends ChangeNotifier {
   /// Played from search and not in the library until now, it is that same
   /// episode: where the listener is in it, its download and its place in Up
   /// Next come along, and it plays on.
-  PodcastEpisode? addOwnVideo(int podcast, {required String videoId, required String title, Duration? duration, DateTime? addedAt, LiveState? live}) {
+  PodcastEpisode? addOwnVideo(
+    int podcast, {
+    required String videoId,
+    required String title,
+    Duration? duration,
+    DateTime? addedAt,
+    LiveState? live,
+    bool inFeed = false,
+  }) {
     final now = DateTime.now().millisecondsSinceEpoch;
     final added = addedAt?.millisecondsSinceEpoch ?? now;
     final url = _watchUrl(videoId);
@@ -1402,11 +1424,11 @@ final class Library extends ChangeNotifier {
         _db.execute('delete from podcasts where id is ($lookedUp)', [url]);
       } else {
         rows = _db.select('''
-          insert into episodes (podcast_id, guid, title, published_at, duration_ms, link, youtube_id, added_at, source_url, live)
-          values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          insert into episodes (podcast_id, guid, title, published_at, duration_ms, link, youtube_id, added_at, source_url, live, feed_at)
+          values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           on conflict do nothing
           returning id
-        ''', [podcast, 'yt:$videoId', title, added, duration?.inMilliseconds, url, videoId, now, url, live?.name]);
+        ''', [podcast, 'yt:$videoId', title, added, duration?.inMilliseconds, url, videoId, now, url, live?.name, inFeed ? now : null]);
       }
       _share(_db, _sourcesOf, [podcast]);
       _db.execute('commit');
@@ -1427,79 +1449,6 @@ final class Library extends ChangeNotifier {
   void setArtwork(int podcast, String? artworkUrl) {
     _db.execute('update podcasts set artwork_url = ? where id = ?', [artworkUrl, podcast]);
     _changed();
-  }
-
-  /// [podcast], a YouTube playlist or channel or a podcast of the
-  /// listener's own, now that Listenjar hosts it at [rssUrl]: a classic
-  /// podcast of that feed from here on, which syncs between the listener's
-  /// devices like any other (backend_sync.dart). Its episodes stay as they
-  /// are, streaming from their source, until the feed's refresh hands each
-  /// its upload ([_store]). False, and nothing changes, when the feed is
-  /// followed here already, as another show.
-  bool hostedAt(int podcast, String rssUrl) {
-    final there = podcastByUrl(rssUrl);
-    if (there != null && there.id != podcast && there.followed) return false;
-    _db.execute('begin');
-    try {
-      if (there != null && there.id != podcast) _db.execute('delete from podcasts where id = ?', [there.id]);
-      _db.execute(
-        "update podcasts set kind = 'rss', feed_url = ?, etag = null, last_modified = null, refresh_error = null where id = ?",
-        [rssUrl, podcast],
-      );
-      _db.execute('update episodes set cloud_played_at = null where podcast_id = ?', [podcast]);
-      _db.execute('commit');
-    } catch (_) {
-      _db.execute('rollback');
-      rethrow;
-    }
-    _changed();
-    return true;
-  }
-
-  /// Keeps [podcast], a Listenjar Cloud show whose feed is gone, on this
-  /// device instead: the YouTube playlist or channel at [source], or with
-  /// none a podcast of the listener's own. Its episodes become the YouTube
-  /// videos they are, streaming from there; where the listener was, Up
-  /// Next and downloads stay. [artworkUrl], when given, replaces the
-  /// Cloud's, which went with the feed. False, and nothing changes, when
-  /// [source] is followed here already.
-  bool keepOnDevice(int podcast, {required String? source, String? artworkUrl}) {
-    final there = source == null ? null : podcastByUrl(source);
-    if (there != null && there.followed) return false;
-    final now = DateTime.now();
-    _db.execute('begin');
-    try {
-      // Once followed here and let go: this takes its place.
-      if (there != null) _db.execute('delete from podcasts where id = ?', [there.id]);
-      _db.execute('''
-        update podcasts set kind = ?, feed_url = ?, link = ?, author = coalesce(?, author),
-          artwork_url = coalesce(?, artwork_url), cloud_feed_id = null, etag = null, last_modified = null,
-          refresh_error = null, refreshed_at = ?
-        where id = ?
-      ''', [
-        source == null ? 'own' : 'youtubeFeed', source ?? 'listenjar:own:${now.microsecondsSinceEpoch}', source,
-        source == null ? 'Podcast of your own' : null, artworkUrl, now.millisecondsSinceEpoch, podcast,
-      ]);
-      for (final e in episodes(podcast)) {
-        final id = e.videoId;
-        if (id == null) {
-          _db.execute('delete from episodes where id = ?', [e.id]);
-          continue;
-        }
-        // As a playlist's refresh and an own podcast's videos have them, so
-        // neither adds it again.
-        _db.execute(
-          'update episodes set guid = ?, youtube_id = ?, link = ?, source_url = ?, audio_url = null, audio_type = null, audio_bytes = null, alternates = null where id = ?',
-          ['yt:$id', id, _watchUrl(id), _watchUrl(id), e.id],
-        );
-      }
-      _db.execute('commit');
-    } catch (_) {
-      _db.execute('rollback');
-      rethrow;
-    }
-    _changed();
-    return true;
   }
 
   static String _watchUrl(String videoId) => 'https://www.youtube.com/watch?v=$videoId';
@@ -1528,9 +1477,9 @@ final class Library extends ChangeNotifier {
     _changed();
   }
 
-  /// Links [podcast] to the listener's Listenjar feed, or unlinks it.
-  /// A show linked to a feed is made of sources from then on, its episodes
-  /// keyed by theirs ([_keySources]).
+  /// Links [podcast], a podcast of the listener's own, to its Listenjar
+  /// feed, or unlinks it. A show linked to a feed is made of sources from
+  /// then on, its episodes keyed by theirs ([_keySources]).
   void setCloudFeed(int podcast, String? feedId) {
     _db.execute('begin');
     try {

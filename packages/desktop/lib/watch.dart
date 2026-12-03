@@ -139,6 +139,9 @@ final class Watch extends ChangeNotifier with WidgetsBindingObserver {
     _ => null,
   };
 
+  /// Why the picture failed, while it did.
+  Object? get failure => _failure;
+
   /// The picture's shape.
   double get aspect {
     final size = _current?.picture.size;
@@ -149,6 +152,7 @@ final class Watch extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Why there's no picture, as the listener reads it.
   String? get problem => _failure == null || !offered ? null : switch (_failure) {
+    final failure when wantsApp(failure) => refusedInBrowser,
     SignInRequired() => 'YouTube wants to confirm you’re not a bot before it shows this. The sound plays on.',
     StateError(:final message) => '$message. The sound plays on.',
     _ => 'Couldn’t load the video. The sound plays on.',

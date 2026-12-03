@@ -51,17 +51,55 @@ info:
     only while the listener lets its use be counted.
 
 
-    Feeds: the listener's feeds are under `/me/feeds`. The app adds a YouTube
-    video, playlist or channel with `addFeed` after reading its title from
-    YouTube itself. Feeds take Listenjar Cloud (`User.plan` paid with a
-    `storageLimitBytes`: Cloud 10 GB or Cloud 100 GB): Free and Local YouTube
-    keep everything on the listener's device, and a listener who leaves the
-    Cloud keeps their feeds for a day. Cloud listeners add videos, playlists
-    and channels, which follow their YouTube source, and podcasts of their own
-    (`addFeed` without a source), whose episodes are whatever videos they add,
-    including the video of one of their YouTube video feeds. Their plan caps
-    what they store: each video counts once, however many of their feeds have
-    it.
+    Library: on every paid plan (Local YouTube, Cloud 10 GB, Cloud 100 GB)
+    `sync` keeps the listener's library the same on every device: the shows
+    they follow (`Follow`), RSS shows by their feed URL and YouTube playlists
+    and channels by their canonical URL; on Cloud 10 GB and Cloud 100 GB,
+    their podcasts of their own, which are feeds (`Feed` without a
+    `source`); and where they are in each episode and whether they played it
+    (`EpisodeState`). On Local YouTube a podcast of the listener's own stays
+    on the device it was made on. What plays and what's up next is each
+    device's own. The newest change of each record wins, by the
+    clock of the device it was made on, or the server's where that one is
+    ahead. Free keeps everything on the listener's device.
+
+
+    Only the library is kept: episodes of the shows the listener follows and
+    of their own podcasts. A show or video they only looked at or played once
+    isn't in it, so where they are in it is never sent, and isn't stored if
+    it is. Unfollowing a show, or deleting a podcast of their own, deletes
+    where they were in its episodes; of an unfollowed show the URL alone
+    stays, `removed`, so every device learns it went.
+
+
+    The Cloud: on Cloud 10 GB and Cloud 100 GB a listener puts shows in their
+    Cloud, a YouTube playlist or channel they follow (`addFeed` with its
+    `source`) or a podcast of their own (`putInCloud`), and takes them out
+    again (`takeOutOfCloud`) without unfollowing. A show in the Cloud has its
+    episodes' audio uploaded, and an RSS feed (`Feed.rssUrl`) for any podcast
+    app. A show goes in whole: every episode of it, as storage allows.
+    Unfollowing a YouTube show takes it out of the Cloud too.
+
+
+    Feeds: one per YouTube playlist or channel, the same for every listener
+    who has it in their Cloud, and one per podcast of a listener's own. A
+    YouTube feed's id is its source's id (below), so any device knows it from
+    the source alone, and its RSS keeps one address for as long as anyone has
+    it in their Cloud, and gets the same one again whenever someone puts it
+    back. Its episodes are its source's videos, added by whichever of its
+    listeners' devices finds them first; its RSS lists every episode any of
+    them holds. A listener's feeds (`Feed`) are their own podcasts, in the
+    Cloud or not, and the YouTube feeds in their Cloud.
+
+
+    Holds: a listener holds the episodes of their Cloud's shows their plan
+    has room for, each video once however many of their shows have it, and
+    their storage is what they hold, counted as if nobody else had any of it.
+    Holding is newest first, and an episode their storage has no room for
+    waits (`Episode.waiting`, `Feed.waitingCount`) until there is: until they
+    take something out or move to a bigger plan. Audio nobody holds any more
+    is deleted. Only YouTube audio counts: classic podcasts play from their
+    own publishers' servers, and artwork and the library are free.
 
 
     Two syncs, both the app's own doing: nothing is pushed to it, and the
@@ -75,28 +113,29 @@ info:
       listener changes what they follow, pauses or finishes an episode; every
       hour while it is in front; and every five minutes while it plays.
 
-    - The YouTube sync, hourly, window or none, keeps each feed in step with
-      its source, and makes no call here while nothing changed. It compares
-      what YouTube lists with the feed's RSS (`Feed.rssUrl`, straight from its
-      bucket), which has every live episode's source, its `<link>`, and its
-      number. It adds each missing video (`createEpisode`). An episode is
-      keyed by its source, the canonical URL of what it was made from
-      (`Episode.sourceUrl`, a YouTube video's watch URL), and each source's
-      audio is stored once, shared by every feed that has it, under a key that
-      is a hash of that URL, so an episode whose source someone already
-      uploaded is live at once. For the rest, the app downloads the audio on
-      the listener's computer, asks for an upload address (`createUpload`, a
-      presigned S3 `PUT` straight to the R2 media bucket), uploads, and
-      confirms (`completeEpisode`), which puts the episode in the RSS of every
-      feed that has the source. Videos gone from a playlist or channel leave
-      the feed through `deleteEpisode`; a podcast of the listener's own
-      changes only when they add or remove videos, and the device they added
-      one on uploads it. A playlist's RSS is a serial show: the app numbers
-      its episodes in the playlist's order (`NewEpisode.number`), and numbers
-      them again when the playlist is reordered (`numberEpisodes`), so podcast
-      apps list them as the playlist does. Each round ends with one
-      `reportChecked`, which says when each feed was looked at and answers the
-      feeds as they are now, with those added elsewhere.
+    - The YouTube sync, hourly, window or none, keeps each feed in the
+      listener's Cloud in step with its source, and makes no call here while
+      nothing changed. It compares what YouTube lists with the feed's RSS
+      (`Feed.rssUrl`, straight from its bucket), which has every live
+      episode's source, its `<link>`, and its number. It adds each missing
+      video (`createEpisode`), which also holds it for the listener when
+      there's room. An episode is keyed by its source, the canonical URL of
+      what it was made from (`Episode.sourceUrl`, a YouTube video's watch
+      URL), and each source's audio is stored once, shared by every feed that
+      has it, so an episode whose source someone already uploaded is live at
+      once. For the rest, the app downloads the audio on the listener's
+      device, asks for an upload address (`createUpload`, a presigned S3
+      `PUT` straight to the R2 media bucket), uploads, and confirms
+      (`completeEpisode`), which puts the episode in the RSS of every feed
+      that has the source. Videos gone from a playlist or channel leave the
+      feed through `deleteEpisode`; a podcast of the listener's own changes
+      only when they add or remove videos, and the device they added one on
+      uploads it. A playlist's RSS is a serial show: the app numbers its
+      episodes in the playlist's order (`NewEpisode.number`), and numbers
+      them again when the playlist is reordered (`numberEpisodes`), so
+      podcast apps list them as the playlist does. Each round ends with one
+      `reportChecked`, which says when each feed was looked at, holds what
+      there is room for, and answers the feeds as they are now.
 
 
     One copy per source: a source's audio is stored once, for every listener
@@ -109,10 +148,18 @@ info:
     same, which publishes whatever landed first.
 
 
-    Ids: a source is its canonical URL, and where a URL can't go its id is
-    the URL's base64url SHA-256. That id names its audio in the media bucket
-    and is the id of every feed's episode of it, so any device knows both
-    from the source alone.
+    Stored audio plays first: a signed-in app, on any plan, asks `findAudio`
+    which of a show's videos Listenjar stores, and plays those from the
+    media bucket instead of YouTube.
+
+
+    Ids and addresses: a source's id is the base64url SHA-256 of its
+    canonical URL. It is the id of every feed's episode of it, and of a
+    YouTube source's feed, so any device knows both from the source alone.
+    The addresses in the buckets, of a source's audio and of a YouTube
+    feed's RSS, mix in a secret of the server's, so nobody works them out
+    from a YouTube link: the server hands them out (`PresignedUpload`,
+    `Episode.mediaUrl`, `Feed.rssUrl`, `findAudio`).
 
 
     Uploads: every file the app stores, an episode's audio or a podcast's
@@ -127,34 +174,6 @@ info:
     Artwork: a YouTube feed shows its source's, as YouTube serves it. A
     podcast of the listener's own shows what they upload
     (`createImageUpload`, then `completeImage`), from images.listenjar.com.
-
-
-    Storage: the server counts who holds each source's audio, per listener and
-    source, one for each episode of theirs that has it. Adding an episode counts
-    it; removing an episode or a feed (`deleteEpisode`, `deleteFeed`, or the
-    feeds of a listener who left the Cloud going) uncounts it. A listener's storage is every source they hold,
-    once; audio nobody holds any more is deleted from the media bucket.
-    Only YouTube audio the app uploads counts: classic podcasts play from
-    their own publishers' servers and never use the plan's storage, nor does
-    artwork or the library.
-
-
-    Library: with Listenjar Cloud, `sync` keeps the listener's library the
-    same on every device: the RSS shows they follow (`Follow`), and where they
-    are in each episode and whether they played it (`EpisodeState`). What
-    plays and what's up next is each device's own. Nothing in it is about
-    YouTube: a playlist, channel or podcast of the listener's own comes to
-    every device as its feed, not as a follow, and its episodes are its
-    RSS's (`Feed.rssUrl`). The newest change of each record wins, by the clock
-    of the device it was made on, or the server's where that one is ahead.
-
-
-    Only the library is kept: episodes of the shows the listener follows and
-    of their feeds. A show or video they only looked at or played once isn't
-    in it, so where they are in it is never sent, and isn't stored if it is.
-    Unfollowing a show, or removing a feed, deletes where they were in its
-    episodes; of an unfollowed show the URL alone stays, `removed`, so every
-    device learns it went.
 servers:
   - url: https://api.listenjar.com
     description: Production.
@@ -183,18 +202,49 @@ paths:
                 $ref: "#/components/schemas/Feed"
         "404":
           description: No feed with that id, or a podcast of a listener's own that is private.
+  /audio:
+    post:
+      operationId: findAudio
+      summary: Which of these videos Listenjar stores, and where
+      description: >-
+        For playing stored audio instead of YouTube's: the app asks about the
+        videos of a show as it opens it, and about one before it plays it.
+        Answers the videos whose audio is uploaded, whoever holds it, in no
+        particular order; the rest Listenjar doesn't have. Any signed-in
+        listener, on any plan.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AudioQuery"
+      responses:
+        "200":
+          description: The stored audio of those of `sourceUrls` that have it.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/StoredAudio"
+        "400":
+          description: A source isn't a canonical YouTube watch URL, or there are more than 500.
+        "401":
+          description: The token is missing, revoked or expired.
   /me/feeds:
     post:
       operationId: addFeed
-      summary: Add a YouTube video, playlist or channel as a feed, or a podcast of the listener's own
+      summary: Put a YouTube playlist or channel in the listener's Cloud, or make a podcast of their own
       description: >-
-        The app reads the title and artwork from YouTube; the server never
-        calls YouTube. `source.url` must be canonical: `https://www.youtube.com/watch?v=<id>`,
+        With a `source`: puts its feed in the listener's Cloud, making the
+        feed if nobody has it, and holds every episode it has that there's
+        room for. The app reads the title and artwork from YouTube; the
+        server never calls YouTube. `source.url` must be canonical:
         `https://www.youtube.com/playlist?list=<id>` or
-        `https://www.youtube.com/channel/<UC id>`. Adding a source the listener
-        already has returns that feed. Without a source, it is a new podcast of
-        the listener's own, which they fill with `createEpisode`. A feed has
-        no RSS until its first episode is live.
+        `https://www.youtube.com/channel/<UC id>`. A source already in the
+        listener's Cloud answers its feed again. Without a `source`: a new
+        podcast of the listener's own, which they fill with
+        `createEpisode`, in their Cloud at once with `inCloud`.
       requestBody:
         required: true
         content:
@@ -203,23 +253,25 @@ paths:
               $ref: "#/components/schemas/NewFeed"
       responses:
         "200":
-          description: The listener already had this source; its feed.
+          description: The source was in the listener's Cloud already; its feed.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Feed"
         "201":
-          description: The new feed.
+          description: The feed, in the listener's Cloud, or their new podcast.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Feed"
         "400":
-          description: The source is not a canonical YouTube video, playlist or channel URL, or the title is empty.
+          description: The source is not a canonical YouTube playlist or channel URL, or the title is empty.
         "401":
           description: The token is missing, revoked or expired.
         "402":
-          description: Only listeners with Listenjar Cloud (Cloud 10 GB, Cloud 100 GB) add feeds; not Free or Local YouTube.
+          description: >-
+            Putting something in the Cloud, or making a podcast of the
+            listener's own, takes Cloud 10 GB or Cloud 100 GB.
   /me/feeds/checked:
     post:
       operationId: reportChecked
@@ -227,10 +279,10 @@ paths:
       description: >-
         Call it once at the end of each round of the YouTube sync, with every
         feed YouTube answered for, whether or not anything changed. Sets their
-        `checkedAt`, which the dashboard on listenjar.com shows, and answers
-        all the listener's feeds, so a round with no window open also learns
-        of those added elsewhere. Feeds that aren't the listener's, or have no
-        YouTube source, are passed over.
+        `checkedAt`, holds what the listener's storage has room for, and
+        answers all the listener's feeds, so a round with no window open also
+        learns of those added elsewhere. Feeds that aren't in the listener's
+        Cloud, or have no YouTube source, are passed over.
       requestBody:
         required: true
         content:
@@ -253,16 +305,62 @@ paths:
   /me/feeds/{feedId}:
     delete:
       operationId: deleteFeed
-      summary: Remove a feed, its episodes and its RSS
+      summary: Delete a podcast of the listener's own, or take a YouTube feed out of their Cloud
       description: >-
-        The listener stops holding its videos: their storage goes down by
-        those no other feed of theirs has, and audio nobody else holds is
-        deleted with it. Where they were in its episodes goes too.
+        A podcast of the listener's own goes, with its episodes, its RSS and
+        where they were in each. A YouTube feed is the listener's only while
+        it is in their Cloud, so this takes it out (`takeOutOfCloud`). Either
+        way they stop holding its episodes: their storage goes down by those
+        no other show in their Cloud has, and audio nobody else holds is
+        deleted.
       parameters:
         - $ref: "#/components/parameters/feedId"
       responses:
         "204":
           description: Removed.
+        "401":
+          description: The token is missing, revoked or expired.
+        "404":
+          description: The listener has no feed with that id.
+  /me/feeds/{feedId}/cloud:
+    put:
+      operationId: putInCloud
+      summary: Put a podcast of the listener's own in their Cloud
+      description: >-
+        Its episodes are held as there's room, and uploaded by the devices
+        that have them; its RSS comes with its first live episode, at the
+        address it had before if it was in the Cloud already. A YouTube feed
+        is in the Cloud while the listener has it: `addFeed` puts one there.
+      parameters:
+        - $ref: "#/components/parameters/feedId"
+      responses:
+        "200":
+          description: The podcast, in the Cloud.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Feed"
+        "401":
+          description: The token is missing, revoked or expired.
+        "402":
+          description: The Cloud takes Cloud 10 GB or Cloud 100 GB.
+        "404":
+          description: The listener has no feed with that id.
+    delete:
+      operationId: takeOutOfCloud
+      summary: Take a show out of the listener's Cloud, still followed
+      description: >-
+        The listener stops holding its episodes: their storage goes down by
+        those no other show in their Cloud has, and audio nobody else holds
+        is deleted. A podcast of their own stays theirs, with its episodes,
+        and its RSS goes. A YouTube feed leaves their feeds; its RSS stays
+        while anyone else has it in their Cloud, and goes with the last.
+        Following is the library's (`sync`): this doesn't unfollow.
+      parameters:
+        - $ref: "#/components/parameters/feedId"
+      responses:
+        "204":
+          description: Out of the Cloud, or it wasn't in it.
         "401":
           description: The token is missing, revoked or expired.
         "404":
@@ -333,7 +431,7 @@ paths:
         "401":
           description: The token is missing, revoked or expired.
         "402":
-          description: Podcasts of the listener's own take artwork while the listener has Listenjar Cloud (Cloud 10 GB, Cloud 100 GB).
+          description: Podcasts of the listener's own take artwork on Cloud 10 GB and Cloud 100 GB.
         "404":
           description: The listener has no feed with that id.
   /me/feeds/{feedId}/image/complete:
@@ -357,6 +455,8 @@ paths:
           description: Nothing was asked to be uploaded, or the image is missing or differs; upload again.
         "401":
           description: The token is missing, revoked or expired.
+        "402":
+          description: Podcasts of the listener's own take artwork on Cloud 10 GB and Cloud 100 GB.
         "404":
           description: The listener has no feed with that id.
   /me/feeds/{feedId}/episodes:
@@ -365,8 +465,10 @@ paths:
       summary: Every episode of a feed, uploaded or not
       description: >-
         For the listener to look at: an episode without `uploadedAt` has no
-        audio yet. One that still has none a week after it was added leaves
-        the feed. The YouTube sync reads the feed's RSS instead.
+        audio yet, and one `waiting` has none the listener holds. One of a
+        YouTube feed that still has no audio a week after it was added leaves
+        the feed; a podcast of the listener's own keeps its videos. The
+        YouTube sync reads the feed's RSS instead.
       parameters:
         - $ref: "#/components/parameters/feedId"
       responses:
@@ -387,16 +489,17 @@ paths:
       summary: Add a video to a feed
       description: >-
         Records the episode, or updates the title, description and dates of
-        the one the feed already has for this video. When the video's audio
-        is already uploaded, the episode is live at once (`uploadedAt` is
-        set) and the RSS is republished; otherwise upload it with
-        `createUpload`. A video feed takes only its own video; playlists,
-        channels and podcasts of the listener's own take any, while the
-        listener pays. Adding a video another feed of the listener's already
-        has, such as a video feed's to a podcast of their own, costs no
-        storage. 201 says this call made the episode: of calls racing to
-        add the same video to the feed, exactly one gets it. Whichever it
-        was, every device fetches the audio that isn't uploaded yet.
+        the one the feed already has for this video, and, in the listener's
+        Cloud, holds it if there's room (`waiting` says there isn't). When
+        its audio is already uploaded and held, the episode is live at once
+        (`uploadedAt` is set) and the RSS is republished; otherwise upload
+        it with `createUpload`. A podcast of the listener's own takes any
+        video on Cloud 10 GB and Cloud 100 GB, in the Cloud or not; a YouTube feed, its
+        source's. Adding a video another show in the listener's Cloud has
+        costs no storage. 201 says this call made the episode: of calls
+        racing to add the same video to the feed, exactly one gets it.
+        Whichever it was, every device fetches the audio that isn't uploaded
+        yet.
       parameters:
         - $ref: "#/components/parameters/feedId"
       requestBody:
@@ -419,15 +522,13 @@ paths:
               schema:
                 $ref: "#/components/schemas/Episode"
         "400":
-          description: A field is missing or out of range, or the feed is a different video's.
+          description: A field is missing or out of range.
         "401":
           description: The token is missing, revoked or expired.
         "402":
-          description: The listener no longer has Listenjar Cloud (Cloud 10 GB, Cloud 100 GB).
+          description: The listener's plan no longer has what this takes.
         "404":
           description: The listener has no feed with that id.
-        "507":
-          description: The video's audio is already uploaded, and it would take the listener past their plan's storage.
   /me/feeds/{feedId}/numbers:
     put:
       operationId: numberEpisodes
@@ -458,10 +559,12 @@ paths:
       operationId: deleteEpisode
       summary: Remove an episode and republish the RSS
       description: >-
-        The listener's storage goes down by its audio unless another feed of
-        theirs has the video, and the audio is deleted when nobody else holds
-        it. Removing one the feed no longer has republishes the RSS too, in
-        case it was left behind.
+        From a podcast of the listener's own, a video they took out; from a
+        YouTube feed, one gone from its source, for every listener of it.
+        Whoever held it stops: their storage goes down by its audio unless
+        another show in their Cloud has the video, and the audio is deleted
+        when nobody else holds it. Removing one the feed no longer has
+        republishes the RSS too, in case it was left behind.
       parameters:
         - $ref: "#/components/parameters/feedId"
         - $ref: "#/components/parameters/episodeId"
@@ -477,12 +580,13 @@ paths:
       operationId: createUpload
       summary: Get an address to upload an episode's audio to
       description: >-
-        Returns a presigned `PUT` to the R2 media bucket, valid for
-        `expiresAt`. Send the file's bytes with the returned headers, then
-        call `completeEpisode`. A video's audio is uploaded once for every
-        feed, and the `PUT` only creates: when another device's audio landed
-        first it gets 412, and `completeEpisode` publishes that one. Asking
-        again before any lands (from any feed) is fine.
+        Holds the episode for the listener, then returns a presigned `PUT`
+        to the R2 media bucket, valid for `expiresAt`. Send the file's bytes
+        with the returned headers, then call `completeEpisode`. A video's
+        audio is uploaded once for every feed, and the `PUT` only creates:
+        when another device's audio landed first it gets 412, and
+        `completeEpisode` publishes that one. Asking again before any lands
+        (from any feed) is fine.
       parameters:
         - $ref: "#/components/parameters/feedId"
         - $ref: "#/components/parameters/episodeId"
@@ -500,9 +604,13 @@ paths:
               schema:
                 $ref: "#/components/schemas/PresignedUpload"
         "400":
-          description: The size is out of range, or the content type is not audio/mp4 or audio/webm.
+          description: >-
+            The size is out of range, the content type is not audio/mp4 or
+            audio/webm, or the feed isn't in the listener's Cloud.
         "401":
           description: The token is missing, revoked or expired.
+        "402":
+          description: The listener's plan has no Cloud.
         "404":
           description: The listener has no such episode.
         "409":
@@ -869,15 +977,15 @@ paths:
         with the one that won, so the device takes everything in the answer.
         What the call itself stored isn't answered back. An episode is stored
         only when its show is in the library: followed, by a follow stored
-        before or in the same call, or one of the listener's feeds, by its
-        `rssUrl`; any other is dropped, and not answered. A removed follow
-        deletes the episodes stored of its show, and is itself stored only
-        for a show the server knows. A long answer comes a
-        page at a time, up to about a thousand records and never splitting one
-        call's changes: while `more` is true the device asks again from
-        `version`. `since` 0 is the whole library. Without Listenjar Cloud
-        (Free, Local YouTube) nothing sent is stored, and the answer has no
-        follows or episodes.
+        before or in the same call, or a podcast of the listener's own, by
+        its `Feed.libraryUrl`; any other is dropped, and not answered. A
+        removed follow deletes the episodes stored of its show, takes a
+        YouTube show out of the listener's Cloud, and is itself stored only
+        for a show the server knows. A long answer comes a page at a time, up
+        to about a thousand records and never splitting one call's changes:
+        while `more` is true the device asks again from `version`. `since` 0
+        is the whole library. On Free nothing sent is stored, and the answer
+        has no follows or episodes.
       requestBody:
         required: true
         content:
@@ -1159,10 +1267,17 @@ components:
           format: uri
     Feed:
       type: object
-      required: [id, title, createdAt]
+      required: [id, title, createdAt, libraryUrl, inCloud]
+      description: >-
+        A podcast of the listener's own, in their Cloud or not, or a YouTube
+        playlist's or channel's feed in their Cloud.
       properties:
         id:
           type: string
+          description: >-
+            A YouTube feed's is its source's id, the base64url SHA-256 of
+            `source.url`, the same for every listener; a podcast of the
+            listener's own has one of its own.
         title:
           type: string
         createdAt:
@@ -1171,8 +1286,20 @@ components:
         source:
           $ref: "#/components/schemas/Source"
           description: >-
-            The YouTube video, playlist or channel the feed follows. Absent on
-            a podcast of the listener's own.
+            The YouTube playlist or channel the feed follows. Absent on a
+            podcast of the listener's own.
+        libraryUrl:
+          type: string
+          description: >-
+            What the library knows the show by (`Follow.url`,
+            `EpisodeState.show`): a YouTube feed's `source.url`, and
+            `listenjar:podcasts/<id>` for a podcast of the listener's own.
+        inCloud:
+          type: boolean
+          description: >-
+            Whether it is in the listener's Cloud: always, for a YouTube feed;
+            a podcast of their own while they keep it there (`putInCloud`,
+            `takeOutOfCloud`).
         imageUrl:
           type: string
           format: uri
@@ -1183,26 +1310,43 @@ components:
           type: string
           format: date-time
           description: >-
-            When the Listenjar app last looked at the feed's YouTube source,
-            whether or not anything changed (`reportChecked`). Only on the
-            listener's own YouTube feeds, once the app has.
+            When a Listenjar app, any listener's, last looked at the feed's
+            YouTube source, whether or not anything changed
+            (`reportChecked`). Only on YouTube feeds, once an app has.
         changedAt:
           type: string
           format: date-time
           description: >-
-            When the feed's episodes last changed: one went live, was removed
-            or got another number. Only on the listener's own feeds, once
-            something has.
+            When the feed's episodes last changed. A YouTube feed's: one went
+            live, was removed or got another number. A podcast of the
+            listener's own's also when a video is added or removed, in the
+            Cloud or not, so the listener's other devices know to list its
+            episodes again. Only once something has.
         episodeCount:
           type: integer
           minimum: 0
-          description: Episodes uploaded to R2 and in the RSS. Only on the listener's own feeds.
+          description: Episodes live in its RSS. Only in the listener's Cloud.
+        waitingCount:
+          type: integer
+          minimum: 0
+          description: >-
+            Its episodes the listener's storage has no room for, which they
+            don't hold. Only in the listener's Cloud.
+        heldBytes:
+          type: integer
+          minimum: 0
+          description: >-
+            What the episodes of it the listener holds take of their storage,
+            uploads in progress too; a video another show of theirs has counts
+            in both. Only in the listener's Cloud.
         rssUrl:
           type: string
           format: uri
           description: >-
-            The feed's public RSS, for the listener's podcast app. Only on the listener's own feeds, and
-            only once an episode is uploaded: until then there is no RSS to subscribe to.
+            The feed's public RSS, for any podcast app: only in the listener's
+            Cloud, and only once an episode is live, since until then there is
+            no RSS to subscribe to. A YouTube feed's is the same for every
+            listener, and the same again whenever it comes back.
         visibility:
           $ref: "#/components/schemas/FeedVisibility"
           description: >-
@@ -1236,7 +1380,9 @@ components:
         url:
           type: string
           format: uri
-          description: Canonical YouTube URL of the video, playlist or channel (`/channel/UC…`).
+          description: >-
+            Canonical YouTube URL of the video, playlist or channel
+            (`/channel/UC…`). A feed's is a playlist or channel.
     CheckedFeeds:
       type: object
       required: [feeds]
@@ -1262,13 +1408,20 @@ components:
       properties:
         source:
           $ref: "#/components/schemas/Source"
-          description: Omitted for a podcast of the listener's own (paying listeners only).
+          description: >-
+            The YouTube playlist or channel to put in the listener's Cloud.
+            Omitted for a podcast of the listener's own.
         title:
           type: string
           maxLength: 500
         imageUrl:
           type: string
           format: uri
+        inCloud:
+          type: boolean
+          description: >-
+            A new podcast of the listener's own goes in their Cloud at once.
+            Ignored with a `source`, which always does.
     Episode:
       type: object
       required: [id, sourceUrl, title, publishedAt, createdAt]
@@ -1277,8 +1430,7 @@ components:
           type: string
           description: >-
             Its source's id, the base64url SHA-256 of `sourceUrl`, the same in
-            every feed. An episode added before ids were hashes keeps the UUID
-            it had as its RSS `<guid>`.
+            every feed, and its RSS `<guid>`.
         sourceUrl:
           type: string
           format: uri
@@ -1316,6 +1468,11 @@ components:
           type: string
           format: uri
           description: The public media URL; present once uploaded.
+        waiting:
+          type: boolean
+          description: >-
+            In the listener's Cloud, but their storage has no room for it, so
+            they don't hold it. Absent otherwise.
     NewEpisode:
       type: object
       required: [sourceUrl, title, publishedAt]
@@ -1395,16 +1552,46 @@ components:
         expiresAt:
           type: string
           format: date-time
+    AudioQuery:
+      type: object
+      required: [sourceUrls]
+      properties:
+        sourceUrls:
+          type: array
+          maxItems: 500
+          description: YouTube videos' watch URLs.
+          items:
+            type: string
+            format: uri
+            pattern: "^https://www\\.youtube\\.com/watch\\?v=[A-Za-z0-9_-]{11}$"
+    StoredAudio:
+      type: object
+      required: [sourceUrl, url, contentType, byteLength]
+      properties:
+        sourceUrl:
+          type: string
+          format: uri
+        url:
+          type: string
+          format: uri
+          description: Where to play it from, the media bucket.
+        contentType:
+          type: string
+        byteLength:
+          type: integer
+          minimum: 1
     Follow:
       type: object
-      description: An RSS show the listener follows, or followed.
+      description: A show the listener follows, or followed.
       required: [url, changedAt]
       properties:
         url:
           type: string
           minLength: 1
           maxLength: 2000
-          description: The show's RSS feed URL.
+          description: >-
+            An RSS show's feed URL, or a YouTube playlist's or channel's
+            canonical URL (`Source.url`).
         changedAt:
           type: integer
           minimum: 0
@@ -1414,18 +1601,21 @@ components:
           description: They unfollowed it. Absent otherwise.
     EpisodeState:
       type: object
-      description: Where the listener is in an episode of an RSS show in their library.
+      description: Where the listener is in an episode of a show in their library.
       required: [show, guid, positionMs, played, playedAt]
       properties:
         show:
           type: string
           minLength: 1
           maxLength: 2000
-          description: The show's RSS feed URL, spelled as its `Follow.url` or `Feed.rssUrl`.
+          description: The show's `Follow.url`, or a podcast of the listener's own's `Feed.libraryUrl`.
         guid:
           type: string
           minLength: 1
           maxLength: 2000
+          description: >-
+            An RSS episode's `<guid>`; a YouTube video's id (`Episode.id`),
+            whichever show it is in.
         positionMs:
           type: integer
           minimum: 0
@@ -1464,7 +1654,9 @@ components:
           $ref: "#/components/schemas/User"
         feeds:
           type: array
-          description: The listener's feeds, newest first.
+          description: >-
+            The listener's feeds, newest first: their podcasts of their own,
+            and the YouTube feeds in their Cloud.
           items:
             $ref: "#/components/schemas/Feed"
         follows:
@@ -1488,10 +1680,12 @@ components:
       description: >-
         `paid` while a Local YouTube, Cloud 10 GB or Cloud 100 GB
         subscription bought by this account (or with its email) is live: the
-        app's YouTube features, following YouTube playlists and channels and
-        podcasts of the listener's own on their device. `User.storageLimitBytes`
-        says whether it also has Listenjar Cloud; Local YouTube doesn't.
-        Without the Cloud (Free, Local YouTube), the listener has no feeds.
+        app's YouTube features, following YouTube playlists and channels,
+        podcasts of the listener's own (on one device alone, on Local
+        YouTube), and the library on every device.
+        `User.storageLimitBytes` says whether it also has Listenjar Cloud;
+        Local YouTube doesn't. A listener who leaves the Cloud has their
+        shows taken out of it a day later.
     User:
       type: object
       required: [id, email, name, plan]
@@ -1523,9 +1717,9 @@ components:
           type: integer
           minimum: 0
           description: >-
-            What the listener stores, in bytes: each video once, however many
-            of their feeds have it, counting uploads in progress. Only from
-            `getMe` and `sync`.
+            What the listener stores, in bytes: each video they hold once,
+            however many of the shows in their Cloud have it, counting uploads
+            in progress. Only from `getMe` and `sync`.
     Session:
       type: object
       required: [token, user]

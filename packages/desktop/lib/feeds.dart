@@ -1,5 +1,7 @@
 // The signed-in listener's feeds and their sync with YouTube (sync.dart):
-// added from YouTube links, removed, and kept in step with YouTube. Follows
+// their podcasts of their own, in the Cloud or not, and the YouTube
+// playlists and channels in their Cloud; put in and taken out of the Cloud,
+// and those in it kept in step with YouTube. Follows
 // the Account (account.dart): syncs while someone is signed in, stops and
 // forgets the feeds when they sign out. Whoever asks the backend hands the
 // list over ([Feeds.take]): the window's sync (backend_sync.dart), and each
@@ -49,8 +51,8 @@ final class Feeds extends ChangeNotifier {
 
   List<Feed> feeds = const [];
 
-  /// Feeds the listener removed here, rather than the cleanup.
-  final removed = <String>{};
+  /// Those in the listener's Cloud: what the sync uploads.
+  List<Feed> get cloud => [for (final f in feeds) if (f.inCloud) f];
 
   /// Why there is no list to show, until there is.
   Object? feedsError;
@@ -124,7 +126,6 @@ final class Feeds extends ChangeNotifier {
   Future<void> forgetDeleted() async {
     if (_account.user != null) return;
     await _closed;
-    removed.clear();
     final support = await getApplicationSupportDirectory();
     for (final name in [_keptName, 'sync.sqlite', 'sync.sqlite-wal', 'sync.sqlite-shm', 'downloads']) {
       final entity = FileSystemEntity.typeSync('${support.path}/$name') == FileSystemEntityType.directory
@@ -161,7 +162,7 @@ final class Feeds extends ChangeNotifier {
         // with no window asks by itself ([sync]).
         _failedAlready = feedsError != null;
         feedsError = null;
-        _sync?.updateFeeds(feeds, sync: _failedAlready);
+        _sync?.updateFeeds(cloud, sync: _failedAlready);
         notifyListeners();
       }
     } catch (e) {
@@ -215,8 +216,8 @@ final class Feeds extends ChangeNotifier {
     loaded = true;
     feeds = now;
     // The first one: all of them, once.
-    sync.updateFeeds(feeds, sync: !first);
-    if (first && feeds.isNotEmpty) sync.syncNow();
+    sync.updateFeeds(cloud, sync: !first);
+    if (first && cloud.isNotEmpty) sync.syncNow();
     unawaited(_keep());
     notifyListeners();
   }
@@ -258,8 +259,8 @@ final class Feeds extends ChangeNotifier {
   /// Says when YouTube answered for the feeds of a round of the sync, by id,
   /// whether or not anything changed, and takes the feeds as they are now.
   Future<void> _report(Map<String, DateTime> checked) async {
-    // Feeds take a Cloud plan: without one there are none to hear of.
-    if (_account.user?.storageLimitBytes == null && feeds.isEmpty) return;
+    // Only the Cloud's are checked: without it there are none to report.
+    if (_account.user?.storageLimitBytes == null && cloud.isEmpty) return;
     final at = edits;
     try {
       final list = await _account.api
@@ -289,7 +290,7 @@ final class Feeds extends ChangeNotifier {
       final at? => DateTime.now().difference(at) > _listFresh,
       null => true,
     };
-    if (stale && feeds.any((f) => f.source != null && f.rssUrl == null)) await _report(const {});
+    if (stale && cloud.any((f) => f.source != null && f.rssUrl == null)) await _report(const {});
     await sync.syncAndWait();
   }
 
@@ -304,24 +305,26 @@ final class Feeds extends ChangeNotifier {
 
   /// The whole sync in a few words: the tray's first line.
   String get summary {
-    final phases = [for (final f in feeds) statusOf(f)?.phase ?? FeedPhase.waiting];
+    final cloud = this.cloud;
+    final phases = [for (final f in cloud) statusOf(f)?.phase ?? FeedPhase.waiting];
     final busy = phases.where((p) => p == FeedPhase.scanning || p == FeedPhase.syncing).length;
     final failed = phases.where((p) => p == FeedPhase.failed).length;
-    final offline = feeds.where((f) => switch (statusOf(f)) { FeedSync(phase: FeedPhase.failed, :final error) => unreachable(error), _ => false }).length;
+    final offline = cloud.where((f) => switch (statusOf(f)) { FeedSync(phase: FeedPhase.failed, :final error) => unreachable(error), _ => false }).length;
     return switch ((_account, this)) {
       (Account(user: null, restoring: true), _) => 'Starting…',
       (Account(user: null), _) => 'Sign in to sync',
       (_, Feeds(loading: true, feeds: [])) => 'Loading your podcasts…',
-      (_, Feeds(feeds: [])) => 'No podcasts yet',
-      _ when busy > 0 => feeds.length == 1 ? 'Syncing…' : 'Syncing $busy of ${feeds.length} podcasts…',
+      _ when cloud.isEmpty => 'Nothing in your Cloud yet',
+      _ when busy > 0 => cloud.length == 1 ? 'Syncing…' : 'Syncing $busy of ${cloud.length} shows…',
       _ when offline > 0 && offline == failed => 'Offline · syncs when you’re back online',
-      _ when failed > 0 => failed == 1 ? '1 podcast couldn’t sync' : '$failed podcasts couldn’t sync',
+      _ when failed > 0 => failed == 1 ? '1 show couldn’t sync' : '$failed shows couldn’t sync',
       _ when phases.every((p) => p == FeedPhase.upToDate) => 'Up to date',
       _ => 'Waiting to sync',
     };
   }
 
-  /// Looks [link] up on YouTube and adds it; the sync takes it from there.
+  /// Looks the YouTube playlist or channel [link] up on YouTube and puts it
+  /// in the listener's Cloud; the sync takes it from there.
   Future<Feed> add(String link, CancellationToken token) async {
     final sync = _sync;
     if (sync == null) throw StateError('Sign in to add podcasts');
@@ -333,7 +336,7 @@ final class Feeds extends ChangeNotifier {
   void _added(Feed feed) {
     edits++;
     feeds = [feed, ...feeds.where((f) => f.id != feed.id)];
-    _sync?.updateFeeds(feeds);
+    _sync?.updateFeeds(cloud);
     unawaited(_keep());
     notifyListeners();
   }
@@ -341,23 +344,30 @@ final class Feeds extends ChangeNotifier {
   /// Podcasts of the listener's own: no source, they fill them.
   List<Feed> get own => [for (final f in feeds) if (f.source == null) f];
 
-  /// The plan's storage is full: some feed stopped on it (507).
-  bool get storageFull => feeds.any((f) => switch (statusOf(f)?.error) {
+  /// The plan's storage is full: episodes in the Cloud wait for room, or
+  /// some feed stopped on it (507).
+  bool get storageFull => waitingForRoom > 0 || cloud.any((f) => switch (statusOf(f)?.error) {
     PlanLimit(storageFull: true) => true,
     _ => false,
   });
 
-  /// Videos waiting for room in the plan's storage.
-  int get waitingForRoom => feeds.fold(0, (n, f) => switch (statusOf(f)) {
-    FeedSync(error: PlanLimit(storageFull: true), :final waiting) => n + waiting,
-    _ => n,
+  /// Episodes in the Cloud waiting for room in the plan's storage: what the
+  /// backend says, or more where this device's sync found more.
+  int get waitingForRoom => cloud.fold(0, (n, f) {
+    final found = switch (statusOf(f)) {
+      FeedSync(error: PlanLimit(storageFull: true), :final waiting) => waiting,
+      _ => 0,
+    };
+    final said = f.waitingCount ?? 0;
+    return n + (found > said ? found : said);
   });
 
-  /// Makes a podcast of the listener's own, empty until they add videos.
-  Future<Feed> create(String title) async {
+  /// Makes a podcast of the listener's own, empty until they add videos, in
+  /// their Cloud at once when [inCloud].
+  Future<Feed> create(String title, {bool inCloud = false}) async {
     final Feed feed;
     try {
-      feed = await _account.api.addFeed(body: NewFeed(title: title)).asCancellable(_timeout());
+      feed = await _account.api.addFeed(body: NewFeed(title: title, inCloud: inCloud)).asCancellable(_timeout());
     } on ApiStatusException catch (e) {
       throw PlanLimit.of(e) ?? e;
     }
@@ -365,8 +375,40 @@ final class Feeds extends ChangeNotifier {
     return feed;
   }
 
+  /// Puts [feed], a podcast of the listener's own, in their Cloud: the sync
+  /// uploads its videos from the devices that have them.
+  Future<Feed> putInCloud(Feed feed) async {
+    final Feed updated;
+    try {
+      updated = await _account.api.putInCloud(feedId: feed.id).asCancellable(_timeout());
+    } on ApiStatusException catch (e) {
+      throw PlanLimit.of(e) ?? e;
+    }
+    _added(updated);
+    return updated;
+  }
+
+  /// Takes [feed] out of the listener's Cloud, still followed: its audio
+  /// stops counting, and is deleted when nobody else holds it. A podcast of
+  /// their own stays theirs; a YouTube feed leaves the list.
+  Future<void> takeOut(Feed feed) async {
+    await _account.api.takeOutOfCloud(feedId: feed.id).asCancellable(_timeout());
+    edits++;
+    feeds = [
+      for (final f in feeds)
+        if (f.id != feed.id)
+          f
+        else if (f.source == null)
+          Feed.fromJson({...f.toJson(), 'inCloud': false}..removeWhere((k, _) => const {'rssUrl', 'episodeCount', 'waitingCount', 'heldBytes'}.contains(k))),
+    ];
+    _sync?.updateFeeds(cloud);
+    unawaited(_keep());
+    _madeRoom();
+    notifyListeners();
+  }
+
   /// Adds the video at [link] to [feed], a podcast of the listener's own;
-  /// this device's sync uploads its audio.
+  /// in the Cloud, this device's sync uploads its audio.
   Future<void> addVideo(Feed feed, String link, CancellationToken token) async {
     final sync = _sync;
     if (sync == null) throw StateError('Sign in to add podcasts');
@@ -380,18 +422,24 @@ final class Feeds extends ChangeNotifier {
   /// Every episode of [feed], those still without audio among them.
   Future<List<Episode>> episodes(Feed feed) => _account.api.listEpisodes(feedId: feed.id).asCancellable(_timeout());
 
-  /// Removes one episode of a podcast of the listener's own, and its audio
-  /// when no other feed has the video.
-  Future<void> removeEpisode(Feed feed, Episode episode) async {
-    await _account.api.deleteEpisode(feedId: feed.id, episodeId: episode.id).asCancellable(_timeout());
-    await _sync?.forget(feed, episode.id);
+  /// Removes the episode [episodeId] of [feed], a podcast of the
+  /// listener's own, and its audio when nobody else holds the video.
+  Future<void> removeVideo(Feed feed, String episodeId) async {
+    try {
+      await _account.api.deleteEpisode(feedId: feed.id, episodeId: episodeId).asCancellable(_timeout());
+    } on ApiStatusException catch (e) {
+      // Gone already.
+      if (e.statusCode != 404) rethrow;
+    }
+    await _sync?.forget(feed, episodeId);
     _madeRoom();
   }
 
   /// Storage went down: show it, and retry what was waiting for room.
   void _madeRoom() {
+    final waited = storageFull;
     unawaited(ask?.call());
-    if (storageFull) _sync?.syncNow();
+    if (waited) _sync?.syncNow();
   }
 
   /// Makes [picture] the artwork of [feed], a podcast of the listener's
@@ -429,14 +477,13 @@ final class Feeds extends ChangeNotifier {
     return updated;
   }
 
-  /// Removes the feed and everything uploaded to it; throws when it
-  /// couldn't, and the feed stays.
+  /// Deletes [feed], a podcast of the listener's own, with everything
+  /// uploaded to it; throws when it couldn't, and the feed stays.
   Future<void> remove(Feed feed) async {
     await _account.api.deleteFeed(feedId: feed.id).asCancellable(_timeout());
     edits++;
-    removed.add(feed.id);
     feeds = feeds.where((f) => f.id != feed.id).toList();
-    _sync?.updateFeeds(feeds);
+    _sync?.updateFeeds(cloud);
     unawaited(_keep());
     _madeRoom();
     notifyListeners();
