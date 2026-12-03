@@ -89,7 +89,9 @@ function patch(platform: string, args: string[]) {
     ["patch", platform, `--release-version=${version()}`, "--track=staging", "--json", ...(linked[platform] ?? []), ...defined, ...args],
     "pipe",
   )
-  const number = (JSON.parse(said) as Patched).data.patches[0].patch_number
+  // Shorebird's first command on a machine says first that it installed its
+  // shell completions: the JSON is what starts a line with "{".
+  const number = (JSON.parse(said.slice(said.search(/^\{/m))) as Patched).data.patches[0].patch_number
   console.log(`Patch ${number} of ${version()} for ${platform}`)
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `number=${number}\n`)
 }
