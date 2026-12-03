@@ -15,6 +15,7 @@ import 'package:path_provider_platform_interface/path_provider_platform_interfac
 
 import 'config.dart';
 import 'db.dart';
+import 'kept.dart';
 import 'signin.dart' show loadToken;
 import 'web/files.dart';
 import 'web/http.dart';
@@ -60,11 +61,15 @@ final class _Paths extends PathProviderPlatform {
 }
 
 /// A pass for the backend's tunnel (apps/backend's tunnel.ts): the session's,
-/// when there is one, else for Cloudflare's word that a person is here. The
-/// dev backend asks for none.
-Future<String?> _tunnelPass() async {
+/// when there is one, else for Cloudflare's word that a person is here. Kept
+/// for the day it lasts, so a person is asked once a day, not on every visit.
+/// The dev backend asks for none.
+Future<TunnelPass?> _tunnelPass() async {
   final api = currentConfig().api;
   if (!api.isScheme('https')) return null;
+  if (_passOf(await readKept(_passKey)) case final kept? when kept.expiresAt.difference(DateTime.now()) > passSpare) {
+    return kept;
+  }
   Future<http.Response> ask({String? session, String? human}) => http.post(
     api.resolve('/tunnel/passes'),
     headers: {'content-type': 'application/json', 'authorization': ?switch (session) {
@@ -81,5 +86,24 @@ Future<String?> _tunnelPass() async {
     answer = await ask(human: human);
   }
   if (answer!.statusCode != HttpStatus.created) throw SocketException('The tunnel refused a pass (HTTP ${answer.statusCode})');
-  return (jsonDecode(answer.body) as Map)['pass'] as String;
+  final pass = _passOf(answer.body);
+  if (pass == null) throw SocketException('The tunnel gave a pass that doesn’t read: ${answer.body}');
+  await keep(_passKey, answer.body);
+  return pass;
+}
+
+const _passKey = 'tunnel-pass';
+
+/// The pass in what `POST /tunnel/passes` answered; null if that doesn't
+/// read as one.
+TunnelPass? _passOf(String? answer) {
+  if (answer == null) return null;
+  try {
+    if (jsonDecode(answer) case {'pass': final String pass, 'expiresAt': final String at}) {
+      if (DateTime.tryParse(at) case final expiresAt?) return (pass: pass, expiresAt: expiresAt);
+    }
+  } on FormatException {
+    return null;
+  }
+  return null;
 }

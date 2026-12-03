@@ -12,8 +12,10 @@ import 'assets.dart';
 
 extension type Tunnel._(JSObject _) implements JSObject {
   external JSPromise<web.Response> fetch(JSString url, web.RequestInit init);
+  /// Nothing, not a promise, once the WebAssembly is loaded: only the first
+  /// call loads it.
   // ignore: non_constant_identifier_names
-  external JSPromise<JSAny?> load_wasm(JSString url);
+  external JSPromise<JSAny?>? load_wasm(JSString url);
   // ignore: non_constant_identifier_names
   external void set_websocket(JSString url);
   // ignore: non_constant_identifier_names
@@ -26,19 +28,23 @@ extension type _Module._(JSObject _) implements JSObject {
 
 Tunnel? _libcurl;
 
-/// The pass the backend's tunnel asks for, when it asks for one: a path
-/// segment of its address. Null in development, where it asks for none.
-Future<String?> Function() tunnelPass = () async => null;
+/// A pass for the backend's tunnel: a path segment of its address, taken
+/// until [expiresAt].
+typedef TunnelPass = ({String pass, DateTime expiresAt});
+
+/// The pass the backend's tunnel asks for, when it asks for one. Null in
+/// development, where it asks for none.
+Future<TunnelPass?> Function() tunnelPass = () async => null;
+
+/// How long before its pass runs out the tunnel takes another.
+const passSpare = Duration(hours: 1);
 
 Future<Tunnel>? _opening;
 DateTime? _opened;
 
-/// Shorter than a pass lasts, so the tunnel's next connections carry a new one.
-const _passFor = Duration(hours: 20);
-
 /// A request through the tunnel failed. When the tunnel has been open a
-/// while its pass may be the reason (it ran out, or the backend restarted and
-/// knows none of the old ones): the next request opens it again with another.
+/// while its pass may be the reason (it ran out): the next request opens it
+/// again, with another if it did.
 void tunnelFailed() {
   final opened = _opened;
   if (opened != null && DateTime.now().difference(opened) > const Duration(minutes: 1)) _opening = null;
@@ -54,12 +60,15 @@ Future<Tunnel> tunnel() => _opening ??= _open().onError((Object e, StackTrace st
 Future<Tunnel> _open() async {
   final module = await importModule('${assetUrl('libcurl.mjs')}'.toJS).toDart as _Module;
   final curl = module.libcurl;
-  await curl.load_wasm('${assetUrl('libcurl.wasm')}'.toJS).toDart;
+  // Opened again (its pass ran out, or the first open failed after loading),
+  // libcurl.js is loaded already.
+  await curl.load_wasm('${assetUrl('libcurl.wasm')}'.toJS)?.toDart;
   final api = currentConfig().api;
   final pass = await tunnelPass();
-  curl.set_websocket('${api.replace(scheme: api.isScheme('https') ? 'wss' : 'ws', path: '/wisp/${pass == null ? '' : '$pass/'}')}'.toJS);
+  curl.set_websocket('${api.replace(scheme: api.isScheme('https') ? 'wss' : 'ws', path: '/wisp/${pass == null ? '' : '${pass.pass}/'}')}'.toJS);
   _opened = DateTime.now();
-  Timer(_passFor, () => _opening = null);
+  // Its next connections carry another pass before this one runs out.
+  if (pass != null) Timer(pass.expiresAt.difference(DateTime.now()) - passSpare, () => _opening = null);
   return _libcurl = curl;
 }
 
