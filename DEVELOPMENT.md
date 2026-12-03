@@ -196,14 +196,12 @@ own engine: no window opens, no sound plays, and it needs no running backend and
 `moon run app:ui-test` runs them all inside one process, the test env
 ([ui_test/env/main.dart](packages/desktop/ui_test/env/main.dart)), which starts each mock once, runs
 `flutter test` with their addresses in its environment, in UTC and en_US, and stops them after. The
-mocks are the listenjar monorepo's `packages/mock-servers` submodule
-([mocks.dart](packages/desktop/ui_test/env/mocks.dart)), built and run as their own processes, so UI
-tests run in the monorepo; in a checkout of this repo alone, set `LISTENJAR_MOCK_SERVERS` to a
-checkout of [mock-servers](https://github.com/meoyawn/mock-servers) that has run
-`moon run youtube-web-mock:generate-fixtures`:
+mocks are the listenjar monorepo's ([mocks.dart](packages/desktop/ui_test/env/mocks.dart)), built and
+run as their own processes, so UI tests run in the monorepo, not in a checkout of this repo alone:
 
-- [listenjar-api-mock](https://github.com/meoyawn/mock-servers/tree/master/listenjar-api-mock), the
-  operations of [public.yaml](public.yaml) the tests use, and the tunnel the app opens in a browser;
+- listenjar-api-mock, the monorepo's own `packages/listenjar-api-mock`: the operations of
+  [public.yaml](public.yaml) the tests use, and the tunnel the app opens in a browser. From its
+  [mock-servers](https://github.com/meoyawn/mock-servers) submodule (`packages/mock-servers`):
   [duckfunnel-mock](https://github.com/meoyawn/mock-servers/tree/master/duckfunnel-mock), what
   [duckfunnel.yaml](duckfunnel.yaml) takes; and
   [podcast-host-mock](https://github.com/meoyawn/mock-servers/tree/master/podcast-host-mock), a

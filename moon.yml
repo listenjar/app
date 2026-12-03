@@ -336,7 +336,8 @@ tasks:
     description: >-
       Run the UI tests (packages/desktop/ui_test) headless on macOS, inside the test env
       (ui_test/env): the app against one mock each of Listenjar's API, its duckfunnel, YouTube and
-      a podcast host, the monorepo's packages/mock-servers, with nothing else running and no
+      a podcast host, the monorepo's packages/listenjar-api-mock and packages/mock-servers, with
+      nothing else running and no
       internet (DEVELOPMENT.md's UI tests). Arguments after `--` go to flutter test in place of
       every test.
     deps:
@@ -344,7 +345,7 @@ tasks:
       - ~:scripts
       - ~:pub
       - ~:engine-macos
-      # YouTube's media, in the monorepo: this repo alone has no mock-servers (DEVELOPMENT.md).
+      # YouTube's media, in the monorepo: this repo alone has no mocks (DEVELOPMENT.md).
       - target: youtube-web-mock:generate-fixtures
         optional: true
     command:
@@ -357,8 +358,10 @@ tasks:
     inputs:
       - "@group(sources)"
       - packages/desktop/ui_test/**/*
-      - /packages/mock-servers/{youtube-web-mock,listenjar-api-mock,duckfunnel-mock,podcast-host-mock}/**/*.go
-      - /packages/mock-servers/{youtube-web-mock,listenjar-api-mock,duckfunnel-mock,podcast-host-mock}/go.*
+      - /packages/listenjar-api-mock/**/*.go
+      - /packages/listenjar-api-mock/go.*
+      - /packages/mock-servers/{youtube-web-mock,duckfunnel-mock,podcast-host-mock}/**/*.go
+      - /packages/mock-servers/{youtube-web-mock,duckfunnel-mock,podcast-host-mock}/go.*
     options:
       cache: true
       runInCI: false

@@ -1,6 +1,6 @@
 // The one process UI tests run in (`moon run app:ui-test`): it runs a single
 // Listenjar backend, duckfunnel, podcast host and YouTube, the monorepo's
-// mock-servers (mocks.dart), then runs the command after `--` with the way to
+// mocks (mocks.dart), then runs the command after `--` with the way to
 // them in its environment (addresses.dart). Every test, however many run at
 // once, talks to these and to nothing else, and is kept from the others by
 // what it names its own (its account's email, its shows). The command runs in
@@ -33,9 +33,9 @@ Future<void> main(List<String> args) async {
 
   final home = await Directory.systemTemp.createTemp('listenjar-ui-test');
   final started = <Future<Object>>[
-    startMock('listenjar-api-mock', 'LISTENJAR_API_MOCK_ADDRESS'),
-    startMock('podcast-host-mock', 'PODCAST_HOST_MOCK_ADDRESS'),
-    startMock('duckfunnel-mock', 'DUCKFUNNEL_MOCK_ADDRESS'),
+    startMock(listenjarApiMock, 'LISTENJAR_API_MOCK_ADDRESS'),
+    startMock(mockServer('podcast-host-mock'), 'PODCAST_HOST_MOCK_ADDRESS'),
+    startMock(mockServer('duckfunnel-mock'), 'DUCKFUNNEL_MOCK_ADDRESS'),
     startYouTube(home),
   ];
   // Whichever started, stopped after, even when another didn't.
@@ -87,7 +87,7 @@ Future<void> main(List<String> args) async {
     await home.delete(recursive: true);
   }
   if (unknown.isNotEmpty) {
-    stderr.writeln('UI tests asked for what packages/mock-servers’ mocks don’t have; add it there:');
+    stderr.writeln('UI tests asked the mocks for what they don’t have; add it to the one named:');
     for (final what in unknown.toSet()) {
       stderr.writeln('  $what');
     }

@@ -1,27 +1,33 @@
-// The mocks UI tests run against: the listenjar monorepo's mock-servers
-// submodule (packages/mock-servers), each built into build/ and run on a free
-// port of this machine until it answers. The app in a browser runs its tests
-// against the same ones (apps/app-web in the monorepo).
+// The mocks UI tests run against, all in the listenjar monorepo, so UI tests
+// run there: Listenjar's API in its packages/listenjar-api-mock, the others in
+// its mock-servers submodule (packages/mock-servers). Each is built into build/
+// and run on a free port of this machine until it answers. The app in a
+// browser runs its tests against the same ones (apps/app-web in the monorepo).
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-/// Where mock-servers is, from packages/desktop: the monorepo's, unless
-/// LISTENJAR_MOCK_SERVERS names another checkout (the app's own repo has none).
-final mockServers = Directory(Platform.environment['LISTENJAR_MOCK_SERVERS'] ?? '../../../../packages/mock-servers').absolute;
+/// The monorepo's packages/, from packages/desktop.
+const _packages = '../../../../packages';
+
+/// Listenjar's API as the app calls it, a package of the monorepo's own.
+final listenjarApiMock = Directory('$_packages/listenjar-api-mock').absolute;
+
+/// mock-servers' module [name].
+Directory mockServer(String name) => Directory('$_packages/mock-servers/$name').absolute;
 
 typedef Mock = ({String name, int port, Process process});
 
-/// Builds mock-servers' [name] and runs it on a free port, given to it as
-/// [address] (`127.0.0.1:<port>`), with [environment] besides, until its
-/// /healthz answers 204. Both happen in its module, with the Go
-/// mock-servers' mise.toml pins.
-Future<Mock> startMock(String name, String address, {Map<String, String> environment = const {}}) async {
-  final module = Directory('${mockServers.path}/$name');
+/// Builds the Go mock in [module], named as its command is, and runs it on a
+/// free port, given to it as [address] (`127.0.0.1:<port>`), with
+/// [environment] besides, until its /healthz answers 204. Both happen in
+/// [module], with the Go its mise.toml pins.
+Future<Mock> startMock(Directory module, String address, {Map<String, String> environment = const {}}) async {
+  final name = module.path.split('/').last;
   if (!module.existsSync()) {
     throw StateError(
-      '${module.path} is missing. In the listenjar monorepo: git submodule update --init packages/mock-servers. '
-      'Elsewhere, set LISTENJAR_MOCK_SERVERS to a checkout of it.',
+      '${module.path} is missing. UI tests run in the listenjar monorepo, with its submodules: '
+      'git submodule update --init packages/mock-servers.',
     );
   }
   final binary = File('build/$name').absolute;
