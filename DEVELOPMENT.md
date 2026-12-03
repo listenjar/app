@@ -121,7 +121,9 @@ flutter build web --wasm --profile --dart-define=LISTENJAR_API=http://localhost:
 
 Serve `build/web` from a static server that answers an address it has no file for with
 `index.html`, as Cloudflare Pages does, with `backend:dev` running for the API and the tunnel.
-The monorepo's `apps/app-web` builds and deploys what app.listenjar.com serves.
+`moon run app:web` builds what app.listenjar.com serves into `build/site`
+([tool/web.ts](tool/web.ts)), which every release and patch deploys ([Releases](#releases)). The
+monorepo's `apps/app-web` serves it as Pages does, and tests it in Chrome.
 
 ## Syncing
 
@@ -267,6 +269,10 @@ they have, if that can carry it, or as the next release:
    every build as soon as it's processed, with no review: add a team member to it in App Store
    Connect's TestFlight tab. The GitHub release doesn't wait for the ios job. macOS stays on
    the DMG above, one download link and Sparkle updates.
+5. The web job builds app.listenjar.com (`app:web`) and deploys it to the Cloudflare Pages project
+   `listenjar-app` (`app:deploy-web`), from patches too: Shorebird has nothing to patch on the
+   web, so each tag is a new build there, which a browser takes on its next visit. It waits for
+   no other platform.
 
 A release's notes are the `Release-note:` trailers of the commits since the newest release published
 on GitHub before it (`node tool/release.ts notes`, which asks `gh`), written for listeners: a commit

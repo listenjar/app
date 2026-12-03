@@ -393,3 +393,36 @@ tasks:
       cache: false
       runInCI: true
       os: [linux, macos, windows]
+  # app.listenjar.com: release.yaml's web job runs these on every release and
+  # patch tag, as nothing patches the web but a new build.
+  web:
+    description: >-
+      Build build/site/, what app.listenjar.com serves: the app for the web (WebAssembly, release)
+      with what the page serves beside it, SQLite's wasm, libcurl.js and the YouTube.js worker's
+      scripts, in a folder named after its contents under an index.html and a service worker that
+      name it (tool/web.ts). Counted as LISTENJAR_ANALYTICS says, as the releases are (tool/build.ts).
+    deps: [~:pub, ~:codegen, ~:sqlite-wasm, ~:tunnel-client, ~:scripts-web]
+    script: |-
+      set -euo pipefail
+      (cd packages/desktop && flutter build web --wasm --release --no-pub "--dart-define=LISTENJAR_ANALYTICS=${LISTENJAR_ANALYTICS:-}")
+      node tool/web.ts
+    inputs: []
+    options:
+      cache: false
+  deploy-web:
+    description: >-
+      Deploy build/site/ (app:web, built first) to the Cloudflare Pages project listenjar-app,
+      which app.listenjar.com serves, as CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID allow. No
+      Worker or Pages Function runs there: the app calls api.listenjar.com itself. The backend
+      goes first when the app needs something new of it.
+    script: |-
+      set -euo pipefail
+      if [[ ! -f build/site/index.html ]]; then
+        echo "No build/site/: moon run app:web first" >&2
+        exit 1
+      fi
+      npx --yes wrangler@4.170.0 pages deploy build/site --project-name listenjar-app --branch main --commit-dirty=true
+    inputs: []
+    options:
+      cache: false
+      runInCI: false
