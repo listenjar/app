@@ -19,7 +19,17 @@ const CACHE = BUILD && 'listenjar' + BUILD.folder;
 
 self.addEventListener('install', event => {
   self.skipWaiting();
-  if (BUILD) event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(['/', ...BUILD.files])));
+  if (BUILD) event.waitUntil((async () => {
+    const cache = await caches.open(CACHE);
+    await cache.add('/');
+    // Past the browser's own cache, which may hold the fallback page (real()).
+    // One missing fails the install, and the next visit tries again.
+    await Promise.all(BUILD.files.map(async file => {
+      const response = await fetch(file, {cache: 'reload'});
+      if (!real(response)) throw new Error(`${file} isn't here yet`);
+      await cache.put(file, response);
+    }));
+  })());
 });
 
 self.addEventListener('activate', event => event.waitUntil((async () => {
@@ -47,9 +57,17 @@ async function kept(request) {
   const cache = await caches.open(CACHE);
   const have = await cache.match(request);
   if (have) return have;
-  const response = await fetch(request);
-  if (response.ok) await cache.put(request, response.clone());
+  let response = await fetch(request);
+  if (!real(response)) response = await fetch(request, {cache: 'reload'});
+  if (real(response)) await cache.put(request, response.clone());
   return response;
+}
+
+// The build's folder holds no page: a page from it is the site's fallback, from
+// an edge that doesn't have the file yet while a deploy spreads, kept by a
+// browser that asked then.
+function real(response) {
+  return response.ok && !(response.headers.get('content-type') || '').startsWith('text/html');
 }
 
 async function stream(event, url) {

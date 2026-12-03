@@ -131,11 +131,15 @@ await writeFile(
   ),
 )
 
+// Only this build's own folder, never all of /b/: while a deploy spreads, an
+// edge still on the deploy before answers the new folder's files with the
+// site's fallback page, which kept for a year would leave the new build blank
+// there, at the edge and in browsers alike.
 await writeFile(
   join(site, "_headers"),
-  `# Written by tool/web.ts. A build's folder is named after its contents: kept for a
-# year, never asked about again.
-/b/*
+  `# Written by tool/web.ts. This build's folder is named after its contents: kept
+# for a year, never asked about again.
+${folder}*
   Cache-Control: public, max-age=31536000, immutable
 
 # What names the build: asked for each time, so a new build shows on the next visit.
