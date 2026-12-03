@@ -36,8 +36,14 @@
 // network failed all the same syncs again by itself, less and less often, until
 // it's back. When YouTube rate-limits the session, the rest waits for the next
 // pass. Every feed is checked on each scheduled pass (about hourly,
-// schedule.dart), and right away when it is added.
+// schedule.dart), and right away when it is added, even while a pass runs.
+//
+// Feeds sync side by side: a few at a time ask YouTube what they lack, and
+// they take turns at the downloads and uploads, two videos at a time in all.
+// One feed's backlog of hundreds of videos never holds up another, and a video
+// whose audio someone uploaded already needs no turn at all.
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 
@@ -57,7 +63,13 @@ import 'youtube.dart';
 
 final _log = Logger('sync');
 
+/// Videos a feed brings up at once, and that all of them download and upload
+/// at once.
 const _videoWorkers = 2;
+
+/// Feeds asking YouTube what they lack at once.
+const _feedScans = 2;
+
 const _attempts = 5;
 
 /// When feeds the network failed sync again, doubling from the first to the
@@ -189,6 +201,12 @@ final class SyncEngine {
   final _status = <String, FeedSync>{};
   bool _running = false;
 
+  /// Tells the round running now of feeds asked for meanwhile.
+  void Function()? _asked;
+
+  final _scans = _Slots(_feedScans);
+  final _transfers = _Slots(_videoWorkers);
+
   /// What the next pass syncs: every feed, and some by id.
   bool _all = false;
   final _some = <String>{};
@@ -247,8 +265,13 @@ final class SyncEngine {
     if (_some.isNotEmpty) _kick();
   }
 
+  /// Starts a pass, or has the round running start what was asked for.
   void _kick() {
-    if (_life.isCancelled || _running) return;
+    if (_life.isCancelled) return;
+    if (_running) {
+      _asked?.call();
+      return;
+    }
     unawaited(_pass());
   }
 
@@ -402,35 +425,70 @@ final class SyncEngine {
     if (_retrying case (timer: _, :final at) when !DateTime.now().isBefore(at)) _retryUnreached();
   }
 
-  /// Syncs the feeds asked for, noting in [checked] those YouTube answered
-  /// for.
+  /// Syncs the feeds asked for side by side, and each one asked for while it
+  /// runs as soon as it is, noting in [checked] those YouTube answered for.
+  /// One asked for again while it syncs goes once more after.
   Future<void> _round(Map<String, DateTime> checked) async {
-    while ((_all || _some.isNotEmpty) && !_life.isCancelled) {
-      final only = _all ? null : {..._some};
-      _all = false;
-      _some.clear();
-      for (final feed in [..._feeds]) {
-        if (_life.isCancelled) return;
-        if (only != null && !only.contains(feed.id)) continue;
-        final now = _feeds.where((f) => f.id == feed.id).firstOrNull;
-        if (now == null) continue;
-        try {
-          await _syncFeed(now, checked);
-        } on RateLimited catch (e) {
-          // Nothing more will work this session: the rest waits.
-          for (final other in _feeds) {
-            final status = _status[other.id] ??= FeedSync();
-            if (status.phase != FeedPhase.upToDate || other.id == feed.id) {
-              status
-                ..phase = FeedPhase.failed
-                ..error = e;
+    final running = <String>{};
+    final again = <String>{};
+    // Stops them all when YouTube limits this computer.
+    final round = CancellationToken();
+    RateLimited? limited;
+    var woken = Completer<void>();
+    void wake() {
+      if (!woken.isCompleted) woken.complete();
+    }
+
+    Future<void> one(Feed feed) async {
+      try {
+        await _syncFeed(feed, checked, round);
+      } on RateLimited catch (e) {
+        limited ??= e;
+        round.cancel();
+      } finally {
+        running.remove(feed.id);
+        if (again.remove(feed.id)) _some.add(feed.id);
+        wake();
+      }
+    }
+
+    _asked = wake;
+    try {
+      while (!_life.isCancelled) {
+        if (limited == null) {
+          final asked = {if (_all) for (final f in _feeds) f.id, ..._some};
+          _all = false;
+          _some.clear();
+          for (final id in asked) {
+            final feed = _feeds.where((f) => f.id == id).firstOrNull;
+            if (feed == null) continue;
+            if (!running.add(id)) {
+              again.add(id);
+              continue;
             }
+            unawaited(one(feed));
           }
-          _changed();
-          await _youtube.restart();
-          break;
+        }
+        if (running.isEmpty) break;
+        await woken.future;
+        woken = Completer<void>();
+      }
+    } finally {
+      _asked = null;
+    }
+
+    if (limited case final e?) {
+      // Nothing more will work this session: the rest waits.
+      for (final feed in _feeds) {
+        final status = _status[feed.id] ??= FeedSync();
+        if (status.phase != FeedPhase.upToDate) {
+          status
+            ..phase = FeedPhase.failed
+            ..error = e;
         }
       }
+      _changed();
+      await _youtube.restart();
     }
   }
 
@@ -463,7 +521,7 @@ final class SyncEngine {
     return live;
   }
 
-  Future<void> _syncFeed(Feed feed, Map<String, DateTime> checked) async {
+  Future<void> _syncFeed(Feed feed, Map<String, DateTime> checked, CancellationToken round) async {
     final status = _status[feed.id] ??= FeedSync();
     // null for a podcast of the listener's own.
     final source = switch (feed.source) {
@@ -471,68 +529,29 @@ final class SyncEngine {
       null => null,
     };
     if (feed.source != null && source == null) return;
-    status
-      ..phase = FeedPhase.scanning
-      ..error = null
-      ..added = 0
-      ..skipped = 0
-      ..failed = 0
-      ..waiting = 0
-      ..queued = 0;
-    _changed();
     final alone = _syncing[feed.id] = CancellationToken();
     try {
-      final token = _life.merge(alone);
+      final token = _life.merge(round).merge(alone);
       final journal = await _openJournal();
-      if (source == null) {
-        await _syncOwn(feed, journal, status, token);
+      final additions = await _scans.use(token, () {
+        status
+          ..phase = FeedPhase.scanning
+          ..error = null
+          ..added = 0
+          ..skipped = 0
+          ..failed = 0
+          ..waiting = 0
+          ..queued = 0;
+        _changed();
+        return source == null ? _ownLacks(feed, journal, status, token) : _lacks(feed, source, journal, status, checked, token);
+      });
+      // With nothing to bring up, YouTube isn't asked again.
+      if (additions.isEmpty) {
+        status.phase = FeedPhase.upToDate;
         return;
       }
-      final youtube = await _youtube.session(token);
-      final snapshot = await youtube.snapshot(source, token);
-      checked[feed.id] = status.checkedAt = DateTime.now();
-      final live = await _liveOf(feed, token);
-      // Episodes match by source URL, whatever the source.
-      final present = {for (final v in snapshot.videos) youTubeVideoUrl(v.id)};
-
-      if (snapshot.canRemove) {
-        for (final MapEntry(key: url, value: episode) in live.entries) {
-          if (present.contains(url)) continue;
-          await _retry(() => _api.deleteEpisode(feedId: feed.id, episodeId: episodeIdOf(episode.sourceUrl)).asCancellable(token), token);
-          await journal.forget(_key(feed, url));
-        }
-      }
-
-      // A playlist's episodes are numbered in its order, so its RSS, a
-      // serial show, lists them as the playlist does; reordered, again.
-      final numbers = <String, int>{
-        if (source.kind == SourceRefKind.playlist)
-          for (final (i, v) in snapshot.videos.indexed) youTubeVideoUrl(v.id): i + 1,
-      };
-      if (live.entries.any((e) => numbers.containsKey(e.key) && numbers[e.key] != e.value.number)) {
-        await _retry(
-          () => _api.numberEpisodes(feedId: feed.id, body: EpisodeNumbers(sourceUrls: [...numbers.keys])).asCancellable(token),
-          token,
-        );
-      }
-
-      status.episodes = live.keys.where((url) => !snapshot.canRemove || present.contains(url)).length;
-      bool wanted(String id) {
-        final url = youTubeVideoUrl(id);
-        return !live.containsKey(url) && journal.skipped(_key(feed, url), _skipMemory) == null;
-      }
-
-      // Of a channel, no Shorts; the ones its feed has from before stay.
-      final shorts = source.kind == SourceRefKind.channel
-        ? await youtube.shortsAmong(source.id, snapshot.videos, known: (id) => !wanted(id), token: token)
-        : const <String>{};
-      final additions = [
-        for (final video in snapshot.videos)
-          // Live, it comes once it has ended.
-          if (video.live == null && !shorts.contains(video.id) && wanted(video.id))
-            (video: video, number: numbers[youTubeVideoUrl(video.id)], episodeId: null),
-      ];
-      await _transfer(feed, source.kind == SourceRefKind.channel, additions, youtube, journal, status, token);
+      final channel = source?.kind == SourceRefKind.channel;
+      await _transfer(feed, channel, additions, await _youtube.session(token), journal, status, token);
     } on CancelledException {
       return;
     } on RateLimited {
@@ -547,9 +566,67 @@ final class SyncEngine {
     }
   }
 
-  /// Uploads what the listener added here to [feed], a podcast of their own,
-  /// and isn't in its RSS yet. With nothing to upload, nothing is asked.
-  Future<void> _syncOwn(Feed feed, Journal journal, FeedSync status, CancellationToken token) async {
+  /// What [feed], of the YouTube playlist or channel [source], lacks, once it
+  /// has let go of the videos [source] no longer has, and numbered the rest as
+  /// [source] does.
+  Future<List<_Upload>> _lacks(
+    Feed feed,
+    SourceRef source,
+    Journal journal,
+    FeedSync status,
+    Map<String, DateTime> checked,
+    CancellationToken token,
+  ) async {
+    final youtube = await _youtube.session(token);
+    final snapshot = await youtube.snapshot(source, token);
+    checked[feed.id] = status.checkedAt = DateTime.now();
+    final live = await _liveOf(feed, token);
+    // Episodes match by source URL, whatever the source.
+    final present = {for (final v in snapshot.videos) youTubeVideoUrl(v.id)};
+
+    if (snapshot.canRemove) {
+      for (final MapEntry(key: url, value: episode) in live.entries) {
+        if (present.contains(url)) continue;
+        await _retry(() => _api.deleteEpisode(feedId: feed.id, episodeId: episodeIdOf(episode.sourceUrl)).asCancellable(token), token);
+        await journal.forget(_key(feed, url));
+      }
+    }
+
+    // A playlist's episodes are numbered in its order, so its RSS, a
+    // serial show, lists them as the playlist does; reordered, again.
+    final numbers = <String, int>{
+      if (source.kind == SourceRefKind.playlist)
+        for (final (i, v) in snapshot.videos.indexed) youTubeVideoUrl(v.id): i + 1,
+    };
+    if (live.entries.any((e) => numbers.containsKey(e.key) && numbers[e.key] != e.value.number)) {
+      await _retry(
+        () => _api.numberEpisodes(feedId: feed.id, body: EpisodeNumbers(sourceUrls: [...numbers.keys])).asCancellable(token),
+        token,
+      );
+    }
+
+    status.episodes = live.keys.where((url) => !snapshot.canRemove || present.contains(url)).length;
+    bool wanted(String id) {
+      final url = youTubeVideoUrl(id);
+      return !live.containsKey(url) && journal.skipped(_key(feed, url), _skipMemory) == null;
+    }
+
+    // Of a channel, no Shorts; the ones its feed has from before stay.
+    final shorts = source.kind == SourceRefKind.channel
+      ? await youtube.shortsAmong(source.id, snapshot.videos, known: (id) => !wanted(id), token: token)
+      : const <String>{};
+    return [
+      for (final video in snapshot.videos)
+        // Live, it comes once it has ended.
+        if (video.live == null && !shorts.contains(video.id) && wanted(video.id))
+          (video: video, number: numbers[youTubeVideoUrl(video.id)], episodeId: null),
+    ];
+  }
+
+  /// What the listener added here to [feed], a podcast of their own, and
+  /// isn't in its RSS yet: what this device uploads. With nothing to upload,
+  /// nothing is asked.
+  Future<List<_Upload>> _ownLacks(Feed feed, Journal journal, FeedSync status, CancellationToken token) async {
     status.episodes = feed.episodeCount ?? 0;
     var here = journal.additions(feed.id);
     if (here.isNotEmpty) {
@@ -565,15 +642,11 @@ final class SyncEngine {
       if (link == null || journal.skipped(_key(feed, a.sourceUrl), _skipMemory) != null) continue;
       additions.add((video: Video(id: link.id, title: a.title, durationSeconds: a.seconds), number: null, episodeId: a.episodeId));
     }
-    if (additions.isEmpty) {
-      status.phase = FeedPhase.upToDate;
-      return;
-    }
-    await _transfer(feed, false, additions, await _youtube.session(token), journal, status, token);
+    return additions;
   }
 
   /// Brings [additions] up, newest first, as the source lists them; a few at
-  /// a time.
+  /// a time, each downloaded and uploaded in turn with the other feeds'.
   Future<void> _transfer(
     Feed feed,
     bool channel,
@@ -677,56 +750,61 @@ final class SyncEngine {
 
         // Someone's feed has this video's audio already: live with nothing to download.
         if (episode?.uploadedAt == null) {
-          // Only an M4A gets them: WebM is uploaded as it is.
-          final chapters = media.contentType == 'audio/mp4' ? await _chapters(youtube, video.id, token) : const <Chapter>[];
-          File file;
-          while (true) {
-            try {
-              file = await download(_mediaHttp, journal, key, media.audio, (d, t) => show('Downloading', d, t), token);
-              break;
-            } on MediaUnavailable {
-              if (!await youtube.fallback(media, token)) rethrow;
+          // Its turn at the downloads and uploads, which all the feeds take
+          // in the order they ask.
+          show('Waiting to download');
+          await _transfers.use(token, () async {
+            // Only an M4A gets them: WebM is uploaded as it is.
+            final chapters = media.contentType == 'audio/mp4' ? await _chapters(youtube, video.id, token) : const <Chapter>[];
+            File file;
+            while (true) {
+              try {
+                file = await download(_mediaHttp, journal, key, media.audio, (d, t) => show('Downloading', d, t), token);
+                break;
+              } on MediaUnavailable {
+                if (!await youtube.fallback(media, token)) rethrow;
+              }
             }
-          }
 
-          // A regular M4A rather than YouTube's fragments, which AVPlayer (and
-          // so Apple Podcasts) plays at twice the length, with the video's
-          // chapters baked in for every podcast app (faststart.dart). Never
-          // the fragments instead: what lands first stays, for everyone.
-          show('Preparing');
-          final rewritten = media.contentType == 'audio/mp4' ? await faststart(file, token, chapters: chapters) : null;
-          try {
-            show('Uploading');
-            await uploadThrough(
-              _mediaHttp,
-              await UploadFile.audio(rewritten ?? file, media.contentType),
-              presign: (request) async {
-                try {
-                  return await _api.createUpload(feedId: feed.id, episodeId: episodeId, body: request);
-                } on ApiStatusException catch (e) {
-                  // 409: another device's upload landed first, and the episode is live.
-                  if (e.statusCode == HttpStatus.conflict) return null;
-                  // 404: the listener removed it meanwhile.
-                  if (e.statusCode == HttpStatus.notFound) {
-                    removed = true;
-                    return null;
+            // A regular M4A rather than YouTube's fragments, which AVPlayer (and
+            // so Apple Podcasts) plays at twice the length, with the video's
+            // chapters baked in for every podcast app (faststart.dart). Never
+            // the fragments instead: what lands first stays, for everyone.
+            show('Preparing');
+            final rewritten = media.contentType == 'audio/mp4' ? await faststart(file, token, chapters: chapters) : null;
+            try {
+              show('Uploading');
+              await uploadThrough(
+                _mediaHttp,
+                await UploadFile.audio(rewritten ?? file, media.contentType),
+                presign: (request) async {
+                  try {
+                    return await _api.createUpload(feedId: feed.id, episodeId: episodeId, body: request);
+                  } on ApiStatusException catch (e) {
+                    // 409: another device's upload landed first, and the episode is live.
+                    if (e.statusCode == HttpStatus.conflict) return null;
+                    // 404: the listener removed it meanwhile.
+                    if (e.statusCode == HttpStatus.notFound) {
+                      removed = true;
+                      return null;
+                    }
+                    throw PlanLimit.of(e) ?? e;
                   }
-                  throw PlanLimit.of(e) ?? e;
-                }
-              },
-              complete: () async {
-                try {
-                  return await _api.completeEpisode(feedId: feed.id, episodeId: episodeId);
-                } on ApiStatusException catch (e) {
-                  throw PlanLimit.of(e) ?? e;
-                }
-              },
-              progress: (d, t) => show('Uploading', d, t),
-              token: token,
-            );
-          } finally {
-            await rewritten?.delete();
-          }
+                },
+                complete: () async {
+                  try {
+                    return await _api.completeEpisode(feedId: feed.id, episodeId: episodeId);
+                  } on ApiStatusException catch (e) {
+                    throw PlanLimit.of(e) ?? e;
+                  }
+                },
+                progress: (d, t) => show('Uploading', d, t),
+                token: token,
+              );
+            } finally {
+              await rewritten?.delete();
+            }
+          });
         }
         await journal.forget(key);
         if (addition.episodeId case final id?) journal.drop(feed.id, id);
@@ -783,6 +861,48 @@ final class SyncEngine {
         if (attempt == _attempts || !_retryable(e) || token.isCancelled) rethrow;
         await Future<void>.delayed(Duration(seconds: 1 << (attempt - 1))).asCancellable(token);
       }
+    }
+  }
+}
+
+/// A few turns at once, the rest in the order they're asked for: what feeds
+/// share, so one asking all day never keeps another out.
+final class _Slots {
+  _Slots(this._free);
+  int _free;
+  final _waiting = Queue<Completer<void>>();
+
+  /// Runs [action] in its turn.
+  Future<T> use<T>(CancellationToken token, Future<T> Function() action) async {
+    await _take(token);
+    try {
+      return await action();
+    } finally {
+      _give();
+    }
+  }
+
+  Future<void> _take(CancellationToken token) async {
+    if (_free > 0) {
+      _free--;
+      return;
+    }
+    final turn = Completer<void>();
+    _waiting.add(turn);
+    try {
+      await turn.future.asCancellable(token);
+    } catch (_) {
+      // Stopped as its turn came: the turn is the next one's.
+      if (!_waiting.remove(turn)) _give();
+      rethrow;
+    }
+  }
+
+  void _give() {
+    if (_waiting.isNotEmpty) {
+      _waiting.removeFirst().complete();
+    } else {
+      _free++;
     }
   }
 }
