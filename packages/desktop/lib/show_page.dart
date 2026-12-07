@@ -415,7 +415,7 @@ final class _ShowPageState extends State<ShowPage> {
             _ => null,
           },
           row: (context, i) {
-            if (i >= episodes.length - _ahead) unawaited(listing?.more());
+            if (i >= episodes.length - (episodes.length ~/ 4).clamp(0, _ahead)) unawaited(listing?.more());
             if (i >= episodes.length) return skeletons[i - episodes.length];
             final e = episodes[i];
             return EpisodeRow(
@@ -505,8 +505,10 @@ final class _ShowPageState extends State<ShowPage> {
     ]);
   }
 
-  /// How many rows from the end the next page is asked for: YouTube takes
-  /// about half a second over it.
+  /// How many rows from the end, at most, the next page is asked for:
+  /// YouTube takes about half a second over it. A quarter of the rows,
+  /// before that, so a channel's tab opened on the few that fill the screen
+  /// waits for the listener to scroll.
   static const _ahead = 40;
 
   Widget _listFailed(BuildContext context, Object error, String message, VoidCallback retry) => Row(children: [

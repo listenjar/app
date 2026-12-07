@@ -1,9 +1,11 @@
 // A YouTube playlist, or a tab of a channel's page, being looked at: its
 // videos, a page at a time, into the library as an unfollowed show's episodes (library.dart's
 // listed), so they play and keep the listener's place like any other.
-// Opening one lists its first page, and every other waits for the listener
-// to scroll near it: nothing syncs until they follow it, and then the whole
-// listing comes with the first refresh (podcasts.dart). No widgets here.
+// Opening a channel's tab lists the few videos that fill the screen, a
+// playlist its first page, which says what the playlist is; every other page
+// waits for the listener to scroll near it. Nothing syncs until they follow
+// it, and then the whole listing comes with the first refresh (podcasts.dart).
+// No widgets here.
 import 'dart:async';
 
 import 'package:cancellation_token/cancellation_token.dart';
@@ -68,6 +70,9 @@ final class YouTubeListing extends ChangeNotifier {
   /// Whether a first page came.
   bool _opened = false;
 
+  /// Whether a channel's tab was opened on its first few videos.
+  bool _glanced = false;
+
   /// Loads the next page, unless one is on its way, none is left or the
   /// last one failed ([retry]).
   Future<void> more() {
@@ -91,6 +96,10 @@ final class YouTubeListing extends ChangeNotifier {
     try {
       final token = _life.merge(TimeoutCancellationToken(_pageTimeout));
       final session = await _youtube.session(token);
+      if (!_numbered && !_glanced) {
+        _glanced = true;
+        if (await _glance(session, token)) return;
+      }
       var page = _page;
       if (page == null) _ids.clear();
       final from = _ids.length;
@@ -99,7 +108,7 @@ final class YouTubeListing extends ChangeNotifier {
       final had = _opened ? shown : -1;
       var repeated = 0;
       do {
-        if (page == null && shown == 0) unawaited(_glance(session, token));
+        if (_numbered && page == null && shown == 0) unawaited(_glance(session, token));
         page = page == null ? await session.firstPage(_source, token) : await session.nextPage(page, token);
         final fresh = [for (final v in page.videos) if (_ids.add(v.id)) v];
         videos.addAll(fresh);
@@ -136,19 +145,22 @@ final class YouTubeListing extends ChangeNotifier {
     _page = null;
   }
 
-  /// The first few videos, as soon as YouTube's mobile website gives them,
-  /// while the first page is on its way.
-  Future<void> _glance(YouTube session, CancellationToken token) async {
+  /// The first few videos, as soon as YouTube's mobile website gives them:
+  /// a playlist's while its first page is on its way, a channel tab's for
+  /// it to open on. Whether it listed any.
+  Future<bool> _glance(YouTube session, CancellationToken token) async {
     try {
       final seen = <String>{};
       final videos = [for (final v in await session.firstVideos(_source, token)) if (seen.add(v.id)) v];
-      if (_opened || error != null || videos.isEmpty || _followed || _life.isCancelled) return;
+      if (_opened || error != null || videos.isEmpty || _followed || _life.isCancelled) return false;
       _library.listed(podcast, youtubeVideos(videos), from: 0, numbered: _numbered);
       shown = videos.length;
       notifyListeners();
+      return true;
     } catch (e) {
       // The first page is what says what's wrong.
       _log.fine('Glance at show $podcast failed', e);
+      return false;
     }
   }
 
