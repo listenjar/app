@@ -251,6 +251,9 @@ abstract final class Glyphs {
   static const save = Glyph('M8 3.5h10.5a2 2 0 0 1 2 2V16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5.5a2 2 0 0 1 2-2zM3.5 7.5V19a1.5 1.5 0 0 0 1.5 1.5h11.5M13.25 7v7.5M9.5 10.75H17');
   static const saved = Glyph('M8 3.5h10.5a2 2 0 0 1 2 2V16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5.5a2 2 0 0 1 2-2zM3.5 7.5V19a1.5 1.5 0 0 0 1.5 1.5h11.5M9.75 10.75l2.5 2.5 4.5-4.5');
 
+  /// A diagnostic log: a page of lines.
+  static const log = Glyph('M7 3.5h7l4.5 4.5v12.5h-11.5zM14 3.5V8h4.5M9.5 12.5h5M9.5 16h5');
+
   static const image = Glyph('M4.5 4.5h15v15h-15zM4.5 16l4.5-4.5 4 4 2.5-2.5 4 4M16.5 9a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0z');
   static const globe = Glyph('M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0zM3.5 12h17M12 3a13.5 13.5 0 0 1 0 18M12 3a13.5 13.5 0 0 0 0 18');
   static const cloud = Glyph('M7 18.5a4.5 4.5 0 0 1-.6-8.96 6 6 0 0 1 11.6 1.46 3.75 3.75 0 0 1-.5 7.5z');

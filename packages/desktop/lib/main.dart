@@ -36,6 +36,7 @@ import 'platform_start.dart' if (dart.library.js_interop) 'platform_start_web.da
 import 'player.dart';
 import 'podcasts.dart';
 import 'schedule.dart';
+import 'settings_page.dart' show SettingsPane;
 import 'shared_links.dart' show IncomingLinks;
 import 'shell.dart';
 import 'stored_audio.dart';
@@ -302,7 +303,8 @@ void control(AppServices? s, Map<String, String> parameters) {
         ?? (throw ArgumentError('no feed ${parameters['feed']}'));
       unawaited(s.feeds.setVisibility(feed, FeedVisibility.fromJson(parameters['to'] ?? 'public')));
     case 'open':
-      // A Listenjar `feed` (an id), a `show` (an id), a YouTube `link`, `settings`,
+      // A Listenjar `feed` (an id), a `show` (an id), a YouTube `link`, `settings`
+      // (on the page its value names, SettingsPane's, if any),
       // `nowPlaying`, `plans` (the sheet, titled by its value if any),
       // `newPodcast` (making one, as the Library's button does) or `search`.
       switch (parameters) {
@@ -312,8 +314,8 @@ void control(AppServices? s, Map<String, String> parameters) {
           appNavigation.openShow(int.parse(id));
         case {'link': final url}:
           appNavigation.openYouTube(parseYouTubeLink(url) ?? (throw ArgumentError('not a YouTube link')));
-        case {'settings': _}:
-          appNavigation.openSettings();
+        case {'settings': final pane}:
+          appNavigation.openSettings(pane.isEmpty ? null : SettingsPane.values.byName(pane));
         case {'nowPlaying': _}:
           appNavigation.openNowPlaying();
         case {'plans': final title}:

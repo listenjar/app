@@ -1,5 +1,5 @@
-// Writing to Listenjar's support, from Settings, Library's menu on phones and
-// the Mac's Help menu.
+// Writing to Listenjar's support, from Settings, the Mac's Help menu and the
+// plans sheet's money-back guarantee.
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';

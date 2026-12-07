@@ -20,6 +20,7 @@ import 'library.dart' show PodcastEpisode;
 import 'links.dart';
 import 'marks.dart';
 import 'menu.dart';
+import 'settings_page.dart' show SettingsPane;
 import 'shared_links.dart' show OwnPodcast, addVideoToOwnPodcast, followChoices, followYouTube, openApplePodcasts;
 import 'plans.dart';
 import 'podcasts.dart' show feedUrl;
@@ -724,7 +725,7 @@ final class _SearchPageState extends State<SearchPage> {
           const SizedBox(height: 20),
           TextButton.icon(
             style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm),
-            onPressed: () => Navigation.of(context).openSettings(),
+            onPressed: () => Navigation.of(context).openSettings(SettingsPane.account),
             icon: const GlyphIcon(Glyphs.cloud, size: 18),
             label: const Text('About Listenjar Cloud'),
           ),

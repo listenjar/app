@@ -1,5 +1,6 @@
 // Signing in with Google on a phone: the person leaves its page for a code,
 // and the app sleeps meanwhile. Google still comes back to it.
+import 'package:desktop/settings_page.dart' show SettingsPane;
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
@@ -26,7 +27,7 @@ void main() => uiTest(
       }
     }
 
-    await ui.sidebar('Settings');
+    await ui.settings(SettingsPane.account);
     Uri? google;
     final signedIn = ui.services.account.signInWithGoogle((url) async => google = url);
     await ui.until('Google’s page', () => google != null && find.text('Finish in your browser').evaluate().isNotEmpty);

@@ -1,5 +1,6 @@
 // Where the law wants it asked, nothing is counted until the listener allows
 // it, and what was told is deleted once they no longer do.
+import 'package:desktop/settings_page.dart' show SettingsPane;
 import 'dart:convert';
 
 import 'package:cancellation_token/cancellation_token.dart';
@@ -36,7 +37,7 @@ void main() => uiTest('use is counted once allowed, and deleted once it’s not'
     expect(jsonEncode(counted.events), isNot(contains(secret)));
   }
 
-  await ui.sidebar('Settings');
+  await ui.settings(SettingsPane.privacy);
   await ui.click(find.text('Share usage'));
   expect(analytics.install, isNull);
   await ui.heard('it deleted', () => told(_client), (t) => t.forgotten.map((f) => f.install).contains(install));

@@ -19,7 +19,6 @@ import 'menu.dart';
 import 'settings_page.dart';
 import 'shell.dart';
 import 'show_page.dart';
-import 'support.dart';
 import 'sync.dart' show FeedPhase;
 import 'theme.dart' as brand;
 import 'ui.dart';
@@ -507,8 +506,8 @@ final class _ShowRowState extends State<_ShowRow> {
 
 /// Library's actions on a phone, where there's no sidebar: one white pill
 /// holding New podcast and More. More holds the ways to Downloads (counting
-/// those under way, as the sidebar does), Settings and support, then, once
-/// there are shows, how they're drawn and sorted.
+/// those under way, as the sidebar does) and Settings, where support is,
+/// then, once there are shows, how they're drawn and sorted.
 final class _PhoneActions extends StatelessWidget {
   const _PhoneActions({required this.shows});
   final bool shows;
@@ -540,7 +539,6 @@ final class _PhoneActions extends StatelessWidget {
               items: [
                 MenuEntry('Downloads', icon: Glyphs.download, count: downloading > 0 ? '$downloading' : null, onPressed: () => open(const DownloadsPage(pushed: true))),
                 MenuEntry('Settings', icon: Glyphs.gear, onPressed: () => open(const SettingsPage(pushed: true))),
-                MenuEntry('Email support', icon: Glyphs.mail, onPressed: () => unawaited(contactSupport(context))),
                 if (shows) ...[const MenuDivider(), ..._viewAndOrder(library)],
               ],
               builder: (context, menu) => MoreButton(menu: menu, tooltip: 'More', compact: true),

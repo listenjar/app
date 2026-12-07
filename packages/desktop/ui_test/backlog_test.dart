@@ -2,7 +2,7 @@
 // another show's videos download, a playlist whose videos Listenjar has
 // already is live at once, without waiting for any of them.
 import 'package:cancellation_token/cancellation_token.dart';
-import 'package:desktop/shell.dart' show Section;
+import 'package:desktop/settings_page.dart' show SettingsPane;
 import 'package:desktop/sync.dart' show FeedPhase, FeedSync;
 import 'package:material_ui/material_ui.dart';
 
@@ -56,7 +56,7 @@ void main() => uiTest(
     }
 
     final field = find.byType(TextField).hitTestable();
-    await ui.sidebar(Section.settings.label);
+    await ui.settings(SettingsPane.account);
     await ui.until('the form', () => field.evaluate().length == 2);
     await ui.tester.enterText(field.first, _email);
     await ui.tester.enterText(field.last, _password);

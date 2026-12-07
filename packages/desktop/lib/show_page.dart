@@ -44,6 +44,7 @@ import 'net.dart';
 import 'own_search.dart';
 import 'podcast_apps.dart' show PodcastApp;
 import 'plans.dart' show hasCloud, showPlans;
+import 'settings_page.dart' show SettingsPane;
 import 'shared_links.dart' show OwnPodcast, followChoices, followShow, openChannelOfShow, putInCloud;
 import 'sync.dart' show PlanLimit;
 import 'shell.dart';
@@ -576,7 +577,7 @@ final class _ShowPageState extends State<ShowPage> {
           style: brand.button(brand.Tone.quietOnInk, brand.ButtonSize.sm),
           onPressed: signedIn
             ? () => unawaited(showPlans(context, title: 'Keep getting new videos'))
-            : Navigation.of(context).openSettings,
+            : () => Navigation.of(context).openSettings(SettingsPane.account),
           child: Text(signedIn ? 'See plans' : 'Sign in'),
         ),
       ]),

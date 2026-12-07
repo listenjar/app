@@ -1,6 +1,7 @@
 // On a plan with the Cloud, the podcasts of the listener's own made on another
 // device come here, and the menu that adds a YouTube video to one has them,
 // also while the listener is signed out: their shows stay in the library.
+import 'package:desktop/settings_page.dart' show SettingsPane;
 import 'package:desktop/shell.dart' show Section;
 import 'package:material_ui/material_ui.dart';
 
@@ -56,7 +57,7 @@ void main() => uiTest(
 
     Future<void> closeMenu() => ui.press(LogicalKeyboardKey.escape);
 
-    await ui.sidebar(Section.settings.label);
+    await ui.settings(SettingsPane.account);
     await ui.until('the form', () => field.evaluate().length == 2);
     await ui.tester.enterText(field.first, _email);
     await ui.tester.enterText(field.last, _password);
@@ -70,7 +71,7 @@ void main() => uiTest(
     expect(await menu(), unorderedEquals(rows));
     await closeMenu();
 
-    await ui.sidebar(Section.settings.label);
+    await ui.settings(SettingsPane.account);
     await ui.click(find.widgetWithText(TextButton, 'Sign out'));
     await ui.until('to be signed out', () => find.widgetWithText(TextButton, 'Sign in').evaluate().isNotEmpty);
 

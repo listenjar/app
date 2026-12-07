@@ -12,6 +12,7 @@ import 'package:material_ui/material_ui.dart';
 import 'backend/api.dart' show FeedVisibility, SourceKind;
 import 'library.dart' show Podcast, PodcastEpisode, PodcastKind;
 import 'links.dart';
+import 'settings_page.dart' show SettingsPanePage;
 import 'show_page.dart' show ShowPage;
 import 'ui.dart' show Services;
 
@@ -71,6 +72,7 @@ String? pageAddress(BuildContext context, Widget page) {
       null => null,
     },
     ShowPage(:final link?) => youtubeAddress(link),
+    SettingsPanePage(:final pane) => pane.path,
     _ => null,
   };
 }

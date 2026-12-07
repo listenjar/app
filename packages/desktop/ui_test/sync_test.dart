@@ -4,7 +4,7 @@
 // at.
 import 'package:cancellation_token/cancellation_token.dart';
 import 'package:desktop/library.dart' show Podcast, PodcastEpisode;
-import 'package:desktop/shell.dart' show Section;
+import 'package:desktop/settings_page.dart' show SettingsPane;
 import 'package:material_ui/material_ui.dart';
 
 import 'harness/harness.dart';
@@ -45,7 +45,7 @@ void main() => uiTest(
     await other.sync(follows: [Follow(url: feed, changedAt: now())], episodes: [at(const Duration(minutes: 2))]);
 
     final field = find.byType(TextField).hitTestable();
-    await ui.sidebar(Section.settings.label);
+    await ui.settings(SettingsPane.account);
     await ui.until('the form', () => field.evaluate().length == 2);
     await ui.tester.enterText(field.first, _email);
     await ui.tester.enterText(field.last, _password);

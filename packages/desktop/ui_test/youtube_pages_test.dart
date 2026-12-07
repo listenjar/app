@@ -7,6 +7,7 @@ import 'dart:io';
 import 'package:desktop/channel_tabs.dart' show ChannelTabBar;
 import 'package:desktop/library.dart' show Podcast, PodcastKind;
 import 'package:desktop/main.dart' show appNavigation;
+import 'package:desktop/settings_page.dart' show SettingsPane;
 import 'package:desktop/shared_links.dart' show openLink;
 import 'package:desktop/shell.dart' show Section;
 import 'package:desktop/sleeve.dart' show PlayPill, SleeveLink;
@@ -193,7 +194,7 @@ void main() => uiTest(
 
     // Followed, a channel brings its videos, without its Shorts and what's
     // still live, and keeps its tabs.
-    await ui.sidebar(Section.settings.label);
+    await ui.settings(SettingsPane.account);
     final form = find.byType(TextField).hitTestable();
     await ui.until('the form', () => form.evaluate().length == 2);
     await ui.tester.enterText(form.first, 'pages@example.com');

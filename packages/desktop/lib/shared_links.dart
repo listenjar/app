@@ -44,6 +44,7 @@ import 'net.dart' as net;
 import 'os.dart';
 import 'plans.dart' show askNewPodcast, hasCloud, isPaid, showPlans;
 import 'rss.dart' show userAgent;
+import 'settings_page.dart' show SettingsPane;
 import 'shared_links_native.dart' if (dart.library.js_interop) 'shared_links_web.dart';
 import 'sync.dart' show PlanLimit;
 import 'theme.dart' as brand;
@@ -632,5 +633,5 @@ Future<void> _askToSignIn(BuildContext context, {required String title, required
   );
   if (go != true || !context.mounted) return;
   root.popUntil((route) => route.isFirst);
-  navigation.openSettings();
+  navigation.openSettings(SettingsPane.account);
 }

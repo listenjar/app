@@ -248,7 +248,7 @@ final class _AccountPanelState extends State<AccountPanel> {
     final used = user.storageUsedBytes ?? 0;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(children: [
-        _avatar(text, user),
+        accountAvatar(context, user),
         const SizedBox(width: 14),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -324,36 +324,6 @@ final class _AccountPanelState extends State<AccountPanel> {
     ]);
   }
 
-  /// The Google account's picture, or the listener's initial without one.
-  Widget _avatar(TextTheme text, User user) {
-    const size = 40.0;
-    final name = user.name.isEmpty ? user.email : user.name;
-    final initial = Container(
-      alignment: Alignment.center,
-      color: brand.accent,
-      child: Text(
-        name.isEmpty ? '?' : name.characters.first.toUpperCase(),
-        style: text.labelLarge!.copyWith(color: brand.white, height: 1),
-      ),
-    );
-    return Container(
-      width: size,
-      height: size,
-      foregroundDecoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: brand.line)),
-      child: ClipOval(
-        child: switch (user.pictureUrl) {
-          null => initial,
-          final url => Image(
-            image: netImage(url, cacheWidth: (size * MediaQuery.devicePixelRatioOf(context)).round()),
-            fit: BoxFit.cover,
-            errorBuilder: (_, _, _) => initial,
-            frameBuilder: (_, child, frame, sync) => sync || frame != null ? child : initial,
-          ),
-        },
-      ),
-    );
-  }
-
   Widget _signIn(TextTheme text, Account account) {
     if (account.restoring) return Text('Signing in…', style: text.titleMedium);
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -376,6 +346,36 @@ final class _AccountPanelState extends State<AccountPanel> {
       ],
     ]);
   }
+}
+
+/// The Google account's picture, or the listener's initial without one:
+/// Settings' account card and its page.
+Widget accountAvatar(BuildContext context, User user, {double size = 40}) {
+  final name = user.name.isEmpty ? user.email : user.name;
+  final initial = Container(
+    alignment: Alignment.center,
+    color: brand.accent,
+    child: Text(
+      name.isEmpty ? '?' : name.characters.first.toUpperCase(),
+      style: Theme.of(context).textTheme.labelLarge!.copyWith(color: brand.white, height: 1, fontSize: size * 0.375),
+    ),
+  );
+  return Container(
+    width: size,
+    height: size,
+    foregroundDecoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: brand.line)),
+    child: ClipOval(
+      child: switch (user.pictureUrl) {
+        null => initial,
+        final url => Image(
+          image: netImage(url, cacheWidth: (size * MediaQuery.devicePixelRatioOf(context)).round()),
+          fit: BoxFit.cover,
+          errorBuilder: (_, _, _) => initial,
+          frameBuilder: (_, child, frame, sync) => sync || frame != null ? child : initial,
+        ),
+      },
+    ),
+  );
 }
 
 /// A quiet button whose action can't be undone.

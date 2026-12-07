@@ -1,5 +1,6 @@
 // Settings' sign-in methods: what signs the listener in, a link to change
 // their password, connecting Google, removing each, and the last one staying.
+import 'package:desktop/settings_page.dart' show SettingsPane;
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
@@ -26,7 +27,7 @@ void main() => uiTest(
       await ui.click(named('Yes, remove $name'));
     }
 
-    await ui.sidebar('Settings');
+    await ui.settings(SettingsPane.account);
     final field = find.byType(TextField).hitTestable();
     await ui.until('the form', () => field.evaluate().length == 2);
     await ui.tester.enterText(field.first, 'ways@example.com');

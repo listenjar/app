@@ -1,6 +1,12 @@
-// Settings: the Listenjar Cloud account (cloud.dart) and the ways to sign in to it (sign_in_methods.dart), how the player skips and downloads, the space downloads take
-// (storage_page.dart), moving shows in and out, updates (updates.dart), support (support.dart), and what the app sends
-// where, with the switch for counting its use (analytics.dart).
+// Settings: a short list that opens a page per part (DESIGN.md "Paper
+// pages"). The Listenjar Cloud account leads it as a card (cloud.dart's
+// AccountPanel and the ways to sign in, sign_in_methods.dart, on its page);
+// under it how the player plays and downloads (the space downloads take is
+// storage_page.dart), moving shows in and out, updates (updates.dart), and
+// what the app sends where, with the switch for counting its use
+// (analytics.dart). Each row says what its page is set to now, where one
+// thing says it. Writing to support (support.dart) and saving a log for it
+// are rows of the list itself: they do it at once.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io' hide Platform;
@@ -9,7 +15,7 @@ import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:share_plus/share_plus.dart';
 
-import 'cloud.dart' show AccountPanel;
+import 'cloud.dart' show AccountPanel, accountAvatar;
 import 'count_prompt.dart' show openWhatIsCounted;
 import 'library.dart';
 import 'log.dart' show diagnosticLog;
@@ -19,7 +25,7 @@ import 'now_playing.dart' show speedLabel;
 import 'os.dart';
 import 'patches.dart';
 import 'player.dart' show speeds;
-import 'plans.dart' show formatBytes;
+import 'plans.dart' show formatBytes, planName;
 import 'shell.dart';
 import 'sign_in_methods.dart';
 import 'storage_page.dart';
@@ -29,169 +35,272 @@ import 'ui.dart';
 import 'updates.dart';
 import 'video.dart' show showsPictures;
 
+/// Settings' own pages, each opened from a row of its first page, and at
+/// `/settings/<name>` (links.dart's settingsPages).
+enum SettingsPane {
+  account('Listenjar Cloud', Glyphs.cloud),
+  playback('Playback', Glyphs.gauge),
+  downloads('Downloads', Glyphs.download),
+  shows('Import and export', Glyphs.feed),
+  updates('Updates', Glyphs.downloadCircle),
+  privacy('Privacy', Glyphs.shield);
+
+  const SettingsPane(this.title, this.icon);
+  final String title;
+  final Glyph icon;
+
+  /// Its address.
+  String get path => '/settings/$name';
+
+  /// The pane at [path], if it's one's.
+  static SettingsPane? at(String path) =>
+    SettingsPane.values.where((pane) => pane.path == path).firstOrNull;
+}
+
+/// Settings' first page: the account's card, a row for each pane with
+/// what it's set to now, and support's.
 final class SettingsPage extends StatelessWidget {
   const SettingsPage({super.key, this.pushed = false});
+
+  /// Opened from Library's More on a phone, so it has a way back there.
   final bool pushed;
 
   @override
   Widget build(BuildContext context) {
     final s = Services.of(context);
-    final mobile = Platform.isAndroid || Platform.isIOS;
     return ListenableBuilder(
-      listenable: Listenable.merge([s.library, s.account, s.analytics]),
+      listenable: Listenable.merge([s.library, s.account, s.analytics, updates]),
       builder: (context, _) {
-        final settings = s.library.settings;
-        void set(PlayerSettings next) => s.library.updateSettings(next);
+        void open(SettingsPane pane) => unawaited(Navigator.of(context).push(pageRoute(SettingsPanePage(pane))));
+        Widget row(SettingsPane pane, [String? value]) => _paneRow(context, pane, value, () => open(pane));
+        final bytes = storedBytes(s.library);
+        final version = updates.value?.version ?? '';
         return PageBody(maxWidth: 720, children: [
           if (pushed) backButton(context, 'Library'),
           pageTitle(context, 'Settings'),
-          sectionHeading(context, 'Listenjar Cloud', top: 20),
-          const AccountPanel(),
-          if (s.account.user case final user?) SignInMethodsSection(key: ValueKey(user.id)),
-          sectionHeading(context, 'Playback'),
-          _group([
-            _choice(
-              context,
-              'Skip back',
-              settings.skipBack.inSeconds,
-              const [5, 10, 15, 30],
-              (v) => '$v seconds',
-              (v) => set(settings.copyWith(skipBack: Duration(seconds: v))),
-            ),
-            _choice(
-              context,
-              'Skip forward',
-              settings.skipForward.inSeconds,
-              const [10, 15, 30, 45, 60],
-              (v) => '$v seconds',
-              (v) => set(settings.copyWith(skipForward: Duration(seconds: v))),
-            ),
-            _choice(
-              context,
-              'Speed',
-              settings.speed,
-              speeds,
-              speedLabel,
-              (v) => unawaited(s.player.setSpeed(v)),
-            ),
-            _toggle(
-              context,
-              'Headphone buttons skip',
-              'Next and previous on headphones, keyboards and the lock screen skip forward and back. Off, they change episodes.',
-              settings.remoteSkips,
-              (v) => set(settings.copyWith(remoteSkips: v)),
-            ),
+          const SizedBox(height: 12),
+          rowsPanel([AccountCard(onTap: () => open(SettingsPane.account))]),
+          const SizedBox(height: 24),
+          rowsPanel([
+            row(SettingsPane.playback, speedLabel(s.library.settings.speed)),
+            row(SettingsPane.downloads, bytes == 0 ? null : formatBytes(bytes)),
+            row(SettingsPane.shows),
           ]),
-          sectionHeading(context, 'Downloads'),
-          _group([
-            _toggle(
-              context,
-              'Download new episodes',
-              'Every show you follow downloads its new episodes as they arrive. Each show can also do this on its own.',
-              settings.autoDownload,
-              (v) => set(settings.copyWith(autoDownload: v)),
-            ),
-            if (showsPictures)
-              _toggle(
-                context,
-                'Download video',
-                'Episodes with a picture download with it, to watch offline. It takes far more storage than the sound.',
-                settings.downloadVideo,
-                (v) => set(settings.copyWith(downloadVideo: v)),
-              ),
-            if (mobile)
-              _toggle(
-                context,
-                'Only on Wi-Fi',
-                'New episodes wait for Wi-Fi before they download. Episodes you download yourself go at once.',
-                settings.wifiOnly,
-                (v) => set(settings.copyWith(wifiOnly: v)),
-              ),
-            _action(
-              context,
-              'Storage',
-              _storageSummary(s.library),
-              () => unawaited(Navigator.of(context).push(pageRoute(const StoragePage(back: 'Settings')))),
-            ),
+          const SizedBox(height: 24),
+          rowsPanel([
+            if (updatesSupported && updates.value != null) row(SettingsPane.updates, version.isEmpty ? null : version),
+            row(SettingsPane.privacy, s.analytics.available && s.analytics.install != null ? 'Sharing usage' : null),
           ]),
-          sectionHeading(context, 'Your shows'),
-          _group([
-            _action(context, 'Import from another podcast app', 'Choose an OPML file it exported.', () => unawaited(importOpml(context))),
-            _action(context, 'Export for another podcast app', 'Saves every show you follow as an OPML file.', () => unawaited(exportOpml(context))),
-          ]),
-          if (updatesSupported) ...[
-            sectionHeading(context, 'Updates'),
-            const _Updates(),
-          ],
-          sectionHeading(context, 'Support'),
-          _group([
-            settingRow(
-              context,
-              'Email support',
-              supportEmail,
-              Row(mainAxisSize: MainAxisSize.min, children: [
-                IconButton(
-                  tooltip: 'Copy address',
-                  onPressed: () => unawaited(copyText(context, supportEmail, 'Copied $supportEmail.')),
-                  icon: const GlyphIcon(Glyphs.copy, size: 20, color: brand.fgSoft),
-                ),
-                const SizedBox(width: 4),
-                const GlyphIcon(Glyphs.external, size: 20, color: brand.fgSoft),
-              ]),
-              onTap: () => unawaited(contactSupport(context)),
-            ),
-            _action(
-              context,
-              'Save a diagnostic log',
-              'What the app did lately, searches and episode titles included, for when something doesn’t play. It stays on this device unless you send it to someone.',
-              () => unawaited(exportLog(context)),
-            ),
-          ]),
-          sectionHeading(context, 'Privacy'),
-          if (s.analytics.available) ...[
-            _group([
-              _toggle(
-                context,
-                'Share usage',
-                'Tells Listenjar that the app was opened and something played, never what. '
-                'Off, what this device shared is deleted.',
-                s.analytics.install != null,
-                (v) => unawaited(_count(context, v)),
-              ),
-              _action(
-                context,
-                'What’s shared',
-                'On listenjar.com.',
-                () => unawaited(openWhatIsCounted()),
-                external: true,
-              ),
-            ]),
-            const SizedBox(height: 14),
-          ],
-          Text(
-            'Your library, your place in each episode and your downloads stay on this device. '
-            'The app fetches feeds and audio from each podcast’s host, searches podcasts through Apple’s directory, '
-            'and reaches YouTube for YouTube search and videos. '
-            '${s.analytics.available
-              ? 'It talks to Listenjar when you’re signed in, and while Share usage is on. '
-              : 'It talks to Listenjar only when you’re signed in. '}'
-            '${patches.value == null
-              ? ''
-              : 'It gets fixes to itself from Shorebird, which sees a random ID of this install, its version and '
-                'whether each fix works. '}'
-            '${s.analytics.available
-              ? 'No ads or crash reports.'
-              : patches.value == null
-              ? 'No telemetry, tracing or crash reports.'
-              : 'No other telemetry, tracing or crash reports.'}',
-            style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: brand.fgSoft),
-          ),
+          const SizedBox(height: 24),
+          _support(context),
         ]);
       },
     );
   }
+}
 
-  Widget _group(List<Widget> rows) => rowsPanel(rows);
+/// A row of Settings' first page: the pane's icon and name, what it's set
+/// to, and the chevron to its page. Where both don't fit on one line, the
+/// value goes under the name.
+Widget _paneRow(BuildContext context, SettingsPane pane, String? value, VoidCallback onTap) {
+  final text = Theme.of(context).textTheme;
+  return InkWell(
+    borderRadius: BorderRadius.circular(14),
+    onTap: onTap,
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(14, 13, 10, 13),
+      child: Row(children: [
+        GlyphIcon(pane.icon, size: 20, color: brand.fg),
+        const SizedBox(width: 14),
+        Expanded(
+          child: Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 12,
+            runSpacing: 2,
+            children: [
+              Text(pane.title, style: text.titleMedium!.copyWith(fontSize: 15)),
+              if (value != null)
+                Text(
+                  value,
+                  style: text.bodyMedium!.copyWith(color: brand.fgSoft, fontFeatures: const [FontFeature.tabularFigures()]),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(width: 8),
+        const GlyphIcon(Glyphs.chevronRight, color: brand.fgSoft),
+      ]),
+    ),
+  );
+}
+
+/// The Listenjar Cloud account at the top of Settings: who is signed in and
+/// their plan, or the way to sign in. Either way it opens the account's page.
+final class AccountCard extends StatelessWidget {
+  const AccountCard({super.key, required this.onTap});
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final account = Services.of(context).account;
+    final text = Theme.of(context).textTheme;
+    final soft = text.bodySmall!.copyWith(color: brand.fgSoft, fontSize: 13.5);
+    final user = account.user;
+    final (String title, String? body, Color tone) = switch (user) {
+      null when account.restoring => ('Signing in…', null, brand.fgSoft),
+      null => ('Sign in to Listenjar Cloud', 'Whole YouTube channels, your library on every device, and feeds for any podcast app.', brand.fgSoft),
+      final user => (
+        user.name.isEmpty ? user.email : user.name,
+        switch ((user.storageLimitBytes, user.storageUsedBytes ?? 0)) {
+          (final limit?, final used) => '${planName(user)} · ${formatBytes(used)} of ${formatBytes(limit)}',
+          _ => planName(user),
+        },
+        switch ((user.storageLimitBytes, user.storageUsedBytes ?? 0)) {
+          (final limit?, final used) when used >= limit => brand.danger,
+          _ => brand.fgSoft,
+        },
+      ),
+    };
+    return InkWell(
+      borderRadius: BorderRadius.circular(14),
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 12, 10, 12),
+        child: Row(children: [
+          if (user != null)
+            accountAvatar(context, user, size: 48)
+          else
+            Container(
+              width: 48,
+              height: 48,
+              decoration: const BoxDecoration(color: brand.mist, shape: BoxShape.circle),
+              child: const Center(child: GlyphIcon(Glyphs.cloud, size: 24, color: brand.accent)),
+            ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(title, style: text.titleMedium!.copyWith(fontSize: 17)),
+              if (body != null) ...[
+                const SizedBox(height: 3),
+                Text(body, style: soft.copyWith(color: tone, fontFeatures: const [FontFeature.tabularFigures()])),
+              ],
+            ]),
+          ),
+          const SizedBox(width: 8),
+          const GlyphIcon(Glyphs.chevronRight, color: brand.fgSoft),
+        ]),
+      ),
+    );
+  }
+}
+
+/// One of Settings' panes, on a page of its own over Settings' first.
+final class SettingsPanePage extends StatelessWidget {
+  const SettingsPanePage(this.pane, {super.key});
+  final SettingsPane pane;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = Services.of(context);
+    return ListenableBuilder(
+      listenable: Listenable.merge([s.library, s.account, s.analytics]),
+      builder: (context, _) => PageBody(maxWidth: 720, children: [
+        backButton(context, 'Settings'),
+        pageTitle(context, pane.title),
+        const SizedBox(height: 12),
+        ...switch (pane) {
+          SettingsPane.account => [
+            const AccountPanel(),
+            if (s.account.user case final user?) SignInMethodsSection(key: ValueKey(user.id)),
+          ],
+          SettingsPane.playback => _playback(context, s),
+          SettingsPane.downloads => _downloads(context, s),
+          SettingsPane.shows => [
+            rowsPanel([
+              _action(context, 'Import from another podcast app', 'Choose an OPML file it exported.', () => unawaited(importOpml(context))),
+              _action(context, 'Export for another podcast app', 'Saves every show you follow as an OPML file.', () => unawaited(exportOpml(context))),
+            ]),
+          ],
+          SettingsPane.updates => [const _Updates()],
+          SettingsPane.privacy => _privacy(context, s),
+        },
+      ]),
+    );
+  }
+
+  List<Widget> _playback(BuildContext context, Services s) {
+    final settings = s.library.settings;
+    void set(PlayerSettings next) => s.library.updateSettings(next);
+    return [
+      rowsPanel([
+        settingChoice(
+          context,
+          'Skip back',
+          null,
+          settings.skipBack.inSeconds,
+          const [5, 10, 15, 30],
+          (v) => '$v seconds',
+          (v) => set(settings.copyWith(skipBack: Duration(seconds: v))),
+        ),
+        settingChoice(
+          context,
+          'Skip forward',
+          null,
+          settings.skipForward.inSeconds,
+          const [10, 15, 30, 45, 60],
+          (v) => '$v seconds',
+          (v) => set(settings.copyWith(skipForward: Duration(seconds: v))),
+        ),
+        settingChoice(context, 'Speed', null, settings.speed, speeds, speedLabel, (v) => unawaited(s.player.setSpeed(v))),
+        _switch(
+          context,
+          'Headphone buttons skip',
+          'Next and previous on headphones, keyboards and the lock screen skip forward and back. Off, they change episodes.',
+          settings.remoteSkips,
+          (v) => set(settings.copyWith(remoteSkips: v)),
+        ),
+      ]),
+    ];
+  }
+
+  List<Widget> _downloads(BuildContext context, Services s) {
+    final settings = s.library.settings;
+    void set(PlayerSettings next) => s.library.updateSettings(next);
+    return [
+      rowsPanel([
+        _switch(
+          context,
+          'Download new episodes',
+          'Every show you follow downloads its new episodes as they arrive. Each show can also do this on its own.',
+          settings.autoDownload,
+          (v) => set(settings.copyWith(autoDownload: v)),
+        ),
+        if (showsPictures)
+          _switch(
+            context,
+            'Download video',
+            'Episodes with a picture download with it, to watch offline. It takes far more storage than the sound.',
+            settings.downloadVideo,
+            (v) => set(settings.copyWith(downloadVideo: v)),
+          ),
+        if (Platform.isAndroid || Platform.isIOS)
+          _switch(
+            context,
+            'Only on Wi-Fi',
+            'New episodes wait for Wi-Fi before they download. Episodes you download yourself go at once.',
+            settings.wifiOnly,
+            (v) => set(settings.copyWith(wifiOnly: v)),
+          ),
+        _action(
+          context,
+          'Storage',
+          _storageSummary(s.library),
+          () => unawaited(Navigator.of(context).push(pageRoute(const StoragePage(back: 'Downloads')))),
+        ),
+      ]),
+    ];
+  }
 
   /// What downloads take now, and the limit on them.
   String _storageSummary(Library library) {
@@ -201,27 +310,85 @@ final class SettingsPage extends StatelessWidget {
     return limit == null ? '$used. Set a limit and what goes on its own.' : '$used, up to ${formatBytes(limit)}.';
   }
 
-  Widget _toggle(BuildContext context, String title, String body, bool value, void Function(bool) onChanged) =>
-    _switch(context, title, body, value, onChanged);
-
-  Widget _choice<T>(BuildContext context, String title, T value, List<T> options, String Function(T) label, void Function(T) onChanged) =>
-    settingChoice(context, title, null, value, options, label, onChanged);
-
-  Widget _action(BuildContext context, String title, String body, VoidCallback onTap, {bool external = false}) => settingRow(
-    context,
-    title,
-    body,
-    external
-      ? const GlyphIcon(Glyphs.external, size: 20, color: brand.fgSoft)
-      : const GlyphIcon(Glyphs.chevronRight, color: brand.fgSoft),
-    onTap: onTap,
-  );
+  List<Widget> _privacy(BuildContext context, Services s) => [
+    if (s.analytics.available) ...[
+      rowsPanel([
+        _switch(
+          context,
+          'Share usage',
+          'Tells Listenjar that the app was opened and something played, never what. '
+          'Off, what this device shared is deleted.',
+          s.analytics.install != null,
+          (v) => unawaited(_count(context, v)),
+        ),
+        _action(context, 'What’s shared', 'On listenjar.com.', () => unawaited(openWhatIsCounted()), external: true),
+      ]),
+      const SizedBox(height: 14),
+    ],
+    Text(
+      'Your library, your place in each episode and your downloads stay on this device. '
+      'The app fetches feeds and audio from each podcast’s host, searches podcasts through Apple’s directory, '
+      'and reaches YouTube for YouTube search and videos. '
+      '${s.analytics.available
+        ? 'It talks to Listenjar when you’re signed in, and while Share usage is on. '
+        : 'It talks to Listenjar only when you’re signed in. '}'
+      '${patches.value == null
+        ? ''
+        : 'It gets fixes to itself from Shorebird, which sees a random ID of this install, its version and '
+          'whether each fix works. '}'
+      '${s.analytics.available
+        ? 'No ads or crash reports.'
+        : patches.value == null
+        ? 'No telemetry, tracing or crash reports.'
+        : 'No other telemetry, tracing or crash reports.'}',
+      style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: brand.fgSoft),
+    ),
+  ];
 
   Future<void> _count(BuildContext context, bool yes) async {
     final kept = await Services.of(context).analytics.choose(yes);
     if (!kept && context.mounted) tell(context, 'Couldn’t save that. Try again.');
   }
 }
+
+/// Writing to support, and saving the log it may ask for.
+Widget _support(BuildContext context) => rowsPanel([
+  settingRow(
+    context,
+    'Email support',
+    supportEmail,
+    Row(mainAxisSize: MainAxisSize.min, children: [
+      IconButton(
+        tooltip: 'Copy address',
+        onPressed: () => unawaited(copyText(context, supportEmail, 'Copied $supportEmail.')),
+        icon: const GlyphIcon(Glyphs.copy, size: 20, color: brand.fgSoft),
+      ),
+      const SizedBox(width: 4),
+      const GlyphIcon(Glyphs.external, size: 20, color: brand.fgSoft),
+    ]),
+    onTap: () => unawaited(contactSupport(context)),
+    icon: Glyphs.mail,
+  ),
+  _action(
+    context,
+    'Save a diagnostic log',
+    'What the app did lately, searches and episode titles included, for when something doesn’t play. It stays on this device unless you send it to someone.',
+    () => unawaited(exportLog(context)),
+    icon: Glyphs.log,
+  ),
+]);
+
+/// A settings row that opens something: a page of its own, or a website.
+Widget _action(BuildContext context, String title, String body, VoidCallback onTap, {bool external = false, Glyph? icon}) => settingRow(
+  context,
+  title,
+  body,
+  external
+    ? const GlyphIcon(Glyphs.external, size: 20, color: brand.fgSoft)
+    : const GlyphIcon(Glyphs.chevronRight, color: brand.fgSoft),
+  onTap: onTap,
+  icon: icon,
+);
 
 /// Sparkle's, WinSparkle's and Android's update preferences (updates.dart).
 /// A build without an update key says so instead.
@@ -286,8 +453,8 @@ Widget _switch(BuildContext context, String title, String body, bool value, void
 );
 
 /// A row of a settings panel: what it is, a line on what it does, and its
-/// control.
-Widget settingRow(BuildContext context, String title, String? body, Widget trailing, {VoidCallback? onTap}) {
+/// control; led by [icon] among rows that have one.
+Widget settingRow(BuildContext context, String title, String? body, Widget trailing, {VoidCallback? onTap, Glyph? icon}) {
   final text = Theme.of(context).textTheme;
   return InkWell(
     borderRadius: BorderRadius.circular(14),
@@ -295,6 +462,7 @@ Widget settingRow(BuildContext context, String title, String? body, Widget trail
     child: Padding(
       padding: const EdgeInsets.fromLTRB(14, 14, 10, 14),
       child: Row(children: [
+        if (icon != null) ...[GlyphIcon(icon, size: 20, color: brand.fg), const SizedBox(width: 14)],
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(title, style: text.titleMedium!.copyWith(fontSize: 15)),

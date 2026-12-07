@@ -7,7 +7,7 @@ import 'dart:io';
 
 import 'package:desktop/faststart.dart' show NotRewritable;
 import 'package:desktop/links.dart' show youTubeVideoUrl;
-import 'package:desktop/shell.dart' show Section;
+import 'package:desktop/settings_page.dart' show SettingsPane;
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -60,7 +60,7 @@ void main() => uiTest(
   },
   (ui) async {
     final field = find.byType(TextField).hitTestable();
-    await ui.sidebar(Section.settings.label);
+    await ui.settings(SettingsPane.account);
     await ui.until('the form', () => field.evaluate().length == 2);
     await ui.tester.enterText(field.first, _email);
     await ui.tester.enterText(field.last, _password);

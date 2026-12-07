@@ -1,4 +1,5 @@
 // Signing in with an email and password, in Settings.
+import 'package:desktop/settings_page.dart' show SettingsPane;
 import 'package:material_ui/material_ui.dart';
 
 import 'harness/harness.dart';
@@ -8,7 +9,7 @@ void main() => uiTest(
   before: (backend) => backend.account(email: 'sign-in@example.com', password: 'correct horse'),
   (ui) async {
     final field = find.byType(TextField).hitTestable();
-    await ui.sidebar('Settings');
+    await ui.settings(SettingsPane.account);
     await ui.until('the form', () => field.evaluate().length == 2);
 
     Future<void> signIn(String password) async {

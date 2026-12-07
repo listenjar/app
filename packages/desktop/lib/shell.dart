@@ -322,7 +322,10 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
   }
 
   @override
-  void openSection(String path) => _go(Section.values.where((s) => s.path == path).firstOrNull ?? Section.home);
+  void openSection(String path) => switch (SettingsPane.at(path)) {
+    final pane? => openSettings(pane),
+    null => _go(Section.values.where((s) => s.path == path).firstOrNull ?? Section.home),
+  };
 
   @override
   void initState() {
@@ -330,10 +333,10 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
     widget.links.addListener(_linksArrived);
     // Links from the launch wait for the first frame.
     WidgetsBinding.instance.addPostFrameCallback((_) => _linksArrived());
-    // Back from Google's page, in a browser: Settings, where the listener
-    // left from, says how it went.
+    // Back from Google's page, in a browser: the account's page in Settings,
+    // where the listener left from, says how it went.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && Services.of(context).account.cameFromGoogle) openSettings();
+      if (mounted && Services.of(context).account.cameFromGoogle) openSettings(SettingsPane.account);
     });
     // The macOS menus' items (macos/Runner/AppDelegate.swift). Settings…
     // closes Now Playing and any dialog over the shell first.
@@ -509,8 +512,10 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
   @override
   void openFeed(String feedId) => _push(Section.library, ShowPage.feed(feedId: feedId), fresh: true);
 
+  /// Settings as it was left, or on [pane]'s page over its first.
   @override
-  void openSettings() => _go(Section.settings);
+  void openSettings([SettingsPane? pane]) =>
+    pane == null ? _go(Section.settings) : _push(Section.settings, SettingsPanePage(pane), fresh: true);
 
   /// Shows [section] with [page] on top; [fresh] first goes back to the
   /// section's first page.

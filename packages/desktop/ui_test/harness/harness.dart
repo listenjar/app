@@ -18,6 +18,7 @@ import 'package:desktop/backend/models.dart'
 import 'package:desktop/config.dart';
 import 'package:desktop/main.dart' as app;
 import 'package:desktop/player.dart' show Player;
+import 'package:desktop/settings_page.dart' show AccountCard, SettingsPage, SettingsPane;
 import 'package:desktop/shared_links.dart' show IncomingLinks;
 import 'package:desktop/sync.dart' show episodeIdOf;
 import 'package:desktop/watch.dart' show Watch;
@@ -154,6 +155,17 @@ final class Ui {
     final row = find.ancestor(of: find.text(label), matching: find.byWidgetPredicate((w) => '${w.runtimeType}' == '_RailItem'));
     await tester.tap(row);
     await _still();
+  }
+
+  /// Opens Settings from the sidebar, then [pane]'s page from its first.
+  Future<void> settings(SettingsPane pane) async {
+    await sidebar('Settings');
+    // Settings opens as it was left; a second tap goes back to its first page.
+    if (find.byType(SettingsPage).evaluate().isEmpty) await sidebar('Settings');
+    await click(switch (pane) {
+      SettingsPane.account => find.byType(AccountCard),
+      _ => find.descendant(of: find.byType(SettingsPage), matching: find.text(pane.title)),
+    });
   }
 
   /// Opens Now Playing from the mini player.

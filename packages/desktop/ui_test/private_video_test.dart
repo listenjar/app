@@ -4,6 +4,7 @@
 import 'package:cancellation_token/cancellation_token.dart';
 import 'package:desktop/links.dart' show parseYouTubeLink;
 import 'package:desktop/main.dart' show appNavigation;
+import 'package:desktop/settings_page.dart' show SettingsPane;
 import 'package:desktop/shell.dart' show Section;
 import 'package:desktop/ui.dart' show EpisodeRow;
 import 'package:material_ui/material_ui.dart';
@@ -31,7 +32,7 @@ void main() => uiTest(
     final library = ui.services.library;
     final podcasts = ui.services.podcasts;
 
-    await ui.sidebar(Section.settings.label);
+    await ui.settings(SettingsPane.account);
     final form = find.byType(TextField).hitTestable();
     await ui.until('the form', () => form.evaluate().length == 2);
     await ui.tester.enterText(form.first, _email);

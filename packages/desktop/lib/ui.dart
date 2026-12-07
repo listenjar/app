@@ -33,6 +33,7 @@ import 'menu.dart';
 import 'net_image.dart';
 import 'os.dart';
 import 'player.dart';
+import 'settings_page.dart' show SettingsPane;
 import 'shared_links.dart' show openChannelOf, openWebLink;
 import 'podcasts.dart';
 import 'stored_audio.dart';
@@ -95,7 +96,7 @@ final class Navigation {
   void openSearch({String? query, bool? youtube}) =>
     target?.openSearch(query: query, youtube: youtube);
   void openFeed(String feedId) => target?.openFeed(feedId);
-  void openSettings() => target?.openSettings();
+  void openSettings([SettingsPane? pane]) => target?.openSettings(pane);
   void openPlans({String? title}) => target?.openPlans(title: title);
   void openNewPodcast() => target?.openNewPodcast();
   void openSection(String path) => target?.openSection(path);
@@ -116,7 +117,9 @@ abstract interface class NavigationTarget {
 
   /// A Listenjar feed of the listener's, in the Library.
   void openFeed(String feedId);
-  void openSettings();
+
+  /// Settings, on [pane]'s page if one (settings_page.dart).
+  void openSettings([SettingsPane? pane]);
 
   /// The plans sheet (plans.dart), titled [title] or its default.
   void openPlans({String? title});
@@ -885,7 +888,7 @@ Widget problem(BuildContext context, String message, [Object? error]) => Tooltip
   }),
 );
 
-/// Settings, whose account panel signs in: a session needs no word from
+/// Settings' account page, which signs in: a session needs no word from
 /// Cloudflare that a person is here, so it's the way past [notAPerson].
 Widget signInInstead(BuildContext context, {bool onInk = false}) => TextButton(
   style: brand.button(onInk ? brand.Tone.quietOnInk : brand.Tone.accent, brand.ButtonSize.sm),
@@ -893,13 +896,14 @@ Widget signInInstead(BuildContext context, {bool onInk = false}) => TextButton(
   child: const Text('Sign in'),
 );
 
-/// Closes what's over the window (Now Playing, a sheet) for Settings.
+/// Closes what's over the window (Now Playing, a sheet) for the account's
+/// page in Settings.
 VoidCallback _toSignIn(BuildContext context) {
   final navigation = Navigation.of(context);
   final root = Navigator.of(context, rootNavigator: true);
   return () {
     root.popUntil((route) => route.isFirst);
-    navigation.openSettings();
+    navigation.openSettings(SettingsPane.account);
   };
 }
 

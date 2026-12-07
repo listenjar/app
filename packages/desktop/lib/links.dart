@@ -176,12 +176,17 @@ String? hostedFeedId(String feedUrl) {
 /// The sections' addresses (shell.dart's Section).
 const appSections = {'/', '/library', '/search', '/up-next', '/downloads', '/settings'};
 
+/// Settings' own pages, at `/settings/<name>` (settings_page.dart's
+/// SettingsPane).
+const settingsPages = {'account', 'playback', 'downloads', 'shows', 'updates', 'privacy'};
+
 /// What one of the app's addresses names.
 sealed class AppAddress {
   const AppAddress();
 }
 
-/// A section, by its path (`/library`).
+/// A section, by its path (`/library`), or a page of Settings
+/// (`/settings/account`).
 final class SectionAddress extends AppAddress {
   const SectionAddress(this.path);
   final String path;
@@ -250,7 +255,11 @@ AppAddress? parseAppAddress(Uri url) {
   };
   if (parts.isEmpty) return const SectionAddress('/');
   if (parts.first != 'podcasts') {
-    return parts.length == 1 && appSections.contains('/${parts.first}') ? SectionAddress('/${parts.first}') : null;
+    return switch (parts) {
+      [final section] when appSections.contains('/$section') => SectionAddress('/$section'),
+      ['settings', final page] when settingsPages.contains(page) => SectionAddress('/settings/$page'),
+      _ => null,
+    };
   }
   return switch (parts.skip(1).toList()) {
     ['youtube', final kind, final id, ...final tab] when tab.length <= 1 => switch (parseYouTubeLink(switch (kind) {
