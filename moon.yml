@@ -397,14 +397,15 @@ tasks:
   # patch tag, as nothing patches the web but a new build.
   web:
     description: >-
-      Build build/site/, what app.listenjar.com serves: the app for the web (WebAssembly, release)
-      with what the page serves beside it, SQLite's wasm, libcurl.js and the YouTube.js worker's
-      scripts, in a folder named after its contents under an index.html and a service worker that
-      name it (tool/web.ts). Counted as LISTENJAR_ANALYTICS says, as the releases are (tool/build.ts).
+      Build build/site/, what app.listenjar.com serves: the app for the web (WebAssembly, release),
+      its entrypoints named after their contents (--web-content-hash), and in a folder named after
+      its contents the rest, with what the page serves beside it: SQLite's wasm, libcurl.js and
+      the YouTube.js worker's scripts; under an index.html and a service worker that name them
+      (tool/web.ts). Counted as LISTENJAR_ANALYTICS says, as the releases are (tool/build.ts).
     deps: [~:pub, ~:codegen, ~:sqlite-wasm, ~:tunnel-client, ~:scripts-web]
     script: |-
       set -euo pipefail
-      (cd packages/desktop && flutter build web --wasm --release --no-pub "--dart-define=LISTENJAR_ANALYTICS=${LISTENJAR_ANALYTICS:-}")
+      (cd packages/desktop && flutter build web --wasm --web-content-hash --release --no-pub "--dart-define=LISTENJAR_ANALYTICS=${LISTENJAR_ANALYTICS:-}")
       node tool/web.ts
     inputs: []
     options:

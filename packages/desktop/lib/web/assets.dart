@@ -1,8 +1,8 @@
 // Where the files served beside the app are (sqlite3.wasm, libcurl.js, the
-// YouTube.js worker). A deployed build keeps everything but index.html and
-// the service worker in a folder named after the build, so each file's address
-// never changes and is cached for good; index.html says which folder in
-// `listenjarAssets`. A plain `flutter build web` has them beside index.html.
+// YouTube.js worker). A deployed build keeps them in a folder named after
+// what is in it (tool/web.ts), so each file's address never changes and is
+// cached for good; index.html says which folder in `listenjarAssets`. A plain
+// `flutter build web` has them beside index.html.
 //
 // Both are from the page's base (index.html's <base href>, the site's root),
 // not from its address: the app opens at any of its own (links.dart), like

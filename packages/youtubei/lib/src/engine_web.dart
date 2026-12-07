@@ -94,8 +94,8 @@ final _handles = Finalizer<(YouTubei, int)>((h) {
 @internal
 Future<YouTubei> startYouTubei(Fetch fetch, {Uint8List? bundle, CancellationToken? token, YouTubeiLog? log}) async {
   token?.throwIfCancelled();
-  // A deployed build keeps the scripts in its own folder, which the page
-  // names in `listenjarAssets`.
+  // A deployed build keeps the scripts in a folder named after what is in
+  // it, which the page names in `listenjarAssets`.
   // From the page's base (its <base href>), not its address, which may be
   // any of the app's own, deep in the site.
   final base = Uri.parse(web.document.baseURI);

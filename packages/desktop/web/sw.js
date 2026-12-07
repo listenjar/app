@@ -5,17 +5,20 @@
 //   that serves it, which sends the answer's head and then a chunk each time
 //   the player has room for one.
 // - It keeps the app for when there's no network. A deployed build's files
-//   are in a folder named after the build (BUILD below, written in by the
-//   deploy), fetched once at install and served from here after; index.html
-//   comes from the network when there is one, so a new build shows on the
-//   next visit, and from here when there isn't.
+//   have addresses named after what is in them (BUILD below, written in by
+//   the deploy, tool/web.ts): fetched once at install, unless a build before
+//   had them, and served from here after; index.html comes from the network
+//   when there is one, so a new build shows on the next visit, and from here
+//   when there isn't.
 'use strict';
 
-// {folder: '/b/<hash>/', files: ['/b/<hash>/main.dart.wasm', …]}: the build's
-// folder and what of it to fetch ahead. Null for a build straight out of
-// `flutter build web`, which keeps nothing.
+// {id, folder: '/b/<hash>/', entrypoints: ['/main.dart.<hash>.wasm', …],
+// files: ['/main.dart.<hash>.wasm', '/b/<hash>/canvaskit/skwasm.wasm', …]}:
+// the build, its folder, Flutter's entrypoints beside index.html, and what of
+// them to fetch ahead. Null for a build straight out of `flutter build web`,
+// which keeps nothing.
 const BUILD = /*BUILD*/null/*BUILD*/;
-const CACHE = BUILD && 'listenjar' + BUILD.folder;
+const CACHE = BUILD && 'listenjar/' + BUILD.id;
 
 self.addEventListener('install', event => {
   self.skipWaiting();
@@ -25,6 +28,9 @@ self.addEventListener('install', event => {
     // Past the browser's own cache, which may hold the fallback page (real()).
     // One missing fails the install, and the next visit tries again.
     await Promise.all(BUILD.files.map(async file => {
+      // The same address is the same file: one a build before kept moves over.
+      const had = await caches.match(file);
+      if (had) return cache.put(file, had);
       const response = await fetch(file, {cache: 'reload'});
       if (!real(response)) throw new Error(`${file} isn't here yet`);
       await cache.put(file, response);
@@ -46,13 +52,13 @@ self.addEventListener('fetch', event => {
   if (!BUILD || event.request.method !== 'GET') return;
   if (event.request.mode === 'navigate') {
     event.respondWith(fetch(event.request).catch(() => caches.match('/', {cacheName: CACHE})));
-  } else if (url.pathname.startsWith(BUILD.folder)) {
+  } else if (url.pathname.startsWith(BUILD.folder) || BUILD.entrypoints.includes(url.pathname)) {
     event.respondWith(kept(event.request));
   }
 });
 
-// A file of the build: from here, or fetched once and kept. An address in the
-// build's folder never means anything else.
+// A file of the build: from here, or fetched once and kept. Its address never
+// means anything else.
 async function kept(request) {
   const cache = await caches.open(CACHE);
   const have = await cache.match(request);
@@ -63,7 +69,7 @@ async function kept(request) {
   return response;
 }
 
-// The build's folder holds no page: a page from it is the site's fallback, from
+// The build's files hold no page: a page for one is the site's fallback, from
 // an edge that doesn't have the file yet while a deploy spreads, kept by a
 // browser that asked then.
 function real(response) {
