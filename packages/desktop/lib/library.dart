@@ -443,6 +443,14 @@ typedef StoredDownload = ({PodcastEpisode episode, DateTime? playedAt, DateTime 
 /// How a show's episodes are listed.
 enum EpisodeFilter { all, unplayed, downloaded }
 
+/// How Library draws the shows (library_page.dart): a wall of covers, or a
+/// list of rows.
+enum ShowsView { covers, list }
+
+/// The order of the shows the listener follows, in Library and the
+/// sidebar: newest episode first, by name, or most recently followed first.
+enum LibraryOrder { latest, name, followed }
+
 
 final class Library extends ChangeNotifier {
   Library._(this._db, this.directory) {
@@ -529,8 +537,10 @@ final class Library extends ChangeNotifier {
   double? _sidebarWidth;
   late bool _searchesYouTube;
   late bool _searchesEpisodes;
+  late ShowsView _showsView;
+  late LibraryOrder _showOrder;
 
-  /// The shows the listener follows, most recently updated first.
+  /// The shows the listener follows, in [showOrder].
   List<Podcast> get podcasts => _followed;
   PlayerSettings get settings => _settings;
 
@@ -542,8 +552,10 @@ final class Library extends ChangeNotifier {
       from podcasts p
       order by coalesce(latest_at, p.subscribed_at) desc
     ''').map(_podcast).toList();
-    _followed = _podcasts.where((p) => p.followed).toList();
     final kv = {for (final row in _db.select('select key, value from settings')) row['key'] as String: row['value'] as String};
+    _showsView = ShowsView.values.asNameMap()[kv['shows_view']] ?? ShowsView.covers;
+    _showOrder = LibraryOrder.values.asNameMap()[kv['show_order']] ?? LibraryOrder.latest;
+    _followed = _ordered(_podcasts.where((p) => p.followed));
     _sidebarWidth = double.tryParse(kv['sidebar_width'] ?? '');
     _searchesYouTube = kv['searches_youtube'] == 'true';
     _searchesEpisodes = kv['searches_episodes'] == 'true';
@@ -1812,6 +1824,35 @@ final class Library extends ChangeNotifier {
   set searchesEpisodes(bool episodes) {
     if (episodes == _searchesEpisodes) return;
     _set('searches_episodes', '${_searchesEpisodes = episodes}');
+  }
+
+  /// How Library draws the shows. Library already shows it, so only it is
+  /// told.
+  ShowsView get showsView => _showsView;
+  set showsView(ShowsView view) {
+    if (view == _showsView) return;
+    _set('shows_view', (_showsView = view).name);
+    notifyListeners();
+  }
+
+  /// The order of [podcasts].
+  LibraryOrder get showOrder => _showOrder;
+  set showOrder(LibraryOrder order) {
+    if (order == _showOrder) return;
+    _set('show_order', (_showOrder = order).name);
+    _followed = _ordered(_followed);
+    notifyListeners();
+  }
+
+  /// [shows], which come newest episode first, in [showOrder]. By name, a
+  /// leading "The" doesn't count, as in a record shop.
+  List<Podcast> _ordered(Iterable<Podcast> shows) {
+    String name(Podcast p) => p.title.trim().toLowerCase().replaceFirst(RegExp(r'^the\s+'), '');
+    return switch (_showOrder) {
+      LibraryOrder.latest => [...shows]..sort((a, b) => (b.latestAt ?? b.subscribedAt).compareTo(a.latestAt ?? a.subscribedAt)),
+      LibraryOrder.name => [...shows]..sort((a, b) => name(a).compareTo(name(b))),
+      LibraryOrder.followed => [...shows]..sort((a, b) => b.subscribedAt.compareTo(a.subscribedAt)),
+    };
   }
 
   void _set(String key, String value) =>

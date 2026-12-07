@@ -24,7 +24,10 @@ import 'ui.dart' show Artwork;
 /// The cover a page grows out of. It hides while its page is up, as the
 /// page is it, moved.
 final class ZoomSource extends StatefulWidget {
-  const ZoomSource({super.key, required this.child});
+  const ZoomSource({super.key, this.radius = 18, required this.child});
+
+  /// The cover's corners, which the page's ease from and back to.
+  final double radius;
   final Widget child;
 
   @override
@@ -450,7 +453,7 @@ final class ZoomRoute extends PageRoute<void> {
     final cover = _cover(size);
     final art = _artIn(size);
     final s0 = cover.width / art.width;
-    final home = _Frame(offset: cover.topLeft - art.topLeft * s0, scale: s0, clip: art, radius: 18);
+    final home = _Frame(offset: cover.topLeft - art.topLeft * s0, scale: s0, clip: art, radius: from.currentState?.widget.radius ?? 18);
     return _Frame.lerp(home, held, t);
   }
 
