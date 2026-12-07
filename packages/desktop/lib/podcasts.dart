@@ -71,7 +71,8 @@ SourceRef sourceOf(YouTubeLink link) => SourceRef(switch (link.kind) {
 }, link.id, link.url);
 
 List<YouTubeVideo> youtubeVideos(List<Video> videos) => [
-  for (final v in videos) (id: v.id, title: v.title, seconds: v.durationSeconds, channelId: v.channelId, channel: v.channel, live: v.live),
+  for (final v in videos)
+    (id: v.id, title: v.title, seconds: v.durationSeconds, channelId: v.channelId, channel: v.channel, live: v.live, published: v.published),
 ];
 
 final class Podcasts extends ChangeNotifier {

@@ -42,7 +42,7 @@ enum LiveState { live, upcoming }
 
 /// A video in a source, as the playlist listed it.
 final class Video {
-  const Video({required this.id, required this.title, this.durationSeconds, this.channelId, this.channel, this.live});
+  const Video({required this.id, required this.title, this.durationSeconds, this.channelId, this.channel, this.live, this.published});
   final String id;
   final String title;
   final int? durationSeconds;
@@ -53,7 +53,36 @@ final class Video {
 
   /// Null for one that plays.
   final LiveState? live;
+
+  /// When it came out, as near as the listing says.
+  final RoughDate? published;
 }
+
+/// A moment give or take [within]: what a listing's `4d ago` comes to.
+typedef RoughDate = ({DateTime at, Duration within});
+
+/// What `4d ago`, `Streamed 2mo ago` or `1 hour ago` says: in the middle of
+/// the unit YouTube rounded down to, give or take half of it; within an hour
+/// is as good as exact ([Duration.zero]). Null for what says no time ago.
+RoughDate? listedAge(String text) {
+  final m = _ago.firstMatch(text.trim());
+  if (m == null) return null;
+  final unit = switch (m[2]!) {
+    's' || 'sec' || 'second' => const Duration(seconds: 1),
+    'm' || 'min' || 'minute' => const Duration(minutes: 1),
+    'h' || 'hr' || 'hour' => const Duration(hours: 1),
+    'd' || 'day' => const Duration(days: 1),
+    'w' || 'wk' || 'week' => const Duration(days: 7),
+    'mo' || 'month' => _month,
+    _ => _year,
+  };
+  final at = DateTime.now().toUtc().subtract(unit * (int.parse(m[1]!) + 0.5));
+  return (at: at, within: unit <= const Duration(hours: 1) ? Duration.zero : unit ~/ 2);
+}
+
+final _ago = RegExp(r'(?:^|\s)(\d+)\s*(mo|month|wk|week|w|sec|second|s|min|minute|m|hr|hour|h|day|d|yr|year|y)s?\s+ago$');
+const _month = Duration(hours: 730);
+const _year = Duration(hours: 8766);
 
 /// Everything a source holds right now.
 final class Snapshot {
@@ -1450,6 +1479,7 @@ Video _playlistVideo(YTNodes.YTNode item) {
         channelId: channelId,
         channel: channelId == null ? null : author!.name.trim(),
         live: is_upcoming ? LiveState.upcoming : is_live ? LiveState.live : null,
+        published: item.video_info?.text?.split('•').map(listedAge).nonNulls.firstOrNull,
       );
     case YTNodes.LockupView(content_id: final id?, :final content_type, :final metadata, :final content_image) when _videoId.hasMatch(id):
       if (!const {'VIDEO', 'SHORT', 'STATION'}.contains(content_type)) throw StateError('Unsupported playlist item; listing is incomplete');
@@ -1462,6 +1492,7 @@ Video _playlistVideo(YTNodes.YTNode item) {
         channelId: channel?.id,
         channel: channel?.name,
         live: _liveBadged(content_type, badges),
+        published: _metadataRows(item).expand((row) => row).map(listedAge).nonNulls.firstOrNull,
       );
     default:
       throw StateError('Playlist contains an unidentified unavailable item');

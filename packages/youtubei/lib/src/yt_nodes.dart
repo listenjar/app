@@ -249,6 +249,7 @@ final class PlaylistVideo extends YTNode {
       duration = _duration(m['duration']) ?? (text: '', seconds: double.nan),
       is_live = boolean(m['is_live']) ?? false,
       is_upcoming = boolean(m['is_upcoming']) ?? false,
+      video_info = Text.fromJson(m['video_info']),
       super('PlaylistVideo');
   final String id;
   final Text title;
@@ -259,6 +260,9 @@ final class PlaylistVideo extends YTNode {
   final VideoDuration duration;
   final bool is_live;
   final bool is_upcoming;
+
+  /// Views and how long ago: `1.2M views • 3 years ago`.
+  final Text? video_info;
 }
 
 final class Alert extends YTNode {

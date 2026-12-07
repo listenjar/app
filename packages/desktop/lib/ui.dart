@@ -171,6 +171,27 @@ String spokenDate(DateTime when) {
   return at.year == now.year ? day : '$day, ${at.year}';
 }
 
+/// When [e] came out: its date as a feed's are said ([spokenDate]), or, when
+/// a YouTube listing said only how long ago, that: 4 days ago, 2 weeks ago,
+/// 10 months ago, 2 years ago.
+String spokenPublished(PodcastEpisode e) => switch ((e.publishedAt, e.publishedWithin)) {
+  (final at?, null) => spokenDate(at),
+  (final at?, _) => spokenAge(DateTime.now().difference(at)),
+  _ => '',
+};
+
+/// How long ago, as YouTube rounds it down: days to two weeks, weeks to a
+/// month, months to a year, then years.
+String spokenAge(Duration age) {
+  final days = age.inHours / 24;
+  String ago(int n, String unit) => '$n $unit${n == 1 ? '' : 's'} ago';
+  if (days < 1) return 'Today';
+  if (days < 14) return ago(days.floor(), 'day');
+  if (days < 30) return ago(days ~/ 7, 'week');
+  if (days < 365) return ago((days / 30.44).floor().clamp(1, 11), 'month');
+  return ago((days / 365.25).floor(), 'year');
+}
+
 /// Today at 6:00 PM, Dec 3 at 9:30 AM.
 String spokenStart(DateTime when) {
   final at = when.toLocal();
@@ -188,7 +209,7 @@ String episodeMeta(PodcastEpisode e, {bool withShow = false, bool withLength = t
       (LiveState.upcoming, final at?) when at.isAfter(DateTime.now()) => 'Starts ${spokenStart(at)}',
       _ => 'Upcoming',
     }
-  else if (e.publishedAt case final at?) spokenDate(at),
+  else if (e.publishedAt != null) spokenPublished(e),
   if (e.live != null || !withLength) ...[]
   else if (e.started && e.remaining != null) '${spokenDuration(e.remaining!)} left'
   else if (e.duration case final d?) spokenDuration(d),
