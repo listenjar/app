@@ -1,6 +1,9 @@
-// All of YouTube leads on: a shared video opens its page, that its channel's,
-// whose tabs list its videos, Shorts, live streams and playlists, and a
-// playlist leads back to its channel. Live streams open, and wait.
+// All of YouTube leads on: a shared video opens its page, a short link to it
+// too, that its channel's, whose tabs list its videos, Shorts, live streams
+// and playlists, and a playlist leads back to its channel. Live streams open,
+// and wait.
+import 'dart:io';
+
 import 'package:desktop/channel_tabs.dart' show ChannelTabBar;
 import 'package:desktop/library.dart' show Podcast, PodcastKind;
 import 'package:desktop/main.dart' show appNavigation;
@@ -17,6 +20,25 @@ import 'harness/harness.dart';
 const _channel = (id: 'UCyoutubepagesaaaaaaaaaa', name: 'Quiet Rooms');
 const _owner = {'id': 'UCyoutubepagesaaaaaaaaaa', 'name': 'Quiet Rooms'};
 final _rest = _channel.id.substring(2);
+
+/// A link, served here, that redirects to a page whose refresh sends a
+/// browser on to [to]: t.co's, as it answers a browser.
+Future<Uri> _shortLink(String to) async {
+  final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+  addTearDown(() => server.close(force: true));
+  server.listen((request) async {
+    final response = request.response;
+    if (request.uri.path == '/short') {
+      await response.redirect(Uri(path: '/page'), status: HttpStatus.movedPermanently);
+      return;
+    }
+    response
+      ..headers.contentType = ContentType.html
+      ..write('<head><noscript><META http-equiv="refresh" content="0;URL=$to"></noscript><title>$to</title></head>');
+    await response.close();
+  });
+  return Uri.http('127.0.0.1:${server.port}', '/short');
+}
 
 Map<String, Object?> _video(String id, String title, {bool live = false, bool upcoming = false}) => {
   'id': id,
@@ -69,8 +91,8 @@ void main() => uiTest(
     }
     Podcast? shown(String url) => library.podcastBySource(url);
 
-    // A shared video opens, and that's all.
-    await share('https://youtu.be/pagesvideo1?list=PLyoutubepageslst');
+    // A shared video opens, and that's all: here by a short link to it.
+    await share('${await _shortLink('https://youtu.be/pagesvideo1?list=PLyoutubepageslst')}');
     await ui.until('its page', () => find.byType(PlayPill).hitTestable().evaluate().isNotEmpty);
     expect(find.byType(VideoSleeve), findsOneWidget);
     expect(find.text('What A long sit is about'), findsOneWidget);

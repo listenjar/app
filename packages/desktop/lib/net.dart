@@ -34,9 +34,16 @@ void closeIdle(HttpClient http) {
 
 const _atOnce = Duration(milliseconds: 1);
 
-/// Asks [http] for [url]. A server that doesn't answer within [silence] throws
-/// a TimeoutException; read what it answers with [audible].
-Future<HttpClientResponse> get(HttpClient http, Uri url, Map<String, String> headers, CancellationToken token) async {
+/// Asks [http] for [url]; a redirect is the answer unless it [followRedirects].
+/// A server that doesn't answer within [silence] throws a TimeoutException;
+/// read what it answers with [audible].
+Future<HttpClientResponse> get(
+  HttpClient http,
+  Uri url,
+  Map<String, String> headers,
+  CancellationToken token, {
+  bool followRedirects = true,
+}) async {
   final opening = http.getUrl(url);
   final HttpClientRequest request;
   try {
@@ -48,6 +55,7 @@ Future<HttpClientResponse> get(HttpClient http, Uri url, Map<String, String> hea
     rethrow;
   }
   headers.forEach(request.headers.set);
+  request.followRedirects = followRedirects;
   final answer = request.close();
   try {
     return await answer.timeout(silence).asCancellable(token);

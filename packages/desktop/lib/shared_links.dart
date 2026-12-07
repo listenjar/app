@@ -20,8 +20,12 @@
 // (openWebLink), or in the browser, and so does the channel a video or a
 // playlist is from (openChannelOf, openChannelOfShow). listenjar.com/pricing
 // opens the plans, and a link to the app's own address (links.dart) opens
-// what it names (openAppAddress).
+// what it names (openAppAddress). A link that is none of those, t.co's or
+// bit.ly's say, is followed to where it leads first (_destination), and that
+// opens by the same rules: a t.co link to a YouTube video opens the video.
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io' show HttpClient, HttpHeaders, HttpStatus;
 
 import 'package:cancellation_token/cancellation_token.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
@@ -36,8 +40,10 @@ import 'links.dart';
 import 'log.dart';
 import 'marks.dart';
 import 'menu.dart';
+import 'net.dart' as net;
 import 'os.dart';
 import 'plans.dart' show askNewPodcast, hasCloud, isPaid, showPlans;
+import 'rss.dart' show userAgent;
 import 'shared_links_native.dart' if (dart.library.js_interop) 'shared_links_web.dart';
 import 'sync.dart' show PlanLimit;
 import 'theme.dart' as brand;
@@ -124,8 +130,20 @@ Uri? linkIn(String text) {
 bool _isPricing(Uri link) =>
   link.path == '/pricing' && {'listenjar.com', 'www.listenjar.com', currentConfig().web.host}.contains(link.host);
 
+/// Whether [link] is one the rules at the top of this file name, so it
+/// opens as it is: anything else goes to search.
+bool _knows(Uri link) =>
+  _isPricing(link) ||
+  parseAppLink('$link') != null ||
+  parseApplePodcastsLink('$link') != null ||
+  parseYouTubeLink('$link') != null;
+
 /// Opens [link], as the rules at the top of this file say.
 Future<void> openLink(BuildContext context, Uri link) async {
+  if (!_knows(link)) {
+    link = await _following(context, link);
+    if (!context.mounted) return;
+  }
   if (_isPricing(link)) return showPlans(context);
   if (parseAppLink(link.toString()) case final address?) return openAppAddress(_window(context), address);
   if (parseApplePodcastsLink(link.toString()) case final apple?) {
@@ -137,6 +155,86 @@ Future<void> openLink(BuildContext context, Uri link) async {
   final navigation = Navigation.of(_window(context));
   if (youtube == null) return navigation.openSearch(query: link.toString(), youtube: false);
   navigation.openYouTube(youtube);
+}
+
+/// Where [link] leads (_destination), saying it's being opened when finding
+/// out takes a moment.
+Future<Uri> _following(BuildContext context, Uri link) async {
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  var told = false;
+  final slow = Timer(const Duration(milliseconds: 500), () {
+    if (!context.mounted) return;
+    tell(context, 'Opening it…');
+    told = true;
+  });
+  try {
+    return await _destination(link, TimeoutCancellationToken(const Duration(seconds: 30)));
+  } finally {
+    slow.cancel();
+    if (told) messenger?.hideCurrentSnackBar();
+  }
+}
+
+final _http = HttpClient()..connectionTimeout = const Duration(seconds: 15);
+
+/// Where [link] leads: the redirects it answers with followed, and a page
+/// that sends a browser on with a refresh (t.co's answer to one), until a
+/// link the app knows (_knows), one that leads nowhere else, or the tenth.
+/// One that doesn't answer ends it at the last that did.
+Future<Uri> _destination(Uri link, CancellationToken token) async {
+  final seen = {link};
+  var at = link;
+  try {
+    while (!_knows(at) && seen.length <= 10) {
+      final next = await _onFrom(at, token);
+      if (next == null || !next.isScheme('http') && !next.isScheme('https') || !seen.add(next)) break;
+      at = next;
+    }
+  } catch (e) {
+    _log.info('Couldn’t follow $at', e);
+  }
+  if (at != link) _log.info('$link leads to $at');
+  return at;
+}
+
+/// Where [url] sends whoever asks for it on to, if anywhere.
+Future<Uri?> _onFrom(Uri url, CancellationToken token) async {
+  // Not a browser's name: t.co, for one, then redirects instead of answering
+  // with a page.
+  final response = await net.get(_http, url, const {HttpHeaders.userAgentHeader: userAgent}, token, followRedirects: false);
+  final body = net.audible(_http, response);
+  final location = response.headers.value(HttpHeaders.locationHeader);
+  if (response.isRedirect && location != null) {
+    await body.listen(null).cancel();
+    return url.resolve(location);
+  }
+  if (response.statusCode != HttpStatus.ok || response.headers.contentType?.mimeType != 'text/html') {
+    await body.listen(null).cancel();
+    return null;
+  }
+  // A refresh is in the page's head.
+  final head = <int>[];
+  await for (final chunk in body) {
+    head.addAll(chunk);
+    if (head.length >= 16 * 1024) break;
+  }
+  return _refresh(url, utf8.decode(head, allowMalformed: true));
+}
+
+final _meta = RegExp(r'<meta\b[^>]*>', caseSensitive: false);
+final _isRefresh = RegExp(r'''http-equiv\s*=\s*["']?refresh\b''', caseSensitive: false);
+final _refreshTo = RegExp(r'''content\s*=\s*["']?\s*\d[^;,"']*[;,]\s*url\s*=\s*["']?([^"'>\s]+)''', caseSensitive: false);
+
+/// Where [page]'s `<meta http-equiv="refresh" content="0;URL=…">`, in its
+/// [html], sends a browser on to.
+Uri? _refresh(Uri page, String html) {
+  for (final tag in _meta.allMatches(html)) {
+    if (!_isRefresh.hasMatch(tag[0]!)) continue;
+    final to = _refreshTo.firstMatch(tag[0]!)?[1];
+    final url = to == null ? null : Uri.tryParse(to.replaceAll('&amp;', '&'));
+    if (url != null) return page.resolveUri(url);
+  }
+  return null;
 }
 
 /// A link tapped in show notes. An Apple Podcasts show or episode opens
