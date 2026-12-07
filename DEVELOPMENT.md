@@ -30,6 +30,7 @@ release older than the bundle in use, or one that fails to evaluate, is never ru
 | File | What |
 | --- | --- |
 | [library.dart](packages/desktop/lib/library.dart) | Shows, episodes, Up Next and settings, in SQLite (`library.sqlite`) |
+| [library_rows.dart](packages/desktop/lib/library_rows.dart) | What library.dart does a row at a time: kept apart, as a change to it takes a release, so a change to the rest can be a patch (Patches) |
 | [rss.dart](packages/desktop/lib/rss.dart) | Fetches and parses RSS and Atom feeds and OPML, from the address as given (`http` too, as AntennaPod does) |
 | [podcasts.dart](packages/desktop/lib/podcasts.dart) | Following, refreshing (conditional GETs) and OPML import and export |
 | [youtube_listing.dart](packages/desktop/lib/youtube_listing.dart) | A YouTube playlist or channel looked at and not followed: its videos, a page at a time as the listener scrolls |

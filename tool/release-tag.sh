@@ -27,7 +27,7 @@ cd "$(dirname "$0")/.."
 manifest=packages/desktop/pubspec.yaml
 hot='
   packages/desktop/lib/faststart.dart
-  packages/desktop/lib/library.dart
+  packages/desktop/lib/library_rows.dart
   packages/desktop/lib/media_chapters.dart
   packages/desktop/lib/rss.dart
   packages/desktop/lib/sleeve.dart
