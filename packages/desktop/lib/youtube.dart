@@ -44,7 +44,10 @@ enum LiveState { live, upcoming }
 final class Video {
   const Video({required this.id, required this.title, this.durationSeconds, this.channelId, this.channel, this.live, this.published});
   final String id;
-  final String title;
+
+  /// Null where the listing gives none: a video that's private, deleted or
+  /// not out yet.
+  final String? title;
   final int? durationSeconds;
 
   /// Who made it, where the listing says.
@@ -339,7 +342,7 @@ final class Playback {
 }
 
 /// What a video's page says of it.
-typedef VideoDetails = ({String description, DateTime publishedAt, List<Chapter> chapters});
+typedef VideoDetails = ({String? title, String description, DateTime publishedAt, List<Chapter> chapters});
 
 /// YouTube turning away the address it was asked from: the listener's own in
 /// the installed app, Listenjar's server's in a browser, which every listener
@@ -914,7 +917,7 @@ final class YouTube {
     ListingPage listing(YT.Feed page) => ListingPage._(
       videos: [
         for (final short in page.shorts)
-          if (_shortId(short) case final id?) Video(id: id, title: _titled(id, short.overlay_metadata.primary_text?.toString())),
+          if (_shortId(short) case final id?) Video(id: id, title: _titled(short.overlay_metadata.primary_text?.toString())),
       ],
       next: page.has_continuation ? (token) async => listing(await page.getContinuation(token: token)) : null,
     );
@@ -1082,8 +1085,10 @@ final class YouTube {
   Future<VideoDetails?> details(String id, CancellationToken token) async {
     final (info, reason) = await _playerInfo(id, InnerTubeClient.WEB, token, next: true);
     if (reason != null) return null;
+    final title = info!.basic_info.title?.trim() ?? '';
     return (
-      description: info!.basic_info.short_description ?? '',
+      title: title.isEmpty ? null : title,
+      description: info.basic_info.short_description ?? '',
       publishedAt: _publication(info, channel: false),
       chapters: _chapters(info),
     );
@@ -1278,9 +1283,9 @@ String? _shortId(YTNodes.ShortsLockupView short) {
   return _videoId.hasMatch(id) ? id : null;
 }
 
-String _titled(String id, String? title) {
+String? _titled(String? title) {
   final trimmed = title?.trim() ?? '';
-  return trimmed.isEmpty ? 'YouTube video $id' : trimmed;
+  return trimmed.isEmpty ? null : trimmed;
 }
 
 /// The channel a video's lockup names first.
@@ -1470,11 +1475,13 @@ Video? _videoOrNull(YTNodes.YTNode item) {
 
 Video _playlistVideo(YTNodes.YTNode item) {
   switch (item) {
-    case YTNodes.PlaylistVideo(:final id, :final title, :final duration, :final author, :final is_live, :final is_upcoming) when _videoId.hasMatch(id):
+    case YTNodes.PlaylistVideo(:final id, :final title, :final duration, :final author, :final is_live, :final is_upcoming, :final is_playable)
+        when _videoId.hasMatch(id):
       final channelId = _channelId(author?.id);
       return Video(
         id: id,
-        title: _titled(id, title.toString()),
+        // A private or deleted one is `[Private video]`, and won't play.
+        title: is_playable ? _titled(title.toString()) : null,
         durationSeconds: _seconds(duration.seconds),
         channelId: channelId,
         channel: channelId == null ? null : author!.name.trim(),
@@ -1487,7 +1494,7 @@ Video _playlistVideo(YTNodes.YTNode item) {
       final channel = _lockupChannel(item);
       return Video(
         id: id,
-        title: _titled(id, metadata?.title?.toString()),
+        title: _titled(metadata?.title?.toString()),
         durationSeconds: badges.map(_badgeSeconds).nonNulls.firstOrNull,
         channelId: channel?.id,
         channel: channel?.name,

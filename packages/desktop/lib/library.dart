@@ -1092,7 +1092,9 @@ final class Library extends ChangeNotifier {
   }
 
   /// What the video [id]'s own page on YouTube says of it, kept wherever it
-  /// is. A single video kept as a show takes its name and channel too.
+  /// is, its title over what listings say: YouTube tests titles on some
+  /// viewers there, and the page gives the one the video is known by. A
+  /// single video kept as a show takes its name and channel too.
   void youtubeVideoSaid(
     String id, {
     required String title,
@@ -1118,9 +1120,7 @@ final class Library extends ChangeNotifier {
         channelId, channelId == null ? null : channel, live?.name, startsAt?.millisecondsSinceEpoch,
         duration?.inMilliseconds, description, publishedAt?.millisecondsSinceEpoch, url,
       ])
-      ..execute('''
-        update episodes set title = ? where source_url is ? and podcast_id in (select id from podcasts where kind is 'youtube')
-      ''', [title, url])
+      ..execute('update episodes set title = ?, page_titled = 1 where source_url is ? and youtube_id is not null', [title, url])
       ..execute('''
         update podcasts set title = ?, author = coalesce(?, author), description = case when description = '' then ? else description end
         where kind is 'youtube' and feed_url is ?
@@ -1132,11 +1132,19 @@ final class Library extends ChangeNotifier {
   /// listener's own, that couldn't play yet.
   List<PodcastEpisode> waiting() => _episodes("e.live is not null and p.followed is 1 and p.kind in ('youtube', 'own')");
 
-  /// What YouTube says of [episode]'s video, once played or downloaded:
+  /// What YouTube says of [episode]'s video, once played or downloaded: its
+  /// title, everywhere, over what listings say ([youtubeVideoSaid]), and
   /// its description and date where the episode has none, as for a video
   /// search or a playlist listed, which say neither. Its date takes the
   /// place of what listings said of it ([listed]), in every show that has it.
-  void fillVideoDetails(int episode, {required String description, required DateTime publishedAt}) {
+  void fillVideoDetails(int episode, {required String? title, required String description, required DateTime publishedAt}) {
+    if (title != null) {
+      _db.execute('''
+        update episodes set title = ?1, page_titled = 1
+        where youtube_id is not null and source_url = (select source_url from episodes where id = ?2) and (title is not ?1 or not page_titled)
+      ''', [title, episode]);
+    }
+    final titled = title != null && _db.updatedRows > 0;
     _db.execute('''
       update episodes set published_at = ?, published_within = null
       where published_within is not null and source_url = (select source_url from episodes where id = ?)
@@ -1148,7 +1156,7 @@ final class Library extends ChangeNotifier {
       returning podcast_id
     ''', [description, publishedAt.millisecondsSinceEpoch, episode]);
     if (changed.isEmpty) {
-      if (dated) _changed();
+      if (titled || dated) _changed();
       return;
     }
     // A video kept on its own is a show of one: its description is the show's.
@@ -1232,7 +1240,8 @@ final class Library extends ChangeNotifier {
   /// and not followed, listed from [from] on. A listing starting over
   /// ([from] 0) drops what the last one had beyond these, until it comes
   /// to them again. What a listing says of when one came out stands until
-  /// something nearer says it ([_nearer]).
+  /// something nearer says it ([_nearer]), and its title until the video's
+  /// own page gives one ([youtubeVideoSaid]).
   void listed(int podcast, List<YouTubeVideo> videos, {required int from, required bool numbered}) {
     final now = DateTime.now().millisecondsSinceEpoch;
     _db.execute('begin');
@@ -1249,7 +1258,7 @@ final class Library extends ChangeNotifier {
           published_at, published_within)
         values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         on conflict (podcast_id, guid) do update set
-          title = excluded.title, duration_ms = coalesce(excluded.duration_ms, duration_ms),
+          title = iif(page_titled, title, excluded.title), duration_ms = coalesce(excluded.duration_ms, duration_ms),
           number = excluded.number, place = excluded.place,
           published_at = iif($_nearer, excluded.published_at, published_at),
           published_within = iif($_nearer, excluded.published_within, published_within),
@@ -1303,7 +1312,8 @@ final class Library extends ChangeNotifier {
     _db.select('select count(*) as n from episodes where podcast_id = ? and place < $_unlisted', [podcast]).first['n'] as int;
 
   /// Stores the videos a YouTube playlist or channel lists now, as
-  /// [YouTubeVideo]s in its order, and returns the episodes new to it. The
+  /// [YouTubeVideo]s in its order, titled as listed now where no video's
+  /// own page has titled them, and returns the episodes new to it. The
   /// first listing ([dated] false) is the back catalogue, undated, in its
   /// order, and all but its first few count as
   /// played, as a feed's do, those looked at before following among them;
@@ -1353,6 +1363,13 @@ final class Library extends ChangeNotifier {
           podcast, 'yt:${v.id}', v.title, ...dated ? [now, null] : _published(v.published), v.seconds == null ? null : v.seconds! * 1000,
           url, v.id, !dated && i >= _newestCount ? 1 : 0, now, url, numbered ? i + 1 : null, dated ? null : i, v.channelId, v.channel,
         ]);
+        // Renamed on YouTube since, as far as a listing can say.
+        if (rows.isEmpty) {
+          _db.execute(
+            'update episodes set title = ?1 where podcast_id = ?2 and source_url = ?3 and title is not ?1 and not page_titled',
+            [v.title, podcast, url],
+          );
+        }
         // The stream it was when last looked at has ended.
         final ended = rows.isNotEmpty ? const <Row>[] : _db.select('''
           update episodes set live = null, starts_at = null, duration_ms = coalesce(?1, duration_ms), added_at = ?2,

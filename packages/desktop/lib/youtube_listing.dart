@@ -102,7 +102,7 @@ final class YouTubeListing extends ChangeNotifier {
       }
       var page = _page;
       if (page == null) _ids.clear();
-      final from = _ids.length;
+      final from = page == null ? 0 : shown;
       final videos = <Video>[];
       // Opening, the first page will do; scrolling on, something new.
       final had = _opened ? shown : -1;
@@ -111,7 +111,8 @@ final class YouTubeListing extends ChangeNotifier {
         if (_numbered && page == null && shown == 0) unawaited(_glance(session, token));
         page = page == null ? await session.firstPage(_source, token) : await session.nextPage(page, token);
         final fresh = [for (final v in page.videos) if (_ids.add(v.id)) v];
-        videos.addAll(fresh);
+        // One with no title isn't out, or is gone: it's none to show.
+        videos.addAll(fresh.where((v) => v.title != null));
         repeated = fresh.isEmpty ? repeated + 1 : 0;
       } while (from + videos.length <= had && page.more && repeated < _repeatedPages);
       _life.throwIfCancelled();
@@ -151,7 +152,7 @@ final class YouTubeListing extends ChangeNotifier {
   Future<bool> _glance(YouTube session, CancellationToken token) async {
     try {
       final seen = <String>{};
-      final videos = [for (final v in await session.firstVideos(_source, token)) if (seen.add(v.id)) v];
+      final videos = [for (final v in await session.firstVideos(_source, token)) if (v.title != null && seen.add(v.id)) v];
       if (_opened || error != null || videos.isEmpty || _followed || _life.isCancelled) return false;
       _library.listed(podcast, youtubeVideos(videos), from: 0, numbered: _numbered);
       shown = videos.length;

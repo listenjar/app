@@ -70,9 +70,12 @@ SourceRef sourceOf(YouTubeLink link) => SourceRef(switch (link.kind) {
   SourceKind.channel => SourceRefKind.channel,
 }, link.id, link.url);
 
+/// [videos] as the library keeps them, less those listed with no title:
+/// private, deleted or not out yet, they come once they have one.
 List<YouTubeVideo> youtubeVideos(List<Video> videos) => [
   for (final v in videos)
-    (id: v.id, title: v.title, seconds: v.durationSeconds, channelId: v.channelId, channel: v.channel, live: v.live, published: v.published),
+    if (v.title case final title?)
+      (id: v.id, title: title, seconds: v.durationSeconds, channelId: v.channelId, channel: v.channel, live: v.live, published: v.published),
 ];
 
 final class Podcasts extends ChangeNotifier {
@@ -616,14 +619,15 @@ final class Podcasts extends ChangeNotifier {
 
   /// Lists the videos of [link], a followed playlist, again, or a
   /// channel's newest uploads, and keeps the new ones in [podcast], less
-  /// what's still live and a channel's Shorts; the [first] time, all of them,
+  /// what's still live or has no title yet, and a channel's Shorts; the
+  /// [first] time, all of them,
   /// its back catalogue. A playlist [named] by YouTube takes its name, owner
   /// and picture from there.
   Future<void> _refreshYouTube(int podcast, YouTubeLink link, CancellationToken token, {required bool named, required bool first}) async {
     final session = await _youtube.session(token);
     final channel = link.kind == SourceKind.channel;
     final snapshot = await session.snapshot(sourceOf(link), token, pages: channel && !first ? 1 : null);
-    var listed = snapshot.videos;
+    var listed = [for (final v in snapshot.videos) if (v.title != null) v];
     if (channel) {
       final here = {for (final e in library.episodes(podcast)) ?e.videoId};
       final shorts = await session.shortsAmong(link.id, listed, known: here.contains, token: token);

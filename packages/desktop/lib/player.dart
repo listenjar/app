@@ -870,7 +870,7 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
     final session = await _youtube.session(token);
     final found = await traced(_log, 'details of $id', () => session.details(id, token), describe: (d) => '${d?.chapters.length} chapters');
     if (found == null) return kept ?? const [];
-    _library.fillVideoDetails(episode.id, description: found.description, publishedAt: found.publishedAt);
+    _library.fillVideoDetails(episode.id, title: found.title, description: found.description, publishedAt: found.publishedAt);
     _library.keepYouTubeChapters(id, found.chapters);
     return kept ?? found.chapters;
   }

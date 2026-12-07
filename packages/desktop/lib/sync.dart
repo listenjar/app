@@ -617,8 +617,9 @@ final class SyncEngine {
       : const <String>{};
     return [
       for (final video in snapshot.videos)
-        // Live, it comes once it has ended.
-        if (video.live == null && !shorts.contains(video.id) && wanted(video.id))
+        // Live, it comes once it has ended; with no title, once it's out:
+        // not a day after, as a skipped one would.
+        if (video.live == null && video.title != null && !shorts.contains(video.id) && wanted(video.id))
           (video: video, number: numbers[youTubeVideoUrl(video.id)], episodeId: null),
     ];
   }
@@ -708,7 +709,7 @@ final class SyncEngine {
     final video = addition.video;
     final url = youTubeVideoUrl(video.id);
     final key = _key(feed, url);
-    final progress = status.videos[url] = VideoSync(video.title);
+    final progress = status.videos[url] = VideoSync(video.title ?? video.id);
     void show(String stage, [int done = 0, int total = 0]) {
       progress
         ..stage = stage

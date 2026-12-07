@@ -378,7 +378,7 @@ final class Downloads {
     // offline.
     final (media, reason) = await session.media(id, channel: false, chapters: _library.youtubeChapters(id) == null, token: token);
     if (media == null) throw StateError(reason ?? 'YouTube won’t give this video’s audio');
-    _library.fillVideoDetails(episode.id, description: media.description, publishedAt: media.publishedAt);
+    _library.fillVideoDetails(episode.id, title: media.title, description: media.description, publishedAt: media.publishedAt);
     if (media.chapters case final found?) _library.keepYouTubeChapters(id, found);
     _library.setDownload(episode.id, DownloadState.downloading);
     final key = _youtubeKey(episode.id, video: false);
