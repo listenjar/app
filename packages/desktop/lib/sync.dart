@@ -84,6 +84,9 @@ const _skipMemory = Duration(hours: 24);
 /// network, doesn't hold the device's storage for longer.
 const _partialFor = Duration(hours: 24);
 
+/// The name of the folder the partial downloads go to (backups.dart: scratch).
+const cloudPartials = 'cloud';
+
 /// What the listener's plan doesn't allow: the feed waits until they change it.
 final class PlanLimit implements Exception {
   const PlanLimit(this.message, {this.storageFull = false});
@@ -382,7 +385,8 @@ final class SyncEngine {
     });
   }
 
-  Future<Journal> _openJournal() => _opening ??= _support().then(Journal.open).then((journal) => _journal = journal);
+  Future<Journal> _openJournal() =>
+    _opening ??= _support().then((support) => Journal.open(support, cloudPartials)).then((journal) => _journal = journal);
 
   Future<void> _pass() async {
     _running = true;

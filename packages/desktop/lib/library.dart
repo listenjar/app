@@ -469,6 +469,7 @@ final class Library extends ChangeNotifier {
     await support.create(recursive: true);
     final db = openDatabase('${support.path}/library.sqlite')
       ..execute('pragma journal_mode = wal')
+      ..execute('pragma journal_size_limit = $walBytes')
       ..execute('pragma foreign_keys = on');
     await migrate(db, 'library', support);
     return Library._(db, support);

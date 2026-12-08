@@ -53,17 +53,24 @@ final class Journal {
 
   final Database _db;
 
-  /// Where partial downloads live until they are uploaded.
+  /// Where partial downloads live until they are uploaded, or moved where
+  /// they play from: [scratch]'s folder for [name] (backups.dart).
   final Directory directory;
 
-  static Future<Journal> open(Directory support) async {
-    final directory = await unbacked(Directory('${support.path}/downloads'));
+  static Future<Journal> open(Directory support, String name) async {
+    final directory = await partials(support, name);
     final db = openDatabase('${support.path}/sync.sqlite')
       ..execute('pragma journal_mode = wal')
+      ..execute('pragma journal_size_limit = $walBytes')
       ..execute('pragma foreign_keys = on');
     await migrate(db, 'sync', support);
     return Journal._(db, directory);
   }
+
+  /// The folder of the partial downloads of the journal in [support] that
+  /// [name] stands for, and gone, those an earlier version kept in [support]:
+  /// at start too, so they go whether or not anything downloads.
+  static Future<Directory> partials(Directory support, String name) => scratch(Directory('${support.path}/downloads'), name);
 
   void close() => _db.close();
 

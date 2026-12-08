@@ -304,6 +304,7 @@ final class YouTubeJsUpdates {
     final dir = await _dir();
     await _writeAtomically(File('${dir.path}/${manifest.sha256}.js'), source);
     await _writeAtomically(File('${dir.path}/$_manifestFile'), signed);
+    await unbacked(dir);
     await for (final entry in dir.list()) {
       if (entry is File && entry.path.endsWith('.js') && !entry.path.endsWith('/${manifest.sha256}.js')) {
         await entry.delete().catchError((_) => entry);

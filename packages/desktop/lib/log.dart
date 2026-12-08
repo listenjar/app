@@ -156,6 +156,7 @@ Future<void> keepLog() async {
     _recent.forEach(_keepRecord);
     _keeping = true;
     if (Platform.isMacOS || Platform.isLinux) ProcessSignal.sigusr1.watch().listen((_) => _writeState());
+    unawaited(logSpace());
   } catch (e) {
     Logger('app').warning('No log is kept', e);
   }
@@ -165,7 +166,9 @@ Future<void> keepLog() async {
 var _keeping = false;
 
 void _openFile() {
-  final file = File('${_logs!.path}/listenjar.log').openSync(mode: FileMode.append);
+  final path = '${_logs!.path}/listenjar.log';
+  final file = File(path).openSync(mode: FileMode.append);
+  unbackedFile(path);
   _file = file;
   _fileLength = file.lengthSync();
 }

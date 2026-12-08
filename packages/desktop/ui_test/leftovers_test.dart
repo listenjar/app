@@ -3,11 +3,14 @@
 // nothing wrote to for a day, or a rewrite that a quit cut short left behind
 // is gone once the next sync starts; what is on its way stays. None of it,
 // nor the episodes kept to play offline, goes into the system's backups: on an
-// iPhone, iCloud backed up a gigabyte and a half of it.
+// iPhone, iCloud backed up a gigabyte and a half of it. The partial downloads
+// are in the system's caches, and those of earlier versions, in the support
+// folder, are gone.
 import 'dart:io';
 
 import 'package:desktop/links.dart' show youTubeVideoUrl;
 import 'package:desktop/settings_page.dart' show SettingsPane;
+import 'package:desktop/sync.dart' show cloudPartials;
 import 'package:desktop/transfer.dart' show Journal;
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
@@ -50,7 +53,11 @@ void main() => uiTest(
   },
   (ui) async {
     final support = await getApplicationSupportDirectory();
-    final journal = await Journal.open(support);
+    final before = File('${support.path}/downloads/${_feed.id}-from-before.part');
+    await before.create(recursive: true);
+    final journal = await Journal.open(support, cloudPartials);
+    expect(journal.directory.path, startsWith((await getApplicationCacheDirectory()).path));
+    expect(before.parent.existsSync(), isFalse);
     for (final key in [_goneFeed, _stale, _underway]) {
       journal.begin(key, 'audio');
       journal.file(key).writeAsBytesSync(List.filled(1000, 1));
@@ -79,7 +86,7 @@ void main() => uiTest(
 
     // The folder's own mark, which iCloud's backup reads as Time Machine
     // does: tmutil would say a temporary folder's are left out anyway.
-    for (final folder in ['downloads', 'episodes', 'offline']) {
+    for (final folder in ['episodes', 'offline']) {
       final mark = await Process.run('xattr', ['-p', 'com.apple.metadata:com_apple_backup_excludeItem', '${support.path}/$folder']);
       expect(mark.exitCode, 0, reason: '$folder: ${mark.stderr}');
     }

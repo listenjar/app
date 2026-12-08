@@ -26,6 +26,7 @@ import 'artwork.dart';
 import 'backend/api.dart';
 import 'net.dart';
 import 'sync.dart';
+import 'transfer.dart' show Journal;
 import 'uploads.dart';
 import 'youtube.dart';
 
@@ -40,6 +41,12 @@ final class Feeds extends ChangeNotifier {
   Feeds(this._account, this._youtube) {
     _account.addListener(_follow);
     _follow();
+    // Signed in or not (transfer.dart).
+    unawaited(
+      getApplicationSupportDirectory()
+        .then((support) => Journal.partials(support, cloudPartials))
+        .then((_) {}, onError: (Object e) => _log.warning('Couldn’t move the partial downloads', e)),
+    );
   }
 
   final Account _account;
@@ -136,6 +143,11 @@ final class Feeds extends ChangeNotifier {
       } on FileSystemException catch (e) {
         _log.warning('Couldn’t delete $name', e);
       }
+    }
+    try {
+      await (await Journal.partials(support, cloudPartials)).delete(recursive: true);
+    } on FileSystemException catch (e) {
+      _log.warning('Couldn’t delete the partial downloads', e);
     }
   }
 

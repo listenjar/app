@@ -82,6 +82,7 @@ final class Downloads {
     for (final folder in [_folder, _offline]) {
       await unbacked(Directory('${_library.directory.path}/$folder'));
     }
+    await transfer.Journal.partials(Directory('${_library.directory.path}/$_offline'), _offline);
     // A browser has no downloader under the app: every download runs here.
     if (!kIsWeb) {
       _updates = FileDownloader().updates.listen(_update);
@@ -142,6 +143,8 @@ final class Downloads {
   /// Downloads what [id] still lacks: its sound, then its picture if it's to
   /// have one.
   Future<void> _next(int id, {bool automatic = false}) async {
+    // What just landed in the folder is marked too (backups.dart).
+    await unbacked(Directory('${_library.directory.path}/$_folder'));
     final episode = _library.episode(id);
     if (episode == null) return;
     final picture = episode.downloadVideo && episode.videoPath == null && episode.videoDownloads;
@@ -310,7 +313,7 @@ final class Downloads {
   String _youtubeKey(int episode, {required bool video}) => 'episode-$episode${video ? _videoMark : ''}';
 
   Future<transfer.Journal> _openJournal() =>
-    _opening ??= transfer.Journal.open(Directory('${_library.directory.path}/$_offline')).then((journal) => _journal = journal);
+    _opening ??= transfer.Journal.open(Directory('${_library.directory.path}/$_offline'), _offline).then((journal) => _journal = journal);
 
   /// Runs [part] of [episode]'s download here in the app (from YouTube, or
   /// in a browser from its feed too), and then what's left of it. It goes
