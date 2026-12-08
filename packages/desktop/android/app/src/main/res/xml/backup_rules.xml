@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11 and older: Google's backup of the app leaves out what it can
+     fetch again (lib/backups.dart has the same list): episodes kept offline,
+     audio on its way to the listener's Cloud, partial downloads, the logs and
+     YouTube.js's updates. The library and the rest go in, well under the 25 MB
+     a backup may hold, past which nothing is backed up at all. -->
+<full-backup-content>
+    <exclude domain="file" path="episodes"/>
+    <exclude domain="file" path="downloads"/>
+    <exclude domain="file" path="offline"/>
+    <exclude domain="file" path="logs"/>
+    <exclude domain="file" path="youtubejs"/>
+</full-backup-content>

@@ -24,6 +24,8 @@ import 'package:logging/logging.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:youtubei/youtubei.dart' show Bundle;
 
+import 'backups.dart' if (dart.library.js_interop) 'backups_web.dart';
+
 final _log = Logger('youtube.bundle');
 
 const _repository = 'listenbox/YouTube.js';
@@ -141,7 +143,7 @@ final class YouTubeJsUpdates {
     if (_current?.manifest case final m?) 'release': {'tag': m.tag, 'sequence': m.sequence, 'commit': m.commit},
   };
 
-  Future<Directory> _dir() async => _directory ??= Directory('${(await getApplicationSupportDirectory()).path}/youtubejs');
+  Future<Directory> _dir() async => _directory ??= await unbacked(Directory('${(await getApplicationSupportDirectory()).path}/youtubejs'));
 
   int get _sequence => _current?.manifest.sequence ?? Bundle.sequence;
 
@@ -299,7 +301,7 @@ final class YouTubeJsUpdates {
   /// Writes the source under its digest before the manifest that names it,
   /// so a crash leaves either the old pair or the new one.
   Future<void> _store(ReleaseManifest manifest, Uint8List signed, Uint8List source) async {
-    final dir = await (await _dir()).create(recursive: true);
+    final dir = await _dir();
     await _writeAtomically(File('${dir.path}/${manifest.sha256}.js'), source);
     await _writeAtomically(File('${dir.path}/$_manifestFile'), signed);
     await for (final entry in dir.list()) {

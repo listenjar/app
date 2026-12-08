@@ -22,6 +22,7 @@ import 'package:background_downloader/background_downloader.dart';
 import 'package:cancellation_token/cancellation_token.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 
+import 'backups.dart' if (dart.library.js_interop) 'backups_web.dart';
 import 'faststart.dart';
 import 'library.dart';
 import 'log.dart';
@@ -41,6 +42,9 @@ const _tidyEvery = Duration(hours: 1);
 
 const _group = 'episodes';
 const _folder = 'episodes';
+
+/// Where YouTube's downloads, and a browser's, are until they're done.
+const _offline = 'offline';
 
 /// What its sound takes of a download with the picture, about.
 const _soundShare = 0.1;
@@ -75,6 +79,9 @@ final class Downloads {
 
   /// Picks up downloads the system finished or the app left running.
   Future<void> start() async {
+    for (final folder in [_folder, _offline]) {
+      await unbacked(Directory('${_library.directory.path}/$folder'));
+    }
     // A browser has no downloader under the app: every download runs here.
     if (!kIsWeb) {
       _updates = FileDownloader().updates.listen(_update);
@@ -226,9 +233,11 @@ final class Downloads {
 
   Future<void> _stop(PodcastEpisode episode) async {
     _youtubeRunning.remove(episode.id)?.cancel();
+    // Opened for it if need be: what an earlier run left is deleted too.
+    final journal = await _openJournal();
     for (final video in const [false, true]) {
       if (episode.youtubeId == null && !kIsWeb) await FileDownloader().cancelTaskWithId(_taskId(episode.id, video: video));
-      await _journal?.forget(_youtubeKey(episode.id, video: video));
+      await journal.forget(_youtubeKey(episode.id, video: video));
     }
   }
 
@@ -301,7 +310,7 @@ final class Downloads {
   String _youtubeKey(int episode, {required bool video}) => 'episode-$episode${video ? _videoMark : ''}';
 
   Future<transfer.Journal> _openJournal() =>
-    _opening ??= transfer.Journal.open(Directory('${_library.directory.path}/offline')).then((journal) => _journal = journal);
+    _opening ??= transfer.Journal.open(Directory('${_library.directory.path}/$_offline')).then((journal) => _journal = journal);
 
   /// Runs [part] of [episode]'s download here in the app (from YouTube, or
   /// in a browser from its feed too), and then what's left of it. It goes
@@ -315,7 +324,7 @@ final class Downloads {
     _youtubeRunning[episode.id] = token;
     try {
       final journal = await _openJournal();
-      await Directory('${_library.directory.path}/$_folder').create(recursive: true);
+      await unbacked(Directory('${_library.directory.path}/$_folder'));
       await part(episode, journal, _life.merge(token));
     } on CancelledException {
       // Deleted, or the app is closing; a restart resumes the latter.

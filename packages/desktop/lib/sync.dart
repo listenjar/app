@@ -79,6 +79,11 @@ const _retries = (Duration(seconds: 5), Duration(minutes: 15));
 /// A skipped video (private, removed, live) is asked about again after this.
 const _skipMemory = Duration(hours: 24);
 
+/// A partial download nothing wrote to for this long is deleted, and starts
+/// over if it's still wanted: one waiting for room in the Cloud, or for a
+/// network, doesn't hold the device's storage for longer.
+const _partialFor = Duration(hours: 24);
+
 /// What the listener's plan doesn't allow: the feed waits until they change it.
 final class PlanLimit implements Exception {
   const PlanLimit(this.message, {this.storageFull = false});
@@ -196,6 +201,9 @@ final class SyncEngine {
 
   List<Feed> _feeds = const [];
 
+  /// Whether [_feeds] is the listener's list yet.
+  bool _listed = false;
+
   /// The feeds a pass is syncing now, each with what stops it alone.
   final _syncing = <String, CancellationToken>{};
   final _status = <String, FeedSync>{};
@@ -230,6 +238,7 @@ final class SyncEngine {
   void updateFeeds(List<Feed> feeds, {bool sync = true}) {
     final before = {for (final f in _feeds) f.id};
     _feeds = feeds;
+    _listed = true;
     // A feed that left takes what was on its way there with it: an upload
     // landing after it would have nothing to belong to.
     _syncing.removeWhere((id, token) {
@@ -378,6 +387,7 @@ final class SyncEngine {
   Future<void> _pass() async {
     _running = true;
     try {
+      await _tidy();
       while ((_all || _some.isNotEmpty) && !_life.isCancelled) {
         final checked = <String, DateTime>{};
         await _round(checked);
@@ -390,6 +400,21 @@ final class SyncEngine {
         passed.complete();
       }
       _passed.clear();
+    }
+  }
+
+  /// Deletes what this device downloaded for feeds that aren't in the Cloud
+  /// any more, and what has waited too long ([_partialFor]), before a pass,
+  /// while nothing downloads. Otherwise an upload that failed or that the
+  /// plan refused, or a feed that left, keeps its audio here for good.
+  Future<void> _tidy() async {
+    if (!_listed) return;
+    final ids = {for (final f in _feeds) f.id};
+    try {
+      await (await _openJournal()).tidy((key) => ids.contains(_feedOf(key)), _partialFor);
+    } catch (e, stack) {
+      // The pass goes on all the same.
+      _log.warning('Couldn’t tidy the downloads', e, stack);
     }
   }
 
@@ -910,6 +935,9 @@ final class _Slots {
 
 /// What the journal remembers of the episode of [feed] made from [sourceUrl].
 String _key(Feed feed, String sourceUrl) => '${feed.id}/$sourceUrl';
+
+/// The id of the feed a [_key] is of.
+String _feedOf(String key) => key.split('/').first;
 
 String _clip(String text, int max) => text.length <= max ? text : text.substring(0, max);
 

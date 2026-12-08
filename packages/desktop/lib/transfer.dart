@@ -13,6 +13,7 @@ import 'package:crypto/crypto.dart';
 import 'db.dart';
 import 'package:youtubei/youtubei.dart' show InnertubeError;
 
+import 'backups.dart' if (dart.library.js_interop) 'backups_web.dart';
 import 'log.dart';
 import 'migrations.dart';
 import 'net.dart' as net;
@@ -56,7 +57,7 @@ final class Journal {
   final Directory directory;
 
   static Future<Journal> open(Directory support) async {
-    final directory = Directory('${support.path}/downloads')..createSync(recursive: true);
+    final directory = await unbacked(Directory('${support.path}/downloads'));
     final db = openDatabase('${support.path}/sync.sqlite')
       ..execute('pragma journal_mode = wal')
       ..execute('pragma foreign_keys = on');
@@ -89,6 +90,27 @@ final class Journal {
     _db.execute('delete from downloads where key = ?', [key]);
     final f = file(key);
     if (await f.exists()) await f.delete();
+  }
+
+  /// Forgets the downloads [keep] lets go of, and those nothing has written
+  /// to for [idle], with their files, and deletes the files no download owns,
+  /// such as a rewrite that a quit cut short: what nothing would resume stays
+  /// no longer. Only while none of them runs.
+  Future<void> tidy(bool Function(String key) keep, Duration idle) async {
+    final owned = <String>{};
+    for (final row in _db.select('select key from downloads')) {
+      final key = row['key'] as String;
+      final f = file(key);
+      final written = await f.exists() ? await f.lastModified() : null;
+      if (keep(key) && written != null && DateTime.now().difference(written) < idle) {
+        owned.add(f.path);
+      } else {
+        await forget(key);
+      }
+    }
+    await for (final entity in directory.list()) {
+      if (entity is File && !owned.contains(entity.path)) await entity.delete();
+    }
   }
 
   /// Why [key] was skipped, while that is recent enough to trust.

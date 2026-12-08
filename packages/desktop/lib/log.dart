@@ -75,6 +75,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:logging/logging.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'backups.dart' if (dart.library.js_interop) 'backups_web.dart';
 import 'os.dart';
 
 export 'package:logging/logging.dart' show Level, Logger;
@@ -148,8 +149,7 @@ const _stackLines = 8;
 /// main(): UI tests, which run the rest, keep none.
 Future<void> keepLog() async {
   try {
-    final logs = Directory('${(await getApplicationSupportDirectory()).path}/logs');
-    await logs.create(recursive: true);
+    final logs = await unbacked(Directory('${(await getApplicationSupportDirectory()).path}/logs'));
     _logs = logs;
     _openFile();
     Logger('app').info('Started on ${Platform.operatingSystem} ${Platform.operatingSystemVersion}, ${kReleaseMode ? 'release' : kProfileMode ? 'profile' : 'debug'}');

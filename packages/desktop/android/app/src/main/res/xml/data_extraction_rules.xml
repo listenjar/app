@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12 and newer: as backup_rules.xml, for the backup to Google's
+     cloud. A transfer to a new device by cable or Wi-Fi takes everything. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="episodes"/>
+        <exclude domain="file" path="downloads"/>
+        <exclude domain="file" path="offline"/>
+        <exclude domain="file" path="logs"/>
+        <exclude domain="file" path="youtubejs"/>
+    </cloud-backup>
+</data-extraction-rules>
