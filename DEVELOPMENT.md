@@ -265,11 +265,12 @@ they have, if that can carry it, or as the next release:
    Connect to process it, adds it to the external **Public** group and submits it to Beta App
    Review. Apple queues only a few builds for review, so older builds still waiting are expired
    first: only the newest waits. Anyone joins with the group's public link, up to 10,000 testers:
-   <https://testflight.apple.com/join/HHHDHV2a>; each build reaches them once Apple approves it,
-   and expires after 90 days. The internal **Internal** group, for App Store Connect users, gets
-   every build as soon as it's processed, with no review: add a team member to it in App Store
-   Connect's TestFlight tab. The GitHub release doesn't wait for the ios job. macOS stays on
-   the DMG above, one download link and Sparkle updates.
+   <https://testflight.apple.com/join/HHHDHV2a>; each build reaches them, and TestFlight tells
+   them of it, once Apple approves it, and expires after 90 days. The internal **Internal**
+   group, for App Store Connect users, gets every build as soon as it's processed, with no
+   review: add a team member to it in App Store Connect's TestFlight tab. The GitHub release
+   doesn't wait for the ios job. macOS stays on the DMG above, one download link and Sparkle
+   updates.
 5. The web job builds app.listenjar.com (`app:web`) and deploys it to the Cloudflare Pages project
    `listenjar-app` (`app:deploy-web`), from patches too: Shorebird has nothing to patch on the
    web, so each tag is a new build there, which a browser takes on its next visit. It waits for
@@ -278,13 +279,15 @@ they have, if that can carry it, or as the next release:
 A release's notes are the `Release-note:` trailers of the commits since the newest release published
 on GitHub before it (`node tool/release.ts notes`, which asks `gh`), written for listeners: a commit
 that changes what they see or do ends with one per change, and other commits carry none. A release
-cancelled before it was published leaves its notes to the next one. The GitHub release lists them,
-and TestFlight shows them as What to Test, where a build whose GitHub release was cancelled may have
-shown some of them already. Commit subjects are written for developers and never reach listeners.
+cancelled before it was published leaves its notes to the next one. The GitHub release lists them.
+TestFlight's What to Test lists the notes since the build its testers last got instead
+(`node tool/release.ts notes-since`), as they skip every build Apple didn't review. Commit
+subjects are written for developers and never reach listeners.
 
-TestFlight tells testers only of the first release published of a minor or major version: X.Y.0, or
-the next one when that was cancelled. Its What to Test lists the notes since the first release
-published of the version before (`node tool/release.ts minor-notes`).
+TestFlight tells testers of every build Apple approves. It gives an external group a build only by
+telling its testers: one approved without that waits at Approved, behind App Store Connect's Notify
+Testers, and reaches no one. As only the newest build waits for Beta App Review, that's as often as
+Apple approves one, not every release.
 
 Secrets live only in GitHub and, on a Mac, in `~/.secrets/listenjar`; never in this repo. On
 GitHub they are in the `desktop-release` environment, which only `v*` tags can use, so the

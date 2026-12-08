@@ -424,7 +424,8 @@ jobs:
 
   # Every release goes to TestFlight too, for iPhone and iPad: signed for the
   # App Store, added to the external "Public" group (its public link takes up
-  # to 10,000 testers) and submitted to Beta App Review (tool/testflight.ts).
+  # to 10,000 testers), set to tell them of it once approved and submitted to
+  # Beta App Review (tool/testflight.ts).
   # The GitHub release doesn't wait for it. It runs on the Xcode 27 image, as
   # App Store Connect takes only iOS 27 SDK builds from April 2027 (ITMS-90725).
   ios:
@@ -469,7 +470,7 @@ jobs:
       - name: Upload to TestFlight, add to the public group and submit for review
         if: needs.generate.outputs.patch != 'true'
         env:
-          # What to Test starts at the last published release (tool/release.ts).
+          # What to Test falls back to the release's own notes (tool/release.ts).
           GH_TOKEN: ${{ github.token }}
         run: node tool/testflight.ts "build/release/Listenjar-${{ needs.generate.outputs.version }}-ios.ipa"
       - name: Remove the keychain and credentials

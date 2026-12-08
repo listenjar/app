@@ -1,11 +1,11 @@
 // Sends a release's iOS build to TestFlight: uploads the .ipa that
 // tool/package-ios.sh exported, waits for App Store Connect to process it,
-// sets its What to Test to the release's notes (`tool/release.ts notes`), or on
-// the first release of a minor version to everything since the one that started
-// the last (`tool/release.ts minor-notes`), adds it to the external "Public"
-// group, whose public link takes up to 10,000 testers, and submits it to Beta
-// App Review, after which that group can install it. Each step it finds already
-// done it skips, so a rerun picks up where a failed one stopped.
+// sets its What to Test to the notes since the build the external "Public"
+// group's testers last got (`tool/release.ts notes-since`), has TestFlight tell
+// them of it, adds it to that group, whose public link takes up to 10,000
+// testers, and submits it to Beta App Review, once past which it reaches them.
+// Each step it finds already done it skips, so a rerun picks up where a failed
+// one stopped.
 //
 //   node tool/testflight.ts <ipa>
 //   node tool/testflight.ts reaches
@@ -89,18 +89,44 @@ if (ipa === "reaches") {
   process.exit()
 }
 
-// Every push to master is a release, several a day, so TestFlight would email
-// and push every tester (customers, and you) for each. Only a new minor or
-// major version tells them, with the first release of it to be published:
-// X.Y.0, started by raising the base in pubspec.yaml (tool/release-tag.sh), or
-// the next one when that was cancelled. Every other build still reaches
-// TestFlight and its automatic updates, silently.
-const minorNotes: string[] | null = node("minor-notes")
-const minor = minorNotes !== null
-const changes: string[] = minorNotes ?? node("notes")
+// TestFlight gives an external group a build only by telling its testers of it:
+// one Apple approved without that waits at Approved, behind App Store
+// Connect's Notify Testers, and reaches no one. So every build tells them once
+// approved. Apple reviews only the newest build (see the end), so that's about
+// as often as Apple approves one, not every release, and testers skip the
+// builds in between: What to Test lists everything since the one they last got.
+type Linked = Resource & { type: string; relationships?: Record<string, { data?: { id: string } | null }> }
+
+// The tag of the release the Public group's testers last got: the newest build
+// before this one that TestFlight gave them (IN_BETA_TESTING; one left at
+// BETA_APPROVED never reached them).
+async function lastTested(): Promise<string | undefined> {
+  const document = (await api("GET", `/v1/builds?filter[app]=${app.id}&filter[expired]=false&sort=-uploadedDate`
+    + `&fields[builds]=version,preReleaseVersion,buildBetaDetail&include=preReleaseVersion,buildBetaDetail`
+    + `&fields[preReleaseVersions]=version&fields[buildBetaDetails]=externalBuildState&limit=200`))! as { data: Linked[]; included?: Linked[] }
+  const included = new Map((document.included ?? []).map(each => [`${each.type}/${each.id}`, each.attributes]))
+  const linked = (each: Linked, name: string, type: string) => included.get(`${type}/${each.relationships?.[name]?.data?.id}`)
+  const [tested] = document.data
+    .filter(each => Number(each.attributes.version) < Number(build)
+      && linked(each, "buildBetaDetail", "buildBetaDetails")?.externalBuildState === "IN_BETA_TESTING")
+    .sort((a, b) => Number(b.attributes.version) - Number(a.attributes.version))
+  const testedVersion = tested && linked(tested, "preReleaseVersion", "preReleaseVersions")?.version
+  return testedVersion ? `v${testedVersion}` : undefined
+}
+
+// A lookup that fails costs What to Test some lines, never the release.
+let changes: string[]
+try {
+  const tested = await lastTested()
+  changes = tested ? node("notes-since", tested) : node("notes")
+  console.log(tested ? `What to Test lists what's new since ${tested}, which testers last got` : "No tester has a build yet: What to Test lists this release's notes")
+} catch (e) {
+  console.log(`Can't tell which build testers last got, so What to Test lists this release's notes: ${e}`)
+  changes = node("notes")
+}
 
 // TestFlight shows the version and build above What to Test, which takes 4,000
-// characters: a minor version's long list keeps its newest lines.
+// characters: a long list keeps its newest lines.
 const footer = "\n\nFound a bug or something confusing? Take a screenshot and send it as TestFlight feedback."
 const whatsNewOf = (lines: string[]) =>
   `${lines.length ? `What's new:\n${lines.map(change => `• ${change}`).join("\n")}` : "Fixes behind the scenes, nothing new to try."}${footer}`
@@ -140,13 +166,12 @@ if (localization) {
     relationships: { build: { data: { type: "builds", id: buildId } } } } })
 }
 
-const autoNotifyEnabled = minor
 await once404sClear(async () => {
   const details = (await api("GET", `/v1/builds/${buildId}/buildBetaDetail`))!.data as Resource
   await api("PATCH", `/v1/buildBetaDetails/${details.id}`,
-    { data: { type: "buildBetaDetails", id: details.id, attributes: { autoNotifyEnabled } } })
+    { data: { type: "buildBetaDetails", id: details.id, attributes: { autoNotifyEnabled: true } } })
 })
-console.log(autoNotifyEnabled ? `${version} starts a minor version: testers get told about it` : `${version} is a patch: testers aren't told about it`)
+console.log(`Testers get told of ${version} (${build}) once Apple approves it`)
 
 const external = (await list(`/v1/apps/${app.id}/betaGroups`))
   .find(each => each.attributes.name === group && each.attributes.isInternalGroup === false)

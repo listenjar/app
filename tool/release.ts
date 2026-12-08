@@ -27,14 +27,14 @@
 // newest release published on GitHub before it, so a release cancelled before
 // it was published leaves its notes to the next one; the GitHub release and
 // TestFlight's What to Test both show them. Commit subjects are written for
-// developers and never reach listeners. `minor-notes` is null but for the first
-// release published of a minor version, whose What to Test covers all of it
-// (testflight.ts). `notes`, `minor-notes` and `publish` ask `gh`, which takes
+// developers and never reach listeners. `notes-since` lists the notes since an
+// earlier release instead: TestFlight's What to Test starts at the build its
+// testers last got (testflight.ts). `notes` and `publish` ask `gh`, which takes
 // GH_TOKEN in Actions, what was published.
 //
 //   node tool/release.ts identity [tag]
 //   node tool/release.ts notes [tag]
-//   node tool/release.ts minor-notes [tag]
+//   node tool/release.ts notes-since <earlier tag> [tag]
 //   node tool/release.ts prepare <platform> <payload> <directory>
 //   node tool/release.ts verify <directory>
 //   node tool/release.ts publish <directory>
@@ -136,23 +136,11 @@ function releaseNotes(release: Release): string[] {
   return notesSince(previous, release)
 }
 
-const minorOf = (tag: string) => tag.split(".", 2).join(".")
-
 /**
- * What changed for listeners in the minor (or major) version [release] starts:
- * its notes since the release that started the previous one. Null when a
- * release of this minor version was published before. Usually X.Y.0 starts it,
- * or the next patch when X.Y.0 was cancelled.
+ * What changed for listeners in [release] since the earlier release [tag],
+ * however many releases ago: each note once.
  */
-function minorNotes(release: Release): string[] | null {
-  let start: string | undefined
-  for (const tag of publishedBefore(release)) {
-    if (minorOf(tag) === minorOf(release.tag)) return null
-    if (start && minorOf(tag) !== minorOf(start)) break
-    start = tag
-  }
-  return [...new Set(notesSince(start, release))]
-}
+const notesSinceRelease = (tag: string, release: Release): string[] => [...new Set(notesSince(tag, release))]
 
 const assetName = (release: Release, platform: Platform) =>
   `Listenjar-${release.version}-${platform}${platforms[platform].suffix}`
@@ -395,8 +383,8 @@ if (command === "identity") {
   }
 } else if (command === "notes") {
   console.log(JSON.stringify(releaseNotes(await identity(args[0]))))
-} else if (command === "minor-notes") {
-  console.log(JSON.stringify(minorNotes(await identity(args[0]))))
+} else if (command === "notes-since" && args.length >= 1) {
+  console.log(JSON.stringify(notesSinceRelease(args[0], await identity(args[1]))))
 } else if (command === "prepare" && args.length === 3) {
   await prepare(args[0], args[1], args[2])
 } else if (command === "verify" && args.length === 1) {
@@ -404,5 +392,5 @@ if (command === "identity") {
 } else if (command === "publish" && args.length === 1) {
   await publish(args[0])
 } else {
-  throw new Error("Usage: release.ts identity [tag] | notes [tag] | minor-notes [tag] | prepare PLATFORM PAYLOAD DIRECTORY | verify DIRECTORY | publish DIRECTORY")
+  throw new Error("Usage: release.ts identity [tag] | notes [tag] | notes-since TAG [tag] | prepare PLATFORM PAYLOAD DIRECTORY | verify DIRECTORY | publish DIRECTORY")
 }
