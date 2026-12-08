@@ -114,10 +114,10 @@ T? _withUrl<T>(String path, bool folder, T Function(_Ref url) use) => using((are
 Future<void> logSpace() async {
   if (!_apple) return;
   try {
-    final home = Platform.environment['HOME'];
-    if (home == null) return;
+    // The app's own: in the sandbox, Library's parent.
+    final home = (await getLibraryDirectory()).parent.path;
     final support = (await getApplicationSupportDirectory()).path;
-    final lines = await Isolate.run(() => _space(home, support));
+    final lines = await Isolate.run(() => _space(home, support)).timeout(const Duration(minutes: 1));
     lines.forEach(_log.info);
   } catch (e, stack) {
     _log.warning('Couldn’t measure the app’s files', e, stack);
