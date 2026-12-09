@@ -3,6 +3,7 @@
 // it opens. Now Playing holds the cover, or the video (watch_view.dart), the scrubber, skip and play, the
 // speed, the sleep timer, Up Next, a video's chapters and the show notes.
 import 'dart:async';
+import 'dart:math' show max, min;
 
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
@@ -684,42 +685,91 @@ final class NowPlaying extends StatelessWidget {
   /// where it selects text.
   static Widget _mouseGrip(Widget child) => _grip(child, devices: const {PointerDeviceKind.mouse});
 
-  // The top bar is the page's handle, for any pointer, and holds what's done
-  // to the episode rather than to its sound: keep it, share it, Up Next, more.
-  Widget _topBar(BuildContext context, Services s, PodcastEpisode e, {bool tabs = false}) => _grip(
+  // The top bar is the page's handle, for any pointer. Video and Audio sit in
+  // its middle, for an episode with a picture; at its end, what's done to the
+  // episode rather than to its sound: keep it, Up Next, share it, more. As
+  // many of those as the width leaves room for, giving way from the end into
+  // More; the tabs drop their labels only when More itself wouldn't fit.
+  Widget _topBar(BuildContext context, Services s, PodcastEpisode e) => _grip(
     Padding(
-    padding: const EdgeInsets.fromLTRB(8, 4, 8, 0),
-    child: Stack(alignment: Alignment.center, children: [
-    Row(children: [
-      IconButton(
-        tooltip: 'Close (Esc)',
-        onPressed: () => Navigator.of(context).maybePop(),
-        style: IconButton.styleFrom(foregroundColor: brand.snow, hoverColor: brand.inkTile),
-        icon: const GlyphIcon(Glyphs.chevronDown, size: 30),
+      padding: const EdgeInsets.fromLTRB(4, 4, 4, 0),
+      child: ListenableBuilder(
+        listenable: Listenable.merge([s.account, s.feeds]),
+        builder: (context, _) => LayoutBuilder(builder: (context, box) => _barRow(context, s, e, box.maxWidth)),
       ),
-      const Spacer(),
-      if (e.youtubeId != null) _AddVideoButton(episode: e),
-      _UpNextButton(library: s.library),
-      if (episodeUrl(e) case final url?)
-        Builder(
-          builder: (context) => IconButton(
-            tooltip: e.youtubeId == null ? 'Share' : 'Share YouTube link',
-            onPressed: () => unawaited(shareLink(context, url, title: e.title)),
-            style: IconButton.styleFrom(foregroundColor: brand.snow, hoverColor: brand.inkTile),
-            icon: GlyphIcon(Glyphs.share, size: 22),
-          ),
-        ),
-      EpisodeMenu(episode: e, showLink: true, tone: MenuTone.ink),
-    ]),
-    if (tabs && s.player.canWatch(e)) _tabs(s, e),
-    ]),
     ),
   );
 
-  Widget _tabs(Services s, PodcastEpisode e) => WatchTabs(
-    watching: s.player.watches(e),
-    onChanged: (watch) => unawaited(s.player.setWatch(e, watch)),
-  );
+  Widget _barRow(BuildContext context, Services s, PodcastEpisode e, double width) {
+    const close = 48.0;
+    const more = 48.0;
+    const gap = 8.0;
+    final tabs = s.player.canWatch(e);
+    final queued = s.library.queue.length;
+    final actions = <({double width, Widget button, List<Widget> folded})>[
+      if (e.youtubeId != null)
+        (width: _barButtonSize, button: _AddVideoButton(episode: e), folded: _keepEntries(context, e)),
+      (
+        width: _barButtonWidth(context, count: queued == 0 ? null : '$queued'),
+        button: _UpNextButton(library: s.library),
+        folded: [
+          MenuEntry('Up Next', icon: Glyphs.queue, count: queued == 0 ? null : '$queued', onPressed: () => _showUpNext(context, s.library)),
+        ],
+      ),
+      // More shares it too.
+      if (episodeUrl(e) case final url?)
+        (
+          width: _barButtonSize,
+          button: Builder(
+            builder: (context) => _barButton(
+              context,
+              icon: Glyphs.share,
+              iconSize: 22,
+              tip: e.youtubeId == null ? 'Share' : 'Share YouTube link',
+              onTap: () => unawaited(shareLink(context, url, title: e.title)),
+            ),
+          ),
+          folded: const <Widget>[],
+        ),
+    ];
+    // The room at the end: past the tabs, which stay in the middle.
+    double room(double tabsWidth) => tabs ? width / 2 - tabsWidth / 2 - gap : width - close - gap;
+    final labels = !tabs || room(WatchTabs.width(context)) >= more;
+    var left = room(tabs ? WatchTabs.width(context, labels: labels) : 0) - more;
+    var shown = 0;
+    for (final action in actions) {
+      if (action.width > left) break;
+      left -= action.width;
+      shown++;
+    }
+    return SizedBox(
+      height: 48,
+      child: Stack(alignment: Alignment.center, children: [
+        Row(children: [
+          IconButton(
+            tooltip: 'Close (Esc)',
+            onPressed: () => Navigator.of(context).maybePop(),
+            style: IconButton.styleFrom(foregroundColor: brand.snow, hoverColor: brand.inkTile),
+            icon: const GlyphIcon(Glyphs.chevronDown, size: 30),
+          ),
+          const Spacer(),
+          for (final action in actions.take(shown)) action.button,
+          EpisodeMenu(
+            episode: e,
+            showLink: true,
+            tone: MenuTone.ink,
+            leading: [for (final action in actions.skip(shown)) ...action.folded],
+          ),
+        ]),
+        if (tabs)
+          WatchTabs(
+            watching: s.player.watches(e),
+            labels: labels,
+            onChanged: (watch) => unawaited(s.player.setWatch(e, watch)),
+          ),
+      ]),
+    );
+  }
 
   /// The title and the show, flush left like the rows they came from.
   Widget _identity(BuildContext context, PodcastEpisode e) {
@@ -773,58 +823,107 @@ final class NowPlaying extends StatelessWidget {
     ]);
   }
 
-  /// The shape of the video, on its tab; else of the cover: square, or a
-  /// video's 16:9 frame.
-  double _aspect(Services s, PodcastEpisode e) => s.watch.offered ? s.watch.aspect : e.widescreen ? 16 / 9 : 1;
+  /// The frame's shape, the same on either tab so that switching never moves
+  /// the page: a video's 16:9 for an episode with one, else the cover's own,
+  /// square or a YouTube thumbnail's 16:9.
+  double _aspect(Services s, PodcastEpisode e) => s.player.canWatch(e) || e.widescreen ? 16 / 9 : 1;
 
-  /// The cover, [width] wide, or the video on its tab.
+  /// The frame, [width] wide: the video on its tab, else the cover, with the
+  /// cover's corners and shadow. Whatever is in it shows whole, never
+  /// cropped: a square cover in a video's frame is as tall as the frame, and
+  /// a picture of another shape sits in it on black.
   Widget _cover(Services s, PodcastEpisode e, double width) {
     final height = width / _aspect(s, e);
-    Widget art(double radius) => Artwork(url: e.cover, fallbackUrl: e.coverFallback, title: e.podcastTitle, size: width, height: height, radius: radius);
-    if (!s.watch.offered) return art(24);
-    return SizedBox(width: width, height: height, child: WatchFrame(cover: art(0)));
+    final square = !e.widescreen;
+    Widget art(double radius) => Artwork(
+      url: e.cover,
+      fallbackUrl: e.coverFallback,
+      title: e.podcastTitle,
+      size: square ? height : width,
+      height: height,
+      radius: radius,
+    );
+    Widget lifted(Widget child) => DecoratedBox(
+      decoration: BoxDecoration(borderRadius: BorderRadius.circular(24), boxShadow: const [brand.shadowFloat]),
+      child: child,
+    );
+    return SizedBox(
+      width: width,
+      height: height,
+      child: s.watch.offered
+        ? lifted(WatchFrame(radius: 24, cover: square ? ColoredBox(color: const Color(0xFF000000), child: Center(child: art(0))) : art(0)))
+        : Center(child: lifted(art(24))),
+    );
   }
 
   Widget _notes(BuildContext context, Services s, PodcastEpisode e) => ShowNotes(html: s.library.description(e.id), episode: e, onInk: true);
+
+  /// The title in the pinned strip: the same words as the page's, two lines
+  /// while the text size leaves room for them.
+  Widget _stripTitle(BuildContext context, PodcastEpisode e) {
+    final text = Theme.of(context).textTheme;
+    final big = MediaQuery.textScalerOf(context).scale(15) > 17;
+    return MediaQuery.withClampedTextScaling(
+      maxScaleFactor: 1.35,
+      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(
+          e.title,
+          maxLines: big ? 1 : 2,
+          overflow: TextOverflow.ellipsis,
+          style: text.titleSmall!.copyWith(color: brand.snow, fontSize: 15, fontWeight: FontWeight.w700, height: 1.2, letterSpacing: -0.3),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          e.from,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: text.bodySmall!.copyWith(color: brand.accentLight, fontSize: 13, fontWeight: FontWeight.w600, height: 1.3),
+        ),
+      ]),
+    );
+  }
 
   /// Roughly what the title, the scrubber and the controls take under the
   /// cover, so a short window shrinks the cover before pushing them off.
   static const _underCover = 250.0;
 
   Widget _narrow(BuildContext context, Services s, PodcastEpisode e, BoxConstraints box, EdgeInsets inset) {
-    // The cover as wide as the page, but no taller than what the player
+    // The frame as wide as the page, but no taller than what the player
     // leaves of the window, so the controls stay in the first screenful.
-    final tabs = s.player.canWatch(e);
-    final tallest = (box.maxHeight - inset.vertical - 56 - _underCover - (tabs ? 60 : 0)).clamp(120.0, s.watch.offered ? 640.0 : 420.0);
     final aspect = _aspect(s, e);
-    final cover = (box.maxWidth - inset.horizontal - 48).clamp(0.0, tallest * aspect).clamp(160.0, double.infinity).toDouble();
+    final tallest = (box.maxHeight - inset.vertical - _Stage.barHeight - _Stage.above - _underCover).clamp(120.0, aspect > 1 ? 640.0 : 420.0);
+    final width = (box.maxWidth - inset.horizontal - 48).clamp(0.0, tallest * aspect).clamp(160.0, double.infinity).toDouble();
+    final heading = Theme.of(context).textTheme.titleLarge!.copyWith(color: brand.snow);
     return CustomScrollView(physics: _physics(context), slivers: [
-      SliverPersistentHeader(pinned: true, delegate: _PinnedBar(inset: inset, bar: _topBar(context, s, e))),
+      SliverPersistentHeader(
+        pinned: true,
+        delegate: _Stage(
+          inset: inset,
+          page: box.maxWidth,
+          bar: _topBar(context, s, e),
+          frame: _mouseGrip(_cover(s, e, width)),
+          size: Size(width, width / aspect),
+          title: _stripTitle(context, e),
+          play: InkPlay(player: s.player, size: 44),
+        ),
+      ),
       SliverPadding(
-        padding: inset.copyWith(top: 0) + const EdgeInsets.fromLTRB(24, 8, 24, 40),
+        padding: inset.copyWith(top: 0) + const EdgeInsets.fromLTRB(24, 16, 24, 40),
         sliver: SliverList.list(children: [
           _mouseGrip(Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            if (tabs) ...[Center(child: _tabs(s, e)), const SizedBox(height: 16)],
-            Center(
-              child: DecoratedBox(
-                decoration: BoxDecoration(borderRadius: BorderRadius.circular(24), boxShadow: const [brand.shadowFloat]),
-                child: _cover(s, e, cover),
-              ),
-            ),
-            const SizedBox(height: 24),
             _identity(context, e),
             const SizedBox(height: 12),
             _controls(context, s),
           ])),
           if (s.player.chapters case final chapters when chapters.isNotEmpty) ...[
-            const SizedBox(height: 28),
-            Text('Chapters', style: Theme.of(context).textTheme.titleLarge!.copyWith(color: brand.snow)),
-            const SizedBox(height: 8),
+            const SizedBox(height: 20),
+            Text('Chapters', style: heading),
+            const SizedBox(height: 4),
             _ChapterList(player: s.player, chapters: chapters),
           ],
-          const SizedBox(height: 32),
-          Text('Show notes', style: Theme.of(context).textTheme.titleLarge!.copyWith(color: brand.snow)),
-          const SizedBox(height: 12),
+          const SizedBox(height: 24),
+          Text('Show notes', style: heading),
+          const SizedBox(height: 8),
           _notes(context, s, e),
         ]),
       ),
@@ -832,10 +931,11 @@ final class NowPlaying extends StatelessWidget {
   }
 
   Widget _wide(BuildContext context, Services s, PodcastEpisode e, BoxConstraints box) {
-    final video = s.watch.offered;
+    // Laid out for the episode, not the tab, so switching never moves it.
+    final video = s.player.canWatch(e);
     final aspect = _aspect(s, e);
     return Column(children: [
-      _topBar(context, s, e, tabs: true),
+      _topBar(context, s, e),
       Expanded(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(56, 8, 56, 0),
@@ -854,12 +954,7 @@ final class NowPlaying extends StatelessWidget {
                       child: _mouseGrip(ConstrainedBox(
                         constraints: BoxConstraints(minHeight: column.maxHeight),
                         child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                          Center(
-                            child: DecoratedBox(
-                              decoration: BoxDecoration(borderRadius: BorderRadius.circular(24), boxShadow: const [brand.shadowFloat]),
-                              child: _cover(s, e, (cover * aspect).clamp(0, column.maxWidth).toDouble()),
-                            ),
-                          ),
+                          Center(child: _cover(s, e, (cover * aspect).clamp(0, column.maxWidth).toDouble())),
                           const SizedBox(height: 24),
                           _identity(context, e),
                           const SizedBox(height: 12),
@@ -889,41 +984,133 @@ final class NowPlaying extends StatelessWidget {
   }
 }
 
-/// A narrow page's top bar, pinned over it: bare over ink, it turns to glass
-/// as the content passes under it (DESIGN.md "Now Playing"). Pinned in the
-/// scroll view rather than laid over it, so what's scrolled into view, by the
-/// keyboard or a screen reader, stops below it.
-final class _PinnedBar extends SliverPersistentHeaderDelegate {
-  const _PinnedBar({required this.inset, required this.bar});
+/// A narrow page's top: the bar, and under it the frame, the picture or the
+/// cover. The page pushed up shrinks the frame with the finger into a strip
+/// under the bar, beside the title and play, so the picture stays in view
+/// through the chapters and the notes; pulled down, it grows back (DESIGN.md
+/// "Now Playing"). Bare over ink, it turns to glass once the page passes
+/// under it. Pinned in the scroll view rather than laid over it, so what's
+/// scrolled into view, by the keyboard or a screen reader, stops below it.
+final class _Stage extends SliverPersistentHeaderDelegate {
+  const _Stage({
+    required this.inset,
+    required this.page,
+    required this.bar,
+    required this.frame,
+    required this.size,
+    required this.title,
+    required this.play,
+  });
   final EdgeInsets inset;
+
+  /// The page's width.
+  final double page;
   final Widget bar;
 
-  /// How far the content scrolls before it's under the bar's icons, where
-  /// the glass has to be whole.
+  /// The frame, laid out at [size] and only ever scaled from it, so neither
+  /// the picture nor the cover is asked for again at each step.
+  final Widget frame;
+  final Size size;
+  final Widget title;
+  final Widget play;
+
+  static const barHeight = 52.0;
+  static const above = 4.0;
+  static const _side = 24.0;
+
+  /// The frame's height in the strip, and the room under the strip.
+  static const _strip = 64.0;
+  static const _below = 12.0;
+
+  /// How far the page passes under the strip before the glass is whole.
   static const _travel = 20.0;
 
-  @override
-  double get minExtent => inset.top + 52;
-  @override
-  double get maxExtent => minExtent;
+  double get _top => inset.top + barHeight + above;
+  double get _shrunk => min(size.height, _strip);
 
   @override
-  bool shouldRebuild(_PinnedBar old) => inset != old.inset || bar != old.bar;
+  double get maxExtent => _top + size.height;
+  @override
+  double get minExtent => min(maxExtent, _top + _shrunk + _below);
 
-  // Content is under the bar wherever the page isn't at its top, so the
-  // glass goes only with the finger's last pixels there.
+  @override
+  bool shouldRebuild(_Stage old) => true;
+
   @override
   Widget build(BuildContext context, double shrinkOffset, bool overlapsContent) {
-    final fold = (shrinkOffset / _travel).clamp(0.0, 1.0);
-    return Stack(fit: StackFit.expand, children: [
-      if (fold == 0)
-        const SizedBox.shrink()
-      else
-        Glass(
-          tint: brand.glassDark.withValues(alpha: brand.glassDark.a * fold),
-          bottom: BorderSide(color: brand.inkLine.withValues(alpha: brand.inkLine.a * ((fold - 0.75) * 4).clamp(0, 1))),
+    final fold = maxExtent - minExtent;
+    final t = fold <= 0 ? 1.0 : (shrinkOffset / fold).clamp(0.0, 1.0);
+    // How far the page has gone under the strip: the glass comes with its
+    // first pixels, and the strip's title as the page's own passes under.
+    final under = shrinkOffset - fold;
+    final glass = (under / _travel).clamp(0.0, 1.0);
+    final named = ((under - 16) / 48).clamp(0.0, 1.0);
+    final start = inset.left + _side;
+    final centred = start + (page - inset.horizontal - 2 * _side - size.width) / 2;
+    final thumb = size.width * _shrunk / size.height;
+    final still = MediaQuery.disableAnimationsOf(context);
+    void up() {
+      final position = Scrollable.of(context).position;
+      still ? position.jumpTo(0) : unawaited(position.animateTo(0, duration: brand.flightSpeed, curve: brand.easeOutExpo));
+    }
+
+    return Stack(clipBehavior: Clip.none, children: [
+      if (glass > 0)
+        Positioned.fill(
+          child: Glass(
+            tint: brand.glassDark.withValues(alpha: brand.glassDark.a * glass),
+            bottom: BorderSide(color: brand.inkLine.withValues(alpha: brand.inkLine.a * ((glass - 0.75) * 4).clamp(0, 1))),
+          ),
         ),
-      Padding(padding: inset.copyWith(bottom: 0), child: bar),
+      Positioned(
+        left: centred + (start - centred) * t,
+        top: _top,
+        width: size.width,
+        height: size.height,
+        child: Transform.scale(
+          scale: 1 - (1 - _shrunk / size.height) * t,
+          alignment: Alignment.topLeft,
+          child: IgnorePointer(ignoring: t > 0, child: frame),
+        ),
+      ),
+      // Shrunk, the frame and the title take the page back to the top.
+      if (t > 0)
+        Positioned(
+          left: start,
+          top: _top,
+          right: inset.right + 16 + 44 + 8,
+          height: _shrunk,
+          child: Tooltip(
+            message: 'Back to the top',
+            child: Semantics(
+              button: true,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: up,
+                child: Padding(
+                  padding: EdgeInsets.only(left: thumb + 12),
+                  child: ExcludeSemantics(
+                    excluding: named == 0,
+                    child: Opacity(opacity: named, child: Align(alignment: Alignment.centerLeft, child: title)),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      if (named > 0)
+        Positioned(
+          right: inset.right + 16,
+          top: _top + (_shrunk - 44) / 2,
+          child: Opacity(opacity: named, child: play),
+        ),
+      Positioned(
+        left: 0,
+        right: 0,
+        top: 0,
+        height: inset.top + barHeight,
+        child: Padding(padding: inset.copyWith(bottom: 0), child: bar),
+      ),
     ]);
   }
 }
@@ -1364,10 +1551,10 @@ Widget _sideControl(BuildContext context, {required Widget child, String? captio
 
 /// A button in Now Playing's top bar: an icon, with a [count] after it when
 /// there is one, or a spinner while [busy].
-Widget _barButton(BuildContext context, {required Glyph icon, required String tip, String? count, bool busy = false, required VoidCallback onTap}) {
+Widget _barButton(BuildContext context, {required Glyph icon, required String tip, String? count, bool busy = false, double iconSize = 24, required VoidCallback onTap}) {
   final glyph = busy
     ? const SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2, color: brand.snow))
-    : GlyphIcon(icon, size: 24);
+    : GlyphIcon(icon, size: iconSize);
   return Tooltip(
     message: tip,
     child: Semantics(
@@ -1378,15 +1565,35 @@ Widget _barButton(BuildContext context, {required Glyph icon, required String ti
         onPressed: onTap,
         style: TextButton.styleFrom(
           foregroundColor: brand.snow,
-          minimumSize: const Size(44, 44),
-          padding: EdgeInsets.symmetric(horizontal: count == null ? 0 : 10),
+          minimumSize: const Size(_barButtonSize, _barButtonSize),
+          padding: EdgeInsets.symmetric(horizontal: count == null ? 0 : _barButtonPad),
           shape: count == null ? const CircleBorder() : const StadiumBorder(),
-          textStyle: Theme.of(context).textTheme.labelLarge!.copyWith(fontSize: 14, fontFeatures: const [FontFeature.tabularFigures()]),
+          textStyle: _barCount(context),
         ),
         child: count == null ? glyph : Row(mainAxisSize: MainAxisSize.min, children: [glyph, const SizedBox(width: 4), Text(count)]),
       ),
     ),
   );
+}
+
+const _barButtonSize = 44.0;
+const _barButtonPad = 10.0;
+
+TextStyle _barCount(BuildContext context) =>
+  Theme.of(context).textTheme.labelLarge!.copyWith(fontSize: 14, fontFeatures: const [FontFeature.tabularFigures()]);
+
+/// How wide [_barButton] draws, with [count] or without.
+double _barButtonWidth(BuildContext context, {String? count}) {
+  if (count == null) return _barButtonSize;
+  final painter = TextPainter(
+    text: TextSpan(text: count, style: _barCount(context)),
+    textDirection: TextDirection.ltr,
+    textScaler: MediaQuery.textScalerOf(context),
+    maxLines: 1,
+  )..layout();
+  final width = painter.width;
+  painter.dispose();
+  return max(_barButtonSize, (2 * _barButtonPad + 24 + 4 + width).ceilToDouble());
 }
 
 final class SpeedButton extends StatelessWidget {
@@ -1506,132 +1713,127 @@ final class _UpNextButton extends StatelessWidget {
       icon: Glyphs.queue,
       tip: count == 0 ? 'Up Next' : 'Up Next · $count',
       count: count == 0 ? null : '$count',
-      onTap: () => showSheet(
-        context,
-        maxWidth: 720,
-        (context) => ListenableBuilder(
-          listenable: library,
-          builder: (context, _) {
-            final empty = library.queue.isEmpty;
-            final end = MediaQuery.paddingOf(context).bottom;
-            final header = Padding(
-              padding: const EdgeInsets.fromLTRB(28, 0, 16, 4),
-              child: Row(children: [
-                Text('Up Next', style: Theme.of(context).textTheme.titleLarge),
-                const Spacer(),
-                if (!empty)
-                  TextButton(
-                    style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm),
-                    onPressed: library.clearQueue,
-                    child: const Text('Clear'),
-                  ),
-              ]),
-            );
-            // Empty, the sheet is only as tall as what it says.
-            if (empty) {
-              return Column(mainAxisSize: MainAxisSize.min, children: [
-                header,
-                UpNextList(padding: EdgeInsets.fromLTRB(16, 0, 16, 28 + end)),
-              ]);
-            }
-            return FractionallySizedBox(
-              heightFactor: 0.75,
-              child: Column(children: [
-                header,
-                Expanded(child: UpNextList(padding: EdgeInsets.fromLTRB(16, 0, 16, 24 + end))),
-              ]),
-            );
-          },
-        ),
-      ),
+      onTap: () => _showUpNext(context, library),
     );
   }
 }
 
+/// Up Next in a sheet over Now Playing, from its button or from More.
+void _showUpNext(BuildContext context, Library library) => unawaited(showSheet(
+  context,
+  maxWidth: 720,
+  (context) => ListenableBuilder(
+    listenable: library,
+    builder: (context, _) {
+      final empty = library.queue.isEmpty;
+      final end = MediaQuery.paddingOf(context).bottom;
+      final header = Padding(
+        padding: const EdgeInsets.fromLTRB(28, 0, 16, 4),
+        child: Row(children: [
+          Text('Up Next', style: Theme.of(context).textTheme.titleLarge),
+          const Spacer(),
+          if (!empty)
+            TextButton(
+              style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm),
+              onPressed: library.clearQueue,
+              child: const Text('Clear'),
+            ),
+        ]),
+      );
+      // Empty, the sheet is only as tall as what it says.
+      if (empty) {
+        return Column(mainAxisSize: MainAxisSize.min, children: [
+          header,
+          UpNextList(padding: EdgeInsets.fromLTRB(16, 0, 16, 28 + end)),
+        ]);
+      }
+      return FractionallySizedBox(
+        heightFactor: 0.75,
+        child: Column(children: [
+          header,
+          Expanded(child: UpNextList(padding: EdgeInsets.fromLTRB(16, 0, 16, 24 + end))),
+        ]),
+      );
+    },
+  ),
+));
+
 /// Where a YouTube video that's playing can stay: in the library, free and
 /// on this device; or as an episode of one of the listener's own podcasts,
-/// on this device or in Listenjar Cloud.
-final class _AddVideoButton extends StatefulWidget {
+/// on this device or in Listenjar Cloud. In the bar, or in More when the bar
+/// has no room for it.
+final class _AddVideoButton extends StatelessWidget {
   const _AddVideoButton({required this.episode});
   final PodcastEpisode episode;
 
   @override
-  State<_AddVideoButton> createState() => _AddVideoButtonState();
-}
-
-final class _AddVideoButtonState extends State<_AddVideoButton> {
-  bool _busy = false;
-
-  Future<void> _run(Future<void> Function(BuildContext context) action) async {
-    if (_busy) return;
-    setState(() => _busy = true);
-    try {
-      await action(context);
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  @override
   Widget build(BuildContext context) {
     final s = Services.of(context);
-    final e = widget.episode;
-    final url = 'https://www.youtube.com/watch?v=${e.youtubeId}';
     return ListenableBuilder(
-      listenable: Listenable.merge([s.library, s.account, s.feeds]),
+      listenable: Listenable.merge([_keeping, s.library, s.account, s.feeds]),
       builder: (context, _) {
-        final show = s.library.podcast(e.podcastId);
-        final kept = show?.followed ?? false;
-        final ofFeed = show?.kind == PodcastKind.youtubeFeed;
-        final user = s.account.user;
-        final planned = user != null && user.plan != Plan.free;
+        final kept = s.library.podcast(episode.podcastId)?.followed ?? false;
+        final busy = _keeping.value;
         return Dropdown(
-        tone: MenuTone.ink,
-        items: [
-          MenuEntry(
-            kept ? 'In your Library' : ofFeed ? 'Follow “${show!.title}”' : 'Add to Library',
-            icon: Glyphs.save,
-            checked: kept ? true : null,
-            onPressed: kept || show == null
-              ? null
-              : ofFeed
-              ? () => unawaited(_run((c) => followShow(c, show)))
-              : () {
-                  s.podcasts.followShow(show);
-                  tell(context, 'Added “${e.title}” to your library.');
-                },
+          tone: MenuTone.ink,
+          items: _keepEntries(context, episode),
+          builder: (context, menu) => _barButton(
+            context,
+            icon: kept ? Glyphs.saved : Glyphs.save,
+            tip: busy ? 'Adding…' : 'Keep this video',
+            busy: busy,
+            onTap: () {
+              if (busy) return;
+              menu.isOpen ? menu.close() : menu.open();
+            },
           ),
-          const MenuDivider(),
-          if (planned) ...[
-            const MenuHeader('Add to a podcast of yours'),
-            for (final own in ownPodcasts(context))
-              MenuEntry(
-                own.title,
-                icon: Glyphs.podcast,
-                onPressed: () => unawaited(_run((c) => addVideoToOwnPodcast(c, url, own, title: e.title))),
-              ),
-            MenuEntry('New podcast…', icon: Glyphs.plus, onPressed: () => unawaited(_run((c) => addVideoToOwnPodcast(c, url, null, title: e.title)))),
-          ] else
-            MenuEntry(
-              'Add to a podcast of yours…',
-              icon: Glyphs.queueAdd,
-              onPressed: () => unawaited(_run((c) => addVideoToOwnPodcast(c, url, null))),
-            ),
-        ],
-        builder: (context, menu) => _barButton(
-          context,
-          icon: kept ? Glyphs.saved : Glyphs.save,
-          tip: _busy ? 'Adding…' : 'Keep this video',
-          busy: _busy,
-          onTap: () {
-            if (_busy) return;
-            menu.isOpen ? menu.close() : menu.open();
-          },
-        ),
         );
       },
     );
   }
+}
+
+/// A video being kept, from the bar or from More: one at a time.
+final _keeping = ValueNotifier(false);
+
+/// The ways [e], a YouTube video, can stay.
+List<Widget> _keepEntries(BuildContext context, PodcastEpisode e) {
+  final s = Services.of(context);
+  final url = 'https://www.youtube.com/watch?v=${e.youtubeId}';
+  final show = s.library.podcast(e.podcastId);
+  final kept = show?.followed ?? false;
+  final ofFeed = show?.kind == PodcastKind.youtubeFeed;
+  final user = s.account.user;
+  final planned = user != null && user.plan != Plan.free;
+  void run(Future<void> Function(BuildContext context) action) {
+    if (_keeping.value) return;
+    _keeping.value = true;
+    unawaited(action(context).whenComplete(() => _keeping.value = false));
+  }
+
+  return [
+    MenuEntry(
+      kept ? 'In your Library' : ofFeed ? 'Follow “${show!.title}”' : 'Add to Library',
+      icon: Glyphs.save,
+      checked: kept ? true : null,
+      onPressed: kept || show == null
+        ? null
+        : ofFeed
+        ? () => run((c) => followShow(c, show))
+        : () {
+            s.podcasts.followShow(show);
+            tell(context, 'Added “${e.title}” to your library.');
+          },
+    ),
+    const MenuDivider(),
+    if (planned) ...[
+      const MenuHeader('Add to a podcast of yours'),
+      for (final own in ownPodcasts(context))
+        MenuEntry(own.title, icon: Glyphs.podcast, onPressed: () => run((c) => addVideoToOwnPodcast(c, url, own, title: e.title))),
+      MenuEntry('New podcast…', icon: Glyphs.plus, onPressed: () => run((c) => addVideoToOwnPodcast(c, url, null, title: e.title))),
+    ] else
+      MenuEntry('Add to a podcast of yours…', icon: Glyphs.queueAdd, onPressed: () => run((c) => addVideoToOwnPodcast(c, url, null))),
+  ];
 }
 
 /// Up Next as a reorderable list: drag to reorder, swipe or ✕ to remove.

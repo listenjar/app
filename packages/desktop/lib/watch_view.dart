@@ -1,5 +1,6 @@
 // What shows the picture (watch.dart): its frame in Now Playing and the mini
-// player, the Video and Audio tabs over it, and the whole screen of it.
+// player, the Video and Audio tabs in Now Playing's bar, and the whole screen
+// of it.
 import 'dart:async';
 import 'dart:math';
 import 'dart:ui' show lerpDouble;
@@ -22,37 +23,70 @@ import 'watch.dart';
 import 'human_check.dart';
 import 'youtube.dart' show wantsApp;
 
-/// Video or Audio, for the show of the episode playing.
+/// Video or Audio, for the show of the episode playing: each an icon and a
+/// label, or the icon alone where the bar it's in has no room for labels.
 final class WatchTabs extends StatelessWidget {
-  const WatchTabs({super.key, required this.watching, required this.onChanged});
+  const WatchTabs({super.key, required this.watching, required this.onChanged, this.labels = true});
   final bool watching;
   final ValueChanged<bool> onChanged;
+  final bool labels;
+
+  static const _pad = 10.0;
+  static const _icon = 18.0;
+  static const _gap = 8.0;
+
+  /// A tab without its label: a finger's width.
+  static const _bare = 44.0;
+
+  static TextStyle _label(BuildContext context) => Theme.of(context).textTheme.labelLarge!.copyWith(fontSize: 14);
+
+  /// How wide the tabs are, [labels] or not, at the listener's text size.
+  static double width(BuildContext context, {bool labels = true}) {
+    if (!labels) return 8 + 2 * _bare;
+    double text(String label) {
+      final painter = TextPainter(
+        text: TextSpan(text: label, style: _label(context)),
+        textDirection: TextDirection.ltr,
+        textScaler: MediaQuery.textScalerOf(context),
+        maxLines: 1,
+      )..layout();
+      final width = painter.width;
+      painter.dispose();
+      return width;
+    }
+    return 8 + 2 * (2 * _pad + _icon + _gap + max(text('Video'), text('Audio'))).ceilToDouble();
+  }
 
   @override
   Widget build(BuildContext context) {
     final still = MediaQuery.disableAnimationsOf(context);
     Widget segment(bool video, Glyph icon, String label) {
       final on = watching == video;
+      final glyph = GlyphIcon(icon, size: _icon, color: on ? brand.accentLight : brand.snowSoft);
+      final button = TextButton(
+        onPressed: () => onChanged(video),
+        style: ButtonStyle(
+          minimumSize: WidgetStatePropertyAll(Size(labels ? 0 : _bare, 36)),
+          padding: WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: labels ? _pad : 0)),
+          backgroundColor: const WidgetStatePropertyAll(Color(0x00FFFFFF)),
+          overlayColor: const WidgetStatePropertyAll(Color(0x00FFFFFF)),
+          foregroundColor: WidgetStateProperty.fromMap({WidgetState.hovered: brand.snow, WidgetState.any: on ? brand.snow : brand.snowSoft}),
+          textStyle: WidgetStatePropertyAll(_label(context)),
+          shape: WidgetStateProperty.resolveWith((states) => StadiumBorder(side: states.contains(WidgetState.focused) ? brand.focusSide : brand.focusSideOff)),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        ),
+        child: labels
+          ? Row(mainAxisAlignment: MainAxisAlignment.center, mainAxisSize: MainAxisSize.min, children: [
+              glyph,
+              const SizedBox(width: _gap),
+              Text(label, maxLines: 1, softWrap: false),
+            ])
+          : glyph,
+      );
       return Semantics(
         selected: on,
-        child: TextButton(
-          onPressed: () => onChanged(video),
-          style: ButtonStyle(
-            minimumSize: const WidgetStatePropertyAll(Size(0, 36)),
-            padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 14)),
-            backgroundColor: const WidgetStatePropertyAll(Color(0x00FFFFFF)),
-            overlayColor: const WidgetStatePropertyAll(Color(0x00FFFFFF)),
-            foregroundColor: WidgetStateProperty.fromMap({WidgetState.hovered: brand.snow, WidgetState.any: on ? brand.snow : brand.snowSoft}),
-            textStyle: WidgetStatePropertyAll(Theme.of(context).textTheme.labelLarge!.copyWith(fontSize: 14)),
-            shape: WidgetStateProperty.resolveWith((states) => StadiumBorder(side: states.contains(WidgetState.focused) ? brand.focusSide : brand.focusSideOff)),
-            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          ),
-          child: Row(mainAxisAlignment: MainAxisAlignment.center, mainAxisSize: MainAxisSize.min, children: [
-            GlyphIcon(icon, size: 18, color: on ? brand.accentLight : brand.snowSoft),
-            const SizedBox(width: 8),
-            Text(label),
-          ]),
-        ),
+        label: labels ? null : label,
+        child: labels ? button : Tooltip(message: label, child: button),
       );
     }
 

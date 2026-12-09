@@ -1,9 +1,9 @@
 // A podcast with video: Now Playing shows it unless the listener would rather
 // listen, which each show remembers, and out of sight it's audio.
 import 'package:cancellation_token/cancellation_token.dart';
-import 'package:desktop/now_playing.dart' show NowPlaying;
+import 'package:desktop/now_playing.dart' show NowPlaying, Scrubber;
 import 'package:desktop/shell.dart' show Section;
-import 'package:desktop/watch_view.dart' show WatchTabs;
+import 'package:desktop/watch_view.dart' show WatchFrame, WatchTabs;
 import 'package:material_ui/material_ui.dart';
 
 import 'harness/harness.dart';
@@ -71,4 +71,57 @@ void main() => uiTest('a podcast’s video plays while it’s seen, and its audi
   await ui.nowPlaying();
   await ui.click(tab('Video'));
   await picture('on the Video tab');
+
+  // A phone: the tabs sit in the bar's middle, with as many of its buttons
+  // as fit beside them and the rest in More.
+  final tester = ui.tester;
+  addTearDown(() => tester.binding.setSurfaceSize(null));
+  Finder inPlayer(Finder finder) => find.descendant(of: find.byType(NowPlaying), matching: finder).hitTestable();
+  final more = inPlayer(find.byTooltip('More'));
+  for (final width in const [430.0, 393.0, 375.0, 360.0, 320.0]) {
+    await tester.binding.setSurfaceSize(Size(width, 852));
+    await tester.pump();
+    final tabs = tester.getRect(find.byType(WatchTabs));
+    expect(tabs.center.dx, moreOrLessEquals(width / 2), reason: 'the tabs in the middle at $width');
+    for (final tip in ['Close (Esc)', 'Up Next', 'More']) {
+      for (final button in inPlayer(find.byTooltip(tip)).evaluate()) {
+        final rect = tester.getRect(find.byElementPredicate((e) => e == button));
+        expect(rect.overlaps(tabs), isFalse, reason: '$tip clear of the tabs at $width');
+        expect(rect.right, lessThanOrEqualTo(width), reason: '$tip on screen at $width');
+      }
+    }
+    if (inPlayer(find.byTooltip('Up Next')).evaluate().isEmpty) {
+      await ui.click(more);
+      expect(find.widgetWithText(MenuItemButton, 'Up Next'), findsOneWidget, reason: 'Up Next in More at $width');
+      await ui.click(more);
+    }
+  }
+  expect(inPlayer(find.byTooltip('Up Next')), findsNothing, reason: 'no room for Up Next beside the tabs at 320');
+
+  // Switching tabs moves nothing under the frame.
+  await tester.binding.setSurfaceSize(const Size(393, 852));
+  await tester.pump();
+  final scrubber = find.byType(Scrubber);
+  final at = tester.getTopLeft(scrubber);
+  await ui.click(tab('Audio'));
+  await noPicture('on the Audio tab');
+  expect(tester.getTopLeft(scrubber), at, reason: 'the cover in the picture’s frame');
+  await ui.click(tab('Video'));
+  await picture('on the Video tab');
+  expect(tester.getTopLeft(scrubber), at);
+
+  // Pushed up, the picture shrinks into a strip under the bar and stays in
+  // view; the strip takes the page back to the top.
+  await tester.binding.setSurfaceSize(const Size(393, 400));
+  await tester.pump();
+  final frame = find.byType(WatchFrame);
+  final whole = tester.getRect(frame);
+  await tester.timedDrag(inPlayer(find.byType(CustomScrollView)), const Offset(0, -400), const Duration(milliseconds: 500));
+  final top = inPlayer(find.byTooltip('Back to the top'));
+  await ui.until('the strip', () => top.evaluate().isNotEmpty);
+  expect(tester.getRect(frame).height, moreOrLessEquals(64), reason: 'the picture in the strip');
+  expect(tester.getRect(frame).top, whole.top, reason: 'still under the bar');
+  expect(watch.picture, isNotNull, reason: 'still showing');
+  await ui.click(top);
+  await ui.until('the picture whole', () => tester.getRect(frame) == whole);
 });

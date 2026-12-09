@@ -603,12 +603,15 @@ Future<void> shareLink(BuildContext context, String url, {String? title}) async 
 }
 
 final class EpisodeMenu extends StatelessWidget {
-  const EpisodeMenu({super.key, required this.episode, this.showLink = false, this.tone});
+  const EpisodeMenu({super.key, required this.episode, this.showLink = false, this.tone, this.leading = const []});
   final PodcastEpisode episode;
   final bool showLink;
 
   /// The surface's own when not given.
   final MenuTone? tone;
+
+  /// Rows before the episode's own: what a bar had no room to show.
+  final List<Widget> leading;
 
   @override
   Widget build(BuildContext context) {
@@ -616,7 +619,11 @@ final class EpisodeMenu extends StatelessWidget {
     return Dropdown(
       tone: tone,
       align: MenuAlign.end,
-      items: episodeActions(context, episode, showLink: showLink),
+      items: [
+        ...leading,
+        if (leading.isNotEmpty) const MenuDivider(),
+        ...episodeActions(context, episode, showLink: showLink),
+      ],
       builder: (context, menu) => MoreButton(menu: menu, tone: tone),
     );
   }
