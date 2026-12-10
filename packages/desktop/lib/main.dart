@@ -370,6 +370,17 @@ void control(AppServices? s, Map<String, String> parameters) {
       double at(String key) => double.tryParse(parameters[key] ?? '') ?? (throw ArgumentError('$key?'));
       _scrolled = 'scrolling';
       unawaited(_scrollBy(Offset(at('x'), at('y')), at('dy')));
+    case 'tap':
+      // A tap on the button whose tooltip is `label` ("Sleep timer"), at its
+      // middle: where it is on this layout, not where a script guesses.
+      final label = parameters['label'] ?? (throw ArgumentError('label?'));
+      final at = _tooltipCenter(label) ?? (throw ArgumentError('no button "$label" on screen'));
+      unawaited(_drag(at, Offset.zero, const Duration(milliseconds: 60), PointerDeviceKind.touch));
+    case 'queue':
+      // The `count` newest episodes of the `show` (an id) at the end of Up Next.
+      final show = int.parse(parameters['show'] ?? (throw ArgumentError('show?')));
+      final count = int.tryParse(parameters['count'] ?? '') ?? 3;
+      s.library.playLast([for (final e in s.library.episodes(show).take(count)) e.id]);
     case 'key':
       // A `key` (up, down, left, right, space, enter, escape or tab) pressed
       // and let go, to whatever has focus, with Option held when `alt` is
@@ -418,7 +429,7 @@ void control(AppServices? s, Map<String, String> parameters) {
     case final action:
       throw ArgumentError(
         'unknown action $action; play, pause, stop, seek, sync, refresh, add, follow, unfollow, move, open, download, '
-        'drag, key, window, signIn or sleep',
+        'drag, scroll, tap, queue, key, window, signIn or sleep',
       );
   }
 }
@@ -470,6 +481,28 @@ Future<void> _drag(Offset from, Offset by, Duration over, PointerDeviceKind kind
     ? PointerPanZoomEndEvent(timeStamp: clock.elapsed, device: device, pointer: pointer, position: from)
     : PointerUpEvent(timeStamp: clock.elapsed, kind: kind, device: device, pointer: pointer, position: from + by));
   if (kind == PointerDeviceKind.mouse) send(PointerRemovedEvent(timeStamp: clock.elapsed, kind: kind, device: device, position: from + by));
+}
+
+/// The middle of the [Tooltip] whose message is [label] that a tap there
+/// reaches, in the window's logical pixels. One under a page laid over it
+/// (the mini player's, under Now Playing) keeps its last size: a tap at its
+/// middle reaches the page instead.
+Offset? _tooltipCenter(String label) {
+  final boxes = <RenderBox>[];
+  void visit(Element element) {
+    if (element.widget case Tooltip(:final message) when message == label) {
+      if (element.renderObject case final RenderBox box when box.attached && box.hasSize && !box.size.isEmpty) boxes.add(box);
+    }
+    element.visitChildElements(visit);
+  }
+  WidgetsBinding.instance.rootElement?.visitChildElements(visit);
+  for (final box in boxes) {
+    final at = box.localToGlobal(box.size.center(Offset.zero));
+    final hits = HitTestResult();
+    WidgetsBinding.instance.hitTestInView(hits, at, WidgetsBinding.instance.platformDispatcher.implicitView?.viewId ?? 0);
+    if (hits.path.any((hit) => hit.target == box)) return at;
+  }
+  return null;
 }
 
 /// How the last `scroll` control went, for `ext.listenjar.state`:

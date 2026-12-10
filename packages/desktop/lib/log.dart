@@ -57,8 +57,11 @@
 //                          `alt` is true), watch (the episode playing
 //                          on its Video tab, or `to` audio), window
 //                          (`width` × `height`, a phone's too),
-//                          signIn (`email`, `password`) or sleep (in
-//                          `minutes`, at the `end`, or `off`)
+//                          signIn (`email`, `password`), sleep (in
+//                          `minutes`, at the `end`, or `off`), tap (the
+//                          button whose tooltip is `label`) or queue
+//                          (the `count` newest episodes of a `show`
+//                          at the end of Up Next)
 //   ext.listenjar.screenshot  the window as it's drawn now, a PNG at
 //                          `path` (default one in the app's temp
 //                          directory, which a sandbox allows), at `scale`
