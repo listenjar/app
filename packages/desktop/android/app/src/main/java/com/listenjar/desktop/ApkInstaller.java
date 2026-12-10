@@ -33,6 +33,10 @@ import java.util.Set;
  * update silently, but it would vanish mid-use with nothing to reopen it.
  * Android stops the app to replace it, so success shows as the new version
  * starting.
+ *
+ * The app runs from Android 7.0 (build.gradle.kts): what Android 8 and 9
+ * brought, the per-app "Install unknown apps" and SigningInfo, has its 7.x
+ * counterpart, the global "Unknown sources" and PackageInfo.signatures.
  */
 @Keep
 public final class ApkInstaller {
@@ -65,17 +69,21 @@ public final class ApkInstaller {
 
     /** pubspec.yaml's build number, which release manifests compare. */
     public static long build(Context context) throws PackageManager.NameNotFoundException {
-        return own(context, 0).getLongVersionCode();
+        return versionCode(own(context, 0));
     }
 
-    /** Whether "Install unknown apps" allows Listenjar. */
+    /** Whether "Install unknown apps" allows Listenjar, or before Android 8 "Unknown sources" any app. */
+    @SuppressWarnings("deprecation")
     public static boolean canInstall(Context context) {
-        return context.getPackageManager().canRequestPackageInstalls();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) return context.getPackageManager().canRequestPackageInstalls();
+        return Settings.Secure.getInt(context.getContentResolver(), Settings.Secure.INSTALL_NON_MARKET_APPS, 0) == 1;
     }
 
-    /** Opens Listenjar's "Install unknown apps" setting. */
+    /** Opens Listenjar's "Install unknown apps" setting, or before Android 8 the Security settings "Unknown sources" is in. */
     public static void askToInstall(Context context) {
-        Intent intent = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + context.getPackageName()));
+        Intent intent = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+            ? new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + context.getPackageName()))
+            : new Intent(Settings.ACTION_SECURITY_SETTINGS);
         context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
     }
 
@@ -107,23 +115,36 @@ public final class ApkInstaller {
         return context.getPackageManager().getPackageInfo(context.getPackageName(), flags);
     }
 
+    @SuppressWarnings("deprecation")
+    private static long versionCode(PackageInfo info) {
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.P ? info.getLongVersionCode() : info.versionCode;
+    }
+
     /** Refuses an APK Android would refuse, or one not from Listenjar's key. */
+    @SuppressWarnings("deprecation")
     private static void check(Context context, File apk) throws PackageManager.NameNotFoundException {
-        PackageInfo info = context.getPackageManager().getPackageArchiveInfo(apk.getPath(), PackageManager.GET_SIGNING_CERTIFICATES);
+        int signing = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P ? PackageManager.GET_SIGNING_CERTIFICATES : PackageManager.GET_SIGNATURES;
+        PackageInfo info = context.getPackageManager().getPackageArchiveInfo(apk.getPath(), signing);
         if (info == null) throw new IllegalArgumentException("The download isn’t an app Android can read.");
-        PackageInfo own = own(context, PackageManager.GET_SIGNING_CERTIFICATES);
+        PackageInfo own = own(context, signing);
         if (!own.packageName.equals(info.packageName)) throw new IllegalArgumentException("The download is " + info.packageName + ", not Listenjar.");
-        if (info.getLongVersionCode() <= own.getLongVersionCode()) throw new IllegalArgumentException("The download isn’t newer than this version.");
+        if (versionCode(info) <= versionCode(own)) throw new IllegalArgumentException("The download isn’t newer than this version.");
         int minimum = info.applicationInfo == null ? 0 : info.applicationInfo.minSdkVersion;
         if (minimum > Build.VERSION.SDK_INT) throw new IllegalArgumentException("This version needs a newer Android.");
         Set<String> theirs = signers(info);
         if (theirs.isEmpty() || !theirs.equals(signers(own))) throw new IllegalArgumentException("The download isn’t signed with Listenjar’s key.");
     }
 
+    @SuppressWarnings("deprecation")
     private static Set<String> signers(PackageInfo info) {
         Set<String> set = new HashSet<>();
-        if (info.signingInfo == null) return set;
-        Signature[] signers = info.signingInfo.getApkContentsSigners();
+        Signature[] signers;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            if (info.signingInfo == null) return set;
+            signers = info.signingInfo.getApkContentsSigners();
+        } else {
+            signers = info.signatures;
+        }
         if (signers != null) for (Signature s : signers) set.add(s.toCharsString());
         return set;
     }
@@ -133,7 +154,7 @@ public final class ApkInstaller {
         PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
         params.setAppPackageName(context.getPackageName());
         params.setSize(apk.length());
-        params.setInstallReason(PackageManager.INSTALL_REASON_USER);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) params.setInstallReason(PackageManager.INSTALL_REASON_USER);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) params.setPackageSource(PackageInstaller.PACKAGE_SOURCE_DOWNLOADED_FILE);
         int id = installer.createSession(params);

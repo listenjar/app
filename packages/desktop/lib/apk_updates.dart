@@ -179,7 +179,7 @@ Future<void> installApkUpdate(ApkRelease release) async {
       ApkInstaller.askToInstall(_context);
       await _resumed().asCancellable(token);
       if (!ApkInstaller.canInstall(_context)) {
-        _set(busy: false, status: 'Listenjar needs “Install unknown apps” to update itself.');
+        _set(busy: false, status: 'Listenjar needs permission to install apps to update itself.');
         return;
       }
     }

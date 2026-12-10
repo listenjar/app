@@ -14,9 +14,10 @@ import 'backend/api.dart';
 import 'os.dart';
 import 'signin.dart';
 
-/// Whether this device has a passkey prompt the app can use. iOS and Android
-/// have one at the app's minimums (iOS 18, Android 9 / API 28). macOS has one
-/// from 13.5, above the app's 13.0: below it the runner registers no plugin
+/// Whether this device has a passkey prompt the app can use. iOS has one at
+/// the app's minimum (iOS 18). Android has Credential Manager's from 9 (API
+/// 28), above the app's 7.0 (API 24): the plugin says which this is. macOS has
+/// one from 13.5, above the app's 13.0: below it the runner registers no plugin
 /// (macos/Runner/AppDelegate.swift), so asking throws. On all three it serves
 /// only listenjar.com, and only to a build listenjar.com vouches for
 /// (/.well-known/apple-app-site-association, assetlinks.json): a debug build
@@ -25,7 +26,7 @@ import 'signin.dart';
 Future<bool> passkeyPromptAvailable() async {
   if (Platform.isLinux) return false;
   if (kDebugMode && !Platform.isWindows) return false;
-  if (Platform.isIOS || Platform.isAndroid) return true;
+  if (Platform.isIOS) return true;
   try {
     return (await PasskeysPlatform.instance.getAvailability()).hasPasskeySupport;
   } on PlatformException {

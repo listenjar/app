@@ -17,9 +17,12 @@ android {
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "com.listenjar.desktop"
-        // Android 9 (API 28), the first with Credential Manager's passkeys
-        // (lib/signin.dart).
-        minSdk = 28
+        // Flutter's floor, Android 7.0 (API 24), which every plugin's is at
+        // or under. Its engine can't load before Android 6.0: libflutter.so has
+        // only a GNU hash table, which Android's linker reads from 6.0.
+        // Passkeys come with Android 9 (API 28): before it sign-in offers
+        // Google and the password (lib/passkey_prompt.dart).
+        minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
         // pubspec.yaml's build number, the same in every ABI's APK (tool/release.dart): the
         // updater (lib/apk_updates.dart) compares it with the manifest's build.
