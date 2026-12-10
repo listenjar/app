@@ -130,7 +130,7 @@ double? progressOf(PodcastEpisode e) => switch (e.duration) {
 const compactRow = 480.0;
 
 final class ResultRow extends StatefulWidget {
-  const ResultRow({super.key, required this.leading, required this.title, required this.subtitle, this.details = '', required this.trailing, required this.onTap});
+  const ResultRow({super.key, required this.leading, required this.title, required this.subtitle, this.details = '', required this.trailing, required this.onTap, this.menu});
   final Widget leading;
   final String title;
   final String subtitle;
@@ -140,6 +140,10 @@ final class ResultRow extends StatefulWidget {
   final Widget? trailing;
   final VoidCallback? onTap;
 
+  /// What else it does, beside [trailing]: a long press, or a secondary
+  /// click, opens it where it was pressed.
+  final List<Widget>? menu;
+
   @override
   State<ResultRow> createState() => _ResultRowState();
 }
@@ -147,8 +151,22 @@ final class ResultRow extends StatefulWidget {
 final class _ResultRowState extends State<ResultRow> {
   bool _hover = false;
 
+  /// Where the last press came down, for a long press's menu to open at.
+  Offset _down = Offset.zero;
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => switch (widget.menu) {
+    final items? when items.isNotEmpty => Dropdown(
+      items: items,
+      builder: (context, menu) => Listener(
+        onPointerDown: (e) => _down = e.localPosition,
+        child: _row(context, held: () => menu.open(position: _down), secondary: (at) => menu.open(position: at)),
+      ),
+    ),
+    _ => _row(context),
+  };
+
+  Widget _row(BuildContext context, {VoidCallback? held, ValueChanged<Offset>? secondary}) {
     final text = Theme.of(context).textTheme;
     final p = brand.Surface.of(context);
     return MouseRegion(
@@ -160,6 +178,8 @@ final class _ResultRowState extends State<ResultRow> {
         child: InkWell(
           borderRadius: BorderRadius.circular(14),
           onTap: widget.onTap,
+          onLongPress: held,
+          onSecondaryTapUp: secondary == null ? null : (d) => secondary(d.localPosition),
           child: Padding(
             padding: const EdgeInsets.all(10),
             child: Row(children: [
@@ -190,11 +210,14 @@ final class _ResultRowState extends State<ResultRow> {
 
 /// A result's picture: a video's frame with its length on it and, once
 /// started, how far the listener got along its foot; a playlist's with its
-/// size; a channel's round avatar.
+/// size; a channel's round avatar. [square], it's a show's square cover
+/// [width] wide, the middle of a frame or the whole of an avatar, as
+/// Library and Up Next show them, with nothing on it.
 final class ResultThumbnail extends StatelessWidget {
-  const ResultThumbnail({super.key, required this.result, required this.width, this.episode, this.snug = false});
+  const ResultThumbnail({super.key, required this.result, required this.width, this.episode, this.snug = false, this.square = false});
   final SearchResult result;
   final double width;
+  final bool square;
 
   /// A channel's avatar takes its own width alone, with no frames above or
   /// below it to line up with.
@@ -217,6 +240,18 @@ final class ResultThumbnail extends StatelessWidget {
         frameBuilder: (_, child, frame, sync) => sync || frame != null ? child : placeholder,
       ),
     };
+    if (square) {
+      return Semantics(
+        excludeSemantics: true,
+        child: ClipRRect(
+          // As [Artwork] rounds a cover this size.
+          borderRadius: BorderRadius.circular((width * 0.16).clamp(8.0, 24.0)),
+          // A frame is decoded as wide as it is, for its middle to fill the
+          // square sharp.
+          child: SizedBox.square(dimension: width, child: image(result.kind == SourceRefKind.channel ? width : width * 16 / 9)),
+        ),
+      );
+    }
     if (result.kind == SourceRefKind.channel) {
       return SizedBox(
         width: snug ? height : width,

@@ -30,7 +30,7 @@ import 'downloads.dart';
 import 'feeds.dart';
 import 'keys.dart';
 import 'library.dart';
-import 'links.dart' show parseYouTubeLink;
+import 'links.dart' show ChannelTab, channelLink, parseYouTubeLink;
 import 'log.dart';
 import 'patches.dart';
 import 'platform_start.dart' if (dart.library.js_interop) 'platform_start_web.dart';
@@ -322,7 +322,13 @@ void control(AppServices? s, Map<String, String> parameters) {
         case {'feed': final id}:
           appNavigation.openFeed(id);
         case {'show': final id}:
-          appNavigation.openShow(int.parse(id));
+          // On its channel's `tab` (ChannelTab's name: playlists…) if given.
+          switch ((parameters['tab'], s.library.podcast(int.parse(id))?.source)) {
+            case (final tab?, final source?):
+              appNavigation.openYouTube(channelLink(source.id, tab: ChannelTab.values.byName(tab)));
+            default:
+              appNavigation.openShow(int.parse(id));
+          }
         case {'link': final url}:
           appNavigation.openYouTube(parseYouTubeLink(url) ?? (throw ArgumentError('not a YouTube link')));
         case {'settings': final pane}:

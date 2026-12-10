@@ -78,6 +78,7 @@ final class Video extends YTNode {
       author = Author.fromJson(m['author']),
       short_view_count = Text.fromJson(m['short_view_count']),
       view_count = Text.fromJson(m['view_count']),
+      published = Text.fromJson(m['published']),
       duration = _duration(m['duration']),
       is_live = boolean(m['is_live']) ?? false,
       is_upcoming = boolean(m['is_upcoming']),
@@ -88,6 +89,9 @@ final class Video extends YTNode {
   final Author? author;
   final Text? short_view_count;
   final Text? view_count;
+
+  /// How long ago it came out: `2 weeks ago`, `Streamed 3 years ago`.
+  final Text? published;
   final VideoDuration? duration;
   final bool is_live;
   final bool? is_upcoming;

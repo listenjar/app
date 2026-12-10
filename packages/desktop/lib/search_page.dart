@@ -394,7 +394,7 @@ final class _SearchPageState extends State<SearchPage> {
       if (_youtube.error != null) return [_linkCard(context, link)];
       return switch (_youtube.results) {
         final found? => [rowsPanel([for (final r in found) _youtubeRow(context, r)])],
-        null => const [ResultsSkeleton(rows: 1, shape: ResultShape.frame)],
+        null => const [ResultsSkeleton(rows: 1)],
       };
     }
     if (_feed case final url?) return [_feedCard(context, url)];
@@ -402,7 +402,7 @@ final class _SearchPageState extends State<SearchPage> {
     if (_mode == _Mode.youtube) {
       if (_youtube.error case final error?) return [_couldNot('Couldn’t search YouTube.', error)];
       return switch (_youtube.results) {
-        null => [ResultsSkeleton(shape: _kind == SourceRefKind.channel ? ResultShape.round : ResultShape.frame)],
+        null => const [ResultsSkeleton()],
         [] when _kind == null => [_nothing('Nothing found on YouTube for “$_query”.')],
         [] => [_nothing('No ${_kindName(_kind).toLowerCase()} found on YouTube for “$_query”.', instead: 'Show everything', onInstead: () => _setKind(null))],
         final found => [rowsPanel([for (final r in found) _youtubeRow(context, r)])],
@@ -456,37 +456,29 @@ final class _SearchPageState extends State<SearchPage> {
     ];
   }
 
+  /// A show the directory found, as a channel or a playlist is on YouTube's
+  /// side: its cover, who makes it and how much there is, and Follow.
   Widget _podcastRow(BuildContext context, DirectoryPodcast p) {
-    final text = Theme.of(context).textTheme;
     final library = Services.of(context).library;
     final known = library.podcastByUrl(p.feedUrl);
     final following = known?.followed ?? false;
     final busy = _busy.contains(p.feedUrl);
-    return ResultRow(
+    return LayoutBuilder(builder: (context, box) => ResultRow(
       onTap: () => unawaited(_openFeed(p.feedUrl)),
       leading: Artwork(url: p.artworkUrl, title: p.title, size: 60),
       title: p.title,
       subtitle: [
         if (p.author.isNotEmpty) p.author,
-        ?p.genre,
         if (p.episodeCount case final n? when n > 0) '$n episodes',
       ].join(' · '),
       trailing: busy
         ? const ResultSpinner()
-        : following
-          ? TextButton.icon(
-              style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm),
-              onPressed: () => Navigation.of(context).openShow(known!.id),
-              icon: const GlyphIcon(Glyphs.check, size: 18),
-              label: Text('Following', style: text.labelLarge!.copyWith(fontSize: 14)),
-            )
-          : TextButton.icon(
-              style: brand.button(brand.Tone.ink, brand.ButtonSize.sm),
-              onPressed: () => unawaited(_openFeed(p.feedUrl, follow: true)),
-              icon: const GlyphIcon(Glyphs.plus, size: 18),
-              label: const Text('Follow'),
-            ),
-    );
+        : _followLook(
+            following: following,
+            compact: box.maxWidth < compactRow,
+            onPressed: following ? () => Navigation.of(context).openShow(known!.id) : () => unawaited(_openFeed(p.feedUrl, follow: true)),
+          ),
+    ));
   }
 
   /// An episode the directory found: it opens over its show, and plays from
@@ -532,17 +524,35 @@ final class _SearchPageState extends State<SearchPage> {
       // Narrow, only icons stay beside the title, so it keeps room for two
       // lines.
       final compact = box.maxWidth < compactRow;
-      final channels = _kind == SourceRefKind.channel && _youtubeLink == null;
+      final video = r.kind == SourceRefKind.video;
+      // A video reads as an episode does: whose, when, and how long.
+      final about = switch ((episode, r.live)) {
+        (final e?, _) => episodeMeta(e),
+        (_, LiveState.live) => 'Live now',
+        (_, LiveState.upcoming) => 'Upcoming',
+        _ => [
+          if (r.published case final at?) spokenAge(DateTime.now().difference(at.at)),
+          if (r.length case final d?) spokenDuration(d),
+        ].join(' · '),
+      };
       return ResultRow(
         onTap: link == null ? null : () => _openYouTube(link, found: r),
-        leading: ResultThumbnail(result: r, width: channels ? avatarWidth : (compact ? 120 : 160), episode: episode, snug: channels),
+        leading: ResultThumbnail(result: r, width: 60, square: true, episode: episode),
         title: r.title,
-        subtitle: [if (_kind == null || _youtubeLink != null || r.podcast) ?kind, ...r.details].join(' · '),
+        subtitle: video
+          ? compact ? r.channel ?? '' : [?r.channel, about].where((part) => part.isNotEmpty).join(' · ')
+          : [
+              if (_kind == null || _youtubeLink != null || r.podcast) ?kind,
+              ...r.details,
+              if (r.kind == SourceRefKind.playlist) ?r.badge,
+            ].join(' · '),
+        details: video && compact ? about : '',
         trailing: busy || link == null
           ? (busy ? const ResultSpinner() : null)
-          : r.kind == SourceRefKind.video
-            ? _videoActions(context, link, r, episode, compact: compact)
+          : video
+            ? _videoPlay(link, r, episode)
             : _followButton(context, r.url, r.title, found: r, compact: compact),
+        menu: video && link != null && !busy ? _videoMenu(context, link, r, episode) : null,
       );
     });
   }
@@ -551,36 +561,44 @@ final class _SearchPageState extends State<SearchPage> {
   /// podcast of the listener's own. Once the video is an
   /// episode, play is the same button every episode has: it pauses while
   /// this one plays and resumes it.
-  Widget _videoActions(BuildContext context, YouTubeLink link, SearchResult? r, PodcastEpisode? episode, {bool compact = false}) {
-    final s = Services.of(context);
-    final kept = episode != null && (s.library.podcast(episode.podcastId)?.followed ?? false);
+  Widget _videoActions(BuildContext context, YouTubeLink link, SearchResult? r, PodcastEpisode? episode) {
+    final kept = _kept(context, episode);
     return Row(mainAxisSize: MainAxisSize.min, children: [
       Dropdown(
         align: MenuAlign.end,
-        items: addVideoMenu(
-          context,
-          kept: kept,
-          keep: () => unawaited(_playVideo(link, result: r, keep: true)),
-          add: (own) => unawaited(_addToPodcast(link, own, title: r?.title)),
-        ),
+        items: _videoMenu(context, link, r, episode),
         builder: (context, menu) => IconButton(
           tooltip: 'Add to Library or a podcast',
           onPressed: menu.toggle,
           icon: GlyphIcon(kept ? Glyphs.saved : Glyphs.save, color: kept ? brand.accent : brand.fgSoft),
         ),
       ),
-      if (!compact) const SizedBox(width: 4),
-      if (r?.live != null)
-        const SizedBox.shrink()
-      else if (episode != null)
-        PlayButton(episode: episode)
-      else
-        _playButton(() {
-          doneTyping();
-          unawaited(_playVideo(link, result: r));
-        }),
+      const SizedBox(width: 4),
+      ?_videoPlay(link, r, episode),
     ]);
   }
+
+  /// Whether the video, as [episode], is kept in the Library.
+  bool _kept(BuildContext context, PodcastEpisode? episode) =>
+    episode != null && (Services.of(context).library.podcast(episode.podcastId)?.followed ?? false);
+
+  /// Where the video can be kept: a row's long press, the card's add button.
+  List<Widget> _videoMenu(BuildContext context, YouTubeLink link, SearchResult? r, PodcastEpisode? episode) => addVideoMenu(
+    context,
+    kept: _kept(context, episode),
+    keep: () => unawaited(_playVideo(link, result: r, keep: true)),
+    add: (own) => unawaited(_addToPodcast(link, own, title: r?.title)),
+  );
+
+  /// Play, as an episode's row has it; nothing for what can't play yet.
+  Widget? _videoPlay(YouTubeLink link, SearchResult? r, PodcastEpisode? episode) => switch ((r?.live, episode)) {
+    (_?, _) => null,
+    (_, final e?) => PlayButton(episode: e),
+    _ => _playButton(() {
+      doneTyping();
+      unawaited(_playVideo(link, result: r));
+    }),
+  };
 
   /// Plays what isn't in the library yet, drawn as [PlayButton] is.
   Widget _playButton(VoidCallback onPressed) => SizedBox.square(
@@ -601,20 +619,7 @@ final class _SearchPageState extends State<SearchPage> {
     final s = Services.of(context);
     final known = s.library.podcastBySource(url);
     final following = known != null && known.followed;
-    final label = following ? 'Following' : 'Follow';
-    final icon = following ? Glyphs.check : Glyphs.plus;
-    Widget button(VoidCallback press) => compact
-      ? IconButton(
-          tooltip: label,
-          onPressed: press,
-          icon: GlyphIcon(icon, color: following ? brand.accent : brand.fgSoft),
-        )
-      : TextButton.icon(
-          style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm),
-          onPressed: press,
-          icon: GlyphIcon(icon, size: 18),
-          label: Text(label),
-        );
+    Widget button(VoidCallback press) => _followLook(following: following, onPressed: press, compact: compact);
     if (following) return button(() => Navigation.of(context).openShow(known.id));
     if (!hasCloud(s.account.user)) return button(() => unawaited(_follow(url, title, found: found)));
     return Dropdown(
@@ -622,6 +627,26 @@ final class _SearchPageState extends State<SearchPage> {
       items: followChoices(({required inCloud}) => unawaited(_follow(url, title, found: found, inCloud: inCloud))),
       builder: (context, menu) => button(menu.toggle),
     );
+  }
+
+  /// Follow as every row has it, a show from the directory or a channel or
+  /// playlist from YouTube: a + that turns to a check, with its word beside
+  /// it where there's room.
+  Widget _followLook({required bool following, required VoidCallback onPressed, required bool compact}) {
+    final label = following ? 'Following' : 'Follow';
+    final icon = following ? Glyphs.check : Glyphs.plus;
+    return compact
+      ? IconButton(
+          tooltip: label,
+          onPressed: onPressed,
+          icon: GlyphIcon(icon, color: following ? brand.accent : brand.fgSoft),
+        )
+      : TextButton.icon(
+          style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm),
+          onPressed: onPressed,
+          icon: GlyphIcon(icon, size: 18),
+          label: Text(label),
+        );
   }
 
   Widget _linkCard(BuildContext context, YouTubeLink link) {

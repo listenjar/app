@@ -207,6 +207,7 @@ final class SearchResult {
     required this.details,
     required this.thumbnailUrl,
     this.badge,
+    this.published,
     this.description,
     this.publishedAt,
     this.channelId,
@@ -225,6 +226,9 @@ final class SearchResult {
   /// What sits on the thumbnail: a video's length (`2:13:48`) or a
   /// playlist's size (`24 videos`).
   final String? badge;
+
+  /// When a video came out, as near as YouTube's list says: `2 weeks ago`.
+  final RoughDate? published;
 
   /// A video's length, as [badge] says it: `2:13:48`, `4:05`.
   Duration? get length {
@@ -1348,6 +1352,7 @@ SearchResult? _searchResult(YTNodes.YTNode node) {
         details: [?clean(node.author?.name), if (views != null) _spokenViews(views)],
         thumbnailUrl: _thumbnail(node.thumbnails),
         badge: clean(node.duration?.text),
+        published: listedAge(node.published?.toString() ?? ''),
         channelId: _channelId(node.author?.id),
         live: is_upcoming == true ? LiveState.upcoming : is_live ? LiveState.live : null,
       );
@@ -1411,6 +1416,8 @@ SearchResult? _searchResult(YTNodes.YTNode node) {
             ],
             thumbnailUrl: _thumbnail(thumbnails),
             badge: badges.where(_length.hasMatch).firstOrNull,
+            // A row of its own, under the channel's.
+            published: rows.expand((r) => r).map(listedAge).nonNulls.firstOrNull,
             channelId: _lockupChannel(node)?.id,
             live: _liveBadged(content_type, badges),
           );

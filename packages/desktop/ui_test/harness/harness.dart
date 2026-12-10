@@ -184,6 +184,14 @@ final class Ui {
     await _still();
   }
 
+  /// Holds [target] down, as a long press does, and waits for what it opens.
+  Future<void> hold(FinderBase<Element> target) async {
+    await tester.ensureVisible(target);
+    await tester.pump();
+    await tester.longPress(target);
+    await _still();
+  }
+
   /// Presses [key], with Option held if [alt], and waits for what it opens.
   Future<void> press(LogicalKeyboardKey key, {bool alt = false}) async {
     if (alt) await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);

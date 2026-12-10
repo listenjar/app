@@ -8,6 +8,7 @@ import 'package:desktop/now_playing.dart' show NowPlaying;
 import 'package:desktop/settings_page.dart' show SettingsPane;
 import 'package:desktop/shell.dart' show Section;
 import 'package:desktop/uploads.dart' show NotAudio, UploadFile;
+import 'package:desktop/youtube_results.dart' show ResultRow;
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -49,9 +50,9 @@ void main() => uiTest(
 
     await ui.sidebar(Section.search.label);
     await ui.tester.enterText(field, 'https://www.youtube.com/watch?v=$_video');
-    final add = find.byTooltip('Add to Library or a podcast').hitTestable();
-    await ui.until('the video', () => add.evaluate().isNotEmpty);
-    await ui.click(add);
+    final found = find.byType(ResultRow).hitTestable();
+    await ui.until('the video', () => found.evaluate().isNotEmpty);
+    await ui.hold(found.first);
     final row = find.widgetWithText(MenuItemButton, 'Add to Library');
     await ui.until('the menu', () => row.evaluate().isNotEmpty);
     await ui.click(row);

@@ -6,6 +6,7 @@ import 'package:desktop/home_page.dart' show HomePage;
 import 'package:desktop/library.dart' show PodcastEpisode;
 import 'package:desktop/settings_page.dart' show SettingsPane;
 import 'package:desktop/shell.dart' show Section;
+import 'package:desktop/youtube_results.dart' show ResultRow;
 import 'package:material_ui/material_ui.dart';
 
 import 'harness/harness.dart';
@@ -52,11 +53,11 @@ void main() => uiTest(
     await leaveAt(library.episodes(followed.id).single, const Duration(minutes: 1));
     await leaveAt(library.episodes(looked.id).single, const Duration(minutes: 2));
 
-    final add = find.byTooltip('Add to Library or a podcast').hitTestable();
+    final play = find.byTooltip('Play').hitTestable();
     await ui.sidebar(Section.search.label);
     await ui.tester.enterText(field, 'https://www.youtube.com/watch?v=${_video.id}');
-    await ui.until('the video', () => add.evaluate().isNotEmpty);
-    await ui.click(find.byTooltip('Play').hitTestable());
+    await ui.until('the video', () => play.evaluate().isNotEmpty);
+    await ui.click(play);
     await ui.until('the video playing', () => player.current?.youtubeId == _video.id && player.playing && !player.loading);
     await player.seek(const Duration(minutes: 3));
     final video = player.current!;
@@ -74,8 +75,9 @@ void main() => uiTest(
     await ui.until('the video playing', () => player.playing && !player.loading);
     expect(player.position, const Duration(minutes: 3));
     await ui.sidebar(Section.search.label);
-    await ui.until('the video', () => add.evaluate().isNotEmpty);
-    await ui.click(add);
+    final found = find.byType(ResultRow).hitTestable();
+    await ui.until('the video', () => found.evaluate().isNotEmpty);
+    await ui.hold(found.first);
     await ui.click(find.widgetWithText(MenuItemButton, own.title));
     await ui.until('it added', () => library.episodes(own.id).isNotEmpty);
     expect(player.playing, isTrue, reason: 'it plays on');

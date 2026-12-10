@@ -3,6 +3,7 @@
 import 'dart:io';
 
 import 'package:desktop/shell.dart' show Section;
+import 'package:desktop/youtube_results.dart' show ResultRow;
 import 'package:material_ui/material_ui.dart';
 
 import 'harness/harness.dart';
@@ -15,9 +16,9 @@ void main() => uiTest('a YouTube video plays through connections that are reset'
   final field = find.byType(TextField).hitTestable();
   await ui.sidebar(Section.search.label);
   await ui.tester.enterText(field, 'https://www.youtube.com/watch?v=$_video');
-  final add = find.byTooltip('Add to Library or a podcast').hitTestable();
-  await ui.until('the video', () => add.evaluate().isNotEmpty);
-  await ui.click(add);
+  final found = find.byType(ResultRow).hitTestable();
+  await ui.until('the video', () => found.evaluate().isNotEmpty);
+  await ui.hold(found.first);
   final row = find.widgetWithText(MenuItemButton, 'Add to Library');
   await ui.until('the menu', () => row.evaluate().isNotEmpty);
   await ui.click(row);

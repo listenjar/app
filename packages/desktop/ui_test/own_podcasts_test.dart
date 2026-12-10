@@ -3,6 +3,7 @@
 // also while the listener is signed out: their shows stay in the library.
 import 'package:desktop/settings_page.dart' show SettingsPane;
 import 'package:desktop/shell.dart' show Section;
+import 'package:desktop/youtube_results.dart' show ResultRow;
 import 'package:material_ui/material_ui.dart';
 
 import 'harness/harness.dart';
@@ -44,12 +45,12 @@ void main() => uiTest(
   (ui) async {
     final field = find.byType(TextField).hitTestable();
 
-    /// The rows of the menu beside the video found.
+    /// The rows of the menu holding the video found opens.
     Future<List<String>> menu() async {
       await ui.sidebar(Section.search.label);
-      final add = find.byTooltip('Add to Library or a podcast').hitTestable();
-      await ui.until('the video', () => add.evaluate().isNotEmpty);
-      await ui.click(add);
+      final found = find.byType(ResultRow).hitTestable();
+      await ui.until('the video', () => found.evaluate().isNotEmpty);
+      await ui.hold(found.first);
       final rows = find.descendant(of: find.byType(MenuItemButton), matching: find.byType(Text));
       await ui.until('the menu', () => rows.evaluate().isNotEmpty);
       return [for (final e in rows.evaluate()) (e.widget as Text).data!];
