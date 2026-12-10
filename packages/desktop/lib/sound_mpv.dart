@@ -13,6 +13,7 @@ import 'package:media_kit/media_kit.dart' as mk;
 import 'log.dart';
 import 'player_end.dart';
 import 'rss.dart' show userAgent;
+import 'screenshots.dart';
 import 'sound.dart';
 
 final _log = Logger('sound');
@@ -137,6 +138,8 @@ final class MpvSound implements Sound {
     }
     // media_kit's libmpv for the iOS Simulator has no way to make a sound.
     if (Platform.resolvedExecutable.contains('/CoreSimulator/')) await _native.setProperty('ao', 'null');
+    // Taking the site's screenshots plays real episodes: silently.
+    if (screenshots) await _native.setProperty('mute', 'yes');
     await _native.observeProperty('time-pos', (value) async {
       final at = mpvDuration(value);
       if (at == null || _loading != null) return;

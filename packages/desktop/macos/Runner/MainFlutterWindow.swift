@@ -20,8 +20,11 @@ class MainFlutterWindow: NSWindow {
     RegisterGeneratedPlugins(registry: flutterViewController)
 
     // Narrower than this, lib/main.dart's top bar and feed rows overflow: a
-    // feed's title needs room beside its artwork and "Listen in…".
-    contentMinSize = NSSize(width: 520, height: 400)
+    // feed's title needs room beside its artwork and "Listen in…". The
+    // frame's minimum, not the content's, which would win over it: the
+    // `window` control (lib/main.dart) lowers it to a phone's, for
+    // screenshots. The content fills the frame (fullSizeContentView).
+    minSize = NSSize(width: 520, height: 400)
 
     // lib/main.dart draws the top bar, link field and all, under the traffic
     // lights: the window's content runs under a see-through titlebar, and an

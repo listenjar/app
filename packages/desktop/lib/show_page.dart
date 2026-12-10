@@ -872,11 +872,29 @@ final class _ShowPageState extends State<ShowPage> {
       );
     }
 
-    final chips = Wrap(spacing: 8, runSpacing: 8, children: [
-      chip(EpisodeFilter.all, 'All'),
-      chip(EpisodeFilter.unplayed, show.unplayed == 0 ? 'Unplayed' : 'Unplayed · ${show.unplayed}'),
-      chip(EpisodeFilter.downloaded, 'Downloaded'),
-    ]);
+    // One line at any width: short of room, the chips scroll sideways, fading
+    // out at the edge, rather than wrap onto a second line beside the sort
+    // button. The padding lets the last scroll clear of the fade.
+    const fade = 20.0;
+    final chips = ShaderMask(
+      blendMode: BlendMode.dstIn,
+      shaderCallback: (bounds) => LinearGradient(
+        colors: const [Color(0xFFFFFFFF), Color(0x00FFFFFF)],
+        stops: [bounds.width > fade ? 1 - fade / bounds.width : 0, 1],
+      ).createShader(bounds),
+      child: ScrollConfiguration(
+        behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.only(right: fade),
+          child: Row(spacing: 8, children: [
+            chip(EpisodeFilter.all, 'All'),
+            chip(EpisodeFilter.unplayed, show.unplayed == 0 ? 'Unplayed' : 'Unplayed · ${show.unplayed}'),
+            chip(EpisodeFilter.downloaded, 'Downloaded'),
+          ]),
+        ),
+      ),
+    );
     final oldestFirst = _firstFirst(show);
     final sort = Tooltip(
         message: switch ((show.serial, oldestFirst)) {
@@ -901,7 +919,7 @@ final class _ShowPageState extends State<ShowPage> {
         return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           _searchField(context),
           const SizedBox(height: 12),
-          Row(children: [Expanded(child: chips), sort]),
+          Row(children: [Expanded(child: chips), const SizedBox(width: 8), sort]),
         ]);
       }
       return Row(children: [

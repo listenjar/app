@@ -413,7 +413,7 @@ final class _ShowTileState extends State<_ShowTile> {
               SizedBox(height: compact ? 8 : 10),
               Text(
                 e.title,
-                maxLines: 2,
+                maxLines: _titleLines(e.title),
                 overflow: TextOverflow.ellipsis,
                 style: text.titleMedium!.copyWith(fontSize: compact ? 13.5 : 14.5, height: 1.25),
               ),
@@ -549,3 +549,7 @@ final class _PhoneActions extends StatelessWidget {
     );
   }
 }
+
+/// A tile title's lines: two, unless it's one word, which would break mid-word
+/// onto the second ("Mrwhosethebos", "s"). Cut short on one line, it reads.
+int _titleLines(String title) => title.trim().contains(' ') ? 2 : 1;

@@ -6,6 +6,7 @@
 // The window is shell.dart. Everything below lives for the process: the
 // window, the tray (tray.dart) and the schedule (schedule.dart) share it.
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:cancellation_token/cancellation_token.dart';
 import 'package:flutter/foundation.dart';
@@ -36,6 +37,7 @@ import 'platform_start.dart' if (dart.library.js_interop) 'platform_start_web.da
 import 'player.dart';
 import 'podcasts.dart';
 import 'schedule.dart';
+import 'screenshots.dart';
 import 'settings_page.dart' show SettingsPane;
 import 'shared_links.dart' show IncomingLinks;
 import 'shell.dart';
@@ -57,6 +59,8 @@ Future<void> main([List<String> arguments = const []]) async {
   // (addresses.dart).
   usePathUrlStrategy();
   WidgetsFlutterBinding.ensureInitialized();
+  keepScreenshotsApart();
+  keepDrawingCovered();
   try {
     await preparePlatform();
     unawaited(keepLog());
@@ -213,7 +217,7 @@ Map<String, Object?> appState(AppServices? s, IncomingLinks? links) {
     'sync': {'library': s.sync.library, 'syncedAt': s.sync.syncedAt?.toIso8601String(), 'error': s.sync.error?.toString()},
     'following': [
       for (final p in library.podcasts.where((p) => p.followed))
-        {'id': p.id, 'kind': p.kind.name, 'episodes': library.episodes(p.id).length, if (p.refreshError != null) 'error': p.refreshError},
+        {'id': p.id, 'title': p.title, 'kind': p.kind.name, 'episodes': library.episodes(p.id).length, if (p.refreshError != null) 'error': p.refreshError},
     ],
     'downloads': [
       for (final e in library.downloads())
@@ -224,6 +228,9 @@ Map<String, Object?> appState(AppServices? s, IncomingLinks? links) {
     'analytics': s.analytics.state,
     'patches': patchesState(),
     'youtubejs': s.youtube.bundles.state,
+    // Pictures (artwork, thumbnails) still on their way to the screen.
+    'picturesLoading': PaintingBinding.instance.imageCache.pendingImageCount,
+    'scroll': _scrolled,
   };
 }
 
@@ -234,8 +241,12 @@ void control(AppServices? s, Map<String, String> parameters) {
   final player = s.player;
   switch (parameters['action']) {
     case 'play':
-      final id = int.tryParse(parameters['episode'] ?? '');
-      final episode = id == null ? null : s.library.episode(id);
+      // An `episode` (an id), a `show`'s newest (an id), or what's loaded.
+      final episode = switch ((int.tryParse(parameters['episode'] ?? ''), int.tryParse(parameters['show'] ?? ''))) {
+        (final id?, _) => s.library.episode(id),
+        (_, final show?) => s.library.episodes(show).firstOrNull ?? (throw ArgumentError('no episodes in show $show')),
+        _ => null,
+      };
       unawaited(episode == null ? player.play() : player.playEpisode(episode));
     case 'pause':
       unawaited(player.pause());
@@ -305,7 +316,7 @@ void control(AppServices? s, Map<String, String> parameters) {
     case 'open':
       // A Listenjar `feed` (an id), a `show` (an id), a YouTube `link`, `settings`
       // (on the page its value names, SettingsPane's, if any),
-      // `nowPlaying`, `plans` (the sheet, titled by its value if any),
+      // `nowPlaying`, a `section` (by name), `plans` (the sheet, titled by its value if any),
       // `newPodcast` (making one, as the Library's button does) or `search`.
       switch (parameters) {
         case {'feed': final id}:
@@ -318,6 +329,9 @@ void control(AppServices? s, Map<String, String> parameters) {
           appNavigation.openSettings(pane.isEmpty ? null : SettingsPane.values.byName(pane));
         case {'nowPlaying': _}:
           appNavigation.openNowPlaying();
+        case {'section': final name}:
+          // A section of the sidebar's (shell.dart's Section): library, queue…
+          appNavigation.openSection(Section.values.byName(name).path);
         case {'plans': final title}:
           appNavigation.openPlans(title: title.isEmpty ? null : title);
         case {'newPodcast': _}:
@@ -327,7 +341,7 @@ void control(AppServices? s, Map<String, String> parameters) {
           // is true.
           appNavigation.openSearch(query: query, youtube: parameters['youtube'] == 'true');
         default:
-          throw ArgumentError('open what? feed, show, link, settings, nowPlaying, plans, newPodcast or search');
+          throw ArgumentError('open what? feed, show, link, settings, nowPlaying, section, plans, newPodcast or search');
       }
     case 'watch':
       // The episode's show on its Video tab, or with `to` audio, on Audio;
@@ -349,6 +363,13 @@ void control(AppServices? s, Map<String, String> parameters) {
       final kind = PointerDeviceKind.values.byName(parameters['kind'] ?? 'touch');
       final ms = int.tryParse(parameters['ms'] ?? '') ?? 300;
       unawaited(_drag(Offset(at('x'), at('y')), Offset(at('dx'), at('dy')), Duration(milliseconds: ms), kind));
+    case 'scroll':
+      // The vertical scroll view under `x`,`y` moved `dy` logical pixels
+      // (down is positive): exactly that far, with no fling, unlike a drag,
+      // once it's that long (a page just opened may still be filling in).
+      double at(String key) => double.tryParse(parameters[key] ?? '') ?? (throw ArgumentError('$key?'));
+      _scrolled = 'scrolling';
+      unawaited(_scrollBy(Offset(at('x'), at('y')), at('dy')));
     case 'key':
       // A `key` (up, down, left, right, space, enter, escape or tab) pressed
       // and let go, to whatever has focus, with Option held when `alt` is
@@ -370,13 +391,35 @@ void control(AppServices? s, Map<String, String> parameters) {
         (physical, logical),
       ]);
     case 'window':
-      // The window resized to `width` × `height` logical pixels, to see the
-      // narrow (phone) layout on a computer; macOS stops it at 520 wide.
+      // The window resized to `width` × `height` logical pixels, a phone's
+      // to see the narrow (phone) layout on a computer: narrower than a
+      // person can drag it (MainFlutterWindow.swift), it lets it.
       double at(String key) => double.tryParse(parameters[key] ?? '') ?? (throw ArgumentError('$key?'));
       final window = Application.instance.getPrimaryWindow() ?? WindowManager.instance.getCurrent() ?? (throw StateError('no window'));
-      window.setSize(native.Size(width: at('width'), height: at('height')), false);
+      final (width, height) = (at('width'), at('height'));
+      final least = window.minimumSize;
+      window.minimumSize = native.Size(width: math.min(width, least.width), height: math.min(height, least.height));
+      window.setSize(native.Size(width: width, height: height), false);
+    case 'signIn':
+      // The account of `email`, by its `password`.
+      final email = parameters['email'] ?? (throw ArgumentError('email?'));
+      unawaited(s.account.signInWithPassword(email, parameters['password'] ?? (throw ArgumentError('password?'))));
+    case 'sleep':
+      // The sleep timer: in `minutes`, at the episode's `end`, or `off`.
+      player.setSleep(switch (parameters) {
+        {'minutes': final m} => SleepAt(
+          DateTime.now().add(Duration(minutes: int.parse(m))),
+          Duration(minutes: int.parse(m)),
+        ),
+        {'end': _} => const SleepAtEnd(),
+        {'off': _} => null,
+        _ => throw ArgumentError('sleep how? minutes, end or off'),
+      });
     case final action:
-      throw ArgumentError('unknown action $action; play, pause, stop, seek, sync, refresh, add, follow, unfollow, move, open, download, drag, key or window');
+      throw ArgumentError(
+        'unknown action $action; play, pause, stop, seek, sync, refresh, add, follow, unfollow, move, open, download, '
+        'drag, key, window, signIn or sleep',
+      );
   }
 }
 
@@ -429,6 +472,43 @@ Future<void> _drag(Offset from, Offset by, Duration over, PointerDeviceKind kind
   if (kind == PointerDeviceKind.mouse) send(PointerRemovedEvent(timeStamp: clock.elapsed, kind: kind, device: device, position: from + by));
 }
 
+/// How the last `scroll` control went, for `ext.listenjar.state`:
+/// scrolling, done, or why not.
+String? _scrolled;
+
+/// Moves the innermost vertical scroll view under [at] by [dy], waiting up
+/// to 30 seconds for it to be long enough.
+Future<void> _scrollBy(Offset at, double dy) async {
+  for (var tries = 0; tries < 60; tries++) {
+    if (_scrollViewAt(at) case final p? when p.hasContentDimensions && (dy < 0 ? p.pixels + dy >= p.minScrollExtent : p.pixels + dy <= p.maxScrollExtent)) {
+      p.jumpTo(p.pixels + dy);
+      _scrolled = 'done';
+      return;
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+  }
+  _scrolled = 'nothing under $at scrolls $dy';
+  Logger('control').warning(_scrolled);
+}
+
+ScrollPosition? _scrollViewAt(Offset at) {
+  final views = <RenderObject, ScrollableState>{};
+  void visit(Element e) {
+    if (e is StatefulElement && e.state is ScrollableState) {
+      if (e.findRenderObject() case final r?) views[r] = e.state as ScrollableState;
+    }
+    e.visitChildren(visit);
+  }
+  WidgetsBinding.instance.rootElement?.visitChildren(visit);
+  final hits = HitTestResult();
+  WidgetsBinding.instance.hitTestInView(hits, at, WidgetsBinding.instance.platformDispatcher.implicitView?.viewId ?? 0);
+  // Front to back: the innermost first.
+  for (final hit in hits.path) {
+    if (views[hit.target]?.position case final p? when p.axis == Axis.vertical) return p;
+  }
+  return null;
+}
+
 typedef AppServices = ({
   YouTubeService youtube,
   Account account,
@@ -477,7 +557,7 @@ class _AppState extends State<App> {
     context,
     brand.bars(
       brand.Palette.paper,
-      child: kDebugMode ? Banner(message: 'DEBUG', location: BannerLocation.topEnd, child: child!) : child!,
+      child: kDebugMode && !screenshots ? Banner(message: 'DEBUG', location: BannerLocation.topEnd, child: child!) : child!,
     ),
   );
 

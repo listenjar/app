@@ -28,7 +28,7 @@
 //   ext.listenjar.running  traced work not finished yet, oldest first
 //   ext.listenjar.state    what the app is doing (main.dart's appState)
 //   ext.listenjar.control  drives the app: `action` play (`episode` an
-//                          id), pause, stop, seek (`seconds`), refresh,
+//                          id, or a `show`'s newest), pause, stop, seek (`seconds`), refresh,
 //                          sync (with the backend, now),
 //                          drag (a pointer `kind` touch, mouse or
 //                          trackpad from `x`,`y` by `dx`,`dy` over `ms`),
@@ -47,13 +47,18 @@
 //                          device to the Cloud, or a Cloud `feed` here),
 //                          open (a `feed` or `show`
 //                          id, a YouTube `link`, `settings`,
-//                          `nowPlaying`, `plans`,
+//                          `nowPlaying`, a `section` (library,
+//                          queue…), `plans`,
 //                          `newPodcast` or `search` a query, of
 //                          YouTube if `youtube` is true), download
 //                          (`episode`) or key (`key` up, down, left,
 //                          right, space, enter, escape or tab, to
 //                          whatever has focus, with Option held if
-//                          `alt` is true)
+//                          `alt` is true), watch (the episode playing
+//                          on its Video tab, or `to` audio), window
+//                          (`width` × `height`, a phone's too),
+//                          signIn (`email`, `password`) or sleep (in
+//                          `minutes`, at the `end`, or `off`)
 //   ext.listenjar.screenshot  the window as it's drawn now, a PNG at
 //                          `path` (default one in the app's temp
 //                          directory, which a sandbox allows), at `scale`
