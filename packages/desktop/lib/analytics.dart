@@ -226,6 +226,7 @@ final class Analytics extends ChangeNotifier {
       time: DateTime.now().toUtc().toIso8601String(),
       install: install,
       os: _os,
+      device: _device(),
       userAgent: browserUserAgent,
       appVersion: _version,
       properties: properties,
@@ -242,7 +243,8 @@ final class Analytics extends ChangeNotifier {
     if (_saidOnline case final said? when now.difference(said).abs() < _soon) return;
     _saidOnline = now;
     unawaited(
-      _api.sayOnline(body: Online(install: install, os: _os, userAgent: browserUserAgent)).asCancellable(_timeout())
+      _api.sayOnline(body: Online(install: install, os: _os, device: _device(), userAgent: browserUserAgent))
+        .asCancellable(_timeout())
         .then((_) {}, onError: (Object e) => _log.fine('Couldn’t say the app is in use', e)),
     );
   }
@@ -340,6 +342,21 @@ _Answer _decodeAnswer(String kept) {
 /// The system the app is built for; in a browser, none of them: duckfunnel
 /// reads it from the browser's User-Agent instead.
 final _os = System.values.where((s) => s.name == Platform.operatingSystem).firstOrNull;
+
+/// A phone's screen is narrower than this, in logical pixels, as Android has it.
+const _phoneWidth = 600;
+
+/// What the app is on. A computer's system is only ever on a computer. A
+/// phone's is on tablets too, and its screen tells them apart: the whole
+/// screen's, not the window's, as an iPad shows the app in a part of it. In a
+/// browser, the browser says (browser_web.dart).
+Device? _device() {
+  if (kIsWeb) return Device.values.where((d) => d.value == browserDevice).firstOrNull;
+  if (Platform.isMacOS || Platform.isWindows || Platform.isLinux) return Device.desktop;
+  final display = PlatformDispatcher.instance.displays.firstOrNull;
+  if (display == null || display.size.isEmpty) return null;
+  return display.size.shortestSide / display.devicePixelRatio < _phoneWidth ? Device.phone : Device.tablet;
+}
 
 Future<String?> _appVersion() async {
   try {

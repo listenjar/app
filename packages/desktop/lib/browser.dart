@@ -2,3 +2,6 @@
 
 /// The browser's User-Agent, for analytics to read the system from.
 String? get browserUserAgent => null;
+
+/// What the browser is on, where it knows better than its User-Agent.
+String? get browserDevice => null;

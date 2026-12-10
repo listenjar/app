@@ -1,5 +1,7 @@
-// Where nothing has to be asked, use is counted from the start, and joined to
-// the account signed in.
+// Where nothing has to be asked, use is counted from the start, on the device
+// it's on, and joined to the account signed in.
+import 'package:desktop/duckfunnel/models.dart' as duckfunnel;
+
 import 'harness/harness.dart';
 
 const _client = 'counted';
@@ -12,7 +14,8 @@ void main() => uiTest(
   (ui) async {
     final opened = await ui.heard('it opened', () => told(_client), (t) => t.events.isNotEmpty && t.online.isNotEmpty);
     final install = ui.services.analytics.install;
-    expect([for (final e in opened.events) (e.name, e.install)], [('app_opened', install)]);
+    expect([for (final e in opened.events) (e.name, e.install, e.device)], [('app_opened', install, duckfunnel.Device.desktop)]);
+    expect({for (final o in opened.online) o.device}, {duckfunnel.Device.desktop});
     expect(find.text('Help make Listenjar better'), findsNothing);
 
     await ui.services.account.signInWithPassword(_email, 'correct horse');
