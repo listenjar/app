@@ -1,13 +1,14 @@
 // dart:io's HttpClient in a browser, under HttpOverrides: the app's requests
-// go as they do installed. Which way out each takes is decided by its host,
-// before it's sent, never by trying:
+// go as they do installed. Which way out each takes is decided by its
+// address, before it's sent, never by trying:
 //
 // - Hosts known to allow any origin to read them ([_open]: Listenjar's API,
 //   Apple's podcast directory and its artwork, YouTube's thumbnails): the
 //   browser's own fetch. It keeps its own User-Agent; nothing there minds.
 // - Everyone else (podcast hosts, whose feeds and artwork mostly allow no
-//   origin, and YouTube, which ties a stream's address to the address that
-//   asked for it): the backend's tunnel (apps/backend's tunnel.ts), with
+//   origin; a YouTube playlist's own cover, [_shut]; and YouTube, which ties
+//   a stream's address to the address that asked for it): the backend's
+//   tunnel (apps/backend's tunnel.ts), with
 //   libcurl.js speaking TLS and HTTP in the page, so the server carries bytes
 //   it can't read and the app's headers go out untouched. libcurl.js is
 //   loaded with the first such request.
@@ -213,11 +214,19 @@ Future<web.Response> _fetch(Uri uri, web.RequestInit init) async {
 /// media, and not Apple's newer chart (rss.marketingtools.apple.com).
 final _open = RegExp(r'^itunes\.apple\.com$|(^|\.)(mzstatic\.com|ytimg\.com|ggpht\.com|googleusercontent\.com)$');
 
+/// What YouTube's picture host answers no origin (checked 2026-12-11): a
+/// playlist's own cover (`i.ytimg.com/pl_c/…`), the art of most playlists and
+/// YouTube podcasts, and a thumbnail as WebP (`/vi_webp/`). A browser draws
+/// neither, so they come through the tunnel.
+final _shut = RegExp(r'^/(pl_c|vi_webp)/');
+
 /// Whether the browser may ask [url] itself: Listenjar's API, the page's own
 /// origin, or a host that lets anyone read it.
 bool _direct(Uri url) {
   final api = currentConfig().api;
-  return (url.host == api.host && url.port == api.port) || url.origin == Uri.base.origin || _open.hasMatch(url.host);
+  return (url.host == api.host && url.port == api.port) ||
+    url.origin == Uri.base.origin ||
+    (_open.hasMatch(url.host) && !(url.host.endsWith('ytimg.com') && _shut.hasMatch(url.path)));
 }
 
 final class _Response extends Stream<List<int>> implements HttpClientResponse {

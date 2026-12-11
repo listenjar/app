@@ -4,7 +4,8 @@
 // A browser lets a page draw only pictures whose server allows the page's
 // origin. So there the cache fetches through dart:io's HttpClient, which is
 // the app's own in a browser (web/http.dart): straight from the hosts known to
-// allow it, YouTube's and Apple's, and through the tunnel from the rest.
+// allow it, YouTube's and Apple's, and through the tunnel from the rest (a
+// YouTube playlist's own cover among them).
 import 'dart:io';
 
 import 'package:cached_network_image/cached_network_image.dart';
