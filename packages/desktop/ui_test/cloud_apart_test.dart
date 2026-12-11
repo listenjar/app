@@ -45,7 +45,7 @@ void main() => uiTest(
     final inCloud = find.widgetWithText(MenuItemButton, 'Follow in Cloud');
     await ui.until('the choices', () => inCloud.evaluate().isNotEmpty);
     // Each choice says what it gives: only the Cloud's has a feed link.
-    expect(find.text('Also a feed link for any podcast app'), findsOneWidget);
+    expect(find.text('Also an audio feed link for any podcast app'), findsOneWidget);
     await ui.click(inCloud);
     Podcast? show() => library.podcasts.where((p) => p.kind == PodcastKind.youtubeFeed).firstOrNull;
     await ui.until('the upload', () {

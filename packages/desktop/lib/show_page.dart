@@ -839,7 +839,7 @@ final class _ShowPageState extends State<ShowPage> {
               ? 'No feed link until it’s in your Cloud'
               : rss == null
                 ? 'Its feed link is ready once the first episode is uploaded'
-                : 'Has a feed link for any podcast app',
+                : 'Has an audio feed link for any podcast app',
             style: text.bodySmall!.copyWith(color: brand.snowSoft),
           ),
         ),

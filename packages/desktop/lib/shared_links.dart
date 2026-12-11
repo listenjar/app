@@ -443,7 +443,7 @@ Future<void> followShow(BuildContext context, Podcast show, {bool inCloud = fals
 /// gives: only the Cloud makes a feed for another podcast app.
 List<Widget> followChoices(void Function({required bool inCloud}) follow) => [
   MenuEntry('Follow', icon: Glyphs.plus, detail: 'Plays in Listenjar, on all your devices', onPressed: () => follow(inCloud: false)),
-  MenuEntry('Follow in Cloud', icon: Glyphs.cloud, detail: 'Also a feed link for any podcast app', onPressed: () => follow(inCloud: true)),
+  MenuEntry('Follow in Cloud', icon: Glyphs.cloud, detail: 'Also an audio feed link for any podcast app', onPressed: () => follow(inCloud: true)),
 ];
 
 /// Puts [show], followed, in the listener's Cloud: a YouTube playlist's or
