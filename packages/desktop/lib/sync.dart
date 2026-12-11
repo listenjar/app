@@ -79,6 +79,20 @@ const _retries = (Duration(seconds: 5), Duration(minutes: 15));
 /// A skipped video (private, removed, live) is asked about again after this.
 const _skipMemory = Duration(hours: 24);
 
+/// How many of a channel's latest episodes go in the Cloud with it; the ones
+/// before come with "Add older episodes".
+const cloudLatest = 10;
+
+/// Why the journal skips a video from before the show's start: not once the
+/// listener takes the show whole.
+const _beforeStart = 'before the show’s start in the Cloud';
+
+/// A channel's video from before the show's start in the listener's Cloud:
+/// not theirs, and neither is any older one.
+final class _BeforeStart implements Exception {
+  const _BeforeStart();
+}
+
 /// A partial download nothing wrote to for this long is deleted, and starts
 /// over if it's still wanted: one waiting for room in the Cloud, or for a
 /// network, doesn't hold the device's storage for longer.
@@ -306,6 +320,8 @@ final class SyncEngine {
           source: Source(kind: link.kind, url: resolved.url),
           title: _clip(resolved.title, 500),
           imageUrl: resolved.artworkUrl,
+          // A channel starts at its latest episodes, not years back.
+          latest: kind == SourceRefKind.channel ? cloudLatest : null,
         ))
         .asCancellable(merged);
     } on ApiStatusException catch (e) {
@@ -641,20 +657,42 @@ final class SyncEngine {
     status.episodes = live.keys.where((url) => !snapshot.canRemove || present.contains(url)).length;
     bool wanted(String id) {
       final url = youTubeVideoUrl(id);
-      return !live.containsKey(url) && journal.skipped(_key(feed, url), _skipMemory) == null;
+      final skipped = journal.skipped(_key(feed, url), _skipMemory);
+      final whole = feed.startsAfter == null && feed.latest == null;
+      return !live.containsKey(url) && (skipped == null || skipped == _beforeStart && whole);
     }
 
     // Of a channel, no Shorts; the ones its feed has from before stay.
     final shorts = source.kind == SourceRefKind.channel
       ? await youtube.shortsAmong(source.id, snapshot.videos, known: (id) => !wanted(id), token: token)
       : const <String>{};
-    return [
+    final listed = [
       for (final video in snapshot.videos)
         // Live, it comes once it has ended; with no title, once it's out:
         // not a day after, as a skipped one would.
-        if (video.live == null && video.title != null && !shorts.contains(video.id) && wanted(video.id))
-          (video: video, number: numbers[youTubeVideoUrl(video.id)], episodeId: null),
+        if (video.live == null && video.title != null && !shorts.contains(video.id)) video,
     ];
+    return [
+      for (final video in _inCloud(feed, listed))
+        if (wanted(video.id)) (video: video, number: numbers[youTubeVideoUrl(video.id)], episodeId: null),
+    ];
+  }
+
+  /// Of [listed], a show's videos newest first, the ones the listener's Cloud
+  /// has it from: after its start, as near as the listing dates them, or its
+  /// latest few until it has a start. All of a show they took whole.
+  List<Video> _inCloud(Feed feed, List<Video> listed) {
+    if (DateTime.tryParse(feed.startsAfter ?? '') case final start?) {
+      return [
+        for (final video in listed)
+          // Undated, or as likely after it as not, the backend says.
+          if (video.published == null || video.published!.at.add(video.published!.within).isAfter(start)) video,
+      ];
+    }
+    return switch (feed.latest) {
+      final latest? => listed.take(latest).toList(),
+      null => listed,
+    };
   }
 
   /// What the listener added here to [feed], a podcast of their own, and
@@ -698,10 +736,14 @@ final class SyncEngine {
     var next = 0;
     Object? limited;
     PlanLimit? stopped;
+    // The rest are older than one from before the show's start.
+    var past = false;
     Future<void> worker() async {
-      while (next < additions.length && limited == null && stopped == null) {
+      while (next < additions.length && limited == null && stopped == null && !past) {
         try {
           await _transferVideo(feed, channel, additions[next++], youtube, journal, status, token);
+        } on _BeforeStart {
+          past = true;
         } on RateLimited catch (e) {
           limited = e;
         } on PlanLimit catch (e) {
@@ -719,6 +761,7 @@ final class SyncEngine {
 
     await Future.wait([for (var i = 0; i < _videoWorkers; i++) worker()]);
     if (limited case final RateLimited e) throw e;
+    if (past) status.queued = 0;
     if (stopped case final PlanLimit e) {
       status
         ..failed += 1
@@ -778,6 +821,11 @@ final class SyncEngine {
             ),
             token,
           );
+          // Not asked again for a day, nor are the older ones after it.
+          if (episode.beforeStart == true) {
+            journal.skip(key, _beforeStart);
+            throw const _BeforeStart();
+          }
         }
         final episodeId = addition.episodeId ?? episode!.id;
         var removed = false;
@@ -882,6 +930,7 @@ final class SyncEngine {
     } on ApiStatusException catch (e) {
       throw PlanLimit.of(e) ?? e;
     }
+    if (episode.beforeStart == true) return episode;
     if (episode.waiting == true && feed.inCloud && stop) throw PlanLimit.of(const ApiStatusException(507))!;
     return episode;
   }

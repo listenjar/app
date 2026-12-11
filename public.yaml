@@ -99,7 +99,20 @@ info:
     Holding is newest first, and an episode their storage has no room for
     waits (`Episode.waiting`, `Feed.waitingCount`) until there is: until they
     take something out or move to a bigger plan. Audio nobody holds any more
-    is deleted. Only YouTube audio counts: classic podcasts play from their
+    is deleted. A YouTube channel's feed never stops for a full storage: the
+    oldest episode the listener holds of a channel leaves for a newer one,
+    and their Cloud has that show from after it (`Feed.startsAfter`).
+    Playlists and podcasts of their own, which don't run by date, keep what
+    they have and wait.
+
+
+    How far back a show goes is each listener's. A channel put in the Cloud
+    with `NewFeed.latest` starts at its latest that many episodes: the
+    listener holds what their devices add, newest first, until they hold
+    that many, and from then `Feed.startsAfter` is just before the oldest of
+    them. Everything that comes out later is theirs; what came out before is
+    in the feed for whoever else has it, and is not theirs to hold or wait
+    for (`Episode.beforeStart`). `putInCloud` with `whole` takes the rest. Only YouTube audio counts: classic podcasts play from their
     own publishers' servers, and artwork and the library are free.
 
 
@@ -348,14 +361,23 @@ paths:
   /me/feeds/{feedId}/cloud:
     put:
       operationId: putInCloud
-      summary: Put a podcast of the listener's own in their Cloud
+      summary: Put a podcast of the listener's own in their Cloud, or take all of a show
       description: >-
         Its episodes are held as there's room, and uploaded by the devices
         that have them; its RSS comes with its first live episode, at the
         address it had before if it was in the Cloud already. A YouTube feed
         is in the Cloud while the listener has it: `addFeed` puts one there.
+        With `whole`, a show in the listener's Cloud that started at its
+        latest episodes (`Feed.startsAfter`, `Feed.latest`) takes the older
+        ones too, as there's room.
       parameters:
         - $ref: "#/components/parameters/feedId"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CloudChange"
       responses:
         "200":
           description: The podcast, in the Cloud.
@@ -1485,7 +1507,21 @@ components:
           minimum: 0
           description: >-
             Its episodes the listener's storage has no room for, which they
-            don't hold. Only in the listener's Cloud.
+            don't hold: of those after `startsAfter`. Only in the listener's
+            Cloud.
+        startsAfter:
+          type: string
+          format: date-time
+          description: >-
+            The listener's Cloud has the show's episodes that came out after
+            this. Absent while it has them all, and while a channel asked for
+            its `latest` holds fewer than that.
+        latest:
+          type: integer
+          minimum: 1
+          description: >-
+            The listener asked for the show from its latest this many
+            episodes on (`NewFeed.latest`). Absent when they take all of it.
         heldBytes:
           type: integer
           minimum: 0
@@ -1519,6 +1555,12 @@ components:
     FeedVisibility:
       type: string
       enum: [private, public]
+    CloudChange:
+      type: object
+      properties:
+        whole:
+          type: boolean
+          description: Take all of the show, its older episodes too.
     VisibilityChange:
       type: object
       required: [visibility]
@@ -1577,6 +1619,14 @@ components:
           description: >-
             A new podcast of the listener's own goes in their Cloud at once.
             Ignored with a `source`, which always does.
+        latest:
+          type: integer
+          minimum: 1
+          maximum: 1000
+          description: >-
+            A YouTube channel goes in the listener's Cloud from its latest
+            this many episodes on, not whole. Ignored for anything else, and
+            for a channel already in their Cloud.
     Episode:
       type: object
       required: [id, sourceUrl, title, publishedAt, createdAt]
@@ -1626,8 +1676,15 @@ components:
         waiting:
           type: boolean
           description: >-
-            In the listener's Cloud, but their storage has no room for it, so
-            they don't hold it. Absent otherwise.
+            In the listener's Cloud, but they don't hold it: their storage has
+            no room for it, or it is `beforeStart`. Absent otherwise.
+        beforeStart:
+          type: boolean
+          description: >-
+            It came out before the show's start in the listener's Cloud
+            (`Feed.startsAfter`), so it isn't theirs to hold: an app leaves it
+            and every older one alone. `waiting` too, which stops the apps
+            from before this. Absent otherwise.
     NewEpisode:
       type: object
       required: [sourceUrl, title, publishedAt]

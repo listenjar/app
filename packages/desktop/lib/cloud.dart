@@ -84,6 +84,31 @@ Future<void> takeOutOfCloud(BuildContext context, Feed feed) async {
   }
 }
 
+/// Whether the listener's Cloud has [feed] from some point on, not all of it:
+/// it went in at its latest episodes, or older ones left a full storage.
+bool startsLate(Feed feed) => feed.inCloud && (feed.latest != null || feed.startsAfter != null);
+
+/// Asks, then has the listener's Cloud take all of [feed], which it has from
+/// its latest episodes on.
+Future<void> addOlderEpisodes(BuildContext context, Feed feed) async {
+  final feeds = Services.of(context).feeds;
+  final sure = await confirm(
+    context,
+    title: 'Add older episodes of “${feed.title}”?',
+    body: 'Your Cloud has this show from its latest episodes on. Adding the older ones uploads the whole channel '
+      'from your devices, which can take hours and a lot of your storage. '
+      'When your storage fills up, the oldest episodes leave to make room for new ones.',
+    act: 'Add older episodes',
+  );
+  if (!sure) return;
+  try {
+    await feeds.takeWhole(feed);
+    if (context.mounted) tell(context, 'Adding the older episodes of “${feed.title}”.');
+  } catch (e) {
+    if (context.mounted) tell(context, failure('Couldn’t add the older episodes', e, other: 'Try again.'));
+  }
+}
+
 /// The podcast apps this device can open feeds in, asked once.
 final podcastApps = installedPodcastApps();
 

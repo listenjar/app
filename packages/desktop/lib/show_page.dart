@@ -30,7 +30,7 @@ import 'addresses.dart' show sharedShowAddress;
 import 'artwork.dart' show UnreadablePicture, artworkExtensions;
 import 'backend/api.dart' show Feed, FeedVisibility, SourceKind;
 import 'channel_tabs.dart';
-import 'cloud.dart' show StorageFullNotice, confirm, failure, listenIn, podcastApps, takeOutOfCloud;
+import 'cloud.dart' show StorageFullNotice, addOlderEpisodes, confirm, failure, listenIn, podcastApps, startsLate, takeOutOfCloud;
 import 'cloud_shows.dart' show feedOf, removeOwnVideo, showOf;
 import 'features.dart';
 import 'free_plan.dart';
@@ -810,6 +810,8 @@ final class _ShowPageState extends State<ShowPage> {
       ],
       if (show != null && show.followed) ...[
         const MenuDivider(),
+        if (feed != null && startsLate(feed))
+          MenuEntry('Add older episodes', icon: Glyphs.clock, onPressed: () => unawaited(addOlderEpisodes(context, feed))),
         if (feed != null && feed.inCloud)
           MenuEntry('Remove from Cloud', icon: Glyphs.cloudOff, onPressed: () => unawaited(takeOutOfCloud(context, feed))),
         MenuEntry(

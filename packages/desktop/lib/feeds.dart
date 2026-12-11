@@ -401,6 +401,20 @@ final class Feeds extends ChangeNotifier {
     return updated;
   }
 
+  /// The listener's Cloud takes all of [feed], which started at its latest
+  /// episodes: the sync brings up the older ones from here on.
+  Future<Feed> takeWhole(Feed feed) async {
+    final Feed updated;
+    try {
+      updated = await _account.api.putInCloud(feedId: feed.id, body: const CloudChange(whole: true)).asCancellable(_timeout());
+    } on ApiStatusException catch (e) {
+      throw PlanLimit.of(e) ?? e;
+    }
+    _added(updated);
+    syncNow();
+    return updated;
+  }
+
   /// Takes [feed] out of the listener's Cloud, still followed: its audio
   /// stops counting, and is deleted when nobody else holds it. A podcast of
   /// their own stays theirs; a YouTube feed leaves the list.
