@@ -14,9 +14,22 @@ open class NSApplication: NSResponder {
   open func activationPolicy() -> ActivationPolicy { .regular }
   open func activate() {}
   open func activate(ignoringOtherApps flag: Bool) {}
+  open func terminate(_ sender: Any?) {}
 }
 
 public let NSApp = NSApplication()
+
+open class NSWorkspace: NSObject {
+  open class OpenConfiguration: NSObject {
+    open var createsNewApplicationInstance = false
+  }
+  public static let shared = NSWorkspace()
+  open func openApplication(
+    at applicationURL: URL,
+    configuration: OpenConfiguration,
+    completionHandler: ((Any?, Error?) -> Void)? = nil
+  ) {}
+}
 
 public struct Selector {}
 public func NSSelectorFromString(_ name: String) -> Selector { Selector() }

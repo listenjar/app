@@ -271,8 +271,10 @@ they have, if that can carry it, or as the next release:
    `app:package-ios` ([tool/package-ios.sh](tool/package-ios.sh)) builds an IPA signed for
    the App Store, and [tool/testflight.ts](tool/testflight.ts) uploads it, waits for App Store
    Connect to process it, adds it to the external **Public** group and submits it to Beta App
-   Review. Apple queues only a few builds for review, so older builds still waiting are expired
-   first: only the newest waits. Anyone joins with the group's public link, up to 10,000 testers:
+   Review, unless Apple is yet to decide on a build before it. That one keeps its place: taken out
+   for each newer release, none got reviewed on a day with several. Every hour
+   [testflight.yaml](.github/workflows/testflight.yaml) sends the newest build once the queue is
+   free (`node tool/testflight.ts submit`). Anyone joins with the group's public link, up to 10,000 testers:
    <https://testflight.apple.com/join/HHHDHV2a>; each build reaches them, and TestFlight tells
    them of it, once Apple approves it, and expires after 90 days. The internal **Internal**
    group, for App Store Connect users, gets every build as soon as it's processed, with no
@@ -294,7 +296,7 @@ subjects are written for developers and never reach listeners.
 
 TestFlight tells testers of every build Apple approves. It gives an external group a build only by
 telling its testers: one approved without that waits at Approved, behind App Store Connect's Notify
-Testers, and reaches no one. As only the newest build waits for Beta App Review, that's as often as
+Testers, and reaches no one. As one build at a time waits for Beta App Review, that's as often as
 Apple approves one, not every release.
 
 Secrets live only in GitHub and, on a Mac, in `~/.secrets/listenjar`; never in this repo. On
@@ -486,10 +488,12 @@ download page (`apps/web/src/lib/downloads.ts` in the monorepo).
 it's installed, on every platform but Linux on arm64: Mac, Windows, x64 Linux, Android, and iPhone and iPad by TestFlight. A push
 to master patches it when all that changed since that release is Dart (`packages/*/lib`,
 `public.yaml`, `duckfunnel.yaml`, `pricing/`), ships in no build (docs, UI tests), or is a newer
-Shorebird, which builds the patch and changes nothing the release runs; tool/release-tag.sh names the paths.
+Shorebird, which builds the patch and changes nothing the release runs, or is what makes and sends a
+release (`.github`, tool/release-tag.sh, tool/testflight.ts); tool/patchable.sh names the paths.
+`moon run app:ships` says, before a push, which of the two HEAD would be, and which paths take a release.
 Anything else takes the next release: native code, an asset (a SQL migration is one, and an icon of
 Material's the release doesn't use), a package, a tool, the YouTube.js or QuickJS submodule, and the
-Dart that is hot, which that script lists too. iOS runs no code Apple hasn't signed, so there what a patch
+Dart that is hot, which that script lists too (a changed string there is a changed function, so wording takes a release as well). iOS runs no code Apple hasn't signed, so there what a patch
 changed runs in an interpreter, many times slower: slow enough to notice where a byte, a sample, a
 pixel or a row at a time is worked through, or every frame of a gesture. New code like that joins the
 list. A push makes a release, too, until all of the newest version's run has succeeded (published, and
@@ -502,7 +506,7 @@ changed with the next release they download.
 iPhone and iPad run the version Apple has approved last, often an older one than is out, and a patch
 is of one version. So testers get the patches of a release once Apple has approved it: they update to
 it, and its patch runs from its second start. A patch made before that waits for them. The ios job
-makes none of a release that Apple rejected or whose build has expired (`node tool/testflight.ts
+makes none of a release that isn't on TestFlight, that Apple rejected or whose build has expired (`node tool/testflight.ts
 reaches`): the next release is made instead. The builds from before Shorebird take none.
 
 What to compare with is always the release that's out, never the push before. A patch is all the Dart

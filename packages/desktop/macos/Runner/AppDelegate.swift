@@ -170,21 +170,31 @@ final class Wakelock {
 /// in SUPublicEDKey. Only release packaging sets that key
 /// (tool/package-macos.sh), so debug and local builds have no updater, and
 /// say so. Sparkle keeps its own preferences in the app's defaults.
-final class Updates: NSObject {
+///
+/// A version Sparkle downloaded by itself installs when the app quits. The app
+/// says so (`ready`, the version) and offers the restart: `restart` installs
+/// it and opens the app again, or with none waiting just opens the app again,
+/// which is how a waiting patch starts to run (lib/patch_notice.dart).
+final class Updates: NSObject, SPUUpdaterDelegate {
   /// Made with the window (MainFlutterWindow.swift).
   static var shared: Updates?
 
-  private let controller: SPUStandardUpdaterController?
+  private var controller: SPUStandardUpdaterController?
   private let channel: FlutterMethodChannel
   private var observations: [NSKeyValueObservation] = []
 
+  /// The version that waits for the app to quit, and Sparkle's way to install
+  /// it now and open the app again.
+  private var ready: String?
+  private var installNow: (() -> Void)?
+
   init(messenger: FlutterBinaryMessenger) {
     let key = Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") as? String ?? ""
-    controller = key.isEmpty
-      ? nil
-      : SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
     channel = FlutterMethodChannel(name: "listenjar/updates", binaryMessenger: messenger)
     super.init()
+    controller = key.isEmpty
+      ? nil
+      : SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: self, userDriverDelegate: nil)
     channel.setMethodCallHandler { [weak self] call, result in
       guard let self else { return result(FlutterMethodNotImplemented) }
       let updater = self.controller?.updater
@@ -200,6 +210,9 @@ final class Updates: NSObject {
       case "setAutomaticDownloads":
         updater?.automaticallyDownloadsUpdates = call.arguments as? Bool ?? true
         result(self.state())
+      case "restart":
+        result(nil)
+        self.restart()
       default:
         result(FlutterMethodNotImplemented)
       }
@@ -219,16 +232,50 @@ final class Updates: NSObject {
     channel.invokeMethod("changed", arguments: state())
   }
 
+  /// Sparkle downloaded a version by itself and will install it when the app
+  /// quits, which it does whatever this answers. Taking it (true) keeps
+  /// Sparkle's own prompt away: the app's notice offers the restart instead.
+  func updater(
+    _ updater: SPUUpdater,
+    willInstallUpdateOnQuit item: SUAppcastItem,
+    immediateInstallationBlock immediateInstallHandler: @escaping () -> Void
+  ) -> Bool {
+    ready = item.displayVersionString
+    installNow = immediateInstallHandler
+    changed()
+    return true
+  }
+
+  /// Installs the version that waits and opens the app again; with none, opens
+  /// a new instance of the app and quits this one.
+  private func restart() {
+    if let installNow {
+      installNow()
+      return
+    }
+    let configuration = NSWorkspace.OpenConfiguration()
+    configuration.createsNewApplicationInstance = true
+    NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: configuration) { _, error in
+      // Still open if the new one didn't start.
+      guard error == nil else { return }
+      DispatchQueue.main.async { NSApp.terminate(nil) }
+    }
+  }
+
   private func state() -> [String: Any] {
     let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
-    guard let updater = controller?.updater else { return ["available": false, "version": version] }
-    return [
+    // `restarts`: this runner has `restart`, which the ones before it don't.
+    guard let updater = controller?.updater else { return ["available": false, "version": version, "restarts": true] }
+    var state: [String: Any] = [
       "available": true,
+      "restarts": true,
       "version": version,
       "canCheck": updater.canCheckForUpdates,
       "automatic": updater.automaticallyChecksForUpdates,
       "automaticDownloads": updater.automaticallyDownloadsUpdates,
     ]
+    if let ready { state["ready"] = ready }
+    return state
   }
 
   /// "Check for Updates…" under About in the app menu, as Mac apps have it.

@@ -25,18 +25,7 @@
 # RELEASE=true always releases: how version.yaml runs when a patch failed.
 set -eu
 cd "$(dirname "$0")/.."
-manifest=packages/desktop/pubspec.yaml
-hot='
-  packages/desktop/lib/faststart.dart
-  packages/desktop/lib/library_rows.dart
-  packages/desktop/lib/media_chapters.dart
-  packages/desktop/lib/rss.dart
-  packages/desktop/lib/sleeve.dart
-  packages/desktop/lib/stream_server.dart
-  packages/desktop/lib/transfer.dart
-  packages/desktop/lib/zoom.dart
-  packages/youtubei/lib/src/engine.dart
-'
+. tool/patchable.sh
 
 fail() {
   echo "$1" >&2
@@ -89,39 +78,10 @@ differs() {
   ! git diff --quiet "$from" "$pushed" -- "$@"
 }
 
-# $2 of the commit $1 without Shorebird's version: mise.toml's line, and
-# mise.lock's entry.
-without_shorebird() {
-  git show "$1:$2" | awk '
-    /^\[\[tools\.shorebird\]\]$/ { skip = 1; next }
-    /^\[/ { skip = 0 }
-    !skip && !/^shorebird = "[0-9.]+"$/'
-}
-
-# Whether all that changed since the release $1 is Dart, or ships in no build:
-# what isn't named here takes a release. pricing/, public.yaml and duckfunnel.yaml
-# are in the app as the Dart generated from them. So does Dart that is hot: iOS runs what a
-# patch changed in an interpreter, and these work through a byte, a sample, a
-# pixel, a row or an XML element at a time, or on every frame of a gesture.
-# A newer Shorebird (tool/mise-shorebird/lib/pin.lua and its version in
-# mise.toml and mise.lock) changes nothing the release runs, only what builds
-# its patch, which Shorebird may refuse to build with one too old for the
-# release's Flutter.
+# Whether nothing that changed since the release $1 takes a release
+# (tool/patchable.sh).
 patchable() {
-  # shellcheck disable=SC2086
-  differs "$1" $hot && return 1
-  differs "$1" . ":(exclude)$manifest" \
-    ':(exclude)packages/desktop/lib' ':(exclude)packages/youtubei/lib' \
-    ':(exclude)pricing' ':(exclude)public.yaml' ':(exclude)duckfunnel.yaml' \
-    ':(exclude,glob)**/*.md' ':(exclude)LICENSE' ':(exclude).impeccable' ':(exclude)resources' \
-    ':(exclude)packages/desktop/ui_test' ':(exclude)packages/desktop/test_driver' \
-    ':(exclude)tool/dev.dart' ':(exclude)tool/diagnose-macos.sh' ':(exclude)tool/reinstall-macos.sh' \
-    ':(exclude)tool/swift-check' ':(exclude)tool/windows-check' \
-    ':(exclude)tool/mise-shorebird/lib/pin.lua' ':(exclude)mise.toml' ':(exclude)mise.lock' && return 1
-  for pins in mise.toml mise.lock; do
-    [ "$(without_shorebird "$1" "$pins")" = "$(without_shorebird "$pushed" "$pins")" ] || return 1
-  done
-  [ -z "$(git diff -I'^version: ' "$1" "$pushed" -- "$manifest")" ]
+  [ -z "$(takes_release "$1" "$pushed")" ]
 }
 dart_differs() {
   differs "$1" packages/desktop/lib packages/youtubei/lib pricing public.yaml duckfunnel.yaml

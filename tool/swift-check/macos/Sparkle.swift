@@ -1,7 +1,14 @@
 // Stub: the Sparkle 2 API the macOS runner's Updates uses, as Swift imports
-// it (Sparkle.framework/Headers: SPUStandardUpdaterController.h, SPUUpdater.h).
+// it (Sparkle.framework/Headers: SPUStandardUpdaterController.h, SPUUpdater.h,
+// SPUUpdaterDelegate.h, SUAppcastItem.h).
 import Cocoa
 
+open class SUAppcastItem: NSObject {
+  open var displayVersionString: String { "" }
+}
+
+/// Its methods are optional in Objective-C: one the runner has is found by
+/// its selector.
 public protocol SPUUpdaterDelegate: AnyObject {}
 public protocol SPUStandardUserDriverDelegate: AnyObject {}
 

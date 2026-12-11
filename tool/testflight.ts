@@ -3,15 +3,23 @@
 // sets its What to Test to the notes since the build the external "Public"
 // group's testers last got (`tool/release.ts notes-since`), has TestFlight tell
 // them of it, adds it to that group, whose public link takes up to 10,000
-// testers, and submits it to Beta App Review, once past which it reaches them.
+// testers, and submits it to Beta App Review, once past which it reaches them,
+// unless Apple is yet to decide on a build before it (see `submit`).
 // Each step it finds already done it skips, so a rerun picks up where a failed
 // one stopped.
 //
 //   node tool/testflight.ts <ipa>
+//   node tool/testflight.ts submit
 //   node tool/testflight.ts reaches
 //
-// `reaches` fails unless pubspec.yaml's release reaches that group, or will once
-// Apple has reviewed it: a patch of it (tool/build.ts) reaches no one otherwise.
+// `submit` sends the newest build to Beta App Review once Apple has decided on
+// the one before it, and does nothing until then: a build that waits is never
+// taken out of Apple's queue for a newer one, which put every release at the
+// back of it and left testers days behind. testflight.yaml runs it every hour.
+//
+// `reaches` fails unless pubspec.yaml's release is on TestFlight, neither
+// expired nor rejected: a patch of it (tool/build.ts) reaches no one otherwise.
+// One not yet in Beta App Review passes: `submit` sends it, or a newer one.
 //
 //   APP_STORE_CONNECT_KEY_ID, APP_STORE_CONNECT_ISSUER_ID  an App Store Connect
 //   APP_STORE_CONNECT_KEY_PATH                             API key (Admin) and its .p8
@@ -68,7 +76,7 @@ async function once404sClear<T>(step: () => Promise<T>): Promise<T> {
   }
 }
 
-const ipa = process.argv[2] ?? (() => { throw new Error("Usage: node tool/testflight.ts <ipa>|reaches") })()
+const ipa = process.argv[2] ?? (() => { throw new Error("Usage: node tool/testflight.ts <ipa>|submit|reaches") })()
 const node = (...args: string[]) => JSON.parse(execFileSync("node", ["tool/release.ts", ...args], { encoding: "utf8" }))
 const { version, build } = node("identity")
 
@@ -78,21 +86,58 @@ if (!app) throw new Error(`No App Store Connect app for ${bundleId}`)
 const find = async () => (await list(`/v1/builds?filter[app]=${app.id}&filter[version]=${build}`
   + `&filter[preReleaseVersion.version]=${version}&fields[builds]=processingState,version,expired`))[0]
 
+// Sends the newest processed build to Beta App Review, unless Apple is yet to
+// decide on one (it takes only a few at once, SUBMISSION_LIMIT_REACHED, and a
+// build taken out of its queue for a newer one loses its place), or the newest
+// was sent before.
+async function submitNewest(): Promise<void> {
+  type Reviewed = Resource & { relationships?: { betaAppReviewSubmission?: { data?: { id: string } | null } } }
+  const document = (await api("GET", `/v1/builds?filter[app]=${app.id}&filter[expired]=false`
+    + `&fields[builds]=version,processingState,betaAppReviewSubmission&include=betaAppReviewSubmission`
+    + `&fields[betaAppReviewSubmissions]=betaReviewState&limit=200`))! as Document & { included?: Resource[] }
+  const states = new Map((document.included ?? []).map(each => [each.id, each.attributes.betaReviewState as string]))
+  const builds = (document.data as Reviewed[])
+    .map(each => ({ id: each.id, number: Number(each.attributes.version), processed: each.attributes.processingState === "VALID",
+      state: states.get(each.relationships?.betaAppReviewSubmission?.data?.id ?? "") }))
+    .sort((a, b) => b.number - a.number)
+  const undecided = builds.find(each => each.state === "WAITING_FOR_REVIEW" || each.state === "IN_REVIEW")
+  if (undecided) {
+    console.log(`Build ${undecided.number} is with Beta App Review (${undecided.state}): the newest build goes once Apple has decided on it`)
+    return
+  }
+  const newest = builds.find(each => each.processed)
+  if (!newest) return console.log("No processed build to submit")
+  if (newest.state) return console.log(`Build ${newest.number}, the newest, has been to Beta App Review: ${newest.state}`)
+  const external = (await list(`/v1/apps/${app.id}/betaGroups`))
+    .find(each => each.attributes.name === group && each.attributes.isInternalGroup === false)
+  if (!external) throw new Error(`No external TestFlight group named ${group}`)
+  await once404sClear(() =>
+    api("POST", `/v1/betaGroups/${external.id}/relationships/builds`, { data: [{ type: "builds", id: newest.id }] }))
+  await once404sClear(() => api("POST", "/v1/betaAppReviewSubmissions",
+    { data: { type: "betaAppReviewSubmissions", relationships: { build: { data: { type: "builds", id: newest.id } } } } }))
+  console.log(`Submitted build ${newest.number} to Beta App Review`)
+}
+
+if (ipa === "submit") {
+  await submitNewest()
+  process.exit()
+}
+
 if (ipa === "reaches") {
   const released = await find()
   const submitted = released && (await api("GET", `/v1/builds/${released.id}/betaAppReviewSubmission`))?.data as Resource | null | undefined
   const state = submitted?.attributes.betaReviewState
-  if (released?.attributes.expired !== false || !state || state === "REJECTED") {
-    throw new Error(`${version} (${build}) doesn't reach testers: ${released?.attributes.expired ? "expired" : state ?? "not in Beta App Review"}`)
+  if (released?.attributes.expired !== false || state === "REJECTED") {
+    throw new Error(`${version} (${build}) doesn't reach testers: ${released ? released.attributes.expired ? "expired" : state : "not on TestFlight"}`)
   }
-  console.log(`${version} (${build}) on TestFlight: ${state}`)
+  console.log(`${version} (${build}) on TestFlight: ${state ?? "not in Beta App Review yet"}`)
   process.exit()
 }
 
 // TestFlight gives an external group a build only by telling its testers of it:
 // one Apple approved without that waits at Approved, behind App Store
 // Connect's Notify Testers, and reaches no one. So every build tells them once
-// approved. Apple reviews only the newest build (see the end), so that's about
+// approved. Apple reviews one build at a time (submitNewest), so that's about
 // as often as Apple approves one, not every release, and testers skip the
 // builds in between: What to Test lists everything since the one they last got.
 type Linked = Resource & { type: string; relationships?: Record<string, { data?: { id: string } | null }> }
@@ -173,34 +218,4 @@ await once404sClear(async () => {
 })
 console.log(`Testers get told of ${version} (${build}) once Apple approves it`)
 
-const external = (await list(`/v1/apps/${app.id}/betaGroups`))
-  .find(each => each.attributes.name === group && each.attributes.isInternalGroup === false)
-if (!external) throw new Error(`No external TestFlight group named ${group}`)
-await once404sClear(() =>
-  api("POST", `/v1/betaGroups/${external.id}/relationships/builds`, { data: [{ type: "builds", id: buildId }] }))
-console.log(`Added build ${build} to ${group}`)
-
-const submitted = (await api("GET", `/v1/builds/${buildId}/betaAppReviewSubmission`))?.data as Resource | null | undefined
-if (submitted) {
-  console.log(`${version} (${build}) is already in Beta App Review: ${submitted.attributes.betaReviewState}`)
-} else {
-  // Apple takes only a few builds into Beta App Review at once
-  // (SUBMISSION_LIMIT_REACHED), and a release goes out on every push. So only
-  // the newest build waits: expiring an older one that's still waiting is the
-  // API's only way to take it out of the queue. One Apple is reviewing, or has
-  // approved, stays.
-  const document = (await api("GET", `/v1/builds?filter[app]=${app.id}&filter[expired]=false`
-    + `&fields[builds]=version,betaAppReviewSubmission&include=betaAppReviewSubmission`
-    + `&fields[betaAppReviewSubmissions]=betaReviewState&limit=200`))! as Document & { included?: Resource[] }
-  const states = new Map((document.included ?? []).map(each => [each.id, each.attributes.betaReviewState]))
-  for (const older of document.data as (Resource & { relationships?: { betaAppReviewSubmission?: { data?: { id: string } | null } } })[]) {
-    const submission = older.relationships?.betaAppReviewSubmission?.data?.id
-    if (Number(older.attributes.version) >= Number(build) || !submission) continue
-    if (states.get(submission) !== "WAITING_FOR_REVIEW") continue
-    await api("PATCH", `/v1/builds/${older.id}`, { data: { type: "builds", id: older.id, attributes: { expired: true } } })
-    console.log(`Expired build ${older.attributes.version}, which was still waiting for Beta App Review`)
-  }
-  await once404sClear(() => api("POST", "/v1/betaAppReviewSubmissions",
-    { data: { type: "betaAppReviewSubmissions", relationships: { build: { data: { type: "builds", id: buildId } } } } }))
-  console.log(`Submitted ${version} (${build}) to Beta App Review`)
-}
+await submitNewest()
