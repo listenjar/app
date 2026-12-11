@@ -10,22 +10,28 @@ import 'harness/sockets.dart';
 
 void main() => uiTest(
   'Google signs in though the app slept',
-  before: (backend) => backend.account(email: 'google@example.com', password: ''),
   (ui) async {
     void phone(List<AppLifecycleState> states) => states.forEach(ui.tester.binding.handleAppLifecycleStateChanged);
 
-    // Where Google's page goes back to sends the browser on; null when the
-    // app isn't there.
-    Future<HttpClientResponse?> back(Uri google) async {
+    // Where [url] sends the browser on.
+    Future<HttpClientResponse> open(Uri url) async {
       final client = HttpClient();
       try {
-        final request = await client.getUrl(google.replace(queryParameters: {...google.queryParameters, 'code': 'google@example.com'}));
+        final request = await client.getUrl(url);
         request.followRedirects = false;
         return await request.close();
-      } on SocketException {
-        return null;
       } finally {
         client.close(force: true);
+      }
+    }
+
+    // Where the app, at [back] with Google's code, sends the browser on; null
+    // when the app isn't there.
+    Future<HttpClientResponse?> arrive(Uri back) async {
+      try {
+        return await open(back);
+      } on SocketException {
+        return null;
       }
     }
 
@@ -34,22 +40,28 @@ void main() => uiTest(
     final signedIn = ui.services.account.signInWithGoogle((url) async => google = url);
     await ui.until('Google’s page', () => google != null && find.text('Finish in your browser').evaluate().isNotEmpty);
 
+    // Google's page goes back to the app with a code, of an account nobody
+    // signed in with before.
+    final page = await open(google!);
+    expect(page.statusCode, HttpStatus.found);
+    final back = Uri.parse(page.headers.value(HttpHeaders.locationHeader)!);
+
     phone(const [AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused]);
-    takeListener(google!.port);
-    expect(await back(google!), isNull);
+    takeListener(back.port);
+    expect(await arrive(back), isNull);
 
     phone(const [AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed]);
     HttpClientResponse? answer;
     for (final waited = Stopwatch()..start(); answer == null && waited.elapsed < const Duration(seconds: 10);) {
-      answer = await back(google!);
+      answer = await arrive(back);
       await ui.tester.pump(const Duration(milliseconds: 20));
     }
     // On to the website's page, which hands the listener back to this build.
     expect(answer?.statusCode, HttpStatus.seeOther);
-    final page = Uri.parse(answer!.headers.value(HttpHeaders.locationHeader)!);
-    expect((page.path, page.queryParameters['app']), ('/auth/signed-in', 'listenjar-dev'));
+    final site = Uri.parse(answer!.headers.value(HttpHeaders.locationHeader)!);
+    expect((site.path, site.queryParameters['app']), ('/auth/signed-in', 'listenjar-dev'));
     await signedIn;
-    final name = find.byWidgetPredicate((w) => w is Text && w.data == 'google@example.com');
+    final name = find.byWidgetPredicate((w) => w is Text && googleEmail.hasMatch(w.data ?? ''));
     await ui.until('the account', () => name.evaluate().isNotEmpty);
   },
 );

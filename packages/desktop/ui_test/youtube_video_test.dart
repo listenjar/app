@@ -25,7 +25,7 @@ const _video = 'dvideo00001';
 const _playlist = 'PLyoutubevideoaaa';
 
 final _feed = Feed(
-  id: 'youtube-video-feed',
+  id: episodeIdOf('https://www.youtube.com/playlist?list=$_playlist'),
   title: 'Seen here',
   createdAt: '2026-11-25T00:00:00Z',
   libraryUrl: 'https://www.youtube.com/playlist?list=$_playlist',

@@ -14,7 +14,7 @@ const _podcasts = Podcasts();
 const _playlist = 'PLownpodcastsaaaa';
 
 Feed _feed(String title, {Source? source}) => Feed(
-  id: title,
+  id: source == null ? title : episodeIdOf(source.url),
   title: title,
   createdAt: '2026-11-25T00:00:00Z',
   libraryUrl: source?.url ?? 'listenjar:podcasts/$title',

@@ -42,23 +42,25 @@ void main() => uiTest(
     await ui.click(find.text('Change password'));
     await ui.until('the link', () => said('a link to change your password is on its way to ways@example.com'));
 
-    // Google's page goes back to the app with a code, which is the Google
-    // account's email (mock_backend.dart).
+    // Google's page goes back to the app with a code, of a Google account of
+    // its own making.
     await ui.click(find.text('Connect Google'));
     await ui.until('Google’s page', () => browser.opened.isNotEmpty);
-    final google = Uri.parse(browser.opened.single);
     final client = HttpClient();
     try {
-      final back = google.replace(queryParameters: {...google.queryParameters, 'code': 'ways-google@example.com'});
-      final request = await client.getUrl(back)..followRedirects = false;
-      final answer = await request.close();
+      final page = await (await client.getUrl(Uri.parse(browser.opened.single))..followRedirects = false).close();
+      expect(page.statusCode, HttpStatus.found);
+      final back = Uri.parse(page.headers.value(HttpHeaders.locationHeader)!);
+      final answer = await (await client.getUrl(back)..followRedirects = false).close();
       expect(answer.statusCode, HttpStatus.seeOther);
       expect(Uri.parse(answer.headers.value(HttpHeaders.locationHeader)!).path, '/auth/signed-in');
     } finally {
       client.close(force: true);
     }
     await ui.until('Google connected', () => said('Google is connected'));
-    await ui.until('the Google account', () => find.text('ways-google@example.com').evaluate().isNotEmpty);
+    final connected = find.byWidgetPredicate((w) => w is Text && googleEmail.hasMatch(w.data ?? ''));
+    await ui.until('the Google account', () => connected.evaluate().isNotEmpty);
+    final google = (connected.evaluate().first.widget as Text).data!;
     expect(find.text('Connect another'), findsOneWidget);
 
     await remove('iCloud Keychain');
@@ -67,9 +69,9 @@ void main() => uiTest(
     await remove('password');
     await ui.until('the password gone', () => said('Password removed') && find.text('Set a password').evaluate().isNotEmpty);
 
-    await remove('ways-google@example.com');
+    await remove(google);
     await ui.until('the refusal', () => said('Keep at least one way to sign in'));
-    expect(find.text('ways-google@example.com'), findsOneWidget);
+    expect(find.text(google), findsOneWidget);
   },
 );
 

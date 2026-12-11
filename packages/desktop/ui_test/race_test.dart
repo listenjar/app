@@ -13,7 +13,7 @@ const _playlist = 'PLracedraceaaaaaaa';
 const _video = 'araced00001';
 
 final _feed = Feed(
-  id: 'raced',
+  id: episodeIdOf('https://www.youtube.com/playlist?list=$_playlist'),
   title: 'Raced',
   createdAt: '2026-11-25T00:00:00Z',
   libraryUrl: 'https://www.youtube.com/playlist?list=$_playlist',

@@ -1,4 +1,4 @@
-// A podcast's host for UI tests, podcast-host-mock (mocks.dart): shows of one
+// A podcast's host for UI tests, podcast-host-mock (started by e2eenv): shows of one
 // episode each unless asked for more, whose audio and video nobody fetches
 // (harness/silent_player.dart, silent_picture.dart). It answers for Apple's
 // directory too, which finds those shows and their episodes by what
