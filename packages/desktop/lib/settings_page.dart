@@ -15,7 +15,7 @@ import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:share_plus/share_plus.dart';
 
-import 'cloud.dart' show AccountPanel, accountAvatar;
+import 'cloud.dart' show AccountExits, AccountPanel, accountAvatar;
 import 'count_prompt.dart' show openWhatIsCounted;
 import 'library.dart';
 import 'log.dart' show diagnosticLog;
@@ -212,7 +212,7 @@ final class SettingsPanePage extends StatelessWidget {
         ...switch (pane) {
           SettingsPane.account => [
             const AccountPanel(),
-            if (s.account.user case final user?) SignInMethodsSection(key: ValueKey(user.id)),
+            if (s.account.user case final user?) ...[SignInMethodsSection(key: ValueKey(user.id)), const AccountExits()],
           ],
           SettingsPane.playback => _playback(context, s),
           SettingsPane.downloads => _downloads(context, s),

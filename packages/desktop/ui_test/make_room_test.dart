@@ -83,7 +83,7 @@ void main() => uiTest(
       matching: find.byWidgetPredicate((w) => w is Row && w.children.any((c) => c is TextButton)),
     );
     await ui.until('both shows', () => row(_first.title).evaluate().isNotEmpty && row(_second.title).evaluate().isNotEmpty);
-    await ui.click(find.descendant(of: row(_first.title).first, matching: find.widgetWithText(TextButton, 'Remove from Cloud')));
+    await ui.click(find.descendant(of: row(_first.title).first, matching: find.widgetWithText(TextButton, 'Remove')));
 
     // Room again: the second goes up by itself, and the first stays followed.
     await ui.until('the second upload', () => feedOf(_first.title) == null && added(_second.title) == 1 && !feeds.storageFull);
@@ -107,7 +107,7 @@ void main() => uiTest(
     final fromSettings = find.descendant(of: find.byType(AccountPanel), matching: find.text('Make room'));
     await ui.until('Make room in the Cloud settings', () => fromSettings.evaluate().isNotEmpty);
     await ui.click(fromSettings);
-    await ui.until('the shared video listed', () => find.descendant(of: sheet, matching: find.text('Shared video')).evaluate().isNotEmpty);
+    await ui.until('the shared video listed', () => find.descendant(of: sheet, matching: find.textContaining('Shared video')).evaluate().isNotEmpty);
     expect(library.podcastBySource(video)?.followed ?? false, isFalse, reason: 'a shared video isn’t followed');
   },
 );

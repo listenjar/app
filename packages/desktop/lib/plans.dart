@@ -29,7 +29,7 @@ import 'pricing/catalog.dart' as pricing;
 import 'sign_in_form.dart';
 import 'support.dart';
 import 'theme.dart' as brand;
-import 'ui.dart' show Services;
+import 'ui.dart' show Artwork, Services;
 
 /// What every plan adds to Free, as the pricing page puts it.
 const _planPerks = [
@@ -951,15 +951,19 @@ final class _MakeRoomSheetState extends State<_MakeRoomSheet> {
         context: context,
         width: 560,
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
             Expanded(child: Text('Make room', style: text.titleLarge)),
-            IconButton(
-              tooltip: 'Close',
-              onPressed: () => Navigator.pop(context),
-              icon: const GlyphIcon(Glyphs.close, size: 18, color: brand.fgSoft),
+            // Its glyph's edge on the sheet's, as the title's is on the left.
+            Transform.translate(
+              offset: const Offset(10, 0),
+              child: IconButton(
+                tooltip: 'Close',
+                onPressed: () => Navigator.pop(context),
+                icon: const GlyphIcon(Glyphs.close, size: 18, color: brand.fgSoft),
+              ),
             ),
           ]),
-          const SizedBox(height: 10),
+          const SizedBox(height: 8),
           if (limit > 0) ...[
             StorageMeter(used: used, limit: limit, width: double.infinity),
             const SizedBox(height: 8),
@@ -969,16 +973,17 @@ final class _MakeRoomSheetState extends State<_MakeRoomSheet> {
                 if (waiting > 0) waiting == 1 ? '1 episode waiting for room' : '$waiting episodes waiting for room',
               ].join(' · '),
               style: text.bodySmall!.copyWith(
-                color: used >= limit ? brand.danger : brand.fgSoft,
+                color: used >= limit ? brand.danger : brand.fg,
+                fontWeight: FontWeight.w500,
                 fontFeatures: const [FontFeature.tabularFigures()],
               ),
             ),
+            const SizedBox(height: 10),
           ],
-          const SizedBox(height: 6),
           Text(
             'A show you remove from your Cloud stays followed and plays from YouTube; a shared video’s link opens the web app. '
             'A video’s audio counts once, however many of your shows have it.',
-            style: text.bodySmall!.copyWith(color: brand.fgSoft),
+            style: text.bodySmall!.copyWith(color: brand.fgSoft, fontSize: 13),
           ),
           const SizedBox(height: 16),
           if (_error case final error?)
@@ -996,8 +1001,8 @@ final class _MakeRoomSheetState extends State<_MakeRoomSheet> {
                   padding: const EdgeInsets.symmetric(vertical: 4),
                   children: [
                     for (final (i, feed) in feeds.indexed) ...[
-                      if (i > 0) const Divider(height: 1, thickness: 1, indent: 16, endIndent: 16, color: brand.line),
-                      _feed(text, feed),
+                      if (i > 0) const Divider(height: 1, thickness: 1, indent: 68, endIndent: 12, color: brand.line),
+                      _feed(context, text, feed),
                     ],
                     if (feeds.isEmpty)
                       Padding(
@@ -1011,78 +1016,99 @@ final class _MakeRoomSheetState extends State<_MakeRoomSheet> {
           ),
           if (biggerPlan(user!) case final bigger?) ...[
             const SizedBox(height: 18),
-            Row(children: [
-              Expanded(
-                child: Text(
-                  'Or move to ${_size(bigger)} and keep everything.',
-                  style: text.bodySmall!.copyWith(color: brand.fgSoft),
-                ),
-              ),
-              const SizedBox(width: 12),
-              TextButton.icon(
-                style: brand.button(brand.Tone.ink, brand.ButtonSize.sm),
-                onPressed: () {
-                  Navigator.pop(context);
-                  unawaited(manageBilling(context));
-                },
-                iconAlignment: IconAlignment.end,
-                icon: const Arrow(size: 16),
-                label: const Text('Change plan'),
-              ),
-            ]),
+            _bigger(context, text, bigger),
           ],
         ]),
       );
     },
   );
 
-  Widget _feed(TextTheme text, Feed feed) {
+  /// The bigger plan, beside its offer; on a phone the offer gets the width
+  /// and the button goes under it.
+  Widget _bigger(BuildContext context, TextTheme text, pricing.Plan bigger) {
+    final narrow = _narrow(context);
+    final offer = Text('Or move to ${_size(bigger)} and keep everything.', style: text.bodySmall!.copyWith(color: brand.fgSoft));
+    final change = TextButton.icon(
+      style: brand.button(brand.Tone.ink, narrow ? brand.ButtonSize.md : brand.ButtonSize.sm),
+      onPressed: () {
+        Navigator.pop(context);
+        unawaited(manageBilling(context));
+      },
+      iconAlignment: IconAlignment.end,
+      icon: const Arrow(size: 16),
+      label: const Text('Change plan'),
+    );
+    return narrow
+      ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [offer, const SizedBox(height: 10), change])
+      : Row(children: [Expanded(child: offer), const SizedBox(width: 12), change]);
+  }
+
+  /// A show's row, the same at every width: its cover, its name over how
+  /// much it holds and what it is, and a short Remove, so on a phone the
+  /// name keeps the room.
+  Widget _feed(BuildContext context, TextTheme text, Feed feed) {
     final count = feed.episodeCount ?? 0;
+    final episodes = count == 1 ? '1 episode' : '$count episodes';
     final kind = switch (feed.source) {
       // Put in alone when it was shared: once out, its link opens the web app.
       Source(kind: SourceKind.video) => 'Shared video',
-      final source? => '${kindLabel(source.kind)} · ${count == 1 ? '1 episode' : '$count episodes'}',
-      null => 'Podcast of your own · ${count == 1 ? '1 episode' : '$count episodes'}',
+      final source? => '${kindLabel(source.kind)} · $episodes',
+      null => 'Podcast of your own · $episodes',
+    };
+    final library = Services.of(context).library;
+    final cover = switch (feed.source) {
+      final source? => library.podcastBySource(source.url)?.artworkUrl,
+      null => library.ownByFeed(feed.id)?.artworkUrl,
     };
     final removing = _removing.contains(feed.id);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+      padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
       child: Row(children: [
+        AnimatedOpacity(
+          opacity: removing ? 0.4 : 1,
+          duration: const Duration(milliseconds: 160),
+          child: Artwork(url: feed.imageUrl, fallbackUrl: cover, title: feed.title, size: 44, radius: 10),
+        ),
+        const SizedBox(width: 12),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(
               feed.title,
-              style: text.bodySmall!.copyWith(color: removing ? brand.fgFaint : brand.fg, fontWeight: FontWeight.w600),
-              maxLines: 1,
+              style: text.bodySmall!.copyWith(color: removing ? brand.fgFaint : brand.fg, fontWeight: FontWeight.w600, height: 1.3),
+              maxLines: 2,
               overflow: TextOverflow.ellipsis,
             ),
-            Text(
-              kind,
-              style: text.bodySmall!.copyWith(color: brand.fgSoft, fontSize: 12.5),
+            const SizedBox(height: 2),
+            Text.rich(
+              TextSpan(children: [
+                TextSpan(
+                  text: formatBytes(feed.heldBytes ?? 0),
+                  style: TextStyle(
+                    color: removing ? brand.fgFaint : brand.fg,
+                    fontWeight: FontWeight.w600,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+                TextSpan(text: ' · $kind'),
+              ]),
+              style: text.bodySmall!.copyWith(color: brand.fgSoft, fontSize: 12.5, height: 1.35),
             ),
           ]),
         ),
-        const SizedBox(width: 12),
-        _bytesLabel(text, feed.heldBytes ?? 0),
-        const SizedBox(width: 8),
+        const SizedBox(width: 10),
         TextButton(
           style: whiteButton().copyWith(
             minimumSize: const WidgetStatePropertyAll(Size(0, 44)),
             padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 14)),
           ),
           onPressed: removing ? null : () => unawaited(_takeOut(feed)),
-          child: const Text('Remove from Cloud'),
+          // The spinner in the word's place, so the button keeps its width.
+          child: Stack(alignment: Alignment.center, children: [
+            Opacity(opacity: removing ? 0 : 1, child: const Text('Remove')),
+            if (removing) const SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2, color: brand.fgFaint)),
+          ]),
         ),
       ]),
     );
   }
-
-  Widget _bytesLabel(TextTheme text, int bytes) => SizedBox(
-    width: 64,
-    child: Text(
-      formatBytes(bytes),
-      textAlign: TextAlign.end,
-      style: text.bodySmall!.copyWith(color: brand.fgSoft, fontSize: 13, fontFeatures: const [FontFeature.tabularFigures()]),
-    ),
-  );
 }

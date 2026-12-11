@@ -27,7 +27,7 @@ import 'shared_links.dart' show newOwnPodcast;
 import 'sign_in_form.dart';
 import 'sync.dart';
 import 'theme.dart' as brand;
-import 'ui.dart' show Navigation, Services, syncStamps, tell;
+import 'ui.dart' show Navigation, Services, rowsPanel, syncStamps, tell;
 import 'human_check.dart';
 import 'youtube.dart' show RateLimited, refusedInBrowser, wantsApp;
 
@@ -214,8 +214,9 @@ final class StorageFullNotice extends StatelessWidget {
 }
 
 /// Settings' Listenjar Cloud: how to sign in, while nobody is; then who is,
-/// their plan and storage, syncing now, signing out and deleting the
-/// account ([deleteAccount]).
+/// their plan and storage, and what to do with them (making room, the
+/// plan, syncing now). Signing out and deleting the account close the page,
+/// under the ways to sign in ([AccountExits]).
 final class AccountPanel extends StatefulWidget {
   const AccountPanel({super.key});
 
@@ -232,104 +233,127 @@ final class _AccountPanelState extends State<AccountPanel> {
     final text = Theme.of(context).textTheme;
     return ListenableBuilder(
       listenable: Listenable.merge([s.account, s.feeds]),
-      builder: (context, _) => brand.panel(
-        padding: 24,
-        child: switch (s.account.user) {
-          null => _signIn(text, s.account),
-          final user => _signedIn(text, s, user),
-        },
-      ),
+      builder: (context, _) => switch (s.account.user) {
+        null => brand.panel(padding: 24, child: _signIn(text, s.account)),
+        final user => _signedIn(text, s, user),
+      },
     );
   }
 
+  /// Who and what plan, in a card: the storage it holds when it has some.
+  /// Then the plan's rows, and what syncing does under them.
   Widget _signedIn(TextTheme text, Services s, User user) {
-    final soft = text.bodySmall!.copyWith(color: brand.fgSoft);
+    final soft = text.bodySmall!.copyWith(color: brand.fgSoft, fontSize: 13.5);
     final limit = user.storageLimitBytes;
     final used = user.storageUsedBytes ?? 0;
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Row(children: [
-        accountAvatar(context, user),
-        const SizedBox(width: 14),
-        Expanded(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(user.name.isEmpty ? user.email : user.name, style: text.titleMedium, maxLines: 1, overflow: TextOverflow.ellipsis),
-            if (user.name.isNotEmpty) Text(user.email, style: soft, maxLines: 1, overflow: TextOverflow.ellipsis),
-          ]),
-        ),
-      ]),
-      const SizedBox(height: 20),
-      Text(planName(user), style: text.titleMedium!.copyWith(fontSize: 15)),
-      const SizedBox(height: 6),
-      if (user.plan == Plan.free)
-        Text('Podcasts and single YouTube videos, on this device', style: soft)
-      else
-        Row(children: [
-          if (limit != null) ...[StorageMeter(used: used, limit: limit), const SizedBox(width: 10)],
-          Flexible(
-            child: Text(
-              limit == null ? 'Playlists, channels and podcasts of your own, on this device' : '${formatBytes(used)} of ${formatBytes(limit)} used',
-              style: soft.copyWith(
-                color: used >= (limit ?? 1 << 62) ? brand.danger : brand.fgSoft,
-                fontFeatures: const [FontFeature.tabularFigures()],
-              ),
+    final full = limit != null && used >= limit;
+    final name = user.name.isEmpty ? user.email : user.name;
+    // Under a name that's only the email, the plan's name takes the
+    // email's line; under a real name, it heads the plan's part.
+    final planUnderName = name == user.email;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      brand.panel(
+        padding: 20,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Row(children: [
+            accountAvatar(context, user, size: 48),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(name, style: text.titleMedium, maxLines: 1, overflow: TextOverflow.ellipsis),
+                const SizedBox(height: 2),
+                Text(
+                  planUnderName ? planName(user) : user.email,
+                  style: soft,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ]),
             ),
-          ),
+          ]),
+          const SizedBox(height: 20),
+          if (!planUnderName) ...[
+            Text(planName(user), style: text.titleMedium!.copyWith(fontSize: 15)),
+            SizedBox(height: limit == null ? 4 : 6),
+          ],
+          if (limit != null) ...[
+            Row(crossAxisAlignment: CrossAxisAlignment.baseline, textBaseline: TextBaseline.alphabetic, children: [
+              Expanded(
+                child: Text(
+                  formatBytes(used),
+                  style: text.titleLarge!.copyWith(
+                    fontSize: 28,
+                    height: 1.1,
+                    color: full ? brand.danger : brand.fg,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+              Text(
+                'of ${formatBytes(limit)}',
+                style: soft.copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+              ),
+            ]),
+            const SizedBox(height: 10),
+            StorageMeter(used: used, limit: limit, width: double.infinity),
+            const SizedBox(height: 12),
+            Text(
+              switch ((full, biggerPlan(user))) {
+                (true, _?) => 'Your Cloud is full. Make room, or move to a bigger plan.',
+                (true, null) => 'Your Cloud is full. Make room, and what waits goes up by itself.',
+                (false, _) => 'Only YouTube audio counts. Classic podcasts play from their publishers and don’t use your storage.',
+              },
+              style: soft.copyWith(color: full ? brand.danger : brand.fgSoft),
+            ),
+          ] else ...[
+            Text(
+              user.plan == Plan.free
+                ? 'Podcasts and single YouTube videos, on this device.'
+                : 'Playlists, channels and podcasts of your own, on this device.',
+              style: soft,
+            ),
+            if (user.plan == Plan.free) ...[
+              const SizedBox(height: 16),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: brand.accentShadow(
+                  enabled: true,
+                  child: TextButton(style: brand.button(brand.Tone.accent, brand.ButtonSize.md), onPressed: _plans, child: const Text('See plans')),
+                ),
+              ),
+            ],
+          ],
         ]),
-      if (limit != null) ...[
-        const SizedBox(height: 4),
-        Text('Only YouTube audio counts. Classic podcasts play from their publishers and don’t use your storage.', style: soft),
-        const SizedBox(height: 4),
-        Text('Your library, classic podcasts too, is the same on every device you sign in on.', style: soft),
-      ],
-      const SizedBox(height: 4),
-      Text(s.feeds.summary, style: soft),
-      const SizedBox(height: 18),
-      Wrap(spacing: 8, runSpacing: 8, children: [
-        if (user.plan == Plan.free)
-          brand.accentShadow(
-            enabled: true,
-            child: TextButton(style: brand.button(brand.Tone.accent, brand.ButtonSize.sm), onPressed: _plans, child: const Text('See plans')),
-          )
-        else
-          TextButton.icon(
-            style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm),
-            onPressed: () => manageBilling(context),
-            icon: const GlyphIcon(Glyphs.external, size: 16),
-            label: const Text('Manage plan'),
-          ),
+      ),
+      const SizedBox(height: 16),
+      rowsPanel([
         // Open at any time, not only once it's full: what's in the Cloud,
         // shared videos too, by what each holds (plans.dart).
         if (limit != null)
-          TextButton.icon(
-            style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm),
+          _row(
+            title: 'Make room',
+            body: 'What’s in your Cloud, biggest first',
+            trailing: const GlyphIcon(Glyphs.chevronRight, color: brand.fgSoft),
             onPressed: () => unawaited(showMakeRoom(context, account: s.account, feeds: s.feeds)),
-            icon: const GlyphIcon(Glyphs.cloud, size: 16),
-            label: const Text('Make room'),
           ),
-        TextButton.icon(
-          style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm),
+        if (user.plan != Plan.free)
+          _row(
+            title: 'Manage plan',
+            trailing: const GlyphIcon(Glyphs.external, size: 20, color: brand.fgSoft),
+            onPressed: () => unawaited(manageBilling(context)),
+          ),
+        _row(
+          title: 'Sync now',
+          body: s.feeds.summary,
+          trailing: s.feeds.loading
+            ? const SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2, color: brand.fgFaint))
+            : const GlyphIcon(Glyphs.sync, size: 20, color: brand.fgSoft),
           onPressed: s.feeds.loading ? null : s.feeds.syncNow,
-          icon: const GlyphIcon(Glyphs.sync, size: 16),
-          label: const Text('Sync now'),
-        ),
-        TextButton(
-          style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm),
-          onPressed: s.account.signOut,
-          child: const Text('Sign out'),
         ),
       ]),
-      const SizedBox(height: 20),
-      const Divider(color: brand.line, height: 1),
-      const SizedBox(height: 12),
-      Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 12, runSpacing: 4, children: [
-        Text('Deleting your account deletes everything in Listenjar Cloud.', style: soft),
-        TextButton.icon(
-          style: _dangerQuiet,
-          onPressed: () => unawaited(deleteAccount(context)),
-          icon: const GlyphIcon(Glyphs.trash, size: 16),
-          label: const Text('Delete account…'),
-        ),
-      ]),
+      // A note under the rows, as Sign-in methods has one.
+      const SizedBox(height: 10),
+      Text('Your library, classic podcasts too, is the same on every device you sign in on.', style: soft),
     ]);
   }
 
@@ -356,6 +380,60 @@ final class _AccountPanelState extends State<AccountPanel> {
     ]);
   }
 }
+
+/// The end of the account's page: signing out, and deleting the account
+/// with everything in its Cloud ([deleteAccount]).
+final class AccountExits extends StatelessWidget {
+  const AccountExits({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final s = Services.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(top: 32),
+      child: rowsPanel([
+        _row(title: 'Sign out', onPressed: s.account.signOut),
+        _row(
+          title: 'Delete account…',
+          body: 'Deletes everything in your Listenjar Cloud.',
+          color: brand.danger,
+          onPressed: () => unawaited(deleteAccount(context)),
+        ),
+      ]),
+    );
+  }
+}
+
+/// A row of the account's page that acts: a [TextButton] laid out as
+/// Settings' rows are (settings_page.dart's settingRow), its [title] over a
+/// line of [body], and what it opens or does at the end.
+Widget _row({required String title, String? body, Widget? trailing, Color color = brand.fg, VoidCallback? onPressed}) =>
+  Builder(builder: (context) {
+    final text = Theme.of(context).textTheme;
+    return TextButton(
+      style: TextButton.styleFrom(
+        padding: const EdgeInsets.fromLTRB(14, 14, 12, 14),
+        alignment: Alignment.centerLeft,
+        foregroundColor: color,
+        overlayColor: brand.fg,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        minimumSize: const Size.fromHeight(52),
+      ),
+      onPressed: onPressed,
+      child: Row(children: [
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(title, style: text.titleMedium!.copyWith(fontSize: 15, color: color)),
+            if (body != null) ...[
+              const SizedBox(height: 3),
+              Text(body, style: text.bodySmall!.copyWith(color: brand.fgSoft, fontSize: 13.5)),
+            ],
+          ]),
+        ),
+        if (trailing != null) ...[const SizedBox(width: 16), trailing],
+      ]),
+    );
+  });
 
 /// The Google account's picture, or the listener's initial without one:
 /// Settings' account card and its page.
@@ -386,13 +464,6 @@ Widget accountAvatar(BuildContext context, User user, {double size = 40}) {
     ),
   );
 }
-
-/// A quiet button whose action can't be undone.
-final _dangerQuiet = brand.button(brand.Tone.quiet, brand.ButtonSize.sm).copyWith(
-  backgroundColor: const WidgetStatePropertyAll(Colors.transparent),
-  foregroundColor: const WidgetStatePropertyAll(brand.danger),
-  overlayColor: const WidgetStatePropertyAll(Color(0xFFFBECEB)),
-);
 
 /// The confirming button of [deleteAccount]'s question: the danger colour,
 /// a step darker on hover.
