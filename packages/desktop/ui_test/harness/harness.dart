@@ -92,22 +92,13 @@ void uiTest(
 
       await services.player.stop();
       await tester.pumpWidget(const SizedBox());
-      await _delete(home);
+      // `home` stays: the app may still be keeping something in it (the
+      // listener as the API last said, unawaited), and a write into a
+      // directory deleted under it fails the test. The env deletes them all.
     },
     variant: TargetPlatformVariant.only(TargetPlatform.macOS),
     timeout: const Timeout(Duration(minutes: 1)),
   );
-}
-
-/// Deletes [home], again if what the app still keeps as it goes lands in it
-/// meanwhile.
-Future<void> _delete(Directory home, {int tries = 5}) async {
-  try {
-    await home.delete(recursive: true);
-  } on FileSystemException {
-    if (tries == 1) rethrow;
-    await _delete(home, tries: tries - 1);
-  }
 }
 
 /// Text as wide as letters are, not flutter_tester's squares: Flutter's own
