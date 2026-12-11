@@ -8,6 +8,10 @@ Debug builds show each with the ribbon.
 Also the podcast apps' icons for the "Listen in…" menu, from
 resources/podcast_apps/*.svg (taken from listenbox.app), as asset PNGs.
 
+Also the web app's (packages/desktop/web/): the favicon, the tile alone, edge
+to edge; the manifest's icons as the desktop apps' are; and its maskable
+ones, which iOS takes for the home screen too, full-bleed as iOS's is.
+
 Release and profile builds get the icon as it is; debug builds get it with a
 red DEBUG ribbon across the top-right corner, like Flutter's debug banner, so
 a dev build is never mistaken for the installed app. iOS gets the release
@@ -147,23 +151,55 @@ def tray_icons(svg: str, work: Path) -> None:
         resize(master, 36, tray / f"{name}.png")
 
 
-def ios_icon(svg: str, work: Path) -> None:
-    """iOS: one 1024 px icon, which Xcode sizes for every device.
-
-    iOS rounds the corners itself, so the icon fills the square: the tile's
-    colour edge to edge, with the mark scaled up by as much as the tile is.
-    App Store Connect rejects an icon with an alpha channel, so the PNG goes
-    through JPEG, which has none, at the best quality.
-    """
+def full_bleed(svg: str) -> str:
+    """The icon filling the square: the tile's colour edge to edge, with the
+    mark scaled up by as much as the tile is."""
     fill = re.search(r'<path d="[^"]+" fill="([^"]+)"', svg).group(1)
     mark = re.search(r'<g transform="[^"]*">.*?</g>', svg, re.S).group(0)
     full = re.sub(r'translate\(100 100\) scale\(4\.12\)', "scale(5.12)", mark)
     if full == mark:
         sys.exit("icon.svg: expected the mark's group at translate(100 100) scale(4.12)")
-    square = (f'<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">'
-              f'<rect width="1024" height="1024" fill="{fill}"/>{full}</svg>')
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">'
+            f'<rect width="1024" height="1024" fill="{fill}"/>{full}</svg>')
+
+
+def web_icons(svg: str, work: Path) -> None:
+    """The web app's icons (packages/desktop/web/index.html, manifest.json).
+
+    The favicon is the tile alone, edge to edge, as a tab has no room for the
+    desktop icon's margin. The manifest's plain icons are the desktop apps',
+    for an installed app's dock or taskbar. Its maskable ones are full-bleed:
+    the mark stays inside the safe circle any mask leaves, and iOS, which
+    rounds the corners itself and blackens what is clear, takes the 192 px one
+    as the home screen's icon (apple-touch-icon).
+    """
+    web = APP / "web"
+    head = re.match(r"<svg[^>]*>", svg).group(0)
+    tile = svg.replace(head, re.sub(r'viewBox="[^"]*"', 'viewBox="100 100 824 824"', head), 1)
+    master = work / "web-favicon.png"
+    render(tile, master, work)
+    resize(master, 64, web / "favicon.png")
+
+    master = work / "web.png"
+    render(svg, master, work)
+    for size in (192, 512):
+        resize(master, size, web / "icons" / f"Icon-{size}.png")
+
+    master = work / "web-maskable.png"
+    render(full_bleed(svg), master, work)
+    for size in (192, 512):
+        resize(master, size, web / "icons" / f"Icon-maskable-{size}.png")
+
+
+def ios_icon(svg: str, work: Path) -> None:
+    """iOS: one 1024 px icon, which Xcode sizes for every device.
+
+    iOS rounds the corners itself, so the icon fills the square (full_bleed).
+    App Store Connect rejects an icon with an alpha channel, so the PNG goes
+    through JPEG, which has none, at the best quality.
+    """
     master = work / "ios.png"
-    render(square, master, work)
+    render(full_bleed(svg), master, work)
     flat = work / "ios.jpg"
     subprocess.run(["sips", "-s", "format", "jpeg", "-s", "formatOptions", "best", str(master), "--out", str(flat)],
                    check=True, capture_output=True)
@@ -183,6 +219,7 @@ def main() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         ios_icon(svg, work)
+        web_icons(svg, work)
         for variant, text in (("release", svg), ("debug", debug_svg(svg))):
             master = work / f"{variant}.png"
             render(text, master, work)

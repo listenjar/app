@@ -437,7 +437,8 @@ it's added there with what makes it safe.
 for macOS, Windows, Android and Linux: as is for release and profile builds, and with a red
 DEBUG ribbon for debug builds, the tray's included, so a dev build never passes for the
 installed app. iOS gets one opaque, full-bleed 1024 px icon, without the ribbon, as iOS rounds
-the corners itself.
+the corners itself. The web gets its favicon (the tile alone, edge to edge), the manifest's icons
+as the desktop's, and full-bleed maskable ones, which iOS also takes for the home screen.
 
 ## Configuration
 
