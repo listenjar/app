@@ -19,8 +19,8 @@
 # gives them to the installs; if any can't be built, the next version is released
 # in their place. Linux on arm64 takes no patches, and isn't built for one, as
 # Shorebird has no engine for it (https://github.com/shorebirdtech/shorebird/issues/3373).
-# A newer tag, of either kind, cancels this one's builds: what
-# it builds has their changes too (tool/release-tag.sh).
+# A newer tag, of either kind, waits for this one to finish instead of
+# cancelling it (version.yaml doesn't even tag one until then).
 #
 # The web job builds app.listenjar.com from every tag, release or patch alike,
 # and deploys it to Cloudflare Pages (`moon run app:web app:deploy-web`): a
@@ -42,13 +42,13 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-# Only the newest release or patch builds: version.yaml dispatches one per push
-# to master, in order, and each cancels the one before it. A publish or promote
-# already under way finishes instead (see publish), and the newer run waits for it.
+# One at a time, each to its end: a build is never thrown away. version.yaml
+# tags the next one only once this is out; one dispatched meanwhile (by hand)
+# waits, and a newer one waiting takes its place, with its changes too.
 # Branch dispatches, test builds that publish nothing, keep to their own group.
 concurrency:
   group: release-${{ github.ref_type }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 env:
   MISE_VERSION: '2026.11.11'
 jobs:
@@ -477,10 +477,10 @@ jobs:
         if: always()
         run: bash tool/ios-signing.sh cleanup
 
-  # always() keeps a publish that has started from being cancelled by a newer
-  # release (a cancel re-evaluates it with every build already succeeded),
-  # so it never leaves a half-uploaded draft; the result checks stand in for
-  # the default success() before it starts.
+  # always() keeps a publish that has started from being cancelled (a cancel,
+  # by hand now, re-evaluates it with every build already succeeded), so it
+  # never leaves a half-uploaded draft; the result checks stand in for the
+  # default success() before it starts.
   publish:
     if: >-
       always() && github.ref_type == 'tag' && needs.generate.outputs.patch != 'true'

@@ -18,8 +18,10 @@ on:
 permissions:
   contents: read
 
-# One at a time, and a newer push cancels the one before it: only the newest
-# master commit gets a release or a patch, with all the cancelled ones' changes.
+# One at a time, and a newer push cancels the one before it while it waits:
+# only the newest master commit gets a release or a patch, with all the
+# cancelled ones' changes. A release or patch already building is never
+# cancelled: this waits for it (below), and release.yaml queues.
 concurrency:
   group: version
   cancel-in-progress: true
@@ -33,6 +35,20 @@ jobs:
       actions: write
     steps:
       - uses: actions/checkout@v7
+      # What this push ships is decided against the release that's out, so a
+      # release or patch still building goes out first: else this could patch
+      # the release before it. A release dispatched a moment ago may take a
+      # few seconds to be listed. Branch dispatches publish nothing.
+      - name: Wait for the release or patch that's building
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sleep 15
+          while [ "$(gh run list --repo "$GITHUB_REPOSITORY" --workflow release.yaml --limit 20 \
+            --json status,headBranch \
+            --jq '[.[] | select(.status != "completed" and (.headBranch | test("^v[0-9]")))] | length')" != 0 ]; do
+            sleep 30
+          done
       - name: Tag the next version or patch
         id: version
         env:

@@ -16,7 +16,7 @@
 # it is installed, so it takes one that is out, and no change since but to
 # Dart that isn't hot. It is tagged vX.Y.Z-patch.N, on a commit with that release's version.
 # Everything is compared with that release, not with the push before, whose
-# patch or release this push may be cancelling: a patch carries all the Dart
+# patch or release this push may be taking the place of: a patch carries all the Dart
 # since the release, and one change that needs a release makes one of the
 # pushes after it too, until a release is out. With no change that ships,
 # nothing is tagged.
@@ -118,8 +118,8 @@ run_of() {
 # Patches the release $1, whose version is $2, and exits, unless this push takes
 # a release. A release that isn't the one out is on its way or failed: the
 # pushes after it release too. So do they until all of its run has succeeded, as
-# what's published doesn't wait for iOS, whose build a patch would cancel on its
-# way to TestFlight. After 60 days one is due anyway, as TestFlight's builds
+# what's published doesn't wait for iOS on its way to TestFlight (version.yaml
+# waits for the whole run before this decides). After 60 days one is due anyway, as TestFlight's builds
 # last 90.
 patch_release() {
   out=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName,publishedAt \

@@ -235,8 +235,10 @@ shell runs it ([tool/flutter-macos.sh](tool/flutter-macos.sh)), and runs nothing
 Every push to master that changes what ships reaches listeners: as a [patch](#patches) of the release
 they have, if that can carry it, or as the next release:
 
-1. [version.yaml](.github/workflows/version.yaml) runs
-   [tool/release-tag.sh](tool/release-tag.sh), which decides, and for a release takes the next version: the next patch above
+1. [version.yaml](.github/workflows/version.yaml) first waits for a release or patch still
+   building to finish (a build is never cancelled; a newer push takes the place of one still
+   waiting), then runs [tool/release-tag.sh](tool/release-tag.sh), which decides against what's
+   out by then, and for a release takes the next version: the next patch above
    the newest `vX.Y.Z` tag, or the `version:` in [packages/desktop/pubspec.yaml](packages/desktop/pubspec.yaml)
    when that is newer, with the next build number (Android's versionCode, and what the updaters
    compare). It commits the bump as `Release vX.Y.Z` on top of the pushed commit, with a
@@ -497,8 +499,8 @@ makes none of a release that Apple rejected or whose build has expired (`node to
 reaches`): the next release is made instead. The builds from before Shorebird take none.
 
 What to compare with is always the release that's out, never the push before. A patch is all the Dart
-since it, on top of nothing else, and takes the place of the patch before. So when pushes cancel each
-other's builds, the last one's patch has all of their changes, or its release has.
+since it, on top of nothing else, and takes the place of the patch before. So when a newer push takes the
+place of one still waiting, its patch has all of their changes, or its release has.
 
 1. tool/release-tag.sh tags `vX.Y.Z-patch.N`, on a commit that has the release's own version, and
    dispatches [release.yaml](.github/workflows/release.yaml) on it as for a release.
