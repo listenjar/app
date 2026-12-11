@@ -4,6 +4,7 @@
 // over the episode's video it's captions.
 import 'package:cancellation_token/cancellation_token.dart';
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart' show SystemChannels;
 import 'package:desktop/now_playing.dart' show NowPlaying;
 import 'package:desktop/transcript_view.dart' show Captions, TranscriptView;
@@ -103,6 +104,23 @@ void main() => uiTest('a feed’s transcript reads along, plays from a tapped li
     if (call.method == 'Clipboard.setData') copied = (call.arguments as Map)['text'] as String?;
     return null;
   });
+  // Paused, nothing else draws the words again: the pill shows all the
+  // same once the drag ends. Dragged past the end of a line the first
+  // paragraph wraps at, it's that line's words, not the next line's first.
+  await player.pause();
+  final paragraph = tester.renderObject<RenderParagraph>(line(0));
+  final text = paragraph.text.toPlainText();
+  double lineOf(int offset) => paragraph.getOffsetForCaret(TextPosition(offset: offset), Rect.zero).dy;
+  final onFirst = [for (final w in RegExp(r'\S+').allMatches(text)) if (lineOf(w.start) == lineOf(0)) w.group(0)!].join(' ');
+  expect(onFirst, isNot(text.trim()), reason: 'the paragraph wraps');
+  await tester.dragFrom(
+    tester.getTopLeft(line(0)) + const Offset(4, 12),
+    Offset(tester.getSize(line(0)).width + 40, 0),
+    kind: PointerDeviceKind.mouse,
+  );
+  await ui.until('the pill, paused', () => inPlayer(find.text('Share quote')).evaluate().isNotEmpty);
+  await ui.click(inPlayer(find.text('Copy')));
+  expect(copied, onFirst, reason: 'the first line’s words, to its end and no further');
   // The third line is a paragraph of its own, minutes after the second.
   await select(2);
   await ui.click(inPlayer(find.text('Copy')));

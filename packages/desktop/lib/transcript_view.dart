@@ -377,8 +377,13 @@ final class _TranscriptViewState extends State<TranscriptView> with SingleTicker
 
   // Playing from a word, and selecting words.
 
-  /// The word under [global], if it's over one of the words laid out.
-  int? _wordAt(Offset global) {
+  /// The word under [global], if it's over one of the words laid out. A
+  /// word takes the space before it, but past a line's end the pointer is on
+  /// that line's last word, not the next line's first. [from], the other end
+  /// of a selection being dragged out: dragged on from it, a space between
+  /// two words goes with the word before, so the selection stops short of
+  /// the next word instead of taking it.
+  int? _wordAt(Offset global, {int? from}) {
     final t = _shown;
     if (t == null) return null;
     for (final p in _keys.keys) {
@@ -388,11 +393,26 @@ final class _TranscriptViewState extends State<TranscriptView> with SingleTicker
       // A paragraph's padding around its words counts as its edge.
       if (local.dy < -9 || local.dy > box.size.height + 9) continue;
       final inside = Offset(local.dx.clamp(0, box.size.width), local.dy.clamp(0, max(box.size.height - 1, 0)));
-      final offset = box.getPositionForOffset(inside).offset;
+      final text = box.text.toPlainText(includeSemanticsLabels: false);
+      if (text.isEmpty) continue;
+      final position = box.getPositionForOffset(inside);
+      // The character under the pointer: right of a character's middle, or
+      // past a line's end, the position is after it.
+      final c = (position.affinity == TextAffinity.upstream ? position.offset - 1 : position.offset).clamp(0, text.length - 1);
       final starts = _starts(t, p);
       var i = starts.length - 1;
-      while (i > 0 && starts[i] > offset) {
+      while (i > 0 && starts[i] > c) {
         i--;
+      }
+      if (i > 0) {
+        final word = text.substring(starts[i], i + 1 < starts.length ? starts[i + 1] : text.length);
+        final letter = starts[i] + word.length - word.trimLeft().length;
+        // Its letters on a line below the pointer's: the space before it
+        // ends the pointer's line, and the word before it is the one there.
+        final below = box.getOffsetForCaret(TextPosition(offset: letter), Rect.zero).dy > box.getOffsetForCaret(position, Rect.zero).dy + 1;
+        // On the space before it, dragging on from an earlier word.
+        final between = c < letter && from != null && t.range(p).$1 + i > from;
+        if (below || between) i--;
       }
       return t.range(p).$1 + i;
     }
@@ -430,7 +450,7 @@ final class _TranscriptViewState extends State<TranscriptView> with SingleTicker
     }
     // Shift-click carries the selection to the word clicked.
     if (_sel case (:final anchor, extent: _) when HardwareKeyboard.instance.isShiftPressed && e.kind == PointerDeviceKind.mouse) {
-      if (_wordAt(e.position) case final word?) _select((anchor: anchor, extent: word));
+      if (_wordAt(e.position, from: anchor) case final word?) _select((anchor: anchor, extent: word));
       _down = null;
       return;
     }
@@ -448,7 +468,7 @@ final class _TranscriptViewState extends State<TranscriptView> with SingleTicker
       _dragging = true;
       _select((anchor: word, extent: word));
     }
-    if (_wordAt(e.position) case final word? when word != _sel?.extent) {
+    if (_wordAt(e.position, from: _sel!.anchor) case final word? when word != _sel?.extent) {
       _select((anchor: _sel!.anchor, extent: word));
     }
   }
@@ -457,7 +477,8 @@ final class _TranscriptViewState extends State<TranscriptView> with SingleTicker
     final down = _down;
     _down = null;
     if (_dragging) {
-      _dragging = false;
+      // The pill shows once the drag ends: built again, not only placed.
+      setState(() => _dragging = false);
       _place();
       return;
     }
@@ -483,7 +504,7 @@ final class _TranscriptViewState extends State<TranscriptView> with SingleTicker
 
   void _heldMoved(LongPressMoveUpdateDetails d) {
     if (_sel case (:final anchor, :final extent)) {
-      if (_wordAt(d.globalPosition) case final word? when word != extent) _select((anchor: anchor, extent: word), byTouch: true);
+      if (_wordAt(d.globalPosition, from: anchor) case final word? when word != extent) _select((anchor: anchor, extent: word), byTouch: true);
     }
   }
 
@@ -492,7 +513,7 @@ final class _TranscriptViewState extends State<TranscriptView> with SingleTicker
     final range = _range;
     if (range == null) return;
     final (first, last) = range;
-    if (_wordAt(global) case final word?) {
+    if (_wordAt(global, from: start ? last : first) case final word?) {
       final next = start ? (anchor: last, extent: min(word, last)) : (anchor: first, extent: max(word, first));
       if (next != _sel) _select(next, byTouch: true);
     }
