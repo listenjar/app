@@ -1,6 +1,7 @@
 // The browser the app runs in (browser.dart stands in elsewhere).
 import 'dart:math';
 
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:web/web.dart' as web;
 
 /// The browser's User-Agent, for analytics to read the system from.
@@ -26,3 +27,10 @@ String? get browserDevice {
   if (touch && (agent.contains('Android') || web.window.matchMedia('(pointer: coarse)').matches)) return held();
   return null;
 }
+
+/// What this build is, from the version.json at the page's base (index.html's
+/// `<base href>`, the site’s root, where tool/web.ts keeps it). Told so, as
+/// package_info_plus 10.2.2 otherwise looks first in Flutter's asset folder,
+/// and a deployed build names that by a path alone (`/b/<hash>/`), whose origin
+/// it can’t read: it throws, and never gets to the page's base.
+Future<PackageInfo> packageInfo() => PackageInfo.fromPlatform(baseUrl: web.document.baseURI);

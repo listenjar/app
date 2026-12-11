@@ -21,7 +21,6 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:logging/logging.dart';
-import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'android_calls.dart' if (dart.library.js_interop) 'android_calls_web.dart';
@@ -360,7 +359,7 @@ Device? _device() {
 
 Future<String?> _appVersion() async {
   try {
-    return (await PackageInfo.fromPlatform()).version;
+    return (await packageInfo()).version;
   } catch (e) {
     _log.info('Couldn’t read the app’s version', e);
     return null;

@@ -3,9 +3,9 @@
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'browser.dart' if (dart.library.js_interop) 'browser_web.dart';
 import 'os.dart';
 import 'patches.dart';
 import 'ui.dart';
@@ -18,7 +18,7 @@ const supportEmail = 'hello@listenjar.com';
 /// `Listenjar 0.2.88 (142) · patch 5`. The number in brackets is the build's,
 /// which TestFlight and the stores list it by; the patch, the one running.
 Future<String> appVersion() async {
-  final info = await PackageInfo.fromPlatform();
+  final info = await packageInfo();
   final build = info.buildNumber.isEmpty ? '' : ' (${info.buildNumber})';
   final patch = switch (patches.value?.running) {
     null => '',
