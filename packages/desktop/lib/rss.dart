@@ -179,9 +179,9 @@ final class FeedStatus implements Exception {
   final int statusCode;
   @override
   String toString() => switch (statusCode) {
-    404 || 410 => 'The feed is gone (HTTP $statusCode)',
-    401 || 403 => 'The feed refused Listenjar (HTTP $statusCode)',
-    _ => 'The feed answered HTTP $statusCode',
+    404 || 410 => 'The RSS feed is gone (HTTP $statusCode)',
+    401 || 403 => 'The RSS feed refused Listenjar (HTTP $statusCode)',
+    _ => 'The RSS feed answered HTTP $statusCode',
   };
 }
 
@@ -247,13 +247,13 @@ Future<FeedFetch> _fetchFeed(
     await for (final chunk in response.timeout(_fetchTimeout)) {
       token.throwIfCancelled();
       bytes.add(chunk);
-      if (bytes.length > _maxFeedBytes) throw const NotAFeed('The feed is too big to be a podcast');
+      if (bytes.length > _maxFeedBytes) throw const NotAFeed('The RSS feed is too big to be a podcast');
     }
     final body = bytes.takeBytes();
     final feed = await offThread(() => parseFeed(body));
     return FeedFetch(feed: feed, etag: newEtag, lastModified: newModified, url: permanent);
   }
-  throw const NotAFeed('The feed redirects too many times');
+  throw const NotAFeed('The RSS feed redirects too many times');
 }
 
 /// Parses RSS 2.0 or Atom from [bytes], honouring the encoding the XML
@@ -269,20 +269,20 @@ ParsedFeed parseFeed(List<int> bytes) {
   try {
     document = XmlDocument.parse(text.startsWith('﻿') ? text.substring(1) : text);
   } on XmlException catch (e) {
-    throw NotAFeed('That isn’t a podcast feed (${e.message})');
+    throw NotAFeed('That isn’t a podcast RSS feed (${e.message})');
   }
   final root = document.rootElement;
   return switch (root.localName) {
     'rss' || 'RDF' => _rss(root),
     'feed' => _atom(root),
-    'html' => throw const NotAFeed('That’s a web page, not a podcast feed'),
-    _ => throw NotAFeed('That isn’t a podcast feed (<${root.localName}>)'),
+    'html' => throw const NotAFeed('That’s a web page, not a podcast RSS feed'),
+    _ => throw NotAFeed('That isn’t a podcast RSS feed (<${root.localName}>)'),
   };
 }
 
 ParsedFeed _rss(XmlElement root) {
   final channel = _child(root, 'channel');
-  if (channel == null) throw const NotAFeed('The feed has no channel');
+  if (channel == null) throw const NotAFeed('The RSS feed has no channel');
   final rssImage = channel.childElements.where((e) => e.localName == 'image' && e.getAttribute('href') == null).firstOrNull;
   final channelArt = _itunesImage(channel) ?? _text(_child(rssImage, 'url'));
   final items = root.localName == 'RDF' ? root.childElements.where((e) => e.localName == 'item') : channel.childElements.where((e) => e.localName == 'item');

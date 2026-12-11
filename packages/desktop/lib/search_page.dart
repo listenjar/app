@@ -713,7 +713,7 @@ final class _SearchPageState extends State<SearchPage> {
         const SizedBox(width: 16),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(apple ? 'Apple Podcasts link' : 'Podcast feed', style: text.titleMedium),
+            Text(apple ? 'Apple Podcasts link' : 'Podcast RSS feed', style: text.titleMedium),
             const SizedBox(height: 4),
             Text('$url', maxLines: 1, overflow: TextOverflow.ellipsis, style: text.bodySmall!.copyWith(color: brand.fgSoft)),
           ]),
@@ -748,7 +748,7 @@ final class _SearchPageState extends State<SearchPage> {
           constraints: const BoxConstraints(maxWidth: 560),
           child: Text(
             'Search YouTube or paste a link. Any video plays here as an episode, free, straight from YouTube to this device. '
-            'Following a playlist or a channel makes it a show here with Local YouTube, and a feed for any podcast app with Cloud.',
+            'Following a playlist or a channel makes it a show here with Local YouTube, and an RSS feed for any podcast app with Cloud.',
             style: text.bodyMedium!.copyWith(color: brand.fgSoft),
           ),
         ),

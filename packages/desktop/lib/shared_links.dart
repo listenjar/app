@@ -303,7 +303,7 @@ Future<void> openApplePodcasts(BuildContext context, ApplePodcastsLink link, Uri
     final token = CancellationToken().merge(TimeoutCancellationToken(const Duration(minutes: 1)));
     final found = await s.directory.applePodcast(link, token);
     if (found == null) {
-      if (context.mounted) tell(context, 'Apple doesn’t share this show’s feed, so it opens in the browser.');
+      if (context.mounted) tell(context, 'Apple doesn’t share this show’s RSS feed, so it opens in the browser.');
       await launchUrl(url, mode: LaunchMode.externalApplication);
       return;
     }
@@ -426,7 +426,7 @@ Future<void> followYouTube(
     final show = await s.podcasts.followYouTube(link, token, found: found);
     if (!onPage) navigation.openShow(show.id);
     if (inCloud) await s.feeds.add(show.feedUrl, token);
-    if (context.mounted) tell(context, inCloud ? 'Following “${show.title}”, in your Cloud. Its feed link is on its page.' : 'Following “${show.title}”.');
+    if (context.mounted) tell(context, inCloud ? 'Following “${show.title}”, in your Cloud. Its RSS feed link is on its page.' : 'Following “${show.title}”.');
   });
 }
 
@@ -443,7 +443,7 @@ Future<void> followShow(BuildContext context, Podcast show, {bool inCloud = fals
 /// gives: only the Cloud makes a feed for another podcast app.
 List<Widget> followChoices(void Function({required bool inCloud}) follow) => [
   MenuEntry('Follow', icon: Glyphs.plus, detail: 'Plays in Listenjar, on all your devices', onPressed: () => follow(inCloud: false)),
-  MenuEntry('Follow in Cloud', icon: Glyphs.cloud, detail: 'Also an audio feed link for any podcast app', onPressed: () => follow(inCloud: true)),
+  MenuEntry('Follow in Cloud', icon: Glyphs.cloud, detail: 'Also an audio RSS feed for any podcast app', onPressed: () => follow(inCloud: true)),
 ];
 
 /// Puts [show], followed, in the listener's Cloud: a YouTube playlist's or
@@ -458,7 +458,7 @@ Future<void> putInCloud(BuildContext context, Podcast show, Feed? feed) async {
     } else {
       await s.feeds.add(show.feedUrl, TimeoutCancellationToken(const Duration(minutes: 1)));
     }
-    if (context.mounted) tell(context, '“${show.title}” is in your Cloud. Its feed link is on its page.');
+    if (context.mounted) tell(context, '“${show.title}” is in your Cloud. Its RSS feed link is on its page.');
   });
 }
 
@@ -484,7 +484,7 @@ Future<bool> mayFollowInCloud(BuildContext context, String what) async {
       title: 'Follow $what',
       body: 'You can play its episodes for free, one at a time. Following a playlist or a channel takes a plan: '
         'with Local YouTube, its new videos stream from YouTube on all your devices; with Cloud, '
-        'you can also keep their audio, with a feed for any podcast app. Sign in to pick a plan.',
+        'you can also keep their audio, with an RSS feed for any podcast app. Sign in to pick a plan.',
     );
     return false;
   }
@@ -504,7 +504,7 @@ Future<bool> mayMakePodcast(BuildContext context) async {
       context,
       title: 'Make a podcast of your own',
       body: 'Gather any YouTube videos into a podcast with your own name and artwork: '
-        'on this device with Local YouTube, or as a feed for any podcast app with Cloud. '
+        'on this device with Local YouTube, or as an RSS feed for any podcast app with Cloud. '
         'That takes an account and a plan.',
     );
     return false;

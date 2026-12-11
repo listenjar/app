@@ -19,7 +19,11 @@ import 'theme.dart' as brand;
 /// What the updater says. [automaticDownloads] is macOS only: WinSparkle
 /// and Android always ask before they download. [status] is Android's: what
 /// its update is doing, or how it went.
-typedef UpdateState = ({String version, bool available, bool canCheck, bool automatic, bool? automaticDownloads, String? status});
+///
+/// `ready` is the version that's downloaded and installs when the app quits,
+/// where the native updater says (a Mac's Sparkle). `restarts` is whether the
+/// runner can quit the app and open it again ([restartToUpdate]).
+typedef UpdateState = ({String version, bool available, bool canCheck, bool automatic, bool? automaticDownloads, String? status, String? ready, bool restarts});
 
 /// Whether this platform updates from inside the app at all.
 final bool updatesSupported = Platform.isMacOS || Platform.isWindows || Platform.isAndroid;
@@ -37,7 +41,7 @@ Future<void> startUpdates() async {
   if (Platform.isAndroid) {
     void follow() => updates.value = switch (apkUpdates.value) {
       null => null,
-      final a => (version: a.version, available: a.available, canCheck: true, automatic: a.automatic, automaticDownloads: null, status: a.status),
+      final a => (version: a.version, available: a.available, canCheck: true, automatic: a.automatic, automaticDownloads: null, status: a.status, ready: null, restarts: false),
     };
     apkUpdates.addListener(follow);
     return startApkUpdates();
@@ -61,6 +65,12 @@ Future<void> setAutomaticUpdates(bool enabled) async {
 Future<void> setAutomaticDownloads(bool enabled) async =>
   updates.value = _parse(await _channel.invokeMethod<Object?>('setAutomaticDownloads', enabled));
 
+/// Quits the app and opens it again: onto the version that's [UpdateState.ready],
+/// installed on the way, or with none onto a patch that waits (patches.dart).
+/// A Mac's runner does, from the release that says [UpdateState.restarts];
+/// nowhere else yet.
+Future<void> restartToUpdate() => _channel.invokeMethod<void>('restart');
+
 /// For `ext.listenjar.state` (main.dart).
 Map<String, Object?>? updatesState() => switch (updates.value) {
   null => null,
@@ -71,6 +81,7 @@ Map<String, Object?>? updatesState() => switch (updates.value) {
     'automatic': u.automatic,
     'automaticDownloads': u.automaticDownloads,
     if (u.status != null) 'status': u.status,
+    if (u.ready != null) 'ready': u.ready,
     if (Platform.isAndroid) 'android': apkUpdatesState(),
   },
 };
@@ -84,6 +95,8 @@ UpdateState _parse(Object? arguments) {
     automatic: map['automatic'] == true,
     automaticDownloads: map['automaticDownloads'] as bool?,
     status: null,
+    ready: map['ready'] as String?,
+    restarts: map['restarts'] == true,
   );
 }
 

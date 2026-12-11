@@ -45,7 +45,7 @@ const _podcastAddict = PodcastApp('Podcast Addict', 'podcast_addict', 'podcastad
 const _podcastRepublic = PodcastApp('Podcast Republic', 'podcast_republic', 'podcastrepublic://subscribe/');
 const _playerFm = PodcastApp('Player FM', 'player_fm', 'https://player.fm/subscribe?id=', fullUrl: true, web: true);
 
-/// The asset of a podcast app's icon, or `rss` for a plain feed link.
+/// The asset of a podcast app's icon, or `rss` for a plain RSS feed link.
 String podcastAppIcon(String name) => 'assets/podcast_apps/$name.png';
 
 /// The apps worth trying on [platform], most popular first.
@@ -92,7 +92,7 @@ Future<bool> openInPodcastApp(PodcastApp app, String feedUrl) async {
     await Clipboard.setData(ClipboardData(text: feedUrl));
     try {
       await _toast.invokeMethod<void>('pasteHint', {
-        'title': 'Feed link copied',
+        'title': 'RSS feed link copied',
         'message': 'Paste it into the box below, then click Follow.',
         'key': '⌘V',
         'app': 'com.apple.podcasts',

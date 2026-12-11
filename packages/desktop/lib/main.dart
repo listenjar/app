@@ -33,6 +33,7 @@ import 'keys.dart';
 import 'library.dart';
 import 'links.dart' show ChannelTab, channelLink, parseYouTubeLink;
 import 'log.dart';
+import 'patch_notice.dart' show restartApp;
 import 'patches.dart';
 import 'platform_start.dart' if (dart.library.js_interop) 'platform_start_web.dart';
 import 'player.dart';
@@ -336,6 +337,9 @@ void control(AppServices? s, Map<String, String> parameters) {
         );
         await player.playEpisode(episode);
       }());
+    case 'restart':
+      // Quits the app and opens it again, as the update notice's button does.
+      unawaited(restartApp());
     case 'rss':
       // A podcast's RSS feed (`url`), followed as the directory does.
       final url = Uri.tryParse(parameters['url'] ?? '') ?? (throw ArgumentError('url?'));

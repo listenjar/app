@@ -23,6 +23,7 @@ import 'marks.dart';
 import 'menu.dart';
 import 'now_playing.dart' show speedLabel;
 import 'os.dart';
+import 'patch_notice.dart';
 import 'patches.dart';
 import 'player.dart' show speeds;
 import 'plans.dart' show formatBytes, planName;
@@ -78,6 +79,7 @@ final class SettingsPage extends StatelessWidget {
         return PageBody(maxWidth: 720, children: [
           if (pushed) backButton(context, 'Library'),
           pageTitle(context, 'Settings'),
+          const UpdateNotice(padding: EdgeInsets.only(top: 12)),
           const SizedBox(height: 12),
           rowsPanel([AccountCard(onTap: () => open(SettingsPane.account))]),
           const SizedBox(height: 24),
@@ -211,7 +213,7 @@ final class AccountCard extends StatelessWidget {
     final user = account.user;
     final (String title, String? body, Color tone) = switch (user) {
       null when account.restoring => ('Signing in…', null, brand.fgSoft),
-      null => ('Sign in to Listenjar Cloud', 'Whole YouTube channels, your library on every device, and feeds for any podcast app.', brand.fgSoft),
+      null => ('Sign in to Listenjar Cloud', 'Whole YouTube channels, your library on every device, and RSS feeds for any podcast app.', brand.fgSoft),
       final user => (
         user.name.isEmpty ? user.email : user.name,
         switch ((user.storageLimitBytes, user.storageUsedBytes ?? 0)) {
@@ -389,7 +391,7 @@ final class SettingsPanePage extends StatelessWidget {
     ],
     Text(
       'Your library, your place in each episode and your downloads stay on this device. '
-      'The app fetches feeds and audio from each podcast’s host, searches podcasts through Apple’s directory '
+      'The app fetches RSS feeds and audio from each podcast’s host, searches podcasts through Apple’s directory '
       '(falling back through Listenjar when Apple can’t be reached), '
       'and reaches YouTube for YouTube search and videos. '
       '${s.analytics.available

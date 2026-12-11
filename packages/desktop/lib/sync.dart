@@ -115,7 +115,7 @@ final class PlanLimit implements Exception {
   /// 402 and 507 from the API, as the listener reads them.
   static PlanLimit? of(Object e) => switch (e) {
     ApiStatusException(statusCode: 402) => const PlanLimit(
-      'Feeds in Listenjar Cloud need a Cloud plan: $pricing',
+      'RSS feeds in Listenjar Cloud need a Cloud plan: $pricing',
     ),
     ApiStatusException(statusCode: 507) => const PlanLimit(
       'Your plan’s storage is full. Remove episodes or pick a bigger plan: $pricing',

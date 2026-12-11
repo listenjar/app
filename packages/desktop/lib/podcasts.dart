@@ -334,7 +334,7 @@ final class Podcasts extends ChangeNotifier {
       if (added.isNotEmpty) await _downloads.downloadNew(added);
     } on CancelledException {
       if (!_life.isCancelled) {
-        library.refreshFailed(podcast.id, podcast.kind == PodcastKind.rss ? 'The feed took too long to answer' : 'YouTube took too long to answer');
+        library.refreshFailed(podcast.id, podcast.kind == PodcastKind.rss ? 'The RSS feed took too long to answer' : 'YouTube took too long to answer');
       }
     } catch (e) {
       // Unreachable says nothing about the show itself: it tries again on

@@ -16,6 +16,7 @@ import 'cloud_shows.dart' show feedOf, pendingFeeds;
 import 'library.dart';
 import 'marks.dart';
 import 'menu.dart';
+import 'patch_notice.dart';
 import 'settings_page.dart';
 import 'shell.dart';
 import 'show_page.dart';
@@ -63,6 +64,7 @@ final class LibraryPage extends StatelessWidget {
             ] else
               _PhoneActions(shows: count > 0),
           ]),
+          const UpdateNotice(padding: EdgeInsets.only(top: 8, bottom: 16)),
           if (s.account.user != null && s.feeds.storageFull) ...[const SizedBox(height: 8), const StorageFullNotice(), const SizedBox(height: 16)],
           if (s.feeds.feedsError case final error? when s.account.user != null) ...[
             const SizedBox(height: 8),

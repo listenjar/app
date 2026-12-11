@@ -69,7 +69,7 @@ Future<bool> confirm(BuildContext context, {required String title, required Stri
 /// What leaving the Cloud does to [feed]: its show stays, its audio goes.
 String cloudLeaving(Feed feed) => feed.source == null
   ? 'It stays yours on all your devices and plays from YouTube. Its audio stops counting toward your storage, '
-    'and its feed link stops getting episodes.'
+    'and its RSS feed link stops getting episodes.'
   : 'You keep following it on all your devices, and it plays from YouTube. Its audio stops counting toward your storage.';
 
 /// Asks, then takes [feed] out of the listener's Cloud.
@@ -114,7 +114,7 @@ final podcastApps = installedPodcastApps();
 
 /// "Listen in", a group in a show's More menu: the podcast apps on this
 /// device in [apps], then copying the link. Without [listenInOtherApps] it is
-/// "Feed link", and only copies it. Until the feed's first episode is
+/// "RSS feed link", and only copies it. Until the feed's first episode is
 /// uploaded it has no RSS, so the group says it waits.
 List<Widget> listenIn(BuildContext context, Feed feed, List<PodcastApp> apps) {
   Widget icon(String asset) => ClipRRect(
@@ -123,15 +123,15 @@ List<Widget> listenIn(BuildContext context, Feed feed, List<PodcastApp> apps) {
   );
   final rss = feed.rssUrl;
   return [
-    const MenuHeader(listenInOtherApps ? 'Listen in' : 'Feed link'),
+    const MenuHeader(listenInOtherApps ? 'Listen in' : 'RSS feed link'),
     if (rss == null)
       const MenuEntry('Ready once the first episode is uploaded')
     else ...[
       if (listenInOtherApps) for (final app in apps)
         MenuEntry(app.web ? '${app.title} (web)' : app.title, leading: icon(app.icon), onPressed: () => openInPodcastApp(app, rss)),
-      MenuEntry('Copy feed link', leading: icon(podcastAppIcon('rss')), onPressed: () async {
+      MenuEntry('Copy RSS feed link', leading: icon(podcastAppIcon('rss')), onPressed: () async {
         await Clipboard.setData(ClipboardData(text: rss));
-        if (context.mounted) tell(context, 'Feed link copied. Add it to your podcast app as a podcast by URL.');
+        if (context.mounted) tell(context, 'RSS feed link copied. Add it to your podcast app as a podcast by URL.');
       }),
     ],
   ];

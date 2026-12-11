@@ -367,7 +367,7 @@ final class _ShowPageState extends State<ShowPage> {
                     EpisodeFilter.all when own => 'No videos here yet. Search YouTube above, or paste a link, to add some.',
                     EpisodeFilter.all when show?.kind == PodcastKind.youtubeFeed => 'No videos here yet.',
                     EpisodeFilter.all when show == null => 'Its videos arrive here in a moment.',
-                    EpisodeFilter.all => 'This feed lists no episodes with audio.',
+                    EpisodeFilter.all => 'This RSS feed lists no episodes with audio.',
                     EpisodeFilter.unplayed => 'You’ve heard every episode.',
                     EpisodeFilter.downloaded => 'No episodes downloaded.',
                   },
@@ -786,7 +786,7 @@ final class _ShowPageState extends State<ShowPage> {
           unawaited(queueEpisodes(context, s.library.episodes(show.id, filter: EpisodeFilter.unplayed, oldestFirst: true)));
         }),
         if (show.kind == PodcastKind.rss && feed == null && !show.feedUrl.startsWith('listenjar:public/'))
-          MenuEntry('Copy feed link', icon: Glyphs.link, onPressed: () => unawaited(copyText(context, show.feedUrl, 'Feed link copied.'))),
+          MenuEntry('Copy RSS feed link', icon: Glyphs.link, onPressed: () => unawaited(copyText(context, show.feedUrl, 'RSS feed link copied.'))),
       ],
       // The canonical listenjar.com link.
       if (address != null)
@@ -805,7 +805,7 @@ final class _ShowPageState extends State<ShowPage> {
       ] else if (show != null && show.followed && hasCloud(s.account.user) && (show.isOwn ? feed != null : show.kind == PodcastKind.youtubeFeed)) ...[
         // Out of the Cloud it has no feed: the same group says how to get one.
         const MenuDivider(),
-        const MenuHeader('Feed link'),
+        const MenuHeader('RSS feed link'),
         MenuEntry('Put in Cloud to get one', icon: Glyphs.cloud, onPressed: () => unawaited(putInCloud(context, show, feed))),
       ],
       if (show != null && show.followed) ...[
@@ -824,7 +824,7 @@ final class _ShowPageState extends State<ShowPage> {
     ];
   }
 
-  /// The show's feed link, for another podcast app, and the one step from
+  /// The show's RSS feed link, for another podcast app, and the one step from
   /// here: copy it, or, out of the Cloud, put the show in, since only a show
   /// in the Cloud has one. In the Cloud, it waits for its first episode.
   Widget _feedLine(BuildContext context, Podcast show, Feed? feed) {
@@ -838,10 +838,10 @@ final class _ShowPageState extends State<ShowPage> {
         Flexible(
           child: Text(
             !inCloud
-              ? 'No feed link until it’s in your Cloud'
+              ? 'No RSS feed link until it’s in your Cloud'
               : rss == null
-                ? 'Its feed link is ready once the first episode is uploaded'
-                : 'Has an audio feed link for any podcast app',
+                ? 'Its RSS feed link is ready once the first episode is uploaded'
+                : 'Has an audio RSS feed for any podcast app',
             style: text.bodySmall!.copyWith(color: brand.snowSoft),
           ),
         ),
@@ -855,8 +855,8 @@ final class _ShowPageState extends State<ShowPage> {
       else if (rss != null)
         TextButton(
           style: brand.button(brand.Tone.quietOnInk, brand.ButtonSize.sm),
-          onPressed: () => unawaited(copyText(context, rss, 'Feed link copied. Add it to your podcast app as a podcast by URL.')),
-          child: const Text('Copy feed link'),
+          onPressed: () => unawaited(copyText(context, rss, 'RSS feed link copied. Add it to your podcast app as a podcast by URL.')),
+          child: const Text('Copy RSS feed link'),
         ),
     ]);
   }
@@ -1111,7 +1111,7 @@ Future<void> removeShow(BuildContext context, Podcast show, [Feed? feed]) async 
         'It leaves your library on all your devices.'
       else
         'Its new episodes stop arriving.',
-      if (inCloud) show.isOwn ? 'Its audio and feed link go too.' : 'It leaves your Cloud too, and its audio stops counting toward your storage.',
+      if (inCloud) show.isOwn ? 'Its audio and RSS feed link go too.' : 'It leaves your Cloud too, and its audio stops counting toward your storage.',
       if (downloaded > 0) downloaded == 1 ? 'Its download is deleted from this device.' : 'Its $downloaded downloads are deleted from this device.',
     ].join(' '),
     act: show.isOwn ? 'Delete' : show.isYouTube ? 'Remove' : 'Unfollow',

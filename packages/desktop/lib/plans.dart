@@ -283,7 +283,7 @@ Future<void> showPlans(BuildContext context, {String title = 'Whole channels, wi
 
 /// What Listenjar Cloud adds to every plan's perks, as the pricing page puts it.
 const _cloudPerks = [
-  'Shows you put in your Cloud keep their audio, with a feed for any podcast app',
+  'Shows you put in your Cloud keep their audio, with an RSS feed for any podcast app',
   'Podcasts of your own on every device',
   'Storage counts YouTube audio only, never classic podcasts',
 ];
@@ -840,7 +840,7 @@ final class _NewPodcastSheetState extends State<_NewPodcastSheet> {
               Text(
                 widget.cloud
                   ? 'Any videos you pick, as one podcast. Its page searches YouTube for them. '
-                    'In your Cloud, their audio is kept, with a feed for any podcast app.'
+                    'In your Cloud, their audio is kept, with an RSS feed for any podcast app.'
                   : 'Any videos you pick, as one podcast. Its page searches YouTube for them.',
                 style: text.bodySmall!.copyWith(color: brand.fgSoft),
               ),
