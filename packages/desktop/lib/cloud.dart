@@ -478,7 +478,9 @@ final _dangerSolid = brand.button(brand.Tone.ink, brand.ButtonSize.sm).copyWith(
   foregroundColor: const WidgetStatePropertyAll(brand.white),
 );
 
-/// Asks, saying what goes with the account, then deletes it (account.dart):
+/// Asks, saying what goes with the account, and deletes it (account.dart)
+/// only once the listener types its email exactly, as nothing after this
+/// button stops or undoes it:
 /// the server cancels the plan and deletes the feeds, their audio and
 /// artwork, and every way in. Then this device forgets the Cloud shows and
 /// what their sync kept, and is signed out. Nothing on this device that
@@ -487,6 +489,9 @@ Future<void> deleteAccount(BuildContext context) async {
   final s = Services.of(context);
   final user = s.account.user;
   if (user == null) return;
+  // Taken now: signed out, the account's page asks to sign in instead, and
+  // this row, [context], goes with it.
+  final messenger = ScaffoldMessenger.maybeOf(context);
   final deleted = await showDialog<bool>(
     context: context,
     builder: (context) => _DeleteAccountDialog(account: s.account, user: user),
@@ -494,7 +499,11 @@ Future<void> deleteAccount(BuildContext context) async {
   if (deleted != true) return;
   await s.feeds.forgetDeleted();
   await s.podcasts.forgetCloud();
-  if (context.mounted) tell(context, 'Your Listenjar account is deleted.');
+  if (messenger case final messenger? when messenger.mounted) {
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(const SnackBar(content: Text('Your Listenjar account is deleted.')));
+  }
 }
 
 final class _DeleteAccountDialog extends StatefulWidget {
@@ -507,10 +516,28 @@ final class _DeleteAccountDialog extends StatefulWidget {
 }
 
 final class _DeleteAccountDialogState extends State<_DeleteAccountDialog> {
+  final _typed = TextEditingController();
   bool _deleting = false;
   String? _error;
 
+  /// The email typed letter for letter: spaces around it are forgiven, a
+  /// changed letter or case isn't.
+  bool get _confirmed => _typed.text.trim() == widget.user.email;
+
+  @override
+  void initState() {
+    super.initState();
+    _typed.addListener(() => setState(() {}));
+  }
+
+  @override
+  void dispose() {
+    _typed.dispose();
+    super.dispose();
+  }
+
   Future<void> _delete() async {
+    if (_deleting || !_confirmed) return;
     setState(() {
       _deleting = true;
       _error = null;
@@ -572,6 +599,41 @@ final class _DeleteAccountDialogState extends State<_DeleteAccountDialog> {
                 'Shows you follow on this device, your downloads and Up Next stay. This can’t be undone.',
                 style: body.copyWith(fontWeight: FontWeight.w600),
               ),
+              const SizedBox(height: 18),
+              Text('To delete it, type your email:', style: body),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _typed,
+                autofocus: true,
+                enabled: !_deleting,
+                autocorrect: false,
+                enableSuggestions: false,
+                keyboardType: TextInputType.emailAddress,
+                textInputAction: TextInputAction.done,
+                onSubmitted: (_) => _delete(),
+                style: body,
+                cursorColor: brand.danger,
+                decoration: InputDecoration(
+                  hintText: widget.user.email,
+                  hintStyle: body.copyWith(color: brand.fgFaint),
+                  filled: true,
+                  fillColor: brand.paper,
+                  isDense: true,
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: const BorderSide(color: brand.line),
+                  ),
+                  disabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: const BorderSide(color: brand.line),
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: BorderSide(color: brand.danger.withValues(alpha: 0.6), width: 1.5),
+                  ),
+                ),
+              ),
               if (_error case final error?) ...[
                 const SizedBox(height: 14),
                 Text(error, style: body.copyWith(color: brand.danger)),
@@ -587,7 +649,7 @@ final class _DeleteAccountDialogState extends State<_DeleteAccountDialog> {
           ),
           TextButton(
             style: _dangerSolid,
-            onPressed: _deleting ? null : _delete,
+            onPressed: _deleting || !_confirmed ? null : _delete,
             child: Text(_deleting ? 'Deleting…' : 'Delete account'),
           ),
         ],
