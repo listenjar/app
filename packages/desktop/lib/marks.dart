@@ -33,6 +33,9 @@ final class _PathProxy implements PathProxy {
   void close() => path.close();
 }
 
+/// The path an SVG `d` attribute draws.
+Path svgPath(String data) => _parse(data);
+
 Path _parse(String data) {
   final proxy = _PathProxy();
   writeSvgPathDataToPath(data, proxy);
@@ -51,27 +54,47 @@ Widget logo({double height = 30}) => Semantics(
   child: CustomPaint(size: Size(height * 176.37 / 48, height), painter: const _Logo()),
 );
 
+/// The logo in its ink colourway, as the website's cards draw it: a
+/// periwinkle mark on a white tile and a white wordmark, painted on [canvas]
+/// [height] tall from [at].
+void paintInkLogo(Canvas canvas, Offset at, double height) {
+  canvas.save();
+  canvas.translate(at.dx, at.dy);
+  canvas.scale(height / 48);
+  canvas.save();
+  const _Tile(ground: brand.white, mark: brand.accent).paint(canvas, const Size.square(48));
+  canvas.restore();
+  canvas.translate(60, 34.5);
+  canvas.drawPath(_wordmarkPath, Paint()..color = brand.white);
+  canvas.restore();
+}
+
+/// How wide the logo is, [height] tall.
+double logoWidth(double height) => height * 176.37 / 48;
+
 /// The logo's tile alone.
 Widget logoTile({required double size}) =>
   ExcludeSemantics(child: CustomPaint(size: Size.square(size), painter: const _Tile()));
 
 final class _Tile extends CustomPainter {
-  const _Tile();
+  const _Tile({this.ground = brand.accent, this.mark = brand.white});
+  final Color ground;
+  final Color mark;
 
   @override
   void paint(Canvas canvas, Size size) {
     canvas.scale(size.height / 200);
     canvas.drawRRect(
       RRect.fromRectAndRadius(const Rect.fromLTWH(0, 0, 200, 200), const Radius.circular(44)),
-      Paint()..color = brand.accent,
+      Paint()..color = ground,
     );
     canvas.drawPath(_wavePath, Paint()
-      ..color = brand.white
+      ..color = mark
       ..style = PaintingStyle.stroke
       ..strokeWidth = 21
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round);
-    canvas.drawCircle(const Offset(60, 140), 14, Paint()..color = brand.white);
+    canvas.drawCircle(const Offset(60, 140), 14, Paint()..color = mark);
   }
 
   @override

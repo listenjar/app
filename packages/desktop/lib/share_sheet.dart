@@ -3,10 +3,14 @@
 // will show it, then what the link does, then Share and Copy link. What goes
 // in a chat is the link alone: a friend reads the picture, not a block of
 // text above it, so a quote is in the picture (listenjar.com reads its words
-// back from the video's captions, by the seconds the link names). A YouTube
-// video plays on its page for anyone once its audio is in someone's Cloud; on
-// a plan with the Cloud, sharing puts it in the listener's, alone, unless they
-// say not to (feeds.dart). Until it's up, the page opens the web app.
+// back from the video's captions, by the seconds the link names). A quote
+// whose words are timed can go as a video of its own instead, made here
+// (quote_video.dart), for stories and posts that play a video in place.
+//
+// A YouTube video plays on its page for anyone once its audio is in
+// someone's Cloud; on a plan with the Cloud, sharing puts it in the
+// listener's, alone, unless they say not to (feeds.dart). Until it's up, the
+// page opens the web app.
 //
 // YouTube turns some of listenjar.com's data centres away from some videos'
 // captions, and a chat fetches the picture from anywhere: so the sheet first
@@ -30,6 +34,7 @@ import 'log.dart';
 import 'marks.dart';
 import 'net_image.dart';
 import 'plans.dart' show hasCloud, showPlans;
+import 'quote_video.dart';
 import 'sync.dart' show FeedPhase, FeedSync, PlanLimit;
 import 'theme.dart' as brand;
 import 'ui.dart';
@@ -39,8 +44,9 @@ final _log = Logger('share');
 /// A quote picked in a transcript: its words, and from a YouTube video's
 /// captions the [span] they're said over and the caption [track], for the
 /// link to name them by (links.dart), and the track's signed address
-/// ([source]) for listenjar.com to read them back from.
-typedef SharedQuote = ({String text, QuoteSpan? span, String? track, String? source});
+/// ([source]) for listenjar.com to read them back from; and as its video
+/// says it, from its timed words ([clip]).
+typedef SharedQuote = ({String text, QuoteSpan? span, String? track, String? source, QuoteClip? clip});
 
 /// The most a quote's card holds; a longer one still copies.
 const quoteMax = 280;
@@ -94,6 +100,9 @@ enum _Plays {
   inWebApp,
 }
 
+/// Where a quote's video is.
+enum _Video { offered, making, failed }
+
 final class _ShareSheet extends StatefulWidget {
   const _ShareSheet({required this.episode, required this.at, required this.quote, required this.chapter, required this.outer});
   final PodcastEpisode episode;
@@ -123,6 +132,14 @@ final class _ShareSheetState extends State<_ShareSheet> {
   /// its show's.
   Feed? _cloudFeed;
   final _token = CancellationToken();
+
+  _Video _videoState = _Video.offered;
+
+  /// How far the quote's video has got, from 0 to 1.
+  final _made = ValueNotifier<double>(0);
+
+  /// Stops the video being made; closing the sheet stops it too.
+  CancellationToken? _making;
 
   String? get _video => switch (widget.episode.videoId) {
     final id? when _show?.fromYouTube ?? false => id,
@@ -198,6 +215,8 @@ final class _ShareSheetState extends State<_ShareSheet> {
   void dispose() {
     _s.feeds.removeListener(_synced);
     _token.cancel();
+    _making?.cancel();
+    _made.dispose();
     super.dispose();
   }
 
@@ -273,15 +292,36 @@ final class _ShareSheetState extends State<_ShareSheet> {
     unawaited(copyText(outer, shareUrl(address), 'Link copied.'));
   }
 
-  Future<void> _card(String format) async {
-    _putInCloud();
-    final address = _address;
-    final title = widget.episode.title;
-    final outer = widget.outer;
-    await _ready();
-    if (!mounted || !outer.mounted) return;
-    Navigator.of(context).pop();
-    unawaited(shareCard(outer, address, format: format, title: title));
+  /// Makes the quote's video, then hands it to the system's share menu from
+  /// where [button] is; the sheet stays open while it's made.
+  Future<void> _shareVideo(BuildContext button, QuoteClip clip) async {
+    final token = _making = CancellationToken();
+    setState(() => _videoState = _Video.making);
+    _made.value = 0;
+    try {
+      final video = await makeQuoteVideo(
+        episode: widget.episode,
+        show: _show,
+        clip: clip,
+        player: _s.player,
+        progress: (done) => _made.value = done,
+        token: token,
+      );
+      if (!mounted) return;
+      final box = button.mounted ? button.findRenderObject() as RenderBox? : null;
+      final origin = box == null || !box.hasSize ? null : box.localToGlobal(Offset.zero) & box.size;
+      Navigator.of(context).pop();
+      await shareVideo(video, title: widget.episode.title, origin: origin);
+    } on CancelledException {
+      if (mounted) setState(() => _videoState = _Video.offered);
+    } catch (e, stack) {
+      _log.warning('the video of a quote of “${widget.episode.title}”', e, stack);
+      if (mounted) setState(() => _videoState = _Video.failed);
+    } finally {
+      // What it held to read the sound from goes too.
+      token.cancel();
+      if (identical(_making, token)) _making = null;
+    }
   }
 
   @override
@@ -351,16 +391,63 @@ final class _ShareSheetState extends State<_ShareSheet> {
               ),
             ),
           ]),
-          const SizedBox(height: 10),
-          Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-            Text('Picture for stories:', style: text.bodySmall!.copyWith(color: brand.fgSoft)),
-            const SizedBox(width: 4),
-            TextButton(onPressed: () => unawaited(_card('story')), style: _small(context), child: const Text('Story')),
-            TextButton(onPressed: () => unawaited(_card('square')), style: _small(context), child: const Text('Square')),
-          ]),
+          if (quote != null) ...[
+            const SizedBox(height: 10),
+            _videoLine(context, quote),
+          ],
         ]),
       ),
     );
+  }
+
+  /// The quote as a video: offered, being made, failed, or not made here
+  /// and why. One line, under the link's buttons.
+  Widget _videoLine(BuildContext context, SharedQuote quote) {
+    final soft = Theme.of(context).textTheme.bodySmall!.copyWith(color: brand.fgSoft);
+    final clip = quote.clip;
+    final refused = quoteVideoRefused(clip);
+    Widget line(List<Widget> children) => ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 44),
+      child: Row(mainAxisAlignment: MainAxisAlignment.center, children: children),
+    );
+    if (refused != null || clip == null) {
+      return line([Flexible(child: Text(refused ?? '', style: soft, textAlign: TextAlign.center))]);
+    }
+    return switch (_videoState) {
+      _Video.offered => line([
+        Builder(
+          builder: (button) => TextButton.icon(
+            onPressed: () => unawaited(_shareVideo(button, clip)),
+            style: _small(context),
+            icon: const GlyphIcon(Glyphs.video, size: 18),
+            label: const Text('Share as video'),
+          ),
+        ),
+        Text(formatClock(clip.to - clip.from), style: soft.copyWith(fontFeatures: const [FontFeature.tabularFigures()])),
+      ]),
+      _Video.making => line([
+        ValueListenableBuilder(
+          valueListenable: _made,
+          builder: (context, done, _) => Text(
+            'Making the video… ${(done * 100).floor()}%',
+            style: soft.copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+          ),
+        ),
+        const SizedBox(width: 4),
+        TextButton(onPressed: () => _making?.cancel(), style: _small(context), child: const Text('Cancel')),
+      ]),
+      _Video.failed => line([
+        Flexible(child: Text('The video didn’t get made.', style: soft)),
+        const SizedBox(width: 4),
+        Builder(
+          builder: (button) => TextButton(
+            onPressed: () => unawaited(_shareVideo(button, clip)),
+            style: _small(context),
+            child: const Text('Try again'),
+          ),
+        ),
+      ]),
+    };
   }
 
   ButtonStyle _small(BuildContext context) => TextButton.styleFrom(

@@ -1,0 +1,8 @@
+# The UI tests are tests, though the analyzer counts only test/ as such: they
+# may use what a package keeps for its tests (@visibleForTesting), such as
+# video_frames' encoder (quote_video_test.dart).
+include: ../analysis_options.yaml
+
+analyzer:
+  errors:
+    invalid_use_of_visible_for_testing_member: ignore

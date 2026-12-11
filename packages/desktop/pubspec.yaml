@@ -63,6 +63,9 @@ dependencies:
   cached_network_image: ^4.1.1
   flutter_cache_manager: ^3.5.0
   cached_network_image_platform_interface: ^5.0.4
+  # A quote's video (quote_video.dart): the system's own H.264 and AAC
+  # encoders, AVAssetWriter and MediaCodec, through Pigeon channels.
+  video_frames: 1.3.1
 dev_dependencies:
   audio_service_platform_interface: ^0.1.3
   flutter_driver:

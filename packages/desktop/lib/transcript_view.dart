@@ -24,6 +24,8 @@ import 'library.dart';
 import 'marks.dart';
 import 'menu.dart';
 import 'player.dart';
+import 'quote_video.dart' show quoteClip;
+import 'read_along.dart';
 import 'share_sheet.dart';
 import 'sleeve.dart' show Glass;
 import 'theme.dart' as brand;
@@ -60,12 +62,6 @@ final class TranscriptView extends StatefulWidget {
 /// the middle, so what's coming shows under it. Each new line glides there.
 const _readingLine = 0.3;
 const _glide = Duration(milliseconds: 650);
-
-/// A word's light: in a paragraph not being said, still to come in the one
-/// being said, and said.
-final _rest = brand.snow.withValues(alpha: 0.4);
-final _coming = brand.snow.withValues(alpha: 0.62);
-const _lit = brand.snow;
 
 final class _TranscriptViewState extends State<TranscriptView> with SingleTickerProviderStateMixin {
   late final Transcripts _transcripts;
@@ -204,17 +200,9 @@ final class _TranscriptViewState extends State<TranscriptView> with SingleTicker
     final at = t == null || t.timing == Timing.none ? null : _transcripts.at(Duration(milliseconds: _ms()));
     final gap = t != null && t.timing != Timing.none && at == null;
     if (gap != _gap && mounted) setState(() => _gap = gap);
-    final word = at == null ? -1 : t!.wordAt(at);
-    _word.value = word;
-    if (word < 0) {
-      _at.value = -1;
-      return;
-    }
-    // Filled over its first third of a second at most, so a long word
-    // doesn't crawl.
-    final w = t!.words[word];
-    final fill = ((at! - w.start) / min(max(w.end - w.start, 1), 320)).clamp(0.0, 1.0);
-    _at.value = word + fill * 0.999;
+    final reading = at == null ? -1.0 : readingAt(t!, at);
+    _word.value = reading.floor();
+    _at.value = reading;
   }
 
   int _ms() {
@@ -650,6 +638,7 @@ final class _TranscriptViewState extends State<TranscriptView> with SingleTicker
         span: from == null || to == null || track == null ? null : (from: from, to: to),
         track: track,
         source: track == null ? null : _transcripts.chosen?.url,
+        clip: quoteClip(t, first, last, _transcripts.playerTime),
       ),
     ));
   }
@@ -830,7 +819,7 @@ final class _TranscriptViewState extends State<TranscriptView> with SingleTicker
       return const Center(child: SizedBox.square(dimension: 22, child: CircularProgressIndicator(strokeWidth: 2, color: brand.snowSoft)));
     }
     final base = text.bodyLarge!.copyWith(fontSize: widget.size, height: 1.42, fontWeight: FontWeight.w600, letterSpacing: -0.2);
-    final styles = _Styles(base, untimed: t.timing == Timing.none);
+    final styles = WordStyles(base, untimed: t.timing == Timing.none);
     final chosen = _transcripts.chosen;
     return Stack(key: _layer, children: [
       NotificationListener<ScrollUpdateNotification>(
@@ -1010,7 +999,7 @@ final class _TranscriptViewState extends State<TranscriptView> with SingleTicker
   /// Paragraph [p]'s words, a tap on one playing from it. [at], the word
   /// being said and how far into it, when it's this paragraph's; [glow], how
   /// far it's come from resting to being said (or gone back).
-  Widget _words(Transcript t, int p, double? at, double glow, _Styles styles) {
+  Widget _words(Transcript t, int p, double? at, double glow, WordStyles styles) {
     final (from, to) = t.range(p);
     final timed = t.timing != Timing.none;
     // Which match each word is in, if any.
@@ -1021,18 +1010,8 @@ final class _TranscriptViewState extends State<TranscriptView> with SingleTicker
         inMatch[i - from] = m;
       }
     }
-    // Said up to here; the word at [now] fills by [fill].
-    final now = at == null ? -1 : at.floor();
-    final fill = at == null ? 0.0 : Curves.easeOut.transform(at - now);
-    final said = at == null
-      ? (glow > 0 ? to : from)
-      : t.timing == Timing.words
-        ? now
-        : t.captionOf(now).$2;
-    final lit = styles.lit(glow);
-    final coming = styles.coming(glow);
+    final lights = wordLights(t, from, to, at, glow, styles);
     final (selFirst, selLast) = _range ?? (-1, -2);
-    final filling = now >= from && now < to && t.timing == Timing.words ? styles.between(coming, lit, fill) : null;
     final spans = <InlineSpan>[];
     final run = StringBuffer();
     TextStyle? runStyle;
@@ -1048,13 +1027,7 @@ final class _TranscriptViewState extends State<TranscriptView> with SingleTicker
 
     for (var i = from; i < to; i++) {
       final m = inMatch[i - from];
-      final light = !timed || glow == 0
-        ? styles.rest
-        : i < said
-          ? lit
-          : i == now && filling != null
-            ? filling
-            : coming;
+      final light = lights(i);
       final selected = i >= selFirst && i <= selLast;
       final mark = selected ? styles.selected : m < 0 ? null : (m == _match ? styles.now : styles.match);
       final word = i == from ? t.words[i].text.trimLeft() : t.words[i].text;
@@ -1131,7 +1104,7 @@ final class _Paragraph extends StatefulWidget {
 }
 
 final class _ParagraphState extends State<_Paragraph> with SingleTickerProviderStateMixin {
-  late final _glow = AnimationController(vsync: this, duration: const Duration(milliseconds: 450));
+  late final _glow = AnimationController(vsync: this, duration: paragraphGlow);
   bool _current = false;
   bool _hover = false;
 
@@ -1232,35 +1205,6 @@ final class EdgeFade extends StatelessWidget {
     },
     child: child,
   );
-}
-
-/// Every look a word can have: resting, and those a paragraph eases
-/// through, made once per [glow] step and kept, so runs of words that look
-/// alike share one.
-final class _Styles {
-  _Styles(this.base, {required bool untimed})
-    : rest = base.copyWith(color: untimed ? _lit : _rest),
-      match = base.copyWith(color: _lit, backgroundColor: brand.accentLight.withValues(alpha: 0.28)),
-      now = base.copyWith(color: brand.white, backgroundColor: brand.accent),
-      selected = base.copyWith(color: brand.white, backgroundColor: brand.accent.withValues(alpha: 0.62));
-
-  final TextStyle base;
-  final TextStyle rest;
-  final TextStyle match;
-  final TextStyle now;
-
-  /// Words selected: white on an accent wash, however lit their paragraph.
-  final TextStyle selected;
-
-  final _lits = <int, TextStyle>{};
-  final _comings = <int, TextStyle>{};
-
-  // 64 steps from resting: the eye sees no finer.
-  TextStyle lit(double glow) => _lits[(glow * 64).round()] ??= base.copyWith(color: Color.lerp(_rest, _lit, (glow * 64).round() / 64));
-  TextStyle coming(double glow) => _comings[(glow * 64).round()] ??= base.copyWith(color: Color.lerp(_rest, _coming, (glow * 64).round() / 64));
-
-  /// The word being said, [fill] of the way from [from] to [to].
-  TextStyle between(TextStyle from, TextStyle to, double fill) => base.copyWith(color: Color.lerp(from.color, to.color, fill));
 }
 
 /// The caption being said, over a video's picture: its words on a dark

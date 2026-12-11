@@ -829,6 +829,13 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
     );
   }
 
+  /// Where [episode]'s sound comes from, as it would play now, [from] a
+  /// moment of it: what a quote's video cuts its stretch from
+  /// (quote_video.dart). YouTube's stream is served until [token] is
+  /// cancelled.
+  Future<Uri> soundOf(PodcastEpisode episode, CancellationToken token, {Duration? from}) async =>
+    (await _find(episode, token, from: from)).sound;
+
   Future<Playback> _look(String id, CancellationToken token, {bool fresh = false}) async {
     final lookup = token.merge(TimeoutCancellationToken(const Duration(seconds: 60)));
     final session = await _youtube.session(lookup);
