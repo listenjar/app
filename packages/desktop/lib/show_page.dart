@@ -695,6 +695,10 @@ final class _ShowPageState extends State<ShowPage> {
         const SizedBox(height: 16),
         _CheckedLine(show: show),
       ],
+      if (!s.podcasts.offline && show != null && show.followed && (show.isOwn ? feed != null : show.kind == PodcastKind.youtubeFeed) && (inCloud || cloud)) ...[
+        const SizedBox(height: 10),
+        _feedLine(context, show, feed),
+      ],
       if (own && feed != null) ...[
         const SizedBox(height: 10),
         _visibilityLine(context, feed),
@@ -786,7 +790,7 @@ final class _ShowPageState extends State<ShowPage> {
       ],
       // The canonical listenjar.com link.
       if (address != null)
-        MenuEntry('Copy link', icon: Glyphs.link, onPressed: () => unawaited(copyText(context, shareUrl(address), 'Link copied.'))),
+        MenuEntry(own ? 'Copy link' : 'Copy page link', icon: Glyphs.link, onPressed: () => unawaited(copyText(context, shareUrl(address), 'Page link copied.'))),
       if (link case final link? when !own && (Uri.tryParse(link)?.hasScheme ?? false)) ...[
         if (youtube || feed?.source != null || (show?.fromYouTube ?? false))
           MenuEntry('Copy YouTube link', icon: Glyphs.link, onPressed: () => unawaited(copyText(context, link, 'YouTube link copied.'))),
@@ -798,13 +802,16 @@ final class _ShowPageState extends State<ShowPage> {
         MenuEntry('Sync now', icon: Glyphs.sync, onPressed: s.feeds.loading ? null : s.feeds.syncNow),
         const MenuDivider(),
         ...listenIn(context, feed, _apps),
+      ] else if (show != null && show.followed && hasCloud(s.account.user) && (show.isOwn ? feed != null : show.kind == PodcastKind.youtubeFeed)) ...[
+        // Out of the Cloud it has no feed: the same group says how to get one.
+        const MenuDivider(),
+        const MenuHeader('Feed link'),
+        MenuEntry('Put in Cloud to get one', icon: Glyphs.cloud, onPressed: () => unawaited(putInCloud(context, show, feed))),
       ],
       if (show != null && show.followed) ...[
         const MenuDivider(),
         if (feed != null && feed.inCloud)
-          MenuEntry('Remove from Cloud', icon: Glyphs.cloudOff, onPressed: () => unawaited(takeOutOfCloud(context, feed)))
-        else if (hasCloud(s.account.user) && (show.isOwn ? feed != null : show.kind == PodcastKind.youtubeFeed))
-          MenuEntry('Put in Cloud', icon: Glyphs.cloud, onPressed: () => unawaited(putInCloud(context, show, feed))),
+          MenuEntry('Remove from Cloud', icon: Glyphs.cloudOff, onPressed: () => unawaited(takeOutOfCloud(context, feed))),
         MenuEntry(
           show.isOwn ? 'Delete podcast' : show.isYouTube ? 'Remove' : 'Unfollow',
           icon: Glyphs.minusCircle,
@@ -813,6 +820,43 @@ final class _ShowPageState extends State<ShowPage> {
         ),
       ],
     ];
+  }
+
+  /// The show's feed link, for another podcast app, and the one step from
+  /// here: copy it, or, out of the Cloud, put the show in, since only a show
+  /// in the Cloud has one. In the Cloud, it waits for its first episode.
+  Widget _feedLine(BuildContext context, Podcast show, Feed? feed) {
+    final text = Theme.of(context).textTheme;
+    final inCloud = feed?.inCloud ?? false;
+    final rss = inCloud ? feed?.rssUrl : null;
+    return Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 8, runSpacing: 4, children: [
+      Row(mainAxisSize: MainAxisSize.min, children: [
+        GlyphIcon(Glyphs.link, size: 15, color: rss != null ? brand.accentLight : brand.snowSoft),
+        const SizedBox(width: 8),
+        Flexible(
+          child: Text(
+            !inCloud
+              ? 'No feed link until it’s in your Cloud'
+              : rss == null
+                ? 'Its feed link is ready once the first episode is uploaded'
+                : 'Has a feed link for any podcast app',
+            style: text.bodySmall!.copyWith(color: brand.snowSoft),
+          ),
+        ),
+      ]),
+      if (!inCloud)
+        TextButton(
+          style: brand.button(brand.Tone.quietOnInk, brand.ButtonSize.sm),
+          onPressed: () => unawaited(putInCloud(context, show, feed)),
+          child: const Text('Put in Cloud'),
+        )
+      else if (rss != null)
+        TextButton(
+          style: brand.button(brand.Tone.quietOnInk, brand.ButtonSize.sm),
+          onPressed: () => unawaited(copyText(context, rss, 'Feed link copied. Add it to your podcast app as a podcast by URL.')),
+          child: const Text('Copy feed link'),
+        ),
+    ]);
   }
 
   /// Whether a podcast of the listener's own has a page on listenjar.com,

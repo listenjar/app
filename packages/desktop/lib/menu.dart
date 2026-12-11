@@ -213,7 +213,8 @@ final class MoreButton extends StatelessWidget {
 /// icon would, accent when chosen and an empty column when not. [danger]
 /// is for rows that take something away (unfollow, delete a download).
 /// [leading] stands in for [icon] when the row shows a picture. [count] is
-/// a plain number at the row's end, in the faint colour.
+/// a plain number at the row's end, in the faint colour. [detail] is a
+/// second, quieter line under the label, saying what the row's choice does.
 final class MenuEntry extends StatelessWidget {
   const MenuEntry(
     this.label, {
@@ -225,9 +226,11 @@ final class MenuEntry extends StatelessWidget {
     this.danger = false,
     this.tabular = false,
     this.count,
+    this.detail,
   });
 
   final String label;
+  final String? detail;
   final Glyph? icon;
   final Widget? leading;
   final VoidCallback? onPressed;
@@ -244,6 +247,12 @@ final class MenuEntry extends StatelessWidget {
       false => const SizedBox.square(dimension: 18),
       null => leading ?? switch (icon) { final icon? => GlyphIcon(icon), null => null },
     };
+    final name = Text(
+      label,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: tabular ? const TextStyle(fontFeatures: [FontFeature.tabularFigures()]) : null,
+    );
     return MenuItemButton(
       style: danger ? _row(p, p.hover.withAlpha(0), danger: true) : null,
       leadingIcon: lead,
@@ -251,12 +260,17 @@ final class MenuEntry extends StatelessWidget {
         ? null
         : Text(count!, style: TextStyle(color: p.faint, fontSize: 13.5, fontFeatures: const [FontFeature.tabularFigures()])),
       onPressed: onPressed,
-      child: Text(
-        label,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: tabular ? const TextStyle(fontFeatures: [FontFeature.tabularFigures()]) : null,
-      ),
+      child: switch (detail) {
+        null => name,
+        final detail => Padding(
+          padding: const EdgeInsets.symmetric(vertical: 7),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+            name,
+            const SizedBox(height: 2),
+            Text(detail, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12.5, height: 1.25, color: p.soft)),
+          ]),
+        ),
+      },
     );
   }
 }

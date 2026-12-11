@@ -426,7 +426,7 @@ Future<void> followYouTube(
     final show = await s.podcasts.followYouTube(link, token, found: found);
     if (!onPage) navigation.openShow(show.id);
     if (inCloud) await s.feeds.add(show.feedUrl, token);
-    if (context.mounted) tell(context, inCloud ? 'Following “${show.title}”, in your Cloud.' : 'Following “${show.title}”.');
+    if (context.mounted) tell(context, inCloud ? 'Following “${show.title}”, in your Cloud. Its feed link is on its page.' : 'Following “${show.title}”.');
   });
 }
 
@@ -439,10 +439,11 @@ Future<void> followShow(BuildContext context, Podcast show, {bool inCloud = fals
 }
 
 /// What following a YouTube playlist or channel offers on a plan with the
-/// Cloud: following it, or following it in the Cloud.
+/// Cloud: following it, or following it in the Cloud. Each says what it
+/// gives: only the Cloud makes a feed for another podcast app.
 List<Widget> followChoices(void Function({required bool inCloud}) follow) => [
-  MenuEntry('Follow', icon: Glyphs.plus, onPressed: () => follow(inCloud: false)),
-  MenuEntry('Follow in Cloud', icon: Glyphs.cloud, onPressed: () => follow(inCloud: true)),
+  MenuEntry('Follow', icon: Glyphs.plus, detail: 'Plays in Listenjar, on all your devices', onPressed: () => follow(inCloud: false)),
+  MenuEntry('Follow in Cloud', icon: Glyphs.cloud, detail: 'Also a feed link for any podcast app', onPressed: () => follow(inCloud: true)),
 ];
 
 /// Puts [show], followed, in the listener's Cloud: a YouTube playlist's or
@@ -457,7 +458,7 @@ Future<void> putInCloud(BuildContext context, Podcast show, Feed? feed) async {
     } else {
       await s.feeds.add(show.feedUrl, TimeoutCancellationToken(const Duration(minutes: 1)));
     }
-    if (context.mounted) tell(context, '“${show.title}” is in your Cloud.');
+    if (context.mounted) tell(context, '“${show.title}” is in your Cloud. Its feed link is on its page.');
   });
 }
 

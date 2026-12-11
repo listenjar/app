@@ -1,12 +1,14 @@
 // Following and the Cloud are apart: a playlist followed in the Cloud uploads
 // its videos and plays Listenjar's copy of them, not YouTube's; taken out of
-// the Cloud, it stays followed.
+// the Cloud, it stays followed. Its page says where its feed link is: copied
+// from there in the Cloud, and out of it, that it takes the Cloud.
 import 'package:cancellation_token/cancellation_token.dart';
 import 'package:desktop/library.dart' show Podcast, PodcastKind;
 import 'package:desktop/links.dart' show parseYouTubeLink, youTubeVideoUrl;
 import 'package:desktop/main.dart' show appNavigation;
 import 'package:desktop/settings_page.dart' show SettingsPane;
 import 'package:desktop/shell.dart' show Section;
+import 'package:flutter/services.dart' show SystemChannels;
 import 'package:material_ui/material_ui.dart';
 
 import 'harness/harness.dart';
@@ -42,6 +44,8 @@ void main() => uiTest(
     await ui.click(follow);
     final inCloud = find.widgetWithText(MenuItemButton, 'Follow in Cloud');
     await ui.until('the choices', () => inCloud.evaluate().isNotEmpty);
+    // Each choice says what it gives: only the Cloud's has a feed link.
+    expect(find.text('Also a feed link for any podcast app'), findsOneWidget);
     await ui.click(inCloud);
     Podcast? show() => library.podcasts.where((p) => p.kind == PodcastKind.youtubeFeed).firstOrNull;
     await ui.until('the upload', () {
@@ -52,6 +56,19 @@ void main() => uiTest(
     });
     final remove = find.byTooltip('In your Cloud · Remove').hitTestable();
     await ui.until('the Cloud circle filled', () => remove.evaluate().isNotEmpty);
+
+    // Its feed link, copied from its page.
+    final copy = find.widgetWithText(TextButton, 'Copy feed link').hitTestable();
+    await ui.until('the feed link', () => copy.evaluate().isNotEmpty);
+    String? copied;
+    ui.tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') copied = (call.arguments as Map)['text'] as String?;
+      return null;
+    });
+    await ui.click(copy);
+    await ui.until('the feed link copied', () => copied != null);
+    expect(copied, feeds.cloud.single.rssUrl);
+    ui.tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null);
 
     // Asked about as the page opened, before the upload: asked again since.
     final stored = await ui.heard(
@@ -72,5 +89,8 @@ void main() => uiTest(
     await ui.until('it out of the Cloud', () => feeds.cloud.isEmpty);
     expect(show()?.followed, isTrue);
     await ui.until('the Cloud circle empty', () => find.byTooltip('Put in your Cloud').hitTestable().evaluate().isNotEmpty);
+    // No feed link out of the Cloud, and the way back in beside saying so.
+    expect(find.widgetWithText(TextButton, 'Copy feed link'), findsNothing);
+    expect(find.widgetWithText(TextButton, 'Put in Cloud').hitTestable(), findsOneWidget);
   },
 );
