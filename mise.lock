@@ -188,9 +188,9 @@ checksum = "sha256:e2edda75bfb089654705cf65a13b58933bfd5f57148e8ebda916f58a2474f
 url = "https://nodejs.org/dist/v26.13.1/node-v26.13.1-win-x64.zip"
 
 [[tools.shorebird]]
-version = "1.6.149"
+version = "1.6.156"
 backend = "vfox:shorebird"
-specifiers = ["1.6.149"]
+specifiers = ["1.6.156"]
 
 [[tools.swift]]
 version = "6.4.3"

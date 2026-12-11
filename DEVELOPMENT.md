@@ -479,7 +479,8 @@ download page (`apps/web/src/lib/downloads.ts` in the monorepo).
 [Shorebird](https://docs.shorebird.dev/code-push/) changes the Dart of the release that's out where
 it's installed, on every platform but Linux on arm64: Mac, Windows, x64 Linux, Android, and iPhone and iPad by TestFlight. A push
 to master patches it when all that changed since that release is Dart (`packages/*/lib`,
-`public.yaml`, `duckfunnel.yaml`, `pricing/`) or ships in no build (docs, UI tests); tool/release-tag.sh names the paths.
+`public.yaml`, `duckfunnel.yaml`, `pricing/`), ships in no build (docs, UI tests), or is a newer
+Shorebird, which builds the patch and changes nothing the release runs; tool/release-tag.sh names the paths.
 Anything else takes the next release: native code, an asset (a SQL migration is one, and an icon of
 Material's the release doesn't use), a package, a tool, the YouTube.js or QuickJS submodule, and the
 Dart that is hot, which that script lists too. iOS runs no code Apple hasn't signed, so there what a patch
@@ -530,6 +531,11 @@ one Shorebird has (`shorebird flutter versions list`). mise installs Shorebird
 the newest Shorebird, whatever mise.toml says, so the plugin offers no other. Only GitHub Actions' tagged builds use it: what
 `moon run` builds on your machine takes no patches. Shorebird takes a version once on each platform, so a
 release that failed after its build isn't rerun: push again, an empty commit will do.
+
+Shorebird refuses to make a patch with a Shorebird too old for the release's Flutter: macOS on Flutter
+3.50.1 needs 1.6.153 or newer, as Apple Silicon runs its patches linked. That fails the patch, and
+version.yaml makes a release instead. So raise pin.lua with mise.toml and mise.lock when a patch says
+`cli_flutter_incompatible`, or a few times a year as Shorebird stops taking old ones: that alone is a patch.
 
 The app's ID at Shorebird ([shorebird.yaml](packages/desktop/shorebird.yaml)) is in every release, and no
 secret. The API key is (`SHOREBIRD_TOKEN`, above): who has it can change every install's code. Shorebird signs

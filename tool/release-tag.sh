@@ -14,7 +14,8 @@
 #
 # A Shorebird patch (DEVELOPMENT.md's Patches) changes the newest release where
 # it is installed, so it takes one that is out, and no change since but to
-# Dart that isn't hot. It is tagged vX.Y.Z-patch.N, on a commit with that release's version.
+# Dart that isn't hot, or to the Shorebird that builds the patch. It is tagged
+# vX.Y.Z-patch.N, on a commit with that release's version.
 # Everything is compared with that release, not with the push before, whose
 # patch or release this push may be taking the place of: a patch carries all the Dart
 # since the release, and one change that needs a release makes one of the
@@ -88,11 +89,24 @@ differs() {
   ! git diff --quiet "$from" "$pushed" -- "$@"
 }
 
+# $2 of the commit $1 without Shorebird's version: mise.toml's line, and
+# mise.lock's entry.
+without_shorebird() {
+  git show "$1:$2" | awk '
+    /^\[\[tools\.shorebird\]\]$/ { skip = 1; next }
+    /^\[/ { skip = 0 }
+    !skip && !/^shorebird = "[0-9.]+"$/'
+}
+
 # Whether all that changed since the release $1 is Dart, or ships in no build:
 # what isn't named here takes a release. pricing/, public.yaml and duckfunnel.yaml
 # are in the app as the Dart generated from them. So does Dart that is hot: iOS runs what a
 # patch changed in an interpreter, and these work through a byte, a sample, a
 # pixel, a row or an XML element at a time, or on every frame of a gesture.
+# A newer Shorebird (tool/mise-shorebird/lib/pin.lua and its version in
+# mise.toml and mise.lock) changes nothing the release runs, only what builds
+# its patch, which Shorebird may refuse to build with one too old for the
+# release's Flutter.
 patchable() {
   # shellcheck disable=SC2086
   differs "$1" $hot && return 1
@@ -102,7 +116,11 @@ patchable() {
     ':(exclude,glob)**/*.md' ':(exclude)LICENSE' ':(exclude).impeccable' ':(exclude)resources' \
     ':(exclude)packages/desktop/ui_test' ':(exclude)packages/desktop/test_driver' \
     ':(exclude)tool/dev.dart' ':(exclude)tool/diagnose-macos.sh' ':(exclude)tool/reinstall-macos.sh' \
-    ':(exclude)tool/swift-check' ':(exclude)tool/windows-check' && return 1
+    ':(exclude)tool/swift-check' ':(exclude)tool/windows-check' \
+    ':(exclude)tool/mise-shorebird/lib/pin.lua' ':(exclude)mise.toml' ':(exclude)mise.lock' && return 1
+  for pins in mise.toml mise.lock; do
+    [ "$(without_shorebird "$1" "$pins")" = "$(without_shorebird "$pushed" "$pins")" ] || return 1
+  done
   [ -z "$(git diff -I'^version: ' "$1" "$pushed" -- "$manifest")" ]
 }
 dart_differs() {
