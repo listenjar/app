@@ -908,12 +908,20 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
 
   /// The YouTube video [id]'s chapters: kept on this device, or asked of
   /// YouTube and kept, once it answers, for good. Its description comes with
-  /// them, for an episode that has none yet.
+  /// them, for an episode that has none yet; where YouTube doesn't answer,
+  /// the ones kept still show.
   Future<List<Chapter>> _youtubeChapters(PodcastEpisode episode, String id, CancellationToken token) async {
     final kept = _library.youtubeChapters(id);
     if (kept != null && _library.description(episode.id).isNotEmpty) return kept;
-    final session = await _youtube.session(token);
-    final found = await traced(_log, 'details of $id', () => session.details(id, token), describe: (d) => '${d?.chapters.length} chapters');
+    final VideoDetails? found;
+    try {
+      final session = await _youtube.session(token);
+      found = await traced(_log, 'details of $id', () => session.details(id, token), describe: (d) => '${d?.chapters.length} chapters');
+    } catch (e) {
+      if (kept == null) rethrow;
+      _log.fine('Kept chapters for $id: YouTube said nothing', e);
+      return kept;
+    }
     if (found == null) return kept ?? const [];
     _library.fillVideoDetails(episode.id, title: found.title, description: found.description, publishedAt: found.publishedAt);
     _library.keepYouTubeChapters(id, found.chapters);

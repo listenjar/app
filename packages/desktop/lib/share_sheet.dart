@@ -20,6 +20,7 @@ import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 
 import 'addresses.dart' show sharedEpisodeAddress;
+import 'chapters.dart' show Chapter;
 import 'config.dart' show currentConfig;
 import 'library.dart';
 import 'links.dart' show QuoteSpan, cardImageUrl, shareUrl, youTubeVideoUrl;
@@ -47,17 +48,18 @@ bool quoteTooLong(String text) => text.length > quoteMax;
 /// From here into an episode, sharing names where it starts.
 const _startAtFrom = Duration(minutes: 1);
 
-/// Opens the sheet to share [episode], [at] a moment of it or with a [quote]
-/// from it. An episode with no page for others to open (a podcast of the
-/// listener's own that isn't public) shares its own link at once.
-Future<void> showShareSheet(BuildContext context, PodcastEpisode episode, {Duration? at, SharedQuote? quote}) async {
+/// Opens the sheet to share [episode], [at] a moment of it, with a [quote]
+/// from it or from the start of a [chapter]. An episode with no page for
+/// others to open (a podcast of the listener's own that isn't public) shares
+/// its own link at once.
+Future<void> showShareSheet(BuildContext context, PodcastEpisode episode, {Duration? at, SharedQuote? quote, Chapter? chapter}) async {
   final s = Services.of(context);
   final show = s.library.podcast(episode.podcastId);
   if (sharedEpisodeAddress(context, episode, show) == null) {
     if (episodeUrl(episode) case final url?) await shareLink(context, url, title: episode.title);
     return;
   }
-  final sheet = _ShareSheet(episode: episode, at: at, quote: quote, outer: context);
+  final sheet = _ShareSheet(episode: episode, at: chapter?.start ?? at, quote: quote, chapter: chapter, outer: context);
   if (MediaQuery.sizeOf(context).width >= 760) {
     return showDialog<void>(
       context: context,
@@ -88,10 +90,14 @@ enum _Plays {
 }
 
 final class _ShareSheet extends StatefulWidget {
-  const _ShareSheet({required this.episode, required this.at, required this.quote, required this.outer});
+  const _ShareSheet({required this.episode, required this.at, required this.quote, required this.chapter, required this.outer});
   final PodcastEpisode episode;
   final Duration? at;
   final SharedQuote? quote;
+
+  /// The chapter shared: the link opens at its start, and listenjar.com
+  /// names it for a YouTube video.
+  final Chapter? chapter;
 
   /// Where the sheet was opened from, which outlives it: what the upload
   /// says goes there.
@@ -114,9 +120,9 @@ final class _ShareSheetState extends State<_ShareSheet> {
     _ => null,
   };
 
-  /// The moment the link opens at: a quote's start, or [_ShareSheet.at]
-  /// when the listener keeps it.
-  Duration? get _moment => widget.quote?.span == null && _startAt ? widget.at : null;
+  /// The moment the link opens at: a chapter's start, a quote's, or
+  /// [_ShareSheet.at] when the listener keeps it.
+  Duration? get _moment => widget.chapter?.start ?? (widget.quote?.span == null && _startAt ? widget.at : null);
 
   String get _address => sharedEpisodeAddress(
     context,
@@ -250,6 +256,7 @@ final class _ShareSheetState extends State<_ShareSheet> {
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
     final quote = widget.quote;
+    final chapter = widget.chapter;
     final at = widget.at;
     return SafeArea(
       top: false,
@@ -257,7 +264,7 @@ final class _ShareSheetState extends State<_ShareSheet> {
         padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
           Text(
-            quote == null ? 'Share episode' : 'Share quote',
+            chapter != null ? 'Share chapter' : quote == null ? 'Share episode' : 'Share quote',
             style: text.titleLarge!.copyWith(color: brand.fg, fontWeight: FontWeight.w700, letterSpacing: -0.3),
           ),
           const SizedBox(height: 16),
@@ -266,6 +273,13 @@ final class _ShareSheetState extends State<_ShareSheet> {
             future: _drawable,
             builder: (context, ready) => _Card(address: ready.connectionState == ConnectionState.done ? _address : null),
           ),
+          if (chapter != null && _video == null && chapter.start.inSeconds > 0) ...[
+            const SizedBox(height: 10),
+            Text(
+              'Its chapters stay in the app, so the picture shows ${formatClock(chapter.start)}.',
+              style: text.bodySmall!.copyWith(color: brand.fgSoft),
+            ),
+          ],
           if (quote != null && quote.span == null && at != null) ...[
             const SizedBox(height: 10),
             Text(
@@ -274,7 +288,7 @@ final class _ShareSheetState extends State<_ShareSheet> {
             ),
           ],
           const SizedBox(height: 12),
-          if (quote == null && at != null && at.inSeconds >= 5)
+          if (quote == null && chapter == null && at != null && at.inSeconds >= 5)
             _Row(
               glyph: Glyphs.clock,
               title: 'Start at ${formatClock(at)}',

@@ -1671,6 +1671,11 @@ final class _ChapterListState extends State<_ChapterList> {
     if (!player.playing) await player.play();
   }
 
+  /// A right-click or a long press: the share sheet, at the chapter's start.
+  void _share(Chapter chapter) {
+    if (widget.player.current case final episode?) unawaited(showShareSheet(context, episode, chapter: chapter));
+  }
+
   void _walk(int step) {
     final chapters = widget.chapters;
     final from = _going ?? chapterAt(chapters, widget.player.position);
@@ -1729,6 +1734,7 @@ final class _ChapterListState extends State<_ChapterList> {
                     key: _rows[i],
                     button: true,
                     selected: i == playing,
+                    onLongPressHint: 'Share chapter',
                     child: Material(
                       type: MaterialType.transparency,
                       child: InkWell(
@@ -1737,6 +1743,8 @@ final class _ChapterListState extends State<_ChapterList> {
                         borderRadius: BorderRadius.circular(12),
                         hoverColor: brand.inkTile,
                         onTap: () => unawaited(_play(c)),
+                        onSecondaryTap: () => _share(c),
+                        onLongPress: () => _share(c),
                         child: Ink(
                           decoration: BoxDecoration(
                             color: i == playing ? brand.inkLine : brand.inkLine.withValues(alpha: 0),

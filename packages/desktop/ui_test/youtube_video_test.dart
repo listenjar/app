@@ -1,5 +1,6 @@
 // A YouTube video's picture stays on this device: watched and downloaded, all
-// that goes to the Cloud is its sound.
+// that goes to the Cloud is its sound. A right-click on one of its chapters
+// shares it.
 import 'dart:io';
 
 import 'package:desktop/library.dart' show DownloadState;
@@ -10,6 +11,8 @@ import 'package:desktop/shell.dart' show Section;
 import 'package:desktop/uploads.dart' show NotAudio, UploadFile;
 import 'package:desktop/youtube_results.dart' show ResultRow;
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart' show PointerDeviceKind, kSecondaryMouseButton;
+import 'package:flutter/services.dart' show SystemChannels;
 import 'package:material_ui/material_ui.dart';
 
 import 'harness/harness.dart';
@@ -66,13 +69,48 @@ void main() => uiTest(
     await ui.until('the video in the library', () => ids().isNotEmpty);
     final id = ids().first;
     // Here already, so the download doesn't ask for them: the mock has none.
-    library.keepYouTubeChapters(_video, const []);
+    library.keepYouTubeChapters(_video, const [(start: Duration.zero, title: 'Hello'), (start: Duration(seconds: 1), title: 'The second second')]);
 
     await player.playEpisode(library.episode(id)!);
     await ui.until('the video playing', () => player.playing && !player.loading);
     await ui.nowPlaying();
     await ui.until('the picture', () => ui.services.watch.picture != null);
     expect(ui.services.watch.choices.map((c) => c.lines), [1080, 720]);
+
+    // A right-click on a chapter opens the sheet to share it, from its
+    // start: there's no moment to choose.
+    // Paused on the first, so only the list says the second.
+    await player.pause();
+    await player.seek(Duration.zero);
+    await ui.until('the chapters', () => player.chapters.length == 2);
+    final tab = find.descendant(of: find.byType(NowPlaying), matching: find.text('Chapters'));
+    await ui.until('the Chapters tab', () => tab.evaluate().isNotEmpty);
+    await ui.click(tab.first);
+    final second = find.descendant(of: find.byType(NowPlaying), matching: find.text('The second second'));
+    await ui.until('the chapter list', () => second.evaluate().isNotEmpty);
+    await ui.tester.ensureVisible(second.first);
+    await ui.tester.pump();
+    await ui.tester.tap(second.first, buttons: kSecondaryMouseButton, kind: PointerDeviceKind.mouse);
+    final sheet = find.text('Share chapter').hitTestable();
+    await ui.until('the sheet', () => sheet.evaluate().isNotEmpty && find.text('Copy link').hitTestable().evaluate().isNotEmpty);
+    expect(player.position < const Duration(seconds: 1), isTrue, reason: 'sharing doesn’t go there');
+    expect(find.textContaining('Start at'), findsNothing);
+    // What's copied, as the system's clipboard would get it: the tests have
+    // none of their own.
+    String? copied;
+    final messenger = ui.tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') copied = (call.arguments as Map)['text'] as String?;
+      return null;
+    });
+    await ui.click(find.text('Copy link').hitTestable());
+    await ui.until('the link copied', () => copied != null);
+    messenger.setMockMethodCallHandler(SystemChannels.platform, null);
+    final link = Uri.parse(copied!);
+    expect(link.path, '/podcasts/youtube/video/$_video');
+    expect(link.queryParameters['t'], '1', reason: 'from the chapter’s start');
+    await ui.until('the note gone', () => find.byType(SnackBar).evaluate().isEmpty);
+    await player.play();
 
     await ui.click(find.descendant(of: find.byType(NowPlaying), matching: find.byTooltip('More')).hitTestable());
     final download = find.widgetWithText(MenuItemButton, 'Download video');
