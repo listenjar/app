@@ -335,8 +335,9 @@ final class Feeds extends ChangeNotifier {
     };
   }
 
-  /// Looks the YouTube playlist or channel [link] up on YouTube and puts it
-  /// in the listener's Cloud; the sync takes it from there.
+  /// Looks the YouTube playlist or channel [link], or one video, up on
+  /// YouTube and puts it in the listener's Cloud; the sync takes it from
+  /// there.
   Future<Feed> add(String link, CancellationToken token) async {
     final sync = _sync;
     if (sync == null) throw StateError('Sign in to add podcasts');

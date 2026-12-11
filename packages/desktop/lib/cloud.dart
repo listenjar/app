@@ -297,6 +297,15 @@ final class _AccountPanelState extends State<AccountPanel> {
             icon: const GlyphIcon(Glyphs.external, size: 16),
             label: const Text('Manage plan'),
           ),
+        // Open at any time, not only once it's full: what's in the Cloud,
+        // shared videos too, by what each holds (plans.dart).
+        if (limit != null)
+          TextButton.icon(
+            style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm),
+            onPressed: () => unawaited(showMakeRoom(context, account: s.account, feeds: s.feeds)),
+            icon: const GlyphIcon(Glyphs.cloud, size: 16),
+            label: const Text('Make room'),
+          ),
         TextButton.icon(
           style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm),
           onPressed: s.feeds.loading ? null : s.feeds.syncNow,

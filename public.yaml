@@ -74,14 +74,15 @@ info:
 
     The Cloud: on Cloud 10 GB and Cloud 100 GB a listener puts shows in their
     Cloud, a YouTube playlist or channel they follow (`addFeed` with its
-    `source`) or a podcast of their own (`putInCloud`), and takes them out
-    again (`takeOutOfCloud`) without unfollowing. A show in the Cloud has its
+    `source`), one video alone, to share it so it plays for anyone, or a
+    podcast of their own (`putInCloud`), and takes them out again
+    (`takeOutOfCloud`) without unfollowing. A show in the Cloud has its
     episodes' audio uploaded, and an RSS feed (`Feed.rssUrl`) for any podcast
     app. A show goes in whole: every episode of it, as storage allows.
     Unfollowing a YouTube show takes it out of the Cloud too.
 
 
-    Feeds: one per YouTube playlist or channel, the same for every listener
+    Feeds: one per YouTube playlist, channel or video, the same for every listener
     who has it in their Cloud, and one per podcast of a listener's own. A
     YouTube feed's id is its source's id (below), so any device knows it from
     the source alone, and its RSS keeps one address for as long as anyone has
@@ -1535,7 +1536,8 @@ components:
           format: uri
           description: >-
             Canonical YouTube URL of the video, playlist or channel
-            (`/channel/UC…`). A feed's is a playlist or channel.
+            (`/channel/UC…`). A feed's is a playlist, a channel, or one video
+            put in the Cloud alone.
     CheckedFeeds:
       type: object
       required: [feeds]

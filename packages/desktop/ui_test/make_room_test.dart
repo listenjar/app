@@ -1,10 +1,14 @@
 // A full Cloud: a second playlist's upload has no room, so it waits and its
 // page says the storage is full; Make room takes the first playlist out of
-// the Cloud, it stays followed, and the second goes up by itself.
+// the Cloud, it stays followed, and the second goes up by itself. A video
+// shared alone is in the Cloud too, and Make room, open from the Cloud
+// settings at any time, lists it.
+import 'package:cancellation_token/cancellation_token.dart';
+import 'package:desktop/cloud.dart' show AccountPanel;
 import 'package:desktop/library.dart' show PodcastKind;
 import 'package:desktop/links.dart' show parseYouTubeLink, youTubeVideoUrl;
 import 'package:desktop/main.dart' show appNavigation;
-import 'package:desktop/settings_page.dart' show SettingsPane;
+import 'package:desktop/settings_page.dart' show AccountCard, SettingsPane;
 import 'package:desktop/shell.dart' show Section;
 import 'package:desktop/sync.dart' show PlanLimit;
 import 'package:material_ui/material_ui.dart';
@@ -86,5 +90,24 @@ void main() => uiTest(
     expect(await ui.backend.audio(youTubeVideoUrl(_second.video)), isNotNull);
     final first = library.podcasts.where((p) => p.kind == PodcastKind.youtubeFeed && p.title == _first.title).single;
     expect(first.followed, isTrue);
+
+    // A video shared alone, as Share does on a plan with the Cloud, goes in
+    // by itself: the second's, already up, so it's live at once. Make room
+    // opens from the Cloud settings whenever, full or not, and lists it.
+    await ui.press(LogicalKeyboardKey.escape);
+    await ui.until('Make room closed', () => sheet.evaluate().isEmpty);
+    final video = youTubeVideoUrl(_second.video);
+    await feeds.add(video, CancellationToken());
+    await ui.until('the shared video in the Cloud', () => feeds.cloud.any((f) => f.source?.url == video) && !feeds.storageFull);
+    // Past the note that it's following the second, which covers the sidebar.
+    await ui.until('the note gone', () => find.byType(SnackBar).evaluate().isEmpty);
+    await ui.sidebar('Settings');
+    final account = find.byType(AccountCard).hitTestable();
+    if (account.evaluate().isNotEmpty) await ui.click(account);
+    final fromSettings = find.descendant(of: find.byType(AccountPanel), matching: find.text('Make room'));
+    await ui.until('Make room in the Cloud settings', () => fromSettings.evaluate().isNotEmpty);
+    await ui.click(fromSettings);
+    await ui.until('the shared video listed', () => find.descendant(of: sheet, matching: find.text('Shared video')).evaluate().isNotEmpty);
+    expect(library.podcastBySource(video)?.followed ?? false, isFalse, reason: 'a shared video isn’t followed');
   },
 );

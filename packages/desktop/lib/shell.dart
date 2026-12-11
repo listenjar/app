@@ -644,6 +644,7 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
         ],
         (on: SingleActivator(LogicalKeyboardKey.arrowLeft, meta: mac, control: !mac), run: () => unawaited(s.player.rewind()), typing: false),
         (on: SingleActivator(LogicalKeyboardKey.arrowRight, meta: mac, control: !mac), run: () => unawaited(s.player.fastForward()), typing: false),
+        if (hasVolume) (on: const SingleActivator(LogicalKeyboardKey.keyM), run: () => unawaited(s.player.toggleMute()), typing: false),
       ],
       child: PopScope(
         canPop: false,

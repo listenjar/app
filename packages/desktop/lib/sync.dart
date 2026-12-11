@@ -287,12 +287,16 @@ final class SyncEngine {
     unawaited(_pass());
   }
 
-  /// Resolves the YouTube playlist or channel the listener follows with
-  /// YouTube and puts it in their Cloud.
+  /// Resolves the YouTube playlist or channel the listener follows, or the
+  /// one video they share, with YouTube and puts it in their Cloud.
   Future<Feed> add(String input, CancellationToken token) async {
     final link = parseYouTubeLink(input);
-    if (link == null || link.kind == SourceKind.video) throw const FormatException('That isn’t a YouTube playlist or channel link.');
-    final kind = link.kind == SourceKind.playlist ? SourceRefKind.playlist : SourceRefKind.channel;
+    if (link == null) throw const FormatException('That isn’t a YouTube link.');
+    final kind = switch (link.kind) {
+      SourceKind.video => SourceRefKind.video,
+      SourceKind.playlist => SourceRefKind.playlist,
+      _ => SourceRefKind.channel,
+    };
     final merged = _life.merge(token);
     final resolved = await (await _youtube.session(merged)).resolve(SourceRef(kind, link.id, link.url), merged);
     final Feed feed;

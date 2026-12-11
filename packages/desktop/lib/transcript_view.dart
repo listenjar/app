@@ -4,28 +4,27 @@
 // it's said, the page gliding a line at a time under edges that fade, until
 // the listener scrolls away, when Follow brings it back. A tap plays from a
 // word; search finds a phrase; a menu picks another transcript (another
-// language, another source); selected text copies, or shares as a quote with
-// a link to its moment. Beside the player on a wide window, a page of its own
-// on a narrow one (now_playing.dart), and captions over a video ([Captions]).
+// language, another source). Dragging across words (a long press, then a
+// drag, on a touch screen) selects them whole, white on an accent wash, and a
+// pill by them copies them or shares them as a quote (share_sheet.dart). In a tab of Now Playing (now_playing.dart): beside the
+// player on a wide window, under it on a narrow one; and captions over a video
+// ([Captions]).
 import 'dart:async';
 import 'dart:math' show max, min;
 
-import 'package:flutter/foundation.dart' show ValueListenable, defaultTargetPlatform, kIsWeb;
-import 'package:flutter/gestures.dart' show kPrimaryButton, kTouchSlop;
+import 'package:flutter/foundation.dart' show ValueListenable, defaultTargetPlatform;
+import 'package:flutter/gestures.dart' show PointerDeviceKind, kPrimaryButton, kTouchSlop;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart' show Ticker;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:share_plus/share_plus.dart';
 
-import 'addresses.dart' show sharedEpisodeAddress;
 import 'keys.dart';
 import 'library.dart';
-import 'links.dart' show shareUrl;
 import 'marks.dart';
 import 'menu.dart';
-import 'os.dart';
 import 'player.dart';
+import 'share_sheet.dart';
 import 'sleeve.dart' show Glass;
 import 'theme.dart' as brand;
 import 'transcript.dart';
@@ -35,8 +34,12 @@ import 'youtube.dart' show CaptionsRefused;
 
 /// The transcript of [episode], the one playing, following what plays.
 final class TranscriptView extends StatefulWidget {
-  const TranscriptView({super.key, required this.episode, this.padding = EdgeInsets.zero, this.size = 21, this.top});
+  const TranscriptView({super.key, required this.episode, this.padding = EdgeInsets.zero, this.size = 21, this.top, this.controller});
   final PodcastEpisode episode;
+
+  /// The words' scroll, when the page around them has a say in it; its own
+  /// otherwise.
+  final ScrollController? controller;
 
   /// Around the words, inside the scroll. A paragraph's hover ground reaches
   /// 16 past them on the left, and so does the bar over them.
@@ -46,7 +49,7 @@ final class TranscriptView extends StatefulWidget {
   final double size;
 
   /// Leads the bar, beside search and the choice of transcript: the chapter
-  /// playing, on a wide window. Without it, the bar names the transcript.
+  /// playing. Without it, the bar names the transcript.
   final Widget? top;
 
   @override
@@ -67,7 +70,8 @@ const _lit = brand.snow;
 final class _TranscriptViewState extends State<TranscriptView> with SingleTickerProviderStateMixin {
   late final Transcripts _transcripts;
   late final Player _player;
-  final _scroll = ScrollController();
+  ScrollController? _own;
+  ScrollController get _scroll => widget.controller ?? (_own ??= ScrollController());
 
   /// The word being said, or -1: before the first, in an ad the transcript
   /// lacks, or with nothing timed.
@@ -113,11 +117,29 @@ final class _TranscriptViewState extends State<TranscriptView> with SingleTicker
   Map<int, List<int>> _matchesIn = const {};
   int _match = -1;
 
-  /// What's selected, if anything: a click then only clears it.
-  String _selected = '';
+  /// What's selected, by word: where the drag began and where it is now. A
+  /// click then only clears it.
+  ({int anchor, int extent})? _sel;
+
+  /// The first and last word selected.
+  (int, int)? get _range => switch (_sel) {
+    (:final anchor, :final extent) => (min(anchor, extent), max(anchor, extent)),
+    null => null,
+  };
+
+  /// A mouse is dragging out a selection.
+  bool _dragging = false;
+
+  /// The selection was made by touch: handles show at its ends.
+  bool _byTouch = false;
+
+  /// The pill and handles, placed once the words are laid out: bumped after
+  /// each frame that moves them.
+  final _placed = ValueNotifier<int>(0);
+  final _layer = GlobalKey();
 
   /// Where a press on the words went down, to tell a tap from a drag.
-  ({Offset at, Duration when, int paragraph, bool hadSelection})? _down;
+  ({Offset at, Duration when, bool hadSelection, PointerDeviceKind kind})? _down;
   final _clock = Stopwatch()..start();
 
   @override
@@ -151,9 +173,10 @@ final class _TranscriptViewState extends State<TranscriptView> with SingleTicker
     _ticker.dispose();
     _word.dispose();
     _at.dispose();
-    _scroll.dispose();
+    _own?.dispose();
     _query.dispose();
     _field.dispose();
+    _placed.dispose();
     super.dispose();
   }
 
@@ -221,7 +244,7 @@ final class _TranscriptViewState extends State<TranscriptView> with SingleTicker
 
   void _wordChanged() {
     final word = _word.value;
-    if (!_following || word < 0 || _selected.isNotEmpty) return;
+    if (!_following || word < 0 || _sel != null) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && _following && _word.value == word) _reveal(word);
     });
@@ -352,32 +375,171 @@ final class _TranscriptViewState extends State<TranscriptView> with SingleTicker
     _reveal(_word.value);
   }
 
-  // Playing from a word.
+  // Playing from a word, and selecting words.
 
-  void _pressed(PointerDownEvent e, int paragraph) {
-    _down = e.buttons == kPrimaryButton
-      ? (at: e.position, when: _clock.elapsed, paragraph: paragraph, hadSelection: _selected.isNotEmpty)
-      : null;
+  /// The word under [global], if it's over one of the words laid out.
+  int? _wordAt(Offset global) {
+    final t = _shown;
+    if (t == null) return null;
+    for (final p in _keys.keys) {
+      final box = _box(p);
+      if (box == null) continue;
+      final local = box.globalToLocal(global);
+      // A paragraph's padding around its words counts as its edge.
+      if (local.dy < -9 || local.dy > box.size.height + 9) continue;
+      final inside = Offset(local.dx.clamp(0, box.size.width), local.dy.clamp(0, max(box.size.height - 1, 0)));
+      final offset = box.getPositionForOffset(inside).offset;
+      final starts = _starts(t, p);
+      var i = starts.length - 1;
+      while (i > 0 && starts[i] > offset) {
+        i--;
+      }
+      return t.range(p).$1 + i;
+    }
+    return null;
   }
 
-  void _released(PointerUpEvent e, int paragraph) {
+  void _select(({int anchor, int extent})? sel, {bool byTouch = false}) {
+    setState(() {
+      _sel = sel;
+      _byTouch = byTouch;
+    });
+    _place();
+  }
+
+  /// The selection's lines as last measured, once the words were laid out:
+  /// what the pill and handles go by.
+  List<Rect> _rects = const [];
+
+  /// Measures the selection once this frame is laid out, and places the pill
+  /// and handles by it.
+  void _place() {
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) {
+        if (!mounted) return;
+        _rects = _selectionRects();
+        _placed.value++;
+      })
+      ..ensureVisualUpdate();
+  }
+
+  void _pressed(PointerDownEvent e) {
+    if (e.buttons != kPrimaryButton) {
+      _down = null;
+      return;
+    }
+    // Shift-click carries the selection to the word clicked.
+    if (_sel case (:final anchor, extent: _) when HardwareKeyboard.instance.isShiftPressed && e.kind == PointerDeviceKind.mouse) {
+      if (_wordAt(e.position) case final word?) _select((anchor: anchor, extent: word));
+      _down = null;
+      return;
+    }
+    _down = (at: e.position, when: _clock.elapsed, hadSelection: _sel != null, kind: e.kind);
+  }
+
+  void _moved(PointerMoveEvent e) {
+    final down = _down;
+    // A finger scrolls; it selects after a long press (_held).
+    if (down == null || down.kind == PointerDeviceKind.touch) return;
+    if (!_dragging) {
+      if ((e.position - down.at).distance <= kTouchSlop) return;
+      final word = _wordAt(down.at);
+      if (word == null) return;
+      _dragging = true;
+      _select((anchor: word, extent: word));
+    }
+    if (_wordAt(e.position) case final word? when word != _sel?.extent) {
+      _select((anchor: _sel!.anchor, extent: word));
+    }
+  }
+
+  void _released(PointerUpEvent e) {
     final down = _down;
     _down = null;
-    if (down == null || down.paragraph != paragraph || down.hadSelection) return;
-    if ((e.position - down.at).distance > kTouchSlop || _clock.elapsed - down.when > const Duration(milliseconds: 500)) return;
-    final t = _shown;
-    final box = _box(paragraph);
-    if (t == null || box == null || t.timing == Timing.none) return;
-    final local = box.globalToLocal(e.position);
-    if (!(Offset.zero & box.size).contains(local)) return;
-    final offset = box.getPositionForOffset(local).offset;
-    final starts = _starts(t, paragraph);
-    var i = starts.length - 1;
-    while (i > 0 && starts[i] > offset) {
-      i--;
+    if (_dragging) {
+      _dragging = false;
+      _place();
+      return;
     }
+    if (down == null) return;
+    if ((e.position - down.at).distance > kTouchSlop || _clock.elapsed - down.when > const Duration(milliseconds: 500)) return;
+    // With words selected, a click only lets them go.
+    if (down.hadSelection) {
+      _select(null);
+      return;
+    }
+    final t = _shown;
+    if (t == null || t.timing == Timing.none) return;
     // Landing on a word's space plays from that word.
-    _playFrom(t, t.range(paragraph).$1 + i);
+    if (_wordAt(e.position) case final word?) _playFrom(t, word);
+  }
+
+  void _held(LongPressStartDetails d) {
+    if (_wordAt(d.globalPosition) case final word?) {
+      unawaited(HapticFeedback.selectionClick());
+      _select((anchor: word, extent: word), byTouch: true);
+    }
+  }
+
+  void _heldMoved(LongPressMoveUpdateDetails d) {
+    if (_sel case (:final anchor, :final extent)) {
+      if (_wordAt(d.globalPosition) case final word? when word != extent) _select((anchor: anchor, extent: word), byTouch: true);
+    }
+  }
+
+  /// A handle dragged: [start] moves the selection's first word, else its last.
+  void _handleMoved(bool start, Offset global) {
+    final range = _range;
+    if (range == null) return;
+    final (first, last) = range;
+    if (_wordAt(global) case final word?) {
+      final next = start ? (anchor: last, extent: min(word, last)) : (anchor: first, extent: max(word, first));
+      if (next != _sel) _select(next, byTouch: true);
+    }
+  }
+
+  /// The words selected, as they read.
+  String _selectedText() {
+    final t = _shown;
+    final range = _range;
+    if (t == null || range == null) return '';
+    final (first, last) = range;
+    return [for (var i = first; i <= last; i++) t.words[i].text].join().trim().replaceAll(RegExp(r'\s+'), ' ');
+  }
+
+  void _copy() {
+    final text = _selectedText();
+    if (text.isEmpty) return;
+    unawaited(copyText(context, text, 'Copied.'));
+    _select(null);
+  }
+
+  /// The selection's lines where the layer over the words draws, in order.
+  List<Rect> _selectionRects() {
+    final t = _shown;
+    final range = _range;
+    final layer = _layer.currentContext?.findRenderObject() as RenderBox?;
+    if (t == null || range == null || layer == null || !layer.hasSize) return const [];
+    final (first, last) = range;
+    final rects = <Rect>[];
+    for (var p = t.paragraphOf(first); p <= t.paragraphOf(last); p++) {
+      final box = _box(p);
+      if (box == null) continue;
+      final (from, to) = t.range(p);
+      final starts = _starts(t, p);
+      final a = max(first, from) - from;
+      final b = min(last, to - 1) - from;
+      final text = box.text.toPlainText(includeSemanticsLabels: false);
+      final lead = (a == 0 ? t.words[from].text.trimLeft() : t.words[from + a].text);
+      final startOffset = starts[a] + (lead.length - lead.trimLeft().length);
+      final endOffset = b + 1 < starts.length ? starts[b + 1] : text.length;
+      for (final r in box.getBoxesForSelection(TextSelection(baseOffset: startOffset, extentOffset: endOffset))) {
+        final rect = r.toRect();
+        final topLeft = layer.globalToLocal(box.localToGlobal(rect.topLeft));
+        rects.add(topLeft & rect.size);
+      }
+    }
+    return rects;
   }
 
   void _playFrom(Transcript t, int word) {
@@ -443,56 +605,27 @@ final class _TranscriptViewState extends State<TranscriptView> with SingleTicker
 
   // Quotes.
 
-  Future<void> _shareQuote(String selected) async {
+  /// Shares the words selected as a quote: from a YouTube video's captions,
+  /// its link names them by their seconds and track, for listenjar.com to read
+  /// them back (links.dart); from any other transcript, it is the moment's.
+  void _shareQuote() {
     final t = _shown;
-    final quote = selected.trim().replaceAll(RegExp(r'\s+'), ' ');
-    if (t == null || quote.isEmpty) return;
-    // Where it's said: its opening words, nearest what's being said.
-    final opening = quote.split(' ').take(8).join(' ');
-    final found = search(t, opening);
-    final now = max(_word.value, 0);
-    final at = found.isEmpty ? null : found.reduce((a, b) => (a.first - now).abs() <= (b.first - now).abs() ? a : b).first;
-    final time = at == null ? null : _transcripts.playerTime(t.words[at].start);
-    final e = widget.episode;
-    final s = Services.of(context);
-    final link = switch (sharedEpisodeAddress(context, e, s.library.podcast(e.podcastId), startAt: time)) {
-      final address? => shareUrl(address),
-      null => switch (episodeUrl(e)) {
-        final url? when e.youtubeId != null && time != null => '$url&t=${time.inSeconds}s',
-        final url => url,
-      },
-    };
-    final short = quote.length > 600 ? '${quote.substring(0, 600).trimRight()}…' : quote;
-    final text = [
-      '“$short”',
-      '— ${e.title}, ${e.from}${time == null ? '' : ' (${clock(time)})'}',
-      ?link,
-    ].join('\n');
-    if (kIsWeb || Platform.isLinux) return copyText(context, text, 'Quote copied.');
-    final box = context.findRenderObject() as RenderBox?;
-    await SharePlus.instance.share(ShareParams(
-      text: text,
-      subject: e.title,
-      sharePositionOrigin: box == null || !box.hasSize ? null : box.localToGlobal(Offset.zero) & box.size,
+    final range = _range;
+    if (t == null || range == null) return;
+    final (first, last) = range;
+    final key = _transcripts.chosen?.key ?? '';
+    final track = key.startsWith('youtube:') ? key.split(':').last : null;
+    final timed = t.timing != Timing.none;
+    final from = timed ? Duration(milliseconds: t.words[first].start) : null;
+    final to = timed ? Duration(milliseconds: t.words[last].start) : null;
+    final text = _selectedText();
+    _select(null);
+    unawaited(showShareSheet(
+      context,
+      widget.episode,
+      at: from == null ? null : _transcripts.playerTime(from.inMilliseconds),
+      quote: (text: text, span: from == null || to == null || track == null ? null : (from: from, to: to), track: track),
     ));
-  }
-
-  Widget _menu(BuildContext context, SelectableRegionState region) {
-    final selected = _selected;
-    return AdaptiveTextSelectionToolbar.buttonItems(
-      anchors: region.contextMenuAnchors,
-      buttonItems: [
-        ...region.contextMenuButtonItems,
-        if (selected.trim().isNotEmpty)
-          ContextMenuButtonItem(
-            label: 'Share quote',
-            onPressed: () {
-              region.hideToolbar();
-              unawaited(_shareQuote(selected));
-            },
-          ),
-      ],
-    );
   }
 
   // Drawing.
@@ -503,6 +636,10 @@ final class _TranscriptViewState extends State<TranscriptView> with SingleTicker
     return Keys(
       bindings: [
         (on: SingleActivator(LogicalKeyboardKey.keyF, meta: mac, control: !mac), run: _openSearch, typing: true),
+        if (_sel != null) ...[
+          (on: SingleActivator(LogicalKeyboardKey.keyC, meta: mac, control: !mac), run: _copy, typing: false),
+          (on: const SingleActivator(LogicalKeyboardKey.escape), run: () => _select(null), typing: false),
+        ],
       ],
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Padding(
@@ -669,49 +806,157 @@ final class _TranscriptViewState extends State<TranscriptView> with SingleTicker
     final base = text.bodyLarge!.copyWith(fontSize: widget.size, height: 1.42, fontWeight: FontWeight.w600, letterSpacing: -0.2);
     final styles = _Styles(base, untimed: t.timing == Timing.none);
     final chosen = _transcripts.chosen;
-    return Stack(children: [
-      NotificationListener<UserScrollNotification>(
-        onNotification: _scrolled,
-        child: EdgeFade(
-          top: 56,
-          // No scrollbar: one would flash with every line it glides to.
-          child: ScrollConfiguration(
-            behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
-            child: SelectionArea(
-              contextMenuBuilder: _menu,
-              onSelectionChanged: (content) => _selected = content?.plainText ?? '',
-              child: ListView.builder(
-                controller: _scroll,
-                padding: EdgeInsets.fromLTRB(max(widget.padding.left - 16, 0), 24, widget.padding.right, widget.padding.bottom + 120),
-                itemCount: t.paragraphs.length + 1,
-                itemBuilder: (context, p) => p == t.paragraphs.length
-                  ? Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 18, 16, 0),
-                      child: SelectionContainer.disabled(
-                        child: Text(chosen == null || widget.top == null ? '' : 'Transcript: ${_name(chosen)}', style: _small(context).copyWith(color: brand.snowFaint)),
-                      ),
-                    )
-                  : _Paragraph(
-                      index: p,
-                      transcript: t,
-                      at: _at,
-                      timed: t.timing != Timing.none,
-                      measure: widget.size * 30,
-                      words: (context, at, glow) => _words(t, p, at, glow, styles),
+    return Stack(key: _layer, children: [
+      NotificationListener<ScrollUpdateNotification>(
+        onNotification: (_) {
+          if (_sel != null) _place();
+          return false;
+        },
+        child: NotificationListener<UserScrollNotification>(
+          onNotification: _scrolled,
+          child: EdgeFade(
+            top: 56,
+            // No scrollbar: one would flash with every line it glides to.
+            child: ScrollConfiguration(
+              behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
+              child: Listener(
+                onPointerDown: _pressed,
+                onPointerMove: _moved,
+                onPointerUp: _released,
+                onPointerCancel: (_) {
+                  _down = null;
+                  _dragging = false;
+                },
+                child: GestureDetector(
+                  supportedDevices: const {PointerDeviceKind.touch, PointerDeviceKind.stylus},
+                  onLongPressStart: _held,
+                  onLongPressMoveUpdate: _heldMoved,
+                  child: MouseRegion(
+                    cursor: _dragging ? SystemMouseCursors.text : MouseCursor.defer,
+                    child: ListView.builder(
+                      controller: _scroll,
+                      padding: EdgeInsets.fromLTRB(max(widget.padding.left - 16, 0), 24, widget.padding.right, widget.padding.bottom + 120),
+                      itemCount: t.paragraphs.length + 1,
+                      itemBuilder: (context, p) => p == t.paragraphs.length
+                        ? Padding(
+                            padding: const EdgeInsets.fromLTRB(16, 18, 16, 0),
+                            child: Text(chosen == null || widget.top == null ? '' : 'Transcript: ${_name(chosen)}', style: _small(context).copyWith(color: brand.snowFaint)),
+                          )
+                        : _Paragraph(
+                            index: p,
+                            transcript: t,
+                            at: _at,
+                            timed: t.timing != Timing.none,
+                            measure: widget.size * 30,
+                            words: (context, at, glow) => _words(t, p, at, glow, styles),
+                          ),
                     ),
+                  ),
+                ),
               ),
             ),
           ),
         ),
       ),
-      if (!_following && _word.value >= 0)
+      if (!_following && _word.value >= 0 && _sel == null)
         Positioned(
           left: 0,
           right: 0,
           bottom: widget.padding.bottom + 16,
           child: Center(child: _followButton(context)),
         ),
+      if (_sel != null && !_dragging)
+        Positioned.fill(
+          child: ValueListenableBuilder<int>(
+            valueListenable: _placed,
+            builder: (context, _, _) => _selectionLayer(context),
+          ),
+        ),
     ]);
+  }
+
+  /// Over the words: the pill by the selection, and on a touch screen its
+  /// handles.
+  Widget _selectionLayer(BuildContext context) {
+    final rects = _rects;
+    return LayoutBuilder(builder: (context, box) {
+      final size = box.biggest;
+      final visible = rects.where((r) => r.bottom > 0 && r.top < size.height).toList();
+      // Above the first line, else under the last, else at the foot.
+      const pillHeight = 44.0;
+      final first = visible.firstOrNull;
+      final last = visible.lastOrNull;
+      final double top = switch ((first, last)) {
+        (final f?, _) when f.top - pillHeight - 10 > 56 => f.top - pillHeight - 10,
+        (_, final l?) when l.bottom + 10 + pillHeight < size.height - 16 => l.bottom + 10,
+        _ => size.height - widget.padding.bottom - pillHeight - 16,
+      };
+      final double centre = first == null ? size.width / 2 : ((first.left + (last ?? first).right) / 2).clamp(130.0, max(size.width - 130, 130.0)).toDouble();
+      return Stack(clipBehavior: Clip.none, children: [
+        if (_byTouch && rects.isNotEmpty) ...[
+          _handle(rects.first.bottomLeft, start: true, height: rects.first.height),
+          _handle(rects.last.bottomRight, start: false, height: rects.last.height),
+        ],
+        Positioned(
+          top: top,
+          left: centre,
+          child: FractionalTranslation(translation: const Offset(-0.5, 0), child: _pill(context)),
+        ),
+      ]);
+    });
+  }
+
+  /// A selection's end on a touch screen, to drag: a stem down the line and
+  /// a round grip under it, in a 44-point target.
+  Widget _handle(Offset foot, {required bool start, required double height}) => Positioned(
+    left: foot.dx - 22,
+    top: foot.dy - height,
+    child: GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onPanUpdate: (d) => _handleMoved(start, d.globalPosition - Offset(0, height / 2)),
+      child: SizedBox(
+        width: 44,
+        height: height + 30,
+        child: CustomPaint(painter: _HandlePainter(stem: height)),
+      ),
+    ),
+  );
+
+  /// Share quote and Copy, on glass by the words selected. A quote too long
+  /// for a card (share_sheet.dart) still copies.
+  Widget _pill(BuildContext context) {
+    final text = _selectedText();
+    final long = quoteTooLong(text);
+    final label = Theme.of(context).textTheme.labelLarge!.copyWith(fontSize: 14, fontWeight: FontWeight.w600);
+    Widget action(String title, VoidCallback? onPressed, {Glyph? glyph}) => TextButton(
+      onPressed: onPressed,
+      style: TextButton.styleFrom(
+        foregroundColor: brand.snow,
+        disabledForegroundColor: brand.snowSoft,
+        minimumSize: const Size(0, 44),
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        shape: const StadiumBorder(),
+        textStyle: label,
+      ),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        if (glyph != null) ...[GlyphIcon(glyph, size: 17), const SizedBox(width: 6)],
+        Text(title),
+      ]),
+    );
+    return SizedBox(
+      height: 44,
+      child: Stack(children: [
+        const Positioned.fill(child: Glass(tint: brand.glassDark, shape: StadiumBorder())),
+        Row(mainAxisSize: MainAxisSize.min, children: [
+          if (long)
+            action('Too long to share', null)
+          else
+            action('Share quote', _shareQuote, glyph: Glyphs.share),
+          Container(width: 1, height: 20, color: brand.inkLine),
+          action('Copy', _copy, glyph: Glyphs.copy),
+        ]),
+      ]),
+    );
   }
 
   Widget _followButton(BuildContext context) => SizedBox(
@@ -760,6 +1005,7 @@ final class _TranscriptViewState extends State<TranscriptView> with SingleTicker
         : t.captionOf(now).$2;
     final lit = styles.lit(glow);
     final coming = styles.coming(glow);
+    final (selFirst, selLast) = _range ?? (-1, -2);
     final filling = now >= from && now < to && t.timing == Timing.words ? styles.between(coming, lit, fill) : null;
     final spans = <InlineSpan>[];
     final run = StringBuffer();
@@ -783,23 +1029,20 @@ final class _TranscriptViewState extends State<TranscriptView> with SingleTicker
           : i == now && filling != null
             ? filling
             : coming;
-      final mark = m < 0 ? null : (m == _match ? styles.now : styles.match);
+      final selected = i >= selFirst && i <= selLast;
+      final mark = selected ? styles.selected : m < 0 ? null : (m == _match ? styles.now : styles.match);
       final word = i == from ? t.words[i].text.trimLeft() : t.words[i].text;
       final body = word.trimLeft();
-      // The space before a word is marked only inside a match.
-      final joined = m >= 0 && i > from && inMatch[i - from - 1] == m;
+      // The space before a word is marked only inside a match or selection.
+      final joined = selected ? i > selFirst : m >= 0 && i > from && inMatch[i - from - 1] == m;
       put(word.substring(0, word.length - body.length), joined ? mark! : light);
       put(body, mark ?? light);
     }
     if (run.isNotEmpty) spans.add(TextSpan(text: run.toString(), style: runStyle));
     final key = _keys[p] ??= GlobalKey();
-    return Listener(
-      onPointerDown: (e) => _pressed(e, p),
-      onPointerUp: (e) => _released(e, p),
-      child: MouseRegion(
-        cursor: timed ? SystemMouseCursors.click : MouseCursor.defer,
-        child: Text.rich(key: key, TextSpan(children: spans)),
-      ),
+    return MouseRegion(
+      cursor: timed ? SystemMouseCursors.click : SystemMouseCursors.text,
+      child: Text.rich(key: key, TextSpan(children: spans)),
     );
   }
 
@@ -972,12 +1215,16 @@ final class _Styles {
   _Styles(this.base, {required bool untimed})
     : rest = base.copyWith(color: untimed ? _lit : _rest),
       match = base.copyWith(color: _lit, backgroundColor: brand.accentLight.withValues(alpha: 0.28)),
-      now = base.copyWith(color: brand.white, backgroundColor: brand.accent);
+      now = base.copyWith(color: brand.white, backgroundColor: brand.accent),
+      selected = base.copyWith(color: brand.white, backgroundColor: brand.accent.withValues(alpha: 0.62));
 
   final TextStyle base;
   final TextStyle rest;
   final TextStyle match;
   final TextStyle now;
+
+  /// Words selected: white on an accent wash, however lit their paragraph.
+  final TextStyle selected;
 
   final _lits = <int, TextStyle>{};
   final _comings = <int, TextStyle>{};
@@ -1065,4 +1312,22 @@ final class _CaptionsState extends State<Captions> {
       ),
     );
   }
+}
+
+/// A selection handle: the stem down the selected line, and a grip under it.
+final class _HandlePainter extends CustomPainter {
+  const _HandlePainter({required this.stem});
+  final double stem;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()..color = brand.accentLight;
+    final x = size.width / 2;
+    canvas
+      ..drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(x - 1, 0, 2, stem), const Radius.circular(1)), paint)
+      ..drawCircle(Offset(x, stem + 7), 7, paint);
+  }
+
+  @override
+  bool shouldRepaint(_HandlePainter old) => old.stem != stem;
 }

@@ -187,6 +187,12 @@ abstract final class Glyphs {
   static const power = Glyph('M12 4v7M7.5 6.8a7 7 0 1 0 9 0');
   static const clock = Glyph('M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z');
   static const moon = Glyph('M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z');
+  // A speaker, with the sound it makes: none, a little, all of it, or struck
+  // out when muted.
+  static const volume = Glyph('M4 9.5h3.5L12 5.5v13l-4.5-4H4zM15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11');
+  static const volumeLow = Glyph('M4 9.5h3.5L12 5.5v13l-4.5-4H4zM15.5 9a4 4 0 0 1 0 6');
+  static const volumeNone = Glyph('M4 9.5h3.5L12 5.5v13l-4.5-4H4z');
+  static const volumeOff = Glyph('M4 9.5h3.5L12 5.5v13l-4.5-4H4zM15.5 9.5l5 5M20.5 9.5l-5 5');
   // An arrowhead small enough that its stroke fills it, clear of the seconds.
   static const rewind = Glyph('M12 4.5a8 8 0 1 1-7.25 4.62M13 3v3l-2.6-1.5z');
   static const forward = Glyph('M12 4.5a8 8 0 1 0 7.25 4.62M11 3v3l2.6-1.5z');

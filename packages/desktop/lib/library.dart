@@ -482,6 +482,8 @@ final class Library extends ChangeNotifier {
   late bool _searchesYouTube;
   late bool _searchesEpisodes;
   late bool _captions;
+  late double _volume;
+  late bool _muted;
   late ShowsView _showsView;
   late LibraryOrder _showOrder;
 
@@ -505,6 +507,8 @@ final class Library extends ChangeNotifier {
     _searchesYouTube = kv['searches_youtube'] == 'true';
     _searchesEpisodes = kv['searches_episodes'] == 'true';
     _captions = kv['captions'] == 'true';
+    _volume = (double.tryParse(kv['volume'] ?? '') ?? 1).clamp(0.0, 1.0);
+    _muted = kv['muted'] == 'true';
     const d = PlayerSettings();
     _settings = PlayerSettings(
       speed: double.tryParse(kv['speed'] ?? '') ?? d.speed,
@@ -1410,6 +1414,22 @@ final class Library extends ChangeNotifier {
     if (on == _captions) return;
     _set('captions', '${_captions = on}');
     _changed();
+  }
+
+  /// How loud the player plays, from 0 to 1, as the listener left it on
+  /// this device (player.dart).
+  double get volume => _volume;
+  set volume(double volume) {
+    if (volume == _volume) return;
+    _set('volume', '${_volume = volume}');
+  }
+
+  /// Whether the listener silenced the player on this device, whatever
+  /// [volume].
+  bool get muted => _muted;
+  set muted(bool on) {
+    if (on == _muted) return;
+    _set('muted', '${_muted = on}');
   }
 
   /// How Library draws the shows. Library already shows it, so only it is

@@ -1,7 +1,10 @@
 // A feed's transcript (podcast:transcript): Now Playing reads it beside the
-// episode, or on a page of its own on a phone; a tap on a line plays from it,
-// search counts what it finds, and over the episode's video it's captions.
+// episode, or in a tab under it on a phone; a tap on a line plays from it,
+// search counts what it finds, a drag selects words to copy or share, and
+// over the episode's video it's captions.
 import 'package:cancellation_token/cancellation_token.dart';
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
+import 'package:flutter/services.dart' show SystemChannels;
 import 'package:desktop/now_playing.dart' show NowPlaying;
 import 'package:desktop/transcript_view.dart' show Captions, TranscriptView;
 import 'package:desktop/watch_view.dart' show WatchFrame;
@@ -10,7 +13,7 @@ import 'package:material_ui/material_ui.dart';
 import 'env/podcasts.dart' show transcriptLines;
 import 'harness/harness.dart';
 
-void main() => uiTest('a feed’s transcript reads along, plays from a tapped line, finds words and captions the video', (ui) async {
+void main() => uiTest('a feed’s transcript reads along, plays from a tapped line, finds words, shares a quote and captions the video', (ui) async {
   final player = ui.services.player;
   final transcripts = ui.services.transcripts;
   final tester = ui.tester;
@@ -79,11 +82,67 @@ void main() => uiTest('a feed’s transcript reads along, plays from a tapped li
   await ui.press(LogicalKeyboardKey.escape);
   expect(field, findsNothing, reason: 'Escape closes the search');
 
-  // A phone: the bar's Transcript button opens a page of its own.
-  await window(const Size(393, 852));
-  await ui.click(inPlayer(find.byTooltip('Transcript')));
-  await ui.until('the transcript’s page', () => line(2).evaluate().isNotEmpty);
+  // A mouse dragged across a line selects its words whole, and a pill by
+  // them copies them, or shares them from the sheet: this transcript is the
+  // feed's, which listenjar.com can't read back, so its picture is the
+  // moment's.
+  Future<void> select(int i) async {
+    final words = line(i);
+    await tester.dragFrom(
+      tester.getTopLeft(words) + const Offset(4, 12),
+      Offset(tester.getSize(words).width - 8, 0),
+      kind: PointerDeviceKind.mouse,
+    );
+    await ui.until('the pill', () => inPlayer(find.text('Share quote')).evaluate().isNotEmpty);
+  }
+  // What's copied, as the system's clipboard would get it: the tests have
+  // none of their own.
+  String? copied;
+  final messenger = tester.binding.defaultBinaryMessenger;
+  messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+    if (call.method == 'Clipboard.setData') copied = (call.arguments as Map)['text'] as String?;
+    return null;
+  });
+  // The third line is a paragraph of its own, minutes after the second.
+  await select(2);
+  await ui.click(inPlayer(find.text('Copy')));
+  messenger.setMockMethodCallHandler(SystemChannels.platform, null);
+  expect(copied, transcriptLines[2].text, reason: 'the line’s words, whole');
+  expect(inPlayer(find.text('Share quote')), findsNothing, reason: 'copying lets them go');
+  await select(2);
+  await ui.click(inPlayer(find.text('Share quote')));
+  final sheet = find.text('Share quote').hitTestable();
+  await ui.until('the sheet', () => sheet.evaluate().isNotEmpty && find.text('Share…').hitTestable().evaluate().isNotEmpty);
+  expect(find.textContaining('the picture shows 5:00'), findsOneWidget, reason: 'a feed’s transcript stays in the app');
   await ui.press(LogicalKeyboardKey.escape);
+  await ui.until('the sheet closed', () => sheet.evaluate().isEmpty);
+  // Past the note that they were copied, which covers the foot of a phone.
+  await ui.until('the note gone', () => find.byType(SnackBar).evaluate().isEmpty);
+
+  // A phone: the same tabs, under the player, still on the transcript. A
+  // drag up on the words folds the page into the strip before they move, so
+  // they fill what's left of the screen under the tabs, pinned there.
+  await window(const Size(393, 852));
+  final words = find.descendant(of: find.byType(TranscriptView), matching: find.byType(Scrollable)).first;
+  await ui.until('the transcript under the player', () => words.evaluate().isNotEmpty);
+  final page = tester.state<ScrollableState>(find.ancestor(of: words, matching: find.byType(Scrollable)).first).position;
+  expect(page.pixels, 0, reason: 'the page opens at its top');
+  // Its first line peeks in at the foot of the screen.
+  final first = find.descendant(of: find.byType(TranscriptView), matching: find.textContaining(transcriptLines[0].text, findRichText: true));
+  await tester.dragFrom(tester.getTopLeft(first) + const Offset(40, 12), const Offset(0, -600));
+  await ui.until('the page folded', () => page.pixels == page.maxScrollExtent);
+  expect(tester.state<ScrollableState>(words).position.pixels, 0, reason: 'the words wait for the page');
+  for (var i = 0; i < transcriptLines.length; i++) {
+    expect(line(i), findsOneWidget, reason: 'line ${i + 1} shows on the folded page');
+  }
+  // Another tab, chosen there, starts under them.
+  final folded = page.pixels;
+  // A tap, as is: a click would scroll the page to bring the tab into view.
+  await tester.tap(inPlayer(find.text('Show notes')));
+  await ui.until('the show notes', () => find.byType(TranscriptView).evaluate().isEmpty);
+  expect(page.pixels, folded, reason: 'the tabs stay pinned');
+  await tester.tap(inPlayer(find.text('Transcript')));
+  await ui.until('the transcript again', () => line(0).evaluate().isNotEmpty);
   await ui.press(LogicalKeyboardKey.escape);
   await window(const Size(1280, 800));
 

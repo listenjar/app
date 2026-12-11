@@ -35,6 +35,7 @@ import 'menu.dart';
 import 'net_image.dart';
 import 'player.dart';
 import 'settings_page.dart' show SettingsPane;
+import 'share_sheet.dart' show showShareSheet;
 import 'shared_links.dart' show openChannelOf, openWebLink;
 import 'podcasts.dart';
 import 'stored_audio.dart';
@@ -534,17 +535,9 @@ List<Widget> episodeActions(BuildContext context, PodcastEpisode e, {bool showLi
       ),
     if (hasChannel(e, show)) MenuEntry('Go to channel', icon: Glyphs.podcast, onPressed: () => unawaited(openChannelOf(context, e))),
     if (sharedEpisodeAddress(context, e, show) case final address?) ...[
-      MenuEntry('Share…', icon: Glyphs.share, onPressed: () => unawaited(shareLink(context, shareUrl(address), title: e.title))),
-      if (_episodePosition(s, e) case final pos? when pos.inSeconds >= 5)
-        if (sharedEpisodeAddress(context, e, show, startAt: pos) case final atAddress?)
-          MenuEntry(
-            'Share from ${formatClock(pos)}',
-            icon: Glyphs.clock,
-            onPressed: () => unawaited(shareLink(context, shareUrl(atAddress), title: e.title)),
-          ),
+      // The sheet: the picture, where it starts, the Cloud (share_sheet.dart).
+      MenuEntry('Share…', icon: Glyphs.share, onPressed: () => unawaited(showShareSheet(context, e, at: _episodePosition(s, e)))),
       MenuEntry('Copy link', icon: Glyphs.link, onPressed: () => unawaited(copyText(context, shareUrl(address), 'Link copied.'))),
-      MenuEntry('Share Story card (9:16)', icon: Glyphs.image, onPressed: () => unawaited(shareCard(context, _cardAddressFor(s, context, e, show) ?? address, format: 'story', title: e.title))),
-      MenuEntry('Share Square card (1:1)', icon: Glyphs.image, onPressed: () => unawaited(shareCard(context, _cardAddressFor(s, context, e, show) ?? address, format: 'square', title: e.title))),
     ] else if (episodeUrl(e) case final url?)
       MenuEntry('Share…', icon: Glyphs.share, onPressed: () => unawaited(shareLink(context, url, title: e.title))),
     if (e.videoId case final video?)
@@ -607,11 +600,6 @@ Duration? _episodePosition(Services s, PodcastEpisode e) {
   return pos > Duration.zero ? pos : null;
 }
 
-String? _cardAddressFor(Services s, BuildContext context, PodcastEpisode e, Podcast? show) {
-  final pos = _episodePosition(s, e);
-  final at = pos != null && pos.inSeconds >= 5 ? pos : null;
-  return sharedEpisodeAddress(context, e, show, startAt: at);
-}
 
 /// Fetches a Satori visual card (`story` 9:16 or `square` 1:1) from
 /// listenjar.com and hands it to the platform share sheet (or downloads it on

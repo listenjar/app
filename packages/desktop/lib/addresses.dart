@@ -35,13 +35,38 @@ String? showAddress(Podcast show, {ChannelTab? tab, String? episode, Duration? s
 }
 
 /// The address of [episode], of [show], optionally at [startAt]: a YouTube
-/// video's own, any other at its show's.
-String? episodeAddress(PodcastEpisode episode, Podcast? show, {Duration? startAt}) {
+/// video's own, any other at its show's. A video's may name a [quote] in
+/// its caption [track] and the [list] it is shared from (links.dart).
+String? episodeAddress(
+  PodcastEpisode episode,
+  Podcast? show, {
+  Duration? startAt,
+  QuoteSpan? quote,
+  String? track,
+  String? list,
+}) {
   if (show == null) return null;
   if (episode.videoId case final video? when show.fromYouTube) {
-    return youtubeAddress(YouTubeLink(SourceKind.video, video, youTubeVideoUrl(video)), startAt: startAt);
+    return youtubeAddress(
+      YouTubeLink(SourceKind.video, video, youTubeVideoUrl(video)),
+      startAt: startAt,
+      quote: quote,
+      track: track,
+      list: list,
+    );
   }
-  return showAddress(show, episode: episode.guid, startAt: startAt);
+  return showAddress(show, episode: episode.guid, startAt: quote?.from ?? startAt);
+}
+
+/// The playlist or channel a video of [show] is shared from, for its page
+/// to list beside it: the playlist the show is, else the channel.
+String? sharedList(Podcast show, PodcastEpisode episode) {
+  if (show.tabOf case (final channel, _)) return channel;
+  return switch (show.source) {
+    YouTubeLink(kind: SourceKind.playlist, :final id) => id,
+    YouTubeLink(kind: SourceKind.channel, :final id) when id.startsWith('UC') => id,
+    _ => show.channelId ?? episode.channelId,
+  };
 }
 
 /// [show]'s address for others to open (on listenjar.com): none for a custom
@@ -49,10 +74,25 @@ String? episodeAddress(PodcastEpisode episode, Podcast? show, {Duration? startAt
 String? sharedShowAddress(BuildContext context, Podcast show, {ChannelTab? tab}) =>
   _shared(context, show) ? showAddress(show, tab: tab) : null;
 
-/// [episode]'s, of [show], for others to open, optionally at [startAt]: a
-/// YouTube video's is YouTube's, anyone's.
-String? sharedEpisodeAddress(BuildContext context, PodcastEpisode episode, Podcast? show, {Duration? startAt}) => switch (show) {
-  final show? when show.fromYouTube && episode.videoId != null || _shared(context, show) => episodeAddress(episode, show, startAt: startAt),
+/// [episode]'s, of [show], for others to open, optionally at [startAt] or
+/// a [quote] in caption [track]: a YouTube video's is YouTube's, anyone's,
+/// with the list it was played from ([sharedList]).
+String? sharedEpisodeAddress(
+  BuildContext context,
+  PodcastEpisode episode,
+  Podcast? show, {
+  Duration? startAt,
+  QuoteSpan? quote,
+  String? track,
+}) => switch (show) {
+  final show? when show.fromYouTube && episode.videoId != null || _shared(context, show) => episodeAddress(
+    episode,
+    show,
+    startAt: startAt,
+    quote: quote,
+    track: track,
+    list: show.fromYouTube ? sharedList(show, episode) : null,
+  ),
   _ => null,
 };
 

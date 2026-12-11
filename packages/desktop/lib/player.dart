@@ -131,8 +131,9 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
       _log.warning('Media session unavailable', e);
     }
     if (Platform.isWindows) player._windows = await WindowsMedia.start(player);
-    // The listener's speed, before anything loads.
+    // The listener's speed and volume, before anything loads.
     await player._sound.setSpeed(settings.speed);
+    await player._applyVolume();
     player._listen();
     // Headphones out, or another app's sound: not the time to play by itself.
     player._subscriptions
@@ -212,8 +213,45 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
   double get speed => _sound.speed;
 
   /// Silences what plays, whatever the volume: for whoever tests the app
-  /// (`ext.listenjar.control`'s `mute`).
+  /// (`ext.listenjar.control`'s `mute`). The listener's own is [toggleMute].
   Future<void> setMuted(bool muted) => _sound.setMuted(muted);
+
+  /// How loud it plays, 0 to 1, as the listener set it; kept on this device
+  /// ([Library.volume]).
+  double get volume => _volume;
+  late double _volume = _library.volume;
+
+  /// The listener silenced it ([toggleMute]), whatever [volume].
+  bool get muted => _library.muted;
+
+  /// The sleep timer's fade, under the listener's volume: 1 but in its
+  /// last seconds.
+  double _fadeLevel = 1;
+
+  Future<void> _applyVolume() => _sound.setVolume(muted ? 0 : _volume * _fadeLevel);
+
+  /// Sets the volume; kept on this device once [keep] (a slider keeps it
+  /// when let go, not at every step of a drag). Turning it up unmutes.
+  Future<void> setVolume(double volume, {bool keep = true}) async {
+    _volume = volume.clamp(0.0, 1.0);
+    if (keep) _library.volume = _volume;
+    if (muted && _volume > 0) _library.muted = false;
+    notifyListeners();
+    await _applyVolume();
+  }
+
+  /// Silences it, or brings back the volume it had. Muted at nothing, it
+  /// comes back at half, not silent.
+  Future<void> toggleMute() async {
+    final on = !muted;
+    _library.muted = on;
+    if (!on && _volume == 0) {
+      _volume = 0.5;
+      _library.volume = _volume;
+    }
+    notifyListeners();
+    await _applyVolume();
+  }
   Duration get position => _sound.position;
   Duration? get duration => _sound.duration ?? _current?.duration;
   Stream<Duration> get positionStream => _sound.positionStream;
@@ -1092,7 +1130,8 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
   void setSleep(SleepTimer? timer) {
     _sleepTimer?.cancel();
     _sleepTimer = null;
-    unawaited(_sound.setVolume(1));
+    _fadeLevel = 1;
+    unawaited(_applyVolume());
     _sleep = timer;
     if (timer case SleepAt(:final at)) {
       _sleepTimer = Timer.periodic(const Duration(seconds: 1), (_) => _tick(at));
@@ -1112,10 +1151,19 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
     final left = at.difference(DateTime.now());
     if (left <= Duration.zero) {
       setSleep(null);
-      unawaited(pause().then((_) => _sound.setVolume(1)));
+      // Back to the listener's volume once paused, not at once.
+      _fadeLevel = 0;
+      unawaited(_applyVolume());
+      unawaited(pause().then((_) {
+        _fadeLevel = 1;
+        return _applyVolume();
+      }));
       return;
     }
-    if (left < _fade && playing) unawaited(_sound.setVolume(left.inMilliseconds / _fade.inMilliseconds));
+    if (left < _fade && playing) {
+      _fadeLevel = left.inMilliseconds / _fade.inMilliseconds;
+      unawaited(_applyVolume());
+    }
     notifyListeners();
   }
 

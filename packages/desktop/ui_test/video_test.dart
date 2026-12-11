@@ -113,6 +113,10 @@ void main() => uiTest('a podcast’s video plays while it’s seen, and its audi
   // Pushed up, the picture shrinks into a strip under the bar and stays in
   // view; the strip takes the page back to the top.
   await tester.binding.setSurfaceSize(const Size(393, 400));
+  // The clicks above brought what they clicked into view, scrolling the page
+  // under the bar a little: back to its top, the picture whole.
+  final page = tester.state<ScrollableState>(find.descendant(of: find.byType(CustomScrollView), matching: find.byType(Scrollable)).first);
+  page.position.jumpTo(0);
   await tester.pump();
   final frame = find.byType(WatchFrame);
   final whole = tester.getRect(frame);

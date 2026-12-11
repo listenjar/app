@@ -193,12 +193,26 @@ final class SectionAddress extends AppAddress {
 }
 
 /// A YouTube video, playlist or channel, on a tab of the channel's page if
-/// the link says, and an optional start timestamp (`?t=<seconds>`).
+/// the link says, and an optional start timestamp (`?t=<seconds>`). A shared
+/// video's says more: the playlist or channel it was shared from
+/// (`?list=`), and a quote, by the starts of its first and last words
+/// (`?t=2549.76-2575.2`) in its caption track (`?cc=a.en`), which
+/// listenjar.com reads the words from.
 final class YouTubeAddress extends AppAddress {
-  const YouTubeAddress(this.link, {this.startAt});
+  const YouTubeAddress(this.link, {this.startAt, this.quote, this.track, this.list});
   final YouTubeLink link;
   final Duration? startAt;
+  final QuoteSpan? quote;
+
+  /// The caption track [quote] is in, by YouTube's name for it (`a.en`).
+  final String? track;
+
+  /// The playlist (PL…) or channel (UC…) the video was shared from.
+  final String? list;
 }
+
+/// Where a quote is said: the starts of its first and last words.
+typedef QuoteSpan = ({Duration from, Duration to});
 
 /// A podcast by its [feed], at its [episode] if one, by guid, and an optional
 /// start timestamp (`?t=<seconds>`); a feed Listenjar hosts says its id too.
@@ -234,10 +248,10 @@ Uri? cardImageUrl(String address, {String format = 'story'}) {
   final web = currentConfig().web;
   final base = web.origin;
   switch (parsed) {
-    case YouTubeAddress(:final link, :final startAt):
+    case YouTubeAddress(:final link, :final startAt, :final quote, :final track, :final list):
       final params = <String, String>{
         if (format != 'og') 'format': format,
-        if (startAt != null && startAt.inSeconds > 0) 't': '${startAt.inSeconds}',
+        ..._moment(startAt, quote: quote, track: track, list: quote == null ? null : list),
       };
       final path = youtubeAddress(link);
       return Uri.parse('$base$path/card.png').replace(queryParameters: params.isEmpty ? null : params);
@@ -261,23 +275,47 @@ Uri? cardImageUrl(String address, {String format = 'story'}) {
   }
 }
 
-/// [path] with `?episode=`[episode] and/or `?t=`[startAt], if present.
-String _at(String path, {String? episode, Duration? startAt}) {
+/// [path] with `?episode=`[episode] and the moment ([_moment]), if any.
+String _at(String path, {String? episode, Duration? startAt, QuoteSpan? quote, String? track, String? list}) {
   final params = <String, String>{
     if (episode != null && episode.isNotEmpty) 'episode': episode,
-    if (startAt != null && startAt.inSeconds > 0) 't': '${startAt.inSeconds}',
+    ..._moment(startAt, quote: quote, track: track, list: list),
   };
   return params.isEmpty ? path : '$path?${Uri(queryParameters: params).query}';
 }
 
+/// A moment's query: the list it was shared from, `t` (a second, or a
+/// quote's two, to the hundredth) and the quote's caption track.
+Map<String, String> _moment(Duration? startAt, {QuoteSpan? quote, String? track, String? list}) => {
+  if (list != null && list.isNotEmpty) 'list': list,
+  if (quote != null)
+    't': '${_seconds(quote.from)}-${_seconds(quote.to)}'
+  else if (startAt != null && startAt.inSeconds > 0)
+    't': '${startAt.inSeconds}',
+  if (quote != null && track != null && track.isNotEmpty) 'cc': track,
+};
+
+/// [d] in seconds, to the hundredth, as short as it says it: 2549.76, 2575.2.
+String _seconds(Duration d) {
+  final hundredths = (d.inMilliseconds / 10).round();
+  final whole = hundredths ~/ 100;
+  final rest = hundredths % 100;
+  if (rest == 0) return '$whole';
+  return '$whole.${rest.toString().padLeft(2, '0')}'.replaceFirst(RegExp(r'0$'), '');
+}
+
 /// The address of the YouTube video, playlist or channel [link], on its tab
-/// if it leads to one, and optional [startAt] timestamp.
-String youtubeAddress(YouTubeLink link, {Duration? startAt}) => _at(
+/// if it leads to one, and optional [startAt] timestamp; a video's, shared,
+/// with the [list] it came from and a [quote] in caption [track].
+String youtubeAddress(YouTubeLink link, {Duration? startAt, QuoteSpan? quote, String? track, String? list}) => _at(
   [
     '/podcasts/youtube/${link.kind.name}/${Uri.encodeComponent(link.id)}',
     if (link.tab case final tab?) '/${tab.slug}',
   ].join(),
-  startAt: startAt,
+  startAt: quote?.from ?? startAt,
+  quote: quote,
+  track: track,
+  list: list,
 );
 
 /// The address of the podcast whose feed is at [feedUrl], at its [episode]
@@ -300,10 +338,17 @@ String hostedAddress(String id, String title, {String? episode, Duration? startA
   return _at('/podcasts/${slug.isEmpty ? id : '$slug-$id'}', episode: episode, startAt: startAt);
 }
 
-Duration? _parseTimestamp(String? raw) {
-  if (raw == null || !RegExp(r'^\d+$').hasMatch(raw)) return null;
-  final seconds = int.tryParse(raw);
-  return seconds != null && seconds > 0 ? Duration(seconds: seconds) : null;
+/// `t` as a link writes it: a second (`2549`), or a quote's first and last
+/// words' (`2549.76-2575.2`).
+({Duration? at, QuoteSpan? quote}) _parseMoment(String? raw) {
+  final m = raw == null ? null : RegExp(r'^(\d+(?:\.\d{1,3})?)(?:-(\d+(?:\.\d{1,3})?))?$').firstMatch(raw);
+  if (m == null) return (at: null, quote: null);
+  Duration? read(String? s) => s == null ? null : Duration(milliseconds: (double.parse(s) * 1000).round());
+  final from = read(m.group(1))!;
+  final to = read(m.group(2));
+  final at = from.inSeconds > 0 ? Duration(seconds: from.inSeconds) : null;
+  if (to == null || to < from || to - from > const Duration(minutes: 3)) return (at: at, quote: null);
+  return (at: at, quote: (from: from, to: to));
 }
 
 /// What the app's address [url] names, its path and query read: null for
@@ -314,7 +359,8 @@ AppAddress? parseAppAddress(Uri url) {
     final guid? when guid.isNotEmpty => guid,
     _ => null,
   };
-  final startAt = _parseTimestamp(url.queryParameters['t']);
+  final (:at, :quote) = _parseMoment(url.queryParameters['t']);
+  final startAt = at;
   if (parts.isEmpty) return const SectionAddress('/');
   if (parts.first != 'podcasts') {
     return switch (parts) {
@@ -331,7 +377,16 @@ AppAddress? parseAppAddress(Uri url) {
       'channel' => 'https://www.youtube.com/channel/$id/${tab.firstOrNull ?? ''}',
       _ => '',
     })) {
-      final link? => YouTubeAddress(link, startAt: startAt),
+      final link? => YouTubeAddress(
+        link,
+        startAt: startAt,
+        quote: quote,
+        track: url.queryParameters['cc'],
+        list: switch (url.queryParameters['list']) {
+          final list? when RegExp(r'^[\w-]{10,200}$').hasMatch(list) => list,
+          _ => null,
+        },
+      ),
       null => null,
     },
     ['feed', final first, ...final rest] => switch (Uri.tryParse(

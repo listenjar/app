@@ -976,8 +976,8 @@ final class _MakeRoomSheetState extends State<_MakeRoomSheet> {
           ],
           const SizedBox(height: 6),
           Text(
-            'A show you remove from your Cloud stays followed and plays from YouTube. A video’s audio counts once, '
-            'however many of your shows have it.',
+            'A show you remove from your Cloud stays followed and plays from YouTube; a shared video’s link opens the web app. '
+            'A video’s audio counts once, however many of your shows have it.',
             style: text.bodySmall!.copyWith(color: brand.fgSoft),
           ),
           const SizedBox(height: 16),
@@ -1037,11 +1037,13 @@ final class _MakeRoomSheetState extends State<_MakeRoomSheet> {
   );
 
   Widget _feed(TextTheme text, Feed feed) {
-    final kind = switch (feed.source) {
-      final source? => kindLabel(source.kind),
-      null => 'Podcast of your own',
-    };
     final count = feed.episodeCount ?? 0;
+    final kind = switch (feed.source) {
+      // Put in alone when it was shared: once out, its link opens the web app.
+      Source(kind: SourceKind.video) => 'Shared video',
+      final source? => '${kindLabel(source.kind)} · ${count == 1 ? '1 episode' : '$count episodes'}',
+      null => 'Podcast of your own · ${count == 1 ? '1 episode' : '$count episodes'}',
+    };
     final removing = _removing.contains(feed.id);
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
@@ -1055,7 +1057,7 @@ final class _MakeRoomSheetState extends State<_MakeRoomSheet> {
               overflow: TextOverflow.ellipsis,
             ),
             Text(
-              '$kind · ${count == 1 ? '1 episode' : '$count episodes'}',
+              kind,
               style: text.bodySmall!.copyWith(color: brand.fgSoft, fontSize: 12.5),
             ),
           ]),

@@ -147,11 +147,12 @@ final class CloudShows {
   }
 
   /// Follows here each YouTube playlist and channel in the listener's Cloud
-  /// that isn't yet: put there on another device, or the website.
+  /// that isn't yet: put there on another device, or the website. A video
+  /// in it alone, shared, isn't followed: it's in Make room (plans.dart).
   Future<void> _followCloud() async {
     for (final feed in _feeds.cloud) {
       final source = feed.source;
-      if (source == null) continue;
+      if (source == null || source.kind == SourceKind.video) continue;
       if (_library.podcastBySource(source.url)?.followed ?? false) continue;
       final link = parseYouTubeLink(source.url);
       if (link == null) continue;

@@ -212,6 +212,8 @@ Map<String, Object?> appState(AppServices? s, IncomingLinks? links) {
       'position': '${player.position}',
       'duration': '${player.duration}',
       'speed': player.speed,
+      'volume': player.volume,
+      'muted': player.muted,
       'sleep': player.sleep?.toString(),
       'problem': player.problem,
       'error': player.error?.toString(),

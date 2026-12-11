@@ -1,0 +1,370 @@
+// What Share opens, for an episode or a quote picked from its transcript
+// (transcript_view.dart): the picture a chat will show for the link, as it
+// will show it, then what the link does, then Share and Copy link. What goes
+// in a chat is the link alone: a friend reads the picture, not a block of
+// text above it, so a quote is in the picture (listenjar.com reads its words
+// back from the video's captions, by the seconds the link names). A YouTube
+// video plays on its page for anyone once its audio is in someone's Cloud; on
+// a plan with the Cloud, sharing puts it in the listener's, alone, unless they
+// say not to (feeds.dart). Until it's up, the page opens the web app.
+import 'dart:async';
+
+import 'package:cancellation_token/cancellation_token.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'addresses.dart' show sharedEpisodeAddress;
+import 'library.dart';
+import 'links.dart' show QuoteSpan, cardImageUrl, shareUrl, youTubeVideoUrl;
+import 'marks.dart';
+import 'net_image.dart';
+import 'plans.dart' show hasCloud, showPlans;
+import 'sync.dart' show PlanLimit;
+import 'theme.dart' as brand;
+import 'ui.dart';
+
+/// A quote picked in a transcript: its words, and from a YouTube video's
+/// captions the [span] they're said over and the caption [track], for the
+/// link to name them by (links.dart).
+typedef SharedQuote = ({String text, QuoteSpan? span, String? track});
+
+/// The most a quote's card holds; a longer one still copies.
+const quoteMax = 280;
+
+bool quoteTooLong(String text) => text.length > quoteMax;
+
+/// From here into an episode, sharing names where it starts.
+const _startAtFrom = Duration(minutes: 1);
+
+/// Opens the sheet to share [episode], [at] a moment of it or with a [quote]
+/// from it. An episode with no page for others to open (a podcast of the
+/// listener's own that isn't public) shares its own link at once.
+Future<void> showShareSheet(BuildContext context, PodcastEpisode episode, {Duration? at, SharedQuote? quote}) async {
+  final s = Services.of(context);
+  final show = s.library.podcast(episode.podcastId);
+  if (sharedEpisodeAddress(context, episode, show) == null) {
+    if (episodeUrl(episode) case final url?) await shareLink(context, url, title: episode.title);
+    return;
+  }
+  final sheet = _ShareSheet(episode: episode, at: at, quote: quote, outer: context);
+  if (MediaQuery.sizeOf(context).width >= 760) {
+    return showDialog<void>(
+      context: context,
+      builder: (context) => Dialog(
+        backgroundColor: brand.paper,
+        insetPadding: const EdgeInsets.all(40),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(brand.radiusSheet)),
+        child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 520), child: SingleChildScrollView(child: sheet)),
+      ),
+    );
+  }
+  return showSheet(context, (context) => SingleChildScrollView(child: sheet), maxWidth: 560);
+}
+
+/// Where [episode]'s audio is, for the page its link opens.
+enum _Plays {
+  /// Not known yet.
+  asking,
+
+  /// In the listener's Cloud, or anyone's: on the page.
+  onPage,
+
+  /// The listener's plan has the Cloud: on the page once it's up.
+  canUpload,
+
+  /// In the web app, for now.
+  inWebApp,
+}
+
+final class _ShareSheet extends StatefulWidget {
+  const _ShareSheet({required this.episode, required this.at, required this.quote, required this.outer});
+  final PodcastEpisode episode;
+  final Duration? at;
+  final SharedQuote? quote;
+
+  /// Where the sheet was opened from, which outlives it: what the upload
+  /// says goes there.
+  final BuildContext outer;
+
+  @override
+  State<_ShareSheet> createState() => _ShareSheetState();
+}
+
+final class _ShareSheetState extends State<_ShareSheet> {
+  late final Services _s = Services.of(context);
+  late final Podcast? _show = _s.library.podcast(widget.episode.podcastId);
+  late bool _startAt = (widget.at ?? Duration.zero) >= _startAtFrom;
+  bool _upload = true;
+  _Plays _plays = _Plays.asking;
+  final _token = CancellationToken();
+
+  String? get _video => switch (widget.episode.videoId) {
+    final id? when _show?.fromYouTube ?? false => id,
+    _ => null,
+  };
+
+  /// The moment the link opens at: a quote's start, or [_ShareSheet.at]
+  /// when the listener keeps it.
+  Duration? get _moment => widget.quote?.span == null && _startAt ? widget.at : null;
+
+  String get _address => sharedEpisodeAddress(
+    context,
+    widget.episode,
+    _show,
+    startAt: widget.quote?.span == null ? (widget.quote == null ? _moment : widget.at) : null,
+    quote: widget.quote?.span,
+    track: widget.quote?.track,
+  )!;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_ask());
+  }
+
+  @override
+  void dispose() {
+    _token.cancel();
+    super.dispose();
+  }
+
+  Future<void> _ask() async {
+    final video = _video;
+    if (video == null) return setState(() => _plays = _Plays.onPage);
+    final url = youTubeVideoUrl(video);
+    final mine = _s.feeds.cloud.any((f) => f.source?.url == url || (f.source?.url != null && f.source?.url == _show?.source?.url));
+    final cloud = hasCloud(_s.account.user);
+    if (mine) return setState(() => _plays = _Plays.onPage);
+    // Anyone's Cloud will do.
+    final stored = await _s.stored.of(url, _token);
+    if (!mounted) return;
+    setState(() => _plays = stored != null ? _Plays.onPage : cloud ? _Plays.canUpload : _Plays.inWebApp);
+  }
+
+  /// Puts the video in the listener's Cloud, alone, when they said to: the
+  /// sync uploads it from here (sync.dart). Sharing doesn't wait for it.
+  void _putInCloud() {
+    final video = _video;
+    if (video == null || _plays != _Plays.canUpload || !_upload) return;
+    final outer = widget.outer;
+    final feeds = _s.feeds;
+    unawaited(() async {
+      try {
+        await feeds.add(youTubeVideoUrl(video), TimeoutCancellationToken(const Duration(minutes: 1)));
+      } on PlanLimit catch (e) {
+        if (outer.mounted) tell(outer, e.storageFull ? 'Your Cloud is full, so the link opens the web app.' : e.message);
+      } catch (e) {
+        if (outer.mounted) tell(outer, 'It didn’t go in your Cloud, so the link opens the web app.', e);
+      }
+    }());
+  }
+
+  Future<void> _share(BuildContext button) async {
+    _putInCloud();
+    final address = _address;
+    final title = widget.episode.title;
+    Navigator.of(context).pop();
+    await shareLink(button.mounted ? button : widget.outer, shareUrl(address), title: title);
+  }
+
+  void _copy() {
+    _putInCloud();
+    final address = _address;
+    Navigator.of(context).pop();
+    unawaited(copyText(widget.outer, shareUrl(address), 'Link copied.'));
+  }
+
+  void _card(String format) {
+    _putInCloud();
+    final address = _address;
+    final title = widget.episode.title;
+    Navigator.of(context).pop();
+    unawaited(shareCard(widget.outer, address, format: format, title: title));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final quote = widget.quote;
+    final at = widget.at;
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+          Text(
+            quote == null ? 'Share episode' : 'Share quote',
+            style: text.titleLarge!.copyWith(color: brand.fg, fontWeight: FontWeight.w700, letterSpacing: -0.3),
+          ),
+          const SizedBox(height: 16),
+          _Card(address: _address),
+          if (quote != null && quote.span == null && at != null) ...[
+            const SizedBox(height: 10),
+            Text(
+              'This transcript stays in the app, so the picture shows ${formatClock(at)}.',
+              style: text.bodySmall!.copyWith(color: brand.fgSoft),
+            ),
+          ],
+          const SizedBox(height: 12),
+          if (quote == null && at != null && at.inSeconds >= 5)
+            _Row(
+              glyph: Glyphs.clock,
+              title: 'Start at ${formatClock(at)}',
+              trailing: _toggle(_startAt, (on) => setState(() => _startAt = on)),
+              onTap: () => setState(() => _startAt = !_startAt),
+            ),
+          if (_video != null) _cloudRow(context),
+          const SizedBox(height: 20),
+          Row(children: [
+            Expanded(
+              child: Builder(
+                builder: (button) => FilledButton.icon(
+                  autofocus: true,
+                  style: brand.button(brand.Tone.accent),
+                  onPressed: () => unawaited(_share(button)),
+                  icon: GlyphIcon(Glyphs.share, size: 18),
+                  label: const Text('Share…'),
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: TextButton.icon(
+                style: brand.button(brand.Tone.quiet),
+                onPressed: _copy,
+                icon: const GlyphIcon(Glyphs.link, size: 18),
+                label: const Text('Copy link'),
+              ),
+            ),
+          ]),
+          const SizedBox(height: 10),
+          Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+            Text('Picture for stories:', style: text.bodySmall!.copyWith(color: brand.fgSoft)),
+            const SizedBox(width: 4),
+            TextButton(onPressed: () => _card('story'), style: _small(context), child: const Text('Story')),
+            TextButton(onPressed: () => _card('square'), style: _small(context), child: const Text('Square')),
+          ]),
+        ]),
+      ),
+    );
+  }
+
+  ButtonStyle _small(BuildContext context) => TextButton.styleFrom(
+    foregroundColor: brand.accent,
+    minimumSize: const Size(44, 44),
+    padding: const EdgeInsets.symmetric(horizontal: 10),
+    textStyle: Theme.of(context).textTheme.labelLarge!.copyWith(fontWeight: FontWeight.w600),
+  );
+
+  Widget _toggle(bool value, void Function(bool) onChanged) => Switch.adaptive(
+    value: value,
+    onChanged: onChanged,
+    activeTrackColor: brand.accent,
+    activeThumbColor: brand.white,
+  );
+
+  /// What the link's page does with the episode's audio.
+  Widget _cloudRow(BuildContext context) => switch (_plays) {
+    _Plays.asking => const _Row(glyph: Glyphs.cloud, title: 'Checking where it plays…'),
+    _Plays.onPage => const _Row(glyph: Glyphs.cloudFilled, title: 'Plays on the page for anyone', tint: brand.accent),
+    _Plays.canUpload => _Row(
+      glyph: _upload ? Glyphs.cloudFilled : Glyphs.cloud,
+      tint: _upload ? brand.accent : null,
+      title: 'Put in your Cloud',
+      body: _upload ? 'Uploads from here, then it plays on the page for anyone.' : 'Until it’s in a Cloud, the link opens the web app.',
+      trailing: _toggle(_upload, (on) => setState(() => _upload = on)),
+      onTap: () => setState(() => _upload = !_upload),
+    ),
+    _Plays.inWebApp => _Row(
+      glyph: Glyphs.cloud,
+      title: 'Plays in the Listenjar web app',
+      body: 'With Cloud, it plays right on the page.',
+      trailing: TextButton(
+        onPressed: () => unawaited(showPlans(context, title: 'Share episodes that play on the page', cloud: true)),
+        style: _small(context),
+        child: const Text('Plans'),
+      ),
+    ),
+  };
+}
+
+/// A row of the sheet: a glyph, what it is, a line under it, its control.
+final class _Row extends StatelessWidget {
+  const _Row({required this.glyph, required this.title, this.body, this.trailing, this.onTap, this.tint});
+  final Glyph glyph;
+  final String title;
+  final String? body;
+  final Widget? trailing;
+  final VoidCallback? onTap;
+  final Color? tint;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 52),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: Row(children: [
+            GlyphIcon(glyph, size: 20, color: tint ?? brand.fgSoft),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                Text(title, style: text.bodyLarge!.copyWith(color: brand.fg, fontWeight: FontWeight.w600, fontSize: 15)),
+                if (body case final body?) ...[
+                  const SizedBox(height: 2),
+                  Text(body, style: text.bodySmall!.copyWith(color: brand.fgSoft, fontSize: 13)),
+                ],
+              ]),
+            ),
+            ?trailing,
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+/// The link's picture, as a chat shows it: 1200 by 630, rounded. The last one
+/// stays while the next loads, so turning Start at on and off doesn't
+/// flash.
+final class _Card extends StatelessWidget {
+  const _Card({required this.address});
+  final String address;
+
+  @override
+  Widget build(BuildContext context) {
+    final url = cardImageUrl(address, format: 'og');
+    return AspectRatio(
+      aspectRatio: 1200 / 630,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: brand.ink,
+          borderRadius: BorderRadius.circular(14),
+          boxShadow: const [brand.shadowFloat],
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(14),
+          child: url == null
+            ? const SizedBox.expand()
+            : Image(
+                image: netImage(url.toString(), cacheWidth: 1200),
+                fit: BoxFit.cover,
+                gaplessPlayback: true,
+                semanticLabel: 'The picture the link shows',
+                frameBuilder: (context, child, frame, sync) => AnimatedOpacity(
+                  opacity: frame == null ? 0 : 1,
+                  duration: sync ? Duration.zero : brand.quick,
+                  child: child,
+                ),
+                errorBuilder: (context, error, stack) => Center(
+                  child: Text('The picture didn’t load.', style: Theme.of(context).textTheme.bodySmall!.copyWith(color: brand.snowSoft)),
+                ),
+              ),
+        ),
+      ),
+    );
+  }
+}
