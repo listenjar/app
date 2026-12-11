@@ -50,7 +50,10 @@ void main() => uiTest(
     final client = HttpClient();
     try {
       final back = google.replace(queryParameters: {...google.queryParameters, 'code': 'ways-google@example.com'});
-      expect((await (await client.getUrl(back)).close()).statusCode, HttpStatus.ok);
+      final request = await client.getUrl(back)..followRedirects = false;
+      final answer = await request.close();
+      expect(answer.statusCode, HttpStatus.seeOther);
+      expect(Uri.parse(answer.headers.value(HttpHeaders.locationHeader)!).path, '/auth/signed-in');
     } finally {
       client.close(force: true);
     }

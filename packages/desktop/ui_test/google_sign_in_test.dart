@@ -14,12 +14,14 @@ void main() => uiTest(
   (ui) async {
     void phone(List<AppLifecycleState> states) => states.forEach(ui.tester.binding.handleAppLifecycleStateChanged);
 
-    // What Google's page goes back to; null when the app isn't there.
-    Future<int?> back(Uri google) async {
+    // Where Google's page goes back to sends the browser on; null when the
+    // app isn't there.
+    Future<HttpClientResponse?> back(Uri google) async {
       final client = HttpClient();
       try {
         final request = await client.getUrl(google.replace(queryParameters: {...google.queryParameters, 'code': 'google@example.com'}));
-        return (await request.close()).statusCode;
+        request.followRedirects = false;
+        return await request.close();
       } on SocketException {
         return null;
       } finally {
@@ -37,12 +39,15 @@ void main() => uiTest(
     expect(await back(google!), isNull);
 
     phone(const [AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed]);
-    int? answer;
+    HttpClientResponse? answer;
     for (final waited = Stopwatch()..start(); answer == null && waited.elapsed < const Duration(seconds: 10);) {
       answer = await back(google!);
       await ui.tester.pump(const Duration(milliseconds: 20));
     }
-    expect(answer, HttpStatus.ok);
+    // On to the website's page, which hands the listener back to this build.
+    expect(answer?.statusCode, HttpStatus.seeOther);
+    final page = Uri.parse(answer!.headers.value(HttpHeaders.locationHeader)!);
+    expect((page.path, page.queryParameters['app']), ('/auth/signed-in', 'listenjar-dev'));
     await signedIn;
     final name = find.byWidgetPredicate((w) => w is Text && w.data == 'google@example.com');
     await ui.until('the account', () => name.evaluate().isNotEmpty);

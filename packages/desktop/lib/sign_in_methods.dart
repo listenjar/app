@@ -176,7 +176,12 @@ final class _SignInMethodsState extends State<SignInMethodsSection> {
     'Google wasn’t connected',
     (token) async {
       try {
-        await connectGoogle(_account.api, (url) => openGooglePage(url, onCancelled: () => _waiting?.cancel()), token);
+        await connectGoogle(
+          _account.api,
+          (url) => openGooglePage(url, onCancelled: () => _waiting?.cancel()),
+          token,
+          install: _account.install(),
+        );
       } finally {
         closeGooglePage();
       }

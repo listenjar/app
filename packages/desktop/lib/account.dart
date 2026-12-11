@@ -256,7 +256,7 @@ final class Account extends ChangeNotifier {
 
   /// Signs in with Google, opening its page in the browser with [open].
   Future<void> signInWithGoogle(Future<void> Function(Uri) open) =>
-    _signIn(SignInMethod.google, (token) => auth.signInWithGoogle(api, open, token));
+    _signIn(SignInMethod.google, (token) => auth.signInWithGoogle(api, open, token, install: install()));
 
   /// Signs in with a passkey from the platform's prompt.
   Future<void> signInWithPasskey() => _signIn(SignInMethod.passkey, (token) => auth.signInWithPasskey(api, token));

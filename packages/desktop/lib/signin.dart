@@ -31,6 +31,7 @@ import 'backend/api.dart';
 import 'config.dart';
 import 'google_return.dart' if (dart.library.js_interop) 'google_return_web.dart';
 import 'kept.dart';
+import 'os.dart';
 import 'passkey_prompt.dart' if (dart.library.js_interop) 'passkey_prompt_web.dart';
 
 final _log = Logger('signin');
@@ -271,9 +272,26 @@ GoogleSignIn _trade(_GoogleCode google) => GoogleSignIn(
   client: google.web ? GoogleClient.web : null,
 );
 
+/// listenjar.com's page for the browser Google came back to the app in
+/// (apps/web's routes/auth.signed-in.tsx), which hands the listener back to the
+/// app. It names this [install] while its use is counted, and the browser's
+/// visits, while they are, join it: a first visit to the website and what
+/// the app does after are one person's in analytics.
+Uri _signedInPage(String? install) {
+  final query = {'install': ?install, if (appScheme != 'listenjar') 'app': appScheme};
+  return currentConfig().web.replace(path: '/auth/signed-in', queryParameters: query.isEmpty ? null : query);
+}
+
 /// Opens Google's page with [open] and waits for it to come back to the
-/// app's loopback address with a code.
-Future<_GoogleCode> _googleCode(PublicApiClient api, Future<void> Function(Uri) open, CancellationToken token) async {
+/// app's loopback address with a code. The browser then goes on to
+/// [_signedInPage], but on iOS, whose page is over the app and the app's own
+/// (sign_in_page.dart): it shares nothing with Safari.
+Future<_GoogleCode> _googleCode(
+  PublicApiClient api,
+  Future<void> Function(Uri) open,
+  CancellationToken token, {
+  required String? install,
+}) async {
   final verifier = _randomString();
   final state = _randomString();
   final challenge = base64Url.encode(sha256.convert(ascii.encode(verifier)).bytes).replaceAll('=', '');
@@ -291,10 +309,16 @@ Future<_GoogleCode> _googleCode(PublicApiClient api, Future<void> Function(Uri) 
     } else {
       final value = query['code'] ?? '';
       final denied = query['error'] != null || value.isEmpty;
-      response.headers.contentType = ContentType.html;
-      response.write(denied
-        ? _callbackPage('Not signed in', 'You chose Cancel on Google’s page, so the app isn’t signed in. Sign in again from the app.')
-        : _callbackPage('Back to Listenjar', 'The app is finishing signing you in. You can close this tab.'));
+      if (!denied && !Platform.isIOS) {
+        response
+          ..statusCode = HttpStatus.seeOther
+          ..headers.set(HttpHeaders.locationHeader, '${_signedInPage(install)}');
+      } else {
+        response.headers.contentType = ContentType.html;
+        response.write(denied
+          ? _callbackPage('Not signed in', 'You chose Cancel on Google’s page, so the app isn’t signed in. Sign in again from the app.')
+          : _callbackPage('Back to Listenjar', 'The app is finishing signing you in. You can close this tab.'));
+      }
       if (!code.isCompleted) denied ? code.completeError(const AccessDenied()) : code.complete(value);
     }
     await response.close();
@@ -313,15 +337,17 @@ Future<_GoogleCode> _googleCode(PublicApiClient api, Future<void> Function(Uri) 
 
 /// Signs in with Google: opens Google's page with [open] and waits for it to
 /// come back to the app's loopback address. In a browser the page itself
-/// goes there, and [googleReturnSignIn] finishes when it is back.
+/// goes there, and [googleReturnSignIn] finishes when it is back. [install]
+/// is this install while its use is counted (analytics.dart).
 Future<Session> signInWithGoogle(
   PublicApiClient api,
   Future<void> Function(Uri) open,
-  CancellationToken cancellation,
-) async {
+  CancellationToken cancellation, {
+  required String? install,
+}) async {
   final token = cancellation.merge(TimeoutCancellationToken(signInTimeout));
   if (kIsWeb) return leaveForGoogle(api, link: false, token: token);
-  final google = await _googleCode(api, open, token);
+  final google = await _googleCode(api, open, token, install: install);
   return _refusing(api.signInWithGoogle(body: _trade(google)), HttpStatus.badRequest, const GoogleRefused()).asCancellable(token);
 }
 
@@ -351,11 +377,16 @@ Future<void> _link(PublicApiClient api, _GoogleCode google, CancellationToken to
 
 /// Connects a Google account to whoever is signed in, as [signInWithGoogle]
 /// reaches Google: it signs them in from then on. [GoogleTaken] when it
-/// already signs in to another account.
-Future<void> connectGoogle(PublicApiClient api, Future<void> Function(Uri) open, CancellationToken cancellation) async {
+/// already signs in to another account. [install] as for [signInWithGoogle].
+Future<void> connectGoogle(
+  PublicApiClient api,
+  Future<void> Function(Uri) open,
+  CancellationToken cancellation, {
+  required String? install,
+}) async {
   final token = cancellation.merge(TimeoutCancellationToken(signInTimeout));
   if (kIsWeb) await leaveForGoogle(api, link: true, token: token);
-  await _link(api, await _googleCode(api, open, token), token);
+  await _link(api, await _googleCode(api, open, token, install: install), token);
 }
 
 /// Connects the Google account the page came [back] from Google with.
