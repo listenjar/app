@@ -93,8 +93,70 @@ final class SettingsPage extends StatelessWidget {
           ]),
           const SizedBox(height: 24),
           _support(context),
+          const SizedBox(height: 12),
+          const _Version(),
         ]);
       },
+    );
+  }
+}
+
+/// What this install runs, under Settings' rows on every platform: iPhone,
+/// Linux and the web have no Updates pane to say it. A tap copies it.
+final class _Version extends StatefulWidget {
+  const _Version();
+
+  @override
+  State<_Version> createState() => _VersionState();
+}
+
+final class _VersionState extends State<_Version> {
+  String? _label;
+
+  @override
+  void initState() {
+    super.initState();
+    patches.addListener(_read);
+    _read();
+  }
+
+  @override
+  void dispose() {
+    patches.removeListener(_read);
+    super.dispose();
+  }
+
+  void _read() => unawaited(() async {
+    try {
+      final label = await appVersion();
+      if (mounted) setState(() => _label = label);
+    } on Exception {
+      // Where the platform doesn't say, no line.
+    }
+  }());
+
+  @override
+  Widget build(BuildContext context) {
+    final label = _label;
+    if (label == null) return const SizedBox(height: 44);
+    return Center(
+      child: Tooltip(
+        message: 'Copy version',
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: () => unawaited(copyText(context, label, 'Copied “$label”.')),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 44),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Center(
+                widthFactor: 1,
+                child: Text(label, style: Theme.of(context).textTheme.bodySmall!.copyWith(color: brand.fgSoft)),
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
