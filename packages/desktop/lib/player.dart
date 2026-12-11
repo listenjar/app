@@ -8,15 +8,18 @@
 // keyboard next/previous skip within the episode by default, like most
 // podcast players. No widgets here.
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io' hide Platform;
 
 import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
 import 'package:cancellation_token/cancellation_token.dart';
 import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
 
 import 'android_calls.dart' if (dart.library.js_interop) 'android_calls_web.dart';
 import 'chapters.dart';
+import 'config.dart' show currentConfig;
 import 'downloads.dart';
 import 'library.dart';
 import 'links.dart' show youTubeVideoUrl;
@@ -908,24 +911,47 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
 
   /// The YouTube video [id]'s chapters: kept on this device, or asked of
   /// YouTube and kept, once it answers, for good. Its description comes with
-  /// them, for an episode that has none yet; where YouTube doesn't answer,
-  /// the ones kept still show.
+  /// them, for an episode that has none yet. Where YouTube turns this device
+  /// away, and always in a browser, whose requests leave from Listenjar's
+  /// server, listenjar.com reads them ([_siteChapters]).
   Future<List<Chapter>> _youtubeChapters(PodcastEpisode episode, String id, CancellationToken token) async {
     final kept = _library.youtubeChapters(id);
-    if (kept != null && _library.description(episode.id).isNotEmpty) return kept;
+    if (kept != null && (kIsWeb || _library.description(episode.id).isNotEmpty)) return kept;
+    Future<List<Chapter>> fromSite() async {
+      final found = await traced(_log, 'chapters of $id from listenjar.com', () => _siteChapters(id), describe: (c) => '${c.length} chapters');
+      _library.keepYouTubeChapters(id, found);
+      return found;
+    }
+
+    if (kIsWeb) return fromSite();
     final VideoDetails? found;
     try {
       final session = await _youtube.session(token);
       found = await traced(_log, 'details of $id', () => session.details(id, token), describe: (d) => '${d?.chapters.length} chapters');
     } catch (e) {
-      if (kept == null) rethrow;
-      _log.fine('Kept chapters for $id: YouTube said nothing', e);
-      return kept;
+      _log.fine('Chapters for $id: YouTube said nothing', e);
+      return kept ?? await fromSite();
     }
     if (found == null) return kept ?? const [];
     _library.fillVideoDetails(episode.id, title: found.title, description: found.description, publishedAt: found.publishedAt);
     _library.keepYouTubeChapters(id, found.chapters);
     return kept ?? found.chapters;
+  }
+
+  /// What listenjar.com reads of the YouTube video [id]'s chapters, as its
+  /// page shows them (apps/web's chapters.json): YouTube answers it.
+  static Future<List<Chapter>> _siteChapters(String id) async {
+    final response = await http
+      .get(currentConfig().web.resolve('/podcasts/youtube/video/${Uri.encodeComponent(id)}/chapters.json'))
+      .timeout(const Duration(seconds: 15));
+    if (response.statusCode != 200) throw HttpException('listenjar.com answered ${response.statusCode} for the chapters of $id');
+    return switch (jsonDecode(response.body)) {
+      {'chapters': final List<Object?> list} => [
+        for (final c in list)
+          if (c case {'start': final num start, 'title': final String title}) (start: Duration(milliseconds: (start * 1000).round()), title: title),
+      ],
+      _ => throw FormatException('listenjar.com sent no chapters for $id'),
+    };
   }
 
   /// The episode doesn't play: the next play loads it again.

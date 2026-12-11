@@ -20,7 +20,9 @@ import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 
 import 'addresses.dart' show sharedEpisodeAddress;
+import 'backend/api.dart' show Feed;
 import 'chapters.dart' show Chapter;
+import 'cloud.dart' show feedStatus;
 import 'config.dart' show currentConfig;
 import 'library.dart';
 import 'links.dart' show QuoteSpan, cardImageUrl, shareUrl, youTubeVideoUrl;
@@ -28,7 +30,7 @@ import 'log.dart';
 import 'marks.dart';
 import 'net_image.dart';
 import 'plans.dart' show hasCloud, showPlans;
-import 'sync.dart' show PlanLimit;
+import 'sync.dart' show FeedPhase, FeedSync, PlanLimit;
 import 'theme.dart' as brand;
 import 'ui.dart';
 
@@ -79,8 +81,11 @@ enum _Plays {
   /// Not known yet.
   asking,
 
-  /// In the listener's Cloud, or anyone's: on the page.
+  /// Stored, in the listener's Cloud or anyone's: on the page.
   onPage,
+
+  /// In the listener's Cloud, its audio not up yet: on the page once it is.
+  uploading,
 
   /// The listener's plan has the Cloud: on the page once it's up.
   canUpload,
@@ -113,6 +118,10 @@ final class _ShareSheetState extends State<_ShareSheet> {
   late bool _startAt = (widget.at ?? Duration.zero) >= _startAtFrom;
   bool _upload = true;
   _Plays _plays = _Plays.asking;
+
+  /// The feed of the listener's Cloud the video is in: the video's own, or
+  /// its show's.
+  Feed? _cloudFeed;
   final _token = CancellationToken();
 
   String? get _video => switch (widget.episode.videoId) {
@@ -143,6 +152,7 @@ final class _ShareSheetState extends State<_ShareSheet> {
   @override
   void initState() {
     super.initState();
+    _s.feeds.addListener(_synced);
     unawaited(_ask());
     _captions = _handOver();
     _drawable = _ready();
@@ -186,21 +196,43 @@ final class _ShareSheetState extends State<_ShareSheet> {
 
   @override
   void dispose() {
+    _s.feeds.removeListener(_synced);
     _token.cancel();
     super.dispose();
   }
 
+  /// Where the video's audio is: the page plays it only once it's stored,
+  /// in anyone's Cloud, not as soon as it's in the listener's.
   Future<void> _ask() async {
     final video = _video;
     if (video == null) return setState(() => _plays = _Plays.onPage);
     final url = youTubeVideoUrl(video);
-    final mine = _s.feeds.cloud.any((f) => f.source?.url == url || (f.source?.url != null && f.source?.url == _show?.source?.url));
+    final feed = _s.feeds.cloud.where((f) => f.source?.url == url || (f.source?.url != null && f.source?.url == _show?.source?.url)).firstOrNull;
     final cloud = hasCloud(_s.account.user);
-    if (mine) return setState(() => _plays = _Plays.onPage);
-    // Anyone's Cloud will do.
     final stored = await _s.stored.of(url, _token);
     if (!mounted) return;
-    setState(() => _plays = stored != null ? _Plays.onPage : cloud ? _Plays.canUpload : _Plays.inWebApp);
+    setState(() {
+      _cloudFeed = feed;
+      _plays = stored != null
+        ? _Plays.onPage
+        : feed != null
+        ? _Plays.uploading
+        : cloud
+        ? _Plays.canUpload
+        : _Plays.inWebApp;
+    });
+  }
+
+  /// The sync went on: what it's doing shows, and once the video's feed is
+  /// up to date its audio may be up.
+  void _synced() {
+    final feed = _cloudFeed;
+    if (!mounted || _plays != _Plays.uploading || feed == null) return;
+    if (_s.feeds.statusOf(feed)?.phase == FeedPhase.upToDate) {
+      unawaited(_ask());
+    } else {
+      setState(() {});
+    }
   }
 
   /// Puts the video in the listener's Cloud, alone, when they said to: the
@@ -349,6 +381,21 @@ final class _ShareSheetState extends State<_ShareSheet> {
   Widget _cloudRow(BuildContext context) => switch (_plays) {
     _Plays.asking => const _Row(glyph: Glyphs.cloud, title: 'Checking where it plays…'),
     _Plays.onPage => const _Row(glyph: Glyphs.cloudFilled, title: 'Plays on the page for anyone', tint: brand.accent),
+    _Plays.uploading => switch (_s.feeds.statusOf(_cloudFeed!)) {
+      // Failed, or done without it: YouTube wouldn't give it up.
+      final FeedSync sync when sync.phase == FeedPhase.failed || sync.phase == FeedPhase.upToDate && sync.skipped > 0 => _Row(
+        glyph: Glyphs.cloud,
+        tint: brand.Surface.of(context).danger,
+        title: 'Not in your Cloud yet',
+        body: '${feedStatus(_cloudFeed!, sync).$1}\nUntil it’s up, the link opens the web app.',
+      ),
+      FeedSync(phase: FeedPhase.syncing, :final stage?, :final fraction?) => _Row(
+        glyph: Glyphs.cloud,
+        title: 'Uploading to your Cloud',
+        body: '$stage ${(fraction * 100).floor()}%. Until it’s up, the link opens the web app.',
+      ),
+      _ => const _Row(glyph: Glyphs.cloud, title: 'Uploading to your Cloud', body: 'Until it’s up, the link opens the web app.'),
+    },
     _Plays.canUpload => _Row(
       glyph: _upload ? Glyphs.cloudFilled : Glyphs.cloud,
       tint: _upload ? brand.accent : null,
