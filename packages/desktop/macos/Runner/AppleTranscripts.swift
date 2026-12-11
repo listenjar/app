@@ -16,7 +16,7 @@ import ShazamKit
 /// - `token` → `{token, expires}` (the JWT's `exp`, in ms; 0 if unknown).
 ///   Errors: `unavailable`.
 /// - `alignOpen {signature: path, audio: path or http(s) URL, userAgent?}` →
-///   `{id, duration?}`. Errors: `signature`, `audio`, `unsupported`.
+///   `{id, duration?, signatureDuration?}`. Errors: `signature`, `audio`, `unsupported`.
 /// - `alignProbe {id, at: [seconds], length: seconds = 6}` → one
 ///   `{at, reference?, exact}` per time, in order: where the decoded audio
 ///   starts on the player's clock, where that is in the signature (null if
@@ -88,7 +88,11 @@ final class AppleTranscripts: NSObject {
           self.opened.removeFirst()
           self.sessions.removeValue(forKey: oldest)?.close()
         }
-        result(["id": id, "duration": session.duration.map { $0 as Any } ?? NSNull()])
+        result([
+          "id": id,
+          "duration": session.duration.map { $0 as Any } ?? NSNull(),
+          "signatureDuration": session.signatureDuration.map { $0 as Any } ?? NSNull(),
+        ])
       }
     case "alignProbe":
       guard let id = (args["id"] as? NSNumber)?.intValue, let session = sessions[id] else {
@@ -210,10 +214,13 @@ extension AppleTranscripts {
     private let userAgent: String?
     private let lock = NSLock()
     private var closed = false
+    private var openBytes: Bytes?
+    private var activeMatcher: Matcher?
     // On `queue` only, after open.
     private var matcher: Matcher?
     private var source: Source?
     private(set) var duration: Double?
+    private(set) var signatureDuration: Double?
 
     init(userAgent: String?) { self.userAgent = userAgent }
 
@@ -221,18 +228,50 @@ extension AppleTranscripts {
     func open(signature: String, audio: String, done: @escaping (AlignError?) -> Void) {
       queue.async {
         var failure: AlignError?
+        var openedDuration: Double?
+        var openedSignatureDuration: Double?
         do {
-          self.matcher = try Matcher(signature: signature)
-          let source = try AppleTranscripts.openSource(audio, userAgent: self.userAgent)
+          guard !self.isClosed else { throw AlignError(.closed, "closed") }
+          let matcher = try Matcher(signature: signature)
+          self.lock.lock()
+          if self.closed {
+            self.lock.unlock()
+            throw AlignError(.closed, "closed")
+          }
+          self.activeMatcher = matcher
+          self.lock.unlock()
+          self.matcher = matcher
+
+          let source = try AppleTranscripts.openSource(
+            audio,
+            userAgent: self.userAgent,
+            onBytes: { bytes in
+              self.lock.lock()
+              let alreadyClosed = self.closed
+              if !alreadyClosed { self.openBytes = bytes }
+              self.lock.unlock()
+              if alreadyClosed { bytes.close() }
+            }
+          )
+          if self.isClosed {
+            source.close()
+            throw AlignError(.closed, "closed")
+          }
           self.source = source
-          let duration = source.duration
-          DispatchQueue.main.async { self.duration = duration }
+          openedDuration = source.duration
+          openedSignatureDuration = matcher.duration
         } catch let error as AlignError {
           failure = error
         } catch {
           failure = AlignError(.audio, "\(error)")
         }
-        DispatchQueue.main.async { done(failure) }
+        DispatchQueue.main.async {
+          if failure == nil {
+            self.duration = openedDuration
+            self.signatureDuration = openedSignatureDuration
+          }
+          done(failure)
+        }
       }
     }
 
@@ -241,17 +280,64 @@ extension AppleTranscripts {
       queue.async {
         let answer: Result<[[String: Any]], AlignError>
         do {
-          guard let matcher = self.matcher, let source = self.source else { throw AlignError(.closed, "closed") }
+          guard !self.isClosed, let matcher = self.matcher, let source = self.source else {
+            throw AlignError(.closed, "closed")
+          }
           let seconds = min(max(length, matcher.minimum), matcher.maximum)
           var entries: [[String: Any]] = []
-          for time in times {
-            guard !self.isClosed else { throw AlignError(.closed, "closed") }
-            let clip = try source.clip(at: time, seconds: seconds)
-            entries.append([
-              "at": clip.at,
-              "reference": matcher.match(clip.pcm).map { $0 as Any } ?? NSNull(),
-              "exact": clip.exact,
-            ])
+          if source.concurrent && times.count > 1 {
+            // Fetch and decode up to four clips in flight at once, then match in order.
+            let limit = DispatchSemaphore(value: 4)
+            let group = DispatchGroup()
+            let resultLock = NSLock()
+            var clips = [Result<Clip, AlignError>?](repeating: nil, count: times.count)
+            let fetchQueue = DispatchQueue.global(qos: .userInitiated)
+            for (i, time) in times.enumerated() {
+              group.enter()
+              fetchQueue.async {
+                limit.wait()
+                defer {
+                  limit.signal()
+                  group.leave()
+                }
+                let result: Result<Clip, AlignError>
+                if self.isClosed {
+                  result = .failure(AlignError(.closed, "closed"))
+                } else {
+                  do {
+                    result = .success(try source.clip(at: time, seconds: seconds))
+                  } catch let error as AlignError {
+                    result = .failure(error)
+                  } catch {
+                    result = .failure(AlignError(.audio, "\(error)"))
+                  }
+                }
+                resultLock.lock()
+                clips[i] = result
+                resultLock.unlock()
+              }
+            }
+            group.wait()
+            for item in clips {
+              guard !self.isClosed else { throw AlignError(.closed, "closed") }
+              guard let item else { throw AlignError(.audio, "missing clip") }
+              let clip = try item.get()
+              entries.append([
+                "at": clip.at,
+                "reference": matcher.match(clip.pcm).map { $0 as Any } ?? NSNull(),
+                "exact": clip.exact,
+              ])
+            }
+          } else {
+            for time in times {
+              guard !self.isClosed else { throw AlignError(.closed, "closed") }
+              let clip = try source.clip(at: time, seconds: seconds)
+              entries.append([
+                "at": clip.at,
+                "reference": matcher.match(clip.pcm).map { $0 as Any } ?? NSNull(),
+                "exact": clip.exact,
+              ])
+            }
           }
           answer = .success(entries)
         } catch let error as AlignError {
@@ -263,12 +349,18 @@ extension AppleTranscripts {
       }
     }
 
-    /// Stops what's queued; the network is cut at once, the rest goes after
-    /// the probe in progress.
+    /// Stops what's queued; the network and any match in flight are cut at once,
+    /// the rest goes once the probe unwinds.
     func close() {
       lock.lock()
       closed = true
+      let bytes = openBytes
+      let matcher = activeMatcher
+      openBytes = nil
+      activeMatcher = nil
       lock.unlock()
+      bytes?.close()
+      matcher?.cancel()
       queue.async {
         self.source?.close()
         self.source = nil
@@ -306,7 +398,12 @@ extension AppleTranscripts {
     private let original: URL
     private let userAgent: String?
     private var current: URL
-    private(set) var length: Int64 = -1
+    private var _length: Int64 = -1
+    var length: Int64 {
+      lock.lock()
+      defer { lock.unlock() }
+      return _length
+    }
 
     private let lock = NSLock()
     private var transfers: [Int: Transfer] = [:]
@@ -346,12 +443,18 @@ extension AppleTranscripts {
     }
 
     func read(_ range: Range<Int64>) throws -> Data {
-      let range = length >= 0 ? range.clamped(to: 0..<length) : range
+      lock.lock()
+      let known = _length
+      let url = current
+      lock.unlock()
+      let range = known >= 0 ? range.clamped(to: 0..<known) : range
       guard !range.isEmpty else { return Data() }
       do {
-        return try fetch(range, from: current)
-      } catch let error as AlignError where error.code != .closed && current != original {
-        current = original
+        return try fetch(range, from: url)
+      } catch let error as AlignError where error.code != .closed && url != original {
+        lock.lock()
+        if current == url { current = original }
+        lock.unlock()
         return try fetch(range, from: original)
       }
     }
@@ -389,12 +492,16 @@ extension AppleTranscripts {
       } else {
         total = Int64(transfer.data.count)
       }
-      if length < 0 {
-        length = total
-      } else if total != length {
-        throw AlignError(.audio, "the file changed from \(length) bytes to \(total)")
+      lock.lock()
+      if _length < 0 {
+        _length = total
+      } else if total != _length {
+        let old = _length
+        lock.unlock()
+        throw AlignError(.audio, "the file changed from \(old) bytes to \(total)")
       }
       if let resolved = response.url { current = resolved }
+      lock.unlock()
       if response.statusCode == 206 { return transfer.data }
       let slice = range.clamped(to: 0..<total)
       return transfer.data.subdata(in: Int(slice.lowerBound)..<Int(slice.upperBound))
@@ -453,9 +560,14 @@ extension AppleTranscripts {
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
       lock.lock()
       let transfer = transfers.removeValue(forKey: task.taskIdentifier)
+      let closed = self.session == nil
       lock.unlock()
       guard let transfer else { return }
-      if let error, transfer.failure == nil { transfer.failure = AlignError(.audio, error.localizedDescription) }
+      if closed {
+        transfer.failure = AlignError(.closed, "closed")
+      } else if let error, transfer.failure == nil {
+        transfer.failure = AlignError(.audio, error.localizedDescription)
+      }
       transfer.done.signal()
     }
   }
@@ -604,7 +716,13 @@ extension AppleTranscripts {
     var budget: Int64 = 16 << 20
     private(set) var failure: AlignError?
 
-    init(bytes: Bytes) { self.bytes = bytes }
+    init(bytes: Bytes, head: Data? = nil) {
+      self.bytes = bytes
+      if let head, !head.isEmpty, Int64(head.count) == min(block, bytes.length) {
+        blocks[0] = head
+        recent.append(0)
+      }
+    }
 
     /// The AudioFileID calls back into self while it's used: keep self.
     func open(hint: AudioFileTypeID) throws -> AudioFileID {
@@ -727,13 +845,20 @@ extension AppleTranscripts {
 extension AppleTranscripts {
   protocol Source: AnyObject {
     var duration: Double? { get }
+    /// Whether `clip` can be called from several threads at once.
+    var concurrent: Bool { get }
     /// `seconds` of audio from about player time `at`.
     func clip(at: Double, seconds: Double) throws -> Clip
     func close()
   }
 
   /// Opens a path, or an http(s) URL to an MP3 or an MP4.
-  static func openSource(_ audio: String, userAgent: String?, bytes: ((URL) -> Bytes)? = nil) throws -> Source {
+  static func openSource(
+    _ audio: String,
+    userAgent: String?,
+    bytes: ((URL) -> Bytes)? = nil,
+    onBytes: ((Bytes) -> Void)? = nil
+  ) throws -> Source {
     if audio.hasPrefix("/") {
       guard FileManager.default.isReadableFile(atPath: audio) else { throw AlignError(.audio, "no file at \(audio)") }
       return try SeekableSource(url: URL(fileURLWithPath: audio))
@@ -742,14 +867,15 @@ extension AppleTranscripts {
     else { throw AlignError(.unsupported, "neither a path nor an http(s) URL") }
     if url.pathExtension.lowercased() == "m3u8" { throw AlignError(.unsupported, "HLS") }
     let bytes = bytes?(url) ?? HttpBytes(url: url, userAgent: userAgent)
+    onBytes?(bytes)
     do {
-      let head = try bytes.read(0..<12)
+      let head = try bytes.read(0..<65536)
       guard head.count >= 12 else { throw AlignError(.audio, "empty file") }
       if head.subdata(in: 4..<8) == Data("ftyp".utf8) {
-        return try SeekableSource(bytes: bytes, hint: kAudioFileM4AType)
+        return try SeekableSource(bytes: bytes, hint: kAudioFileM4AType, head: head)
       }
       if head.prefix(3) == Data("ID3".utf8) || (head[head.startIndex] == 0xFF && head[head.startIndex + 1] & 0xE0 == 0xE0) {
-        return try Mp3Source(bytes: bytes)
+        return try Mp3Source(bytes: bytes, head: head)
       }
       if head.prefix(7) == Data("#EXTM3U".utf8) { throw AlignError(.unsupported, "HLS") }
       throw AlignError(.unsupported, "neither MP3 nor MP4")
@@ -765,6 +891,7 @@ extension AppleTranscripts {
     private let file: BytesAudioFile?
     private let bytes: Bytes?
     let duration: Double?
+    var concurrent: Bool { false }
 
     init(url: URL) throws {
       decoder = try Decoder.open(url: url)
@@ -773,8 +900,8 @@ extension AppleTranscripts {
       duration = decoder.duration
     }
 
-    init(bytes: Bytes, hint: AudioFileTypeID) throws {
-      let file = BytesAudioFile(bytes: bytes)
+    init(bytes: Bytes, hint: AudioFileTypeID, head: Data? = nil) throws {
+      let file = BytesAudioFile(bytes: bytes, head: head)
       decoder = try Decoder.open(audioFile: try file.open(hint: hint))
       self.file = file
       self.bytes = bytes
@@ -894,10 +1021,11 @@ extension AppleTranscripts {
     /// the player keeps the decoder's delay.
     private let lead: Double
     let duration: Double?
+    var concurrent: Bool { true }
 
-    init(bytes: Bytes) throws {
+    init(bytes: Bytes, head initial: Data? = nil) throws {
       self.bytes = bytes
-      var head = try bytes.read(0..<65536)
+      var head = try initial ?? bytes.read(0..<65536)
       var base: Int64 = 0
       // ID3v2: "ID3", a version, flags, and a 28-bit size.
       if head.count >= 10, head.prefix(3) == Data("ID3".utf8) {
@@ -1160,6 +1288,7 @@ extension AppleTranscripts {
     /// The query lengths the catalog takes, in seconds (1 and 12).
     let minimum: Double
     let maximum: Double
+    let duration: Double
 
     init(signature path: String) throws {
       guard let data = FileManager.default.contents(atPath: path) else {
@@ -1168,6 +1297,7 @@ extension AppleTranscripts {
       let catalog = SHCustomCatalog()
       do {
         let whole = try SHSignature(dataRepresentation: data)
+        duration = whole.duration
         if whole.duration > 2000, let slices = SignatureSlices.cut(data), slices.count > 1 {
           for slice in slices {
             try catalog.addReferenceSignature(
@@ -1216,6 +1346,15 @@ extension AppleTranscripts {
       query = nil
       self.done = nil
       return answered ? offset : nil
+    }
+
+    func cancel() {
+      lock.lock()
+      let done = self.done
+      query = nil
+      self.done = nil
+      lock.unlock()
+      done?.signal()
     }
 
     private func finish(_ signature: SHSignature, _ offset: Double?) {

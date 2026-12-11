@@ -74,8 +74,9 @@ final class TranscriptTrack {
 typedef AppleFinder = Future<TranscriptTrack?> Function(PodcastEpisode episode, int appleShowId, CancellationToken token);
 
 /// Maps an Apple transcript onto what plays, a stretch at a time, as it finds
-/// them: [onStretches] each time it knows more.
-typedef AppleAligner = Future<void> Function({
+/// them: [onStretches] each time it knows more, returning the full map when
+/// finished (or null when nothing matched).
+typedef AppleAligner = Future<List<Stretch>?> Function({
   required String signature,
   required String audio,
   required Duration? duration,
@@ -109,6 +110,12 @@ final class Transcripts extends ChangeNotifier {
   /// What the listener chose last for each show this run: its source and
   /// language, which the show's next episode takes too.
   final _byShow = <int, (TranscriptSource, String?)>{};
+
+  /// Recent alignments of streamed episodes this run, so switching away and
+  /// back doesn't probe the host again.
+  final _aligned = <String, ({List<Stretch> stretches, DateTime at})>{};
+  static const _alignedLimit = 32;
+  static const _alignedFor = Duration(minutes: 30);
 
   /// The episode it's about: the one loaded.
   PodcastEpisode? get episode => _episode;
@@ -202,7 +209,13 @@ final class Transcripts extends ChangeNotifier {
         if (await _kept(episode.id, chosen) case final kept?) {
           if (work.isCancelled) return;
           _transcript = kept;
-          _startAligning(episode, chosen, work);
+          if (_library.downloadFile(episode) case final downloaded?) {
+            if (await _keptStretches(episode.id, chosen, downloaded) case final cached?) {
+              if (work.isCancelled) return;
+              _stretches = cached;
+            }
+          }
+          if (_stretches == null) _startAligning(episode, chosen, work);
         }
       }
     } catch (e) {
@@ -222,6 +235,7 @@ final class Transcripts extends ChangeNotifier {
     final episode = _episode;
     if (episode == null || track.key == _chosen?.key) return;
     _aligningToken?.cancel();
+    _aligning = false;
     _chosen = track;
     _transcript = null;
     _stretches = null;
@@ -242,15 +256,20 @@ final class Transcripts extends ChangeNotifier {
     _fetching = true;
     _error = null;
     notifyListeners();
+    // Align in parallel with fetching the transcript so stretches are ready
+    // with (or right after) the words.
+    if (!_aligning && _stretches == null) _startAligning(episode, chosen, work);
     unawaited(() async {
       try {
         final t = await fetch(episode, chosen, work);
         if (work.isCancelled || _chosen?.key != chosen.key) return;
         _transcript = t;
-        _startAligning(episode, chosen, work);
       } catch (e) {
         if (work.isCancelled || _chosen?.key != chosen.key) return;
         _log.info('Transcript ${chosen.key} of episode ${episode.id} failed', e);
+        _aligningToken?.cancel();
+        _aligning = false;
+        _stretches = null;
         _error = e;
       } finally {
         if (!work.isCancelled && _chosen?.key == chosen.key) {
@@ -266,7 +285,7 @@ final class Transcripts extends ChangeNotifier {
     _error = null;
     // Here already: where it is in what plays is found again.
     if ((_episode, _chosen, _work) case (final episode?, final track?, final work?) when _transcript != null && !_aligning) {
-      _startAligning(episode, track, work);
+      _startAligning(episode, track, work, fresh: true);
       return;
     }
     _want(force: true);
@@ -275,27 +294,42 @@ final class Transcripts extends ChangeNotifier {
   /// Apple's transcript is of the sound Apple heard, which may have had
   /// other ads, or none: its signature finds where each stretch of it is in
   /// what plays.
-  void _startAligning(PodcastEpisode episode, TranscriptTrack track, CancellationToken work) {
+  void _startAligning(PodcastEpisode episode, TranscriptTrack track, CancellationToken work, {bool fresh = false}) {
     final align = this.align;
     final signature = track.signature;
     if (align == null || signature == null) return;
-    final sig = File('${_dir(episode.id)}/${_name(track.key)}.sig');
-    final audio = switch (_library.downloadFile(episode)) {
-      final file? => file.path,
-      null => episode.audio?.url,
-    };
+    final downloaded = _library.downloadFile(episode);
+    final audio = downloaded?.path ?? episode.audio?.url;
     if (audio == null) return;
+    final key = _alignKey(episode.id, track, audio);
+    if (!fresh && downloaded == null) {
+      if (_rememberedStretches(key) case final cached?) {
+        _stretches = cached;
+        notifyListeners();
+        return;
+      }
+    }
+    if (fresh) _aligned.remove(key);
+    final sig = File('${_dir(episode.id)}/${_name(track.key)}.sig');
+    _aligningToken?.cancel();
     final token = _aligningToken = work.merge(CancellationToken());
     _aligning = true;
     notifyListeners();
     unawaited(() async {
       try {
+        if (!fresh && downloaded != null) {
+          if (await _keptStretches(episode.id, track, downloaded) case final cached?) {
+            if (token.isCancelled) return;
+            _stretches = cached;
+            return;
+          }
+        }
         if (!await sig.exists()) await _save(sig, await _bytes(Uri.parse(signature), token));
-        await align(
+        final found = await align(
           signature: sig.path,
           audio: audio,
           duration: episode.duration,
-          position: _player.position,
+          position: _player.prepared ? _player.position : episode.position,
           token: token,
           onStretches: (stretches) {
             if (token.isCancelled) return;
@@ -303,6 +337,13 @@ final class Transcripts extends ChangeNotifier {
             notifyListeners();
           },
         );
+        if (token.isCancelled || found == null || found.isEmpty) return;
+        _stretches = found;
+        if (downloaded != null) {
+          await _saveStretches(episode.id, track, downloaded, found);
+        } else {
+          _rememberStretches(key, found);
+        }
       } catch (e) {
         if (!token.isCancelled) _log.info('Aligning the transcript of episode ${episode.id} failed', e);
       } finally {
@@ -439,7 +480,7 @@ final class Transcripts extends ChangeNotifier {
   static Future<Transcript?> _decode(String json) => offThread(() => Transcript.fromJson(jsonDecode(json)));
 
   /// Fetches the best transcript of [episode] to keep with its download,
-  /// unless it's kept already.
+  /// unless it's kept already, and aligns it against the downloaded file.
   Future<void> prefetch(PodcastEpisode episode) async {
     final token = _life.merge(TimeoutCancellationToken(const Duration(minutes: 2)));
     try {
@@ -450,6 +491,25 @@ final class Transcripts extends ChangeNotifier {
       if (chosen.signature case final signature?) {
         final sig = File('${_dir(episode.id)}/${_name(chosen.key)}.sig');
         if (!await sig.exists()) await _save(sig, await _bytes(Uri.parse(signature), token));
+        final align = this.align;
+        final downloaded = _library.downloadFile(episode);
+        if (align != null && downloaded != null && await _keptStretches(episode.id, chosen, downloaded) == null) {
+          final found = await align(
+            signature: sig.path,
+            audio: downloaded.path,
+            duration: episode.duration,
+            position: episode.position,
+            token: token,
+            onStretches: (_) {},
+          );
+          if (!token.isCancelled && found != null && found.isNotEmpty) {
+            await _saveStretches(episode.id, chosen, downloaded, found);
+            if (_episode?.id == episode.id && _chosen?.key == chosen.key && _stretches == null && !_aligning) {
+              _stretches = found;
+              notifyListeners();
+            }
+          }
+        }
       }
     } catch (e) {
       _log.fine('No transcript kept for episode ${episode.id}', e);
@@ -472,7 +532,75 @@ final class Transcripts extends ChangeNotifier {
   }
 
   // Kept on the device: `transcripts/<episode>/<track>.json`, its signature
-  // beside it, and `choice`, the key of the one the listener chose.
+  // and alignment (for a downloaded file) beside it, and `choice`, the key of
+  // the one the listener chose.
+
+  static const _alignVersion = 1;
+  static var _parts = 0;
+
+  String _alignKey(int episode, TranscriptTrack track, String audio) => '$episode|${track.key}|$audio';
+
+  List<Stretch>? _rememberedStretches(String key) {
+    final entry = _aligned[key];
+    if (entry == null) return null;
+    if (DateTime.now().difference(entry.at) > _alignedFor) {
+      _aligned.remove(key);
+      return null;
+    }
+    _aligned
+      ..remove(key)
+      ..[key] = entry;
+    return entry.stretches;
+  }
+
+  void _rememberStretches(String key, List<Stretch> stretches) {
+    _aligned
+      ..remove(key)
+      ..[key] = (stretches: stretches, at: DateTime.now());
+    while (_aligned.length > _alignedLimit) {
+      _aligned.remove(_aligned.keys.first);
+    }
+  }
+
+  Future<List<Stretch>?> _keptStretches(int episode, TranscriptTrack track, File audio) async {
+    final file = File('${_dir(episode)}/${_name(track.key)}.align');
+    try {
+      if (!await file.exists()) return null;
+      final stat = await audio.stat();
+      if (stat.type == FileSystemEntityType.notFound) return null;
+      if (jsonDecode(await file.readAsString()) case {
+        'v': _alignVersion,
+        'size': final int size,
+        'mtime': final int mtime,
+        'stretches': final List raw,
+      } when size == stat.size && mtime == stat.modified.millisecondsSinceEpoch) {
+        return [
+          for (final s in raw.cast<List>())
+            (player: s[0] as int, reference: s[1] as int, length: s[2] as int),
+        ];
+      }
+    } catch (e) {
+      _log.fine('Kept alignment ${file.path} unreadable', e);
+    }
+    return null;
+  }
+
+  Future<void> _saveStretches(int episode, TranscriptTrack track, File audio, List<Stretch> stretches) async {
+    try {
+      final stat = await audio.stat();
+      if (stat.type == FileSystemEntityType.notFound) return;
+      final file = File('${_dir(episode)}/${_name(track.key)}.align');
+      final json = jsonEncode({
+        'v': _alignVersion,
+        'size': stat.size,
+        'mtime': stat.modified.millisecondsSinceEpoch,
+        'stretches': [for (final s in stretches) [s.player, s.reference, s.length]],
+      });
+      await _save(file, utf8.encode(json));
+    } catch (e) {
+      _log.fine('Couldn’t keep alignment of episode $episode', e);
+    }
+  }
 
   String get _root => '${_library.directory.path}/transcripts';
   String _dir(int episode) => '$_root/$episode';
@@ -505,9 +633,14 @@ final class Transcripts extends ChangeNotifier {
 
   Future<void> _save(File file, List<int> bytes) async {
     await file.parent.create(recursive: true);
-    final part = File('${file.path}.part');
-    await part.writeAsBytes(bytes, flush: true);
-    await part.rename(file.path);
+    final part = File('${file.path}.${++_parts}.part');
+    try {
+      await part.writeAsBytes(bytes, flush: true);
+      await part.rename(file.path);
+    } catch (_) {
+      unawaited(part.delete().catchError((_) => part));
+      rethrow;
+    }
   }
 
   Future<String?> _readChoice(int episode) async {

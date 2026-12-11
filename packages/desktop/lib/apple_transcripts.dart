@@ -173,7 +173,7 @@ const _close = 1500;
 /// Two offsets this close are one: an MP3's frames, and estimates of VBR.
 const _same = 1000;
 
-Future<void> _align({
+Future<List<Stretch>?> _align({
   required String signature,
   required String audio,
   required Duration? duration,
@@ -181,18 +181,30 @@ Future<void> _align({
   required void Function(List<Stretch> stretches) onStretches,
   required CancellationToken token,
 }) async {
-  final opened = await _channel.invokeMapMethod<String, Object?>('alignOpen', {
+  final opening = _channel.invokeMapMethod<String, Object?>('alignOpen', {
     'signature': signature,
     'audio': audio,
     'userAgent': userAgent,
-  }).asCancellable(token);
+  });
+  final Map<String, Object?>? opened;
+  try {
+    opened = await opening.asCancellable(token);
+  } on CancelledException {
+    // Close the native session if it still finishes opening.
+    unawaited(opening.then((o) {
+      if (o?['id'] case final int id) return _channel.invokeMethod<void>('alignClose', {'id': id});
+    }).catchError((_) {}));
+    rethrow;
+  }
   final id = opened!['id']! as int;
   final watch = Stopwatch()..start();
   try {
     final seconds = (opened['duration'] as num?)?.toDouble();
     final end = seconds != null ? (seconds * 1000).round() : duration?.inMilliseconds;
-    if (end == null || end < _probe * 2) return;
+    if (end == null || end < _probe * 2) return null;
     final last = end - _probe - 1000;
+    final sigSeconds = (opened['signatureDuration'] as num?)?.toDouble();
+    final sigEnd = sigSeconds != null && sigSeconds > 0 ? (sigSeconds * 1000).round() : null;
 
     // Player ms → Apple's minus the player's, or null where it isn't Apple's.
     final offsets = SplayTreeMap<int, int?>();
@@ -215,20 +227,60 @@ Future<void> _align({
     }
 
     bool same(int? a, int? b) => a != null && b != null && (a - b).abs() <= _same;
+    int beside(int t) => t + 20000 <= last ? t + 20000 : t >= 20000 ? t - 20000 : (t == 0 ? last : 0);
 
-    // What's said now, first.
-    final now = position.inMilliseconds;
-    await probe([now, now + 20000]);
+    // What's said now, first — and past a typical pre-roll/mid-roll ad in the
+    // same round trip so an ad at `now` doesn't hold back the first stretches.
+    final now = position.inMilliseconds.clamp(0, last);
+    final near = beside(now);
+    final ahead = now + 110000 <= last ? (now + 90000, now + 110000) : null;
+    await probe([now, near, if (ahead != null) ...[ahead.$1, ahead.$2]]);
     // Both agreeing: one alone may be a jingle Apple's copy has elsewhere.
-    final (a, b) = (offsets[now.clamp(0, last)], offsets[(now + 20000).clamp(0, last)]);
-    if (same(a, b)) onStretches([(player: 0, reference: a!, length: end)]);
+    var emitted = false;
+    final (a, b) = (offsets[now], offsets[near]);
+    if (same(a, b)) {
+      onStretches([(player: 0, reference: a!, length: end)]);
+      emitted = true;
+    } else if (ahead != null && same(offsets[ahead.$1], offsets[ahead.$2])) {
+      final s = _stretches(offsets, end, same);
+      if (s.isNotEmpty) {
+        onStretches(s);
+        emitted = true;
+      }
+    }
+
+    // Same length as Apple's copy and ~0 ms offset so far: spot-check across
+    // the episode in one round trip and skip the minute grid when it's static.
+    if (sigEnd != null && (end - sigEnd).abs() <= 2000 && end > _grid * 6 &&
+        a != null && a.abs() <= _same &&
+        offsets.values.every((o) => same(o, a))) {
+      final checks = now > 60000
+        ? [5000, (last * 0.35).round(), (last * 0.65).round(), (last * 0.92).round()]
+        : [(last * 0.2).round(), (last * 0.45).round(), (last * 0.7).round(), (last * 0.92).round()];
+      await probe(checks);
+      if (offsets.values.every((o) => same(o, a))) {
+        final found = _stretches(offsets, end, same);
+        if (found.isNotEmpty) onStretches(found);
+        _log.fine(
+          'aligned (static) in ${watch.elapsed.inMilliseconds} ms, ${offsets.length} probes: '
+          '${[for (final s in found) '${s.player ~/ 1000}–${(s.player + s.length) ~/ 1000} s ${s.reference - s.player > 0 ? '+' : ''}${s.reference - s.player} ms'].join(', ')}',
+        );
+        return found.isEmpty ? null : found;
+      }
+    }
 
     // A probe a minute, outward from now.
     final grid = [for (var t = 0; t <= last; t += _grid) t]
       ..sort((a, b) => ((a - now).abs() + (a < now ? _grid ~/ 2 : 0)).compareTo((b - now).abs() + (b < now ? _grid ~/ 2 : 0)));
-    for (var i = 0; i < grid.length; i += 8) {
-      await probe(grid.skip(i).take(8));
-      onStretches(_stretches(offsets, end, same));
+    for (var i = 0; i < grid.length;) {
+      final step = emitted ? 8 : 4;
+      await probe(grid.skip(i).take(step));
+      i += step;
+      final s = _stretches(offsets, end, same);
+      if (s.isNotEmpty) {
+        onStretches(s);
+        emitted = true;
+      }
     }
 
     // One minute alone at an offset its neighbours haven't may be an ad
@@ -243,51 +295,41 @@ Future<void> _align({
       if (!same(o, before) && !same(o, after)) lone.add(t);
     }
     if (lone.isNotEmpty) {
-      // Beside it: after it, or before it at the end.
-      int beside(int t) => t + 20000 <= last ? t + 20000 : max(t - 20000, 0);
       await probe([for (final t in lone) beside(t)]);
       for (final t in lone) {
         if (!same(offsets[t], offsets[beside(t)])) offsets[t] = null;
       }
     }
 
-    // Where each changes: halve the gap from either side.
+    // Where each changes: halve every gap from either side, a round at a time.
     final marks = offsets.keys.toList();
-    for (var i = 0; i + 1 < marks.length; i++) {
-      final a = offsets[marks[i]];
-      final b = offsets[marks[i + 1]];
-      if (same(a, b) || a == null && b == null) continue;
-      if (a != null) {
-        var (yes, no) = (marks[i], marks[i + 1]);
-        while (no - yes > _close) {
-          final m = (yes + no) ~/ 2;
-          await probe([m]);
-          if (same(offsets[m], a)) {
-            yes = m;
-          } else {
-            no = m;
-          }
-        }
-      }
-      if (b != null) {
-        var (no, yes) = (marks[i], marks[i + 1]);
-        while (yes - no > _close) {
-          final m = (yes + no) ~/ 2;
-          await probe([m]);
-          if (same(offsets[m], b)) {
-            yes = m;
-          } else {
-            no = m;
-          }
-        }
-      }
-      onStretches(_stretches(offsets, end, same));
+    var searches = <({int target, int yes, int no})>[
+      for (var i = 0; i + 1 < marks.length; i++)
+        if (!same(offsets[marks[i]], offsets[marks[i + 1]]) && (offsets[marks[i]] != null || offsets[marks[i + 1]] != null)) ...[
+          if (offsets[marks[i]] case final x?) (target: x, yes: marks[i], no: marks[i + 1]),
+          if (offsets[marks[i + 1]] case final y?) (target: y, yes: marks[i + 1], no: marks[i]),
+        ],
+    ];
+    while (searches.isNotEmpty) {
+      final active = [for (final s in searches) if ((s.no - s.yes).abs() > _close) s];
+      if (active.isEmpty) break;
+      await probe([for (final s in active) (s.yes + s.no) ~/ 2]);
+      searches = [
+        for (final s in active)
+          same(offsets[(s.yes + s.no) ~/ 2], s.target)
+            ? (target: s.target, yes: (s.yes + s.no) ~/ 2, no: s.no)
+            : (target: s.target, yes: s.yes, no: (s.yes + s.no) ~/ 2),
+      ];
+      final s = _stretches(offsets, end, same);
+      if (s.isNotEmpty) onStretches(s);
     }
     final found = _stretches(offsets, end, same);
+    if (found.isNotEmpty) onStretches(found);
     _log.fine(
       'aligned in ${watch.elapsed.inMilliseconds} ms, ${offsets.length} probes: '
       '${[for (final s in found) '${s.player ~/ 1000}–${(s.player + s.length) ~/ 1000} s ${s.reference - s.player > 0 ? '+' : ''}${s.reference - s.player} ms'].join(', ')}',
     );
+    return found.isEmpty ? null : found;
   } finally {
     unawaited(_channel.invokeMethod<void>('alignClose', {'id': id}).catchError((_) {}));
   }

@@ -636,13 +636,6 @@ final class _TranscriptViewState extends State<TranscriptView> with SingleTicker
     final style = Theme.of(context).textTheme.bodySmall!.copyWith(color: brand.snowFaint, fontSize: 12.5);
     if (t.timing == Timing.none) return Text('This transcript isn’t timed, so it can’t follow along.', style: style);
     if (_gap) return Text('This part isn’t in the transcript, likely an ad.', style: style);
-    if (_transcripts.aligning && _transcripts.stretches == null) {
-      return Row(children: [
-        const SizedBox.square(dimension: 12, child: CircularProgressIndicator(strokeWidth: 1.6, color: brand.snowFaint)),
-        const SizedBox(width: 8),
-        Flexible(child: Text('Lining the transcript up with this episode’s audio…', style: style)),
-      ]);
-    }
     return null;
   }
 
