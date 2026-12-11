@@ -17,7 +17,7 @@
     {
       "product_id": "prod_VgJSdGSaTq1Zxz",
       "name": "Cloud 10 GB",
-      "description": "Everything in Local YouTube, as feeds for any podcast app: up to 10 GB of audio (about 170 hours).",
+      "description": "Everything in Local YouTube, as RSS feeds for any podcast app: up to 10 GB of audio (about 170 hours).",
       "storage_bytes": 10000000000,
       "prices": [
         {
@@ -37,7 +37,7 @@
     {
       "product_id": "prod_VgJScKj2ChFoQQ",
       "name": "Cloud 100 GB",
-      "description": "Everything in Local YouTube, as feeds for any podcast app: up to 100 GB of audio (about 1,700 hours).",
+      "description": "Everything in Local YouTube, as RSS feeds for any podcast app: up to 100 GB of audio (about 1,700 hours).",
       "storage_bytes": 100000000000,
       "prices": [
         {
