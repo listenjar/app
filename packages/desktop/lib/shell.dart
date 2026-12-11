@@ -19,12 +19,11 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'addresses.dart';
-import 'backend/models.dart' show Feed;
 import 'cloud.dart';
 import 'downloads_page.dart';
 import 'home_page.dart';
 import 'keys.dart';
-import 'cloud_shows.dart' show showOf;
+import 'cloud_shows.dart' show pendingFeeds;
 import 'library.dart' show Library, Podcast;
 import 'library_page.dart';
 import 'links.dart' show PodcastAddress, SectionAddress, YouTubeLink, channelLink, parseAppAddress;
@@ -461,7 +460,7 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
     final rows = [
       for (final section in _railSections) _sectionRow(section),
       for (final show in shows) _showRow(show.id),
-      for (final feed in _pendingFeeds(s.library, s.feeds.feeds)) _feedRow(feed.id),
+      for (final feed in pendingFeeds(s.library, s.feeds.feeds)) _feedRow(feed.id),
       _sectionRow(Section.settings),
     ];
     final to = (rows.indexOf(_railAt(rows)) + by) % rows.length;
@@ -796,12 +795,6 @@ _RailRow _feedRow(String id) => (section: null, show: null, feed: id);
 /// The sections over the sidebar's shows; Settings is under them.
 const _railSections = [Section.home, Section.library, Section.search, Section.queue, Section.downloads];
 
-/// The listener's feeds that aren't a show here yet: made on another
-/// device, each is one a moment later (cloud_shows.dart), and till then its
-/// feed, so it never goes missing.
-List<Feed> _pendingFeeds(Library library, List<Feed> feeds) =>
-  [for (final f in feeds) if (!(showOf(library, f)?.followed ?? false)) f];
-
 // The sidebar: a glass panel floating over the page's left, inset from the
 // window's edges (DESIGN.md "Sidebar"). It takes the page's tone: light
 // glass over paper, dark over a sleeve's ink, crossfading as pages change.
@@ -1002,7 +995,7 @@ final class _Sidebar extends StatelessWidget {
                 final queued = s.library.queue.length;
                 final downloading = s.library.unfinishedDownloads().length;
                 final shows = s.library.podcasts;
-                final pending = _pendingFeeds(s.library, s.feeds.feeds);
+                final pending = pendingFeeds(s.library, s.feeds.feeds);
                 return ListView(controller: scroll, padding: const EdgeInsets.fromLTRB(8, 0, 8, 8), children: [
                   for (final item in _railSections)
                     _RailItem(

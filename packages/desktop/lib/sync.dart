@@ -542,8 +542,12 @@ final class SyncEngine {
   }
 
   /// What [feed]'s RSS lists, from its bucket; nothing for a feed without
-  /// one, which has no live episode.
+  /// one, which has no live episode. A video in the Cloud alone, shared, is
+  /// an episode and no show, with no RSS: it is live once the feed says so.
   Future<_Live> _liveOf(Feed feed, CancellationToken token) async {
+    if (feed.source case Source(kind: SourceKind.video, url: final video)) {
+      return {if ((feed.episodeCount ?? 0) > 0) canonicalSourceUrl(video): (sourceUrl: video, number: null)};
+    }
     final url = feed.rssUrl;
     if (url == null) return const {};
     final known = switch (_rss[feed.id]) {

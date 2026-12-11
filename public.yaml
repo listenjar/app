@@ -1536,7 +1536,8 @@ components:
             The feed's public RSS, for any podcast app: only in the listener's
             Cloud, and only once an episode is live, since until then there is
             no RSS to subscribe to. A YouTube feed's is the same for every
-            listener, and the same again whenever it comes back.
+            listener, and the same again whenever it comes back. A video
+            alone has none: it is an episode, and no show to subscribe to.
         visibility:
           $ref: "#/components/schemas/FeedVisibility"
           description: >-
@@ -1589,6 +1590,8 @@ components:
           maxItems: 1000
           items:
             $ref: "#/components/schemas/CheckedFeed"
+        shared:
+          $ref: "#/components/schemas/ListsShared"
     CheckedFeed:
       type: object
       required: [feedId, checkedAt]
@@ -1858,6 +1861,16 @@ components:
           description: Episodes of the library played or marked on this device since it last synced.
           items:
             $ref: "#/components/schemas/EpisodeState"
+        shared:
+          $ref: "#/components/schemas/ListsShared"
+    ListsShared:
+      type: boolean
+      description: >-
+        The app keeps a video in the Cloud alone (`Source.kind` `video`),
+        shared, out of the listener's shows, so the feeds answered include
+        every one. Apps from before list each feed as a show: without this,
+        such a feed is answered only until its audio is uploaded, which is
+        what they need it for.
     SyncResponse:
       type: object
       required: [user, feeds, follows, episodes, version, more]

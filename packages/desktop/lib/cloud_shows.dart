@@ -269,6 +269,15 @@ Feed? feedOf(Feeds feeds, Podcast show) {
   return feeds.feeds.where((f) => f.source != null && canonicalSourceUrl(f.source!.url) == source).firstOrNull;
 }
 
+/// The listener's feeds that aren't a show here yet: made on another
+/// device, each is one a moment later ([CloudShows]), and till then its
+/// feed, so it never goes missing. A video in their Cloud alone, shared,
+/// is an episode and never a show: it's in Make room (plans.dart).
+List<Feed> pendingFeeds(Library library, List<Feed> feeds) => [
+  for (final f in feeds)
+    if (f.source?.kind != SourceKind.video && !(showOf(library, f)?.followed ?? false)) f,
+];
+
 /// The show of [feed] in the library, if it is there.
 Podcast? showOf(Library library, Feed feed) => switch (feed.source) {
   null => library.ownByFeed(feed.id),

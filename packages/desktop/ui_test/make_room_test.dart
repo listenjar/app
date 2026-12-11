@@ -101,6 +101,13 @@ void main() => uiTest(
     await ui.until('the shared video in the Cloud', () => feeds.cloud.any((f) => f.source?.url == video) && !feeds.storageFull);
     // Past the note that it's following the second, which covers the sidebar.
     await ui.until('the note gone', () => find.byType(SnackBar).evaluate().isEmpty);
+    // It's an episode in the Cloud and no show: neither the Library nor the
+    // sidebar has it.
+    final shared = feeds.cloud.firstWhere((f) => f.source?.url == video);
+    await ui.sidebar('Library');
+    await ui.until('the Library', () => find.text(_first.title).evaluate().isNotEmpty);
+    expect(find.byKey(ValueKey('feed ${shared.id}')), findsNothing, reason: 'a shared video is no show in the Library');
+    expect(find.text(shared.title), findsNothing, reason: 'a shared video is no show in the sidebar');
     await ui.sidebar('Settings');
     final account = find.byType(AccountCard).hitTestable();
     if (account.evaluate().isNotEmpty) await ui.click(account);

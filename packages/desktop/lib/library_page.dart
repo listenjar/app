@@ -12,7 +12,7 @@ import 'backend/api.dart' show Feed, SourceKind;
 import 'cloud.dart';
 import 'downloads_page.dart';
 import 'home_page.dart' show unplayedLabel;
-import 'cloud_shows.dart' show feedOf, showOf;
+import 'cloud_shows.dart' show feedOf, pendingFeeds;
 import 'library.dart';
 import 'marks.dart';
 import 'menu.dart';
@@ -37,7 +37,7 @@ final class LibraryPage extends StatelessWidget {
         final shows = s.library.podcasts;
         // A feed made on another device is a show here a moment later
         // (cloud_shows.dart); till then, its feed.
-        final pending = [for (final f in s.feeds.feeds) if (!(showOf(s.library, f)?.followed ?? false)) f];
+        final pending = pendingFeeds(s.library, s.feeds.feeds);
         final count = shows.length + pending.length;
         final entries = [
           for (final feed in pending) _feedEntry(context, feed),

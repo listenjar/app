@@ -1,7 +1,10 @@
 // The signed-in listener's feeds and their sync with YouTube (sync.dart):
 // their podcasts of their own, in the Cloud or not, and the YouTube
 // playlists and channels in their Cloud; put in and taken out of the Cloud,
-// and those in it kept in step with YouTube. Follows
+// and those in it kept in step with YouTube. A video they shared is a feed
+// too, in their Cloud alone to play on its page: an episode and never a
+// show, so the backend is told this app keeps those apart (`shared`), where
+// one from before is answered such a feed only until its audio is up. Follows
 // the Account (account.dart): syncs while someone is signed in, stops and
 // forgets the feeds when they sign out. Whoever asks the backend hands the
 // list over ([Feeds.take]): the window's sync (backend_sync.dart), and each
@@ -279,7 +282,7 @@ final class Feeds extends ChangeNotifier {
         .reportChecked(body: CheckedFeeds(feeds: [
           for (final MapEntry(key: id, value: time) in checked.entries)
             CheckedFeed(feedId: id, checkedAt: time.millisecondsSinceEpoch),
-        ]))
+        ], shared: true))
         .asCancellable(_timeout());
       take(list, edits: at);
     } on CancelledException {

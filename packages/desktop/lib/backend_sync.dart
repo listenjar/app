@@ -276,6 +276,7 @@ final class BackendSync {
             since: cloud ? _version : 0,
             follows: mine.follows,
             episodes: [for (final e in mine.episodes) e.state],
+            shared: true,
           ))
           .asCancellable(_life.merge(_account.timeout()));
         if (_account.user?.id != user.id) return;
