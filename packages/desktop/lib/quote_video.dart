@@ -4,8 +4,9 @@
 // It's the quote's card as listenjar.com draws a story's
 // (apps/web/og/podcast.tsx), its words lighting up as they're said exactly as
 // the transcript lights them (read_along.dart), over the quote's own sound
-// from its first word to its last. A wave moves with the sound, a line along
-// the foot fills as it goes, and it ends on listenjar.com. Flutter draws each
+// from its first word to its last. Under the words, that sound's own wave
+// lights up as it's said, as they do; a line along the foot fills as it
+// goes, and it ends on listenjar.com. Flutter draws each
 // frame offscreen; the system's own encoders make the MP4, H.264 and AAC
 // (video_frames), on macOS, iOS and Android; libmpv cuts the sound from
 // wherever the episode plays from (clip_sound_mpv.dart). A browser, Windows
@@ -340,7 +341,7 @@ final class _Card {
     });
     _end = _layer(_paintEnd);
     _bare = _layer(_panel);
-    _levels = _loudness(sound);
+    _peaks = _wave(sound);
   }
 
   final QuoteClip clip;
@@ -363,7 +364,7 @@ final class _Card {
   late final ui.Image _still;
   late final ui.Image _end;
   late final ui.Image _bare;
-  late final List<double> _levels;
+  late final List<double> _peaks;
 
   // The story card's measures: a paper frame 20 wide, the ink panel's
   // corners 48, inside it 120 above, 80 at the sides and 116 below.
@@ -377,9 +378,11 @@ final class _Card {
   static const _gap = 56.0;
   static const _coverSize = Size(243.6, 137.03);
   static const _waveHeight = 96.0;
-  static const _bars = 33;
-  static const _barWidth = 12.0;
-  static const _barGap = 10.0;
+  static const _barWidth = 8.0;
+  static const _barGap = 6.0;
+
+  /// As many bars as fill the column.
+  static const _bars = (_right - _left + _barGap) ~/ (_barWidth + _barGap);
 
   /// The sound, and silence under the end card.
   PcmAudio get soundtrack {
@@ -476,32 +479,26 @@ final class _Card {
     line.dispose();
   }
 
-  /// How loud each frame's stretch of [sound] is, from 0 to 1: rising at
-  /// once and falling away slower, as a level meter does.
-  static List<double> _loudness(PcmAudio sound) {
-    final step = clip_sound.clipRate ~/ _fps * sound.channels;
-    final samples = sound.samples;
+  /// The quote's sound as [_bars] bars, first word to last, each as loud
+  /// as its slice of it is, from 0 to 1: its loud parts at the top,
+  /// whatever it was recorded at.
+  static List<double> _wave(PcmAudio sound) {
+    final channels = sound.channels;
+    final frames = sound.samples.length ~/ channels;
     final rms = <double>[
-      for (var at = 0; at < samples.length; at += step)
+      for (var b = 0; b < _bars; b++)
         () {
-          final end = math.min(at + step, samples.length);
+          final (from, to) = (frames * b ~/ _bars * channels, frames * (b + 1) ~/ _bars * channels);
           var sum = 0.0;
-          for (var i = at; i < end; i++) {
-            sum += samples[i] * samples[i].toDouble();
+          for (var i = from; i < to; i++) {
+            sum += sound.samples[i] * sound.samples[i].toDouble();
           }
-          return math.sqrt(sum / math.max(end - at, 1));
+          return math.sqrt(sum / math.max(to - from, 1));
         }(),
     ];
-    // Its loud parts at the top, whatever it was recorded at.
     final sorted = [...rms.where((r) => r > 0)]..sort();
     final loud = sorted.isEmpty ? 1.0 : math.max(sorted[(sorted.length * 0.95).floor().clamp(0, sorted.length - 1)], 1.0);
-    final levels = <double>[];
-    var level = 0.0;
-    for (final r in rms) {
-      level = math.max(math.sqrt((r / loud).clamp(0.0, 1.0)), level * 0.82);
-      levels.add(level);
-    }
-    return levels;
+    return [for (final r in rms) math.pow((r / loud).clamp(0.0, 1.0), 0.6).toDouble()];
   }
 
   /// Frame [n], as rows of RGBA.
@@ -522,7 +519,7 @@ final class _Card {
       )..layout(minWidth: _measure, maxWidth: _measure);
       quote.paint(canvas, Offset((videoSize.width - _measure) / 2, _quoteTop));
       quote.dispose();
-      _paintWave(canvas, n);
+      _paintWave(canvas, ms);
       _paintProgress(canvas, (ms / math.max(speech, 1)).clamp(0.0, 1.0));
       if (card < 1) canvas.restore();
     }
@@ -538,27 +535,31 @@ final class _Card {
     }
   }
 
-  /// Bars that move with the sound: the middle one as loud as it is now,
-  /// each further out as it was a frame earlier, so it ripples outwards.
-  void _paintWave(Canvas canvas, int n) {
+  /// The quote's wave, each bar rising from the foot as loud as its slice
+  /// of the sound, lit once it's said ([ms] in), as the words are.
+  void _paintWave(Canvas canvas, int ms) {
     const width = _bars * _barWidth + (_bars - 1) * _barGap;
     final left = (videoSize.width - width) / 2;
-    final paint = Paint()..color = brand.accentLight;
-    const middle = _bars ~/ 2;
+    final span = speech / _bars;
     for (var b = 0; b < _bars; b++) {
-      final away = (b - middle).abs();
-      final at = n - away;
-      final level = at >= 0 && at < _levels.length ? _levels[at] : 0.0;
-      final shape = 0.35 + 0.65 * math.cos(away / middle * math.pi / 2);
-      final height = _barWidth + (_waveHeight - _barWidth) * level * shape;
-      final box = Rect.fromCenter(
-        center: Offset(left + b * (_barWidth + _barGap) + _barWidth / 2, _waveTop + _waveHeight / 2),
-        width: _barWidth,
-        height: height,
+      // Lit over its own slice, a fifth of a second at most.
+      final lit = Curves.easeOut.transform(((ms - b * span) / math.min(math.max(span, 1), 200)).clamp(0.0, 1.0));
+      final height = math.max(_barWidth, _waveHeight * _peaks[b]);
+      final box = Rect.fromLTRB(
+        left + b * (_barWidth + _barGap),
+        _waveTop + _waveHeight - height,
+        left + b * (_barWidth + _barGap) + _barWidth,
+        _waveTop + _waveHeight,
       );
-      canvas.drawRRect(RRect.fromRectAndRadius(box, const Radius.circular(_barWidth / 2)), paint);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(box, const Radius.circular(_barWidth / 2)),
+        Paint()..color = Color.lerp(_waveComing, brand.accentLight, lit)!,
+      );
     }
   }
+
+  /// A bar not said yet.
+  static final _waveComing = brand.snow.withValues(alpha: 0.18);
 
   /// How far it's got, along the foot.
   void _paintProgress(Canvas canvas, double done) {

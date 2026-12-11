@@ -784,12 +784,9 @@ final class _ShowPageState extends State<ShowPage> {
         if (show.kind == PodcastKind.rss && feed == null && !show.feedUrl.startsWith('listenjar:public/'))
           MenuEntry('Copy feed link', icon: Glyphs.link, onPressed: () => unawaited(copyText(context, show.feedUrl, 'Feed link copied.'))),
       ],
-      // The canonical listenjar.com link and shareable visual cards.
-      if (address != null) ...[
+      // The canonical listenjar.com link.
+      if (address != null)
         MenuEntry('Copy link', icon: Glyphs.link, onPressed: () => unawaited(copyText(context, shareUrl(address), 'Link copied.'))),
-        MenuEntry('Share Story card (9:16)', icon: Glyphs.image, onPressed: () => unawaited(shareCard(context, address, format: 'story', title: show!.title))),
-        MenuEntry('Share Square card (1:1)', icon: Glyphs.image, onPressed: () => unawaited(shareCard(context, address, format: 'square', title: show!.title))),
-      ],
       if (link case final link? when !own && (Uri.tryParse(link)?.hasScheme ?? false)) ...[
         if (youtube || feed?.source != null || (show?.fromYouTube ?? false))
           MenuEntry('Copy YouTube link', icon: Glyphs.link, onPressed: () => unawaited(copyText(context, link, 'YouTube link copied.'))),

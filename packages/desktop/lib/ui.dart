@@ -6,7 +6,6 @@
 import 'dart:async';
 import 'dart:io' hide Platform;
 
-import 'package:cancellation_token/cancellation_token.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart' show RenderObject, RenderParagraph;
@@ -600,53 +599,6 @@ Duration? _episodePosition(Services s, PodcastEpisode e) {
   return pos > Duration.zero ? pos : null;
 }
 
-
-/// Fetches a Satori visual card (`story` 9:16 or `square` 1:1) from
-/// listenjar.com and hands it to the platform share sheet (or downloads it on
-/// web/Linux).
-Future<void> shareCard(
-  BuildContext context,
-  String address, {
-  required String format,
-  required String title,
-}) async {
-  final uri = cardImageUrl(address, format: format);
-  if (uri == null) return;
-  final messenger = ScaffoldMessenger.maybeOf(context);
-  messenger
-    ?..hideCurrentSnackBar()
-    ..showSnackBar(
-      const SnackBar(
-        content: Text('Preparing card…'),
-        duration: Duration(seconds: 15),
-      ),
-    );
-  final token = TimeoutCancellationToken(const Duration(seconds: 15));
-  try {
-    final note = await shareCardBytes(
-      context,
-      uri,
-      filename: 'listenjar-$format.png',
-      title: title,
-      token: token,
-    );
-    if (messenger != null && messenger.mounted) {
-      messenger.hideCurrentSnackBar();
-      if (note != null) {
-        messenger.showSnackBar(SnackBar(content: Text(note)));
-      }
-    }
-  } catch (_) {
-    if (messenger != null && messenger.mounted) {
-      messenger.hideCurrentSnackBar();
-      messenger.showSnackBar(
-        const SnackBar(content: Text('Couldn’t prepare the share card. Try again.')),
-      );
-    }
-  } finally {
-    token.cancel();
-  }
-}
 
 /// Subtle, dismissible banner shown only in the browser app (`app.listenjar.com`)
 /// to nudge shared-link visitors toward the native app for background play and
