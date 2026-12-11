@@ -7,14 +7,23 @@
 // video plays on its page for anyone once its audio is in someone's Cloud; on
 // a plan with the Cloud, sharing puts it in the listener's, alone, unless they
 // say not to (feeds.dart). Until it's up, the page opens the web app.
+//
+// YouTube turns some of listenjar.com's data centres away from some videos'
+// captions, and a chat fetches the picture from anywhere: so the sheet first
+// hands listenjar.com the signed address of the caption track the quote came
+// from, for it to read the words back from YouTube (apps/web captions.ts).
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:cancellation_token/cancellation_token.dart';
+import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 
 import 'addresses.dart' show sharedEpisodeAddress;
+import 'config.dart' show currentConfig;
 import 'library.dart';
 import 'links.dart' show QuoteSpan, cardImageUrl, shareUrl, youTubeVideoUrl;
+import 'log.dart';
 import 'marks.dart';
 import 'net_image.dart';
 import 'plans.dart' show hasCloud, showPlans;
@@ -22,10 +31,13 @@ import 'sync.dart' show PlanLimit;
 import 'theme.dart' as brand;
 import 'ui.dart';
 
+final _log = Logger('share');
+
 /// A quote picked in a transcript: its words, and from a YouTube video's
 /// captions the [span] they're said over and the caption [track], for the
-/// link to name them by (links.dart).
-typedef SharedQuote = ({String text, QuoteSpan? span, String? track});
+/// link to name them by (links.dart), and the track's signed address
+/// ([source]) for listenjar.com to read them back from.
+typedef SharedQuote = ({String text, QuoteSpan? span, String? track, String? source});
 
 /// The most a quote's card holds; a longer one still copies.
 const quoteMax = 280;
@@ -115,10 +127,55 @@ final class _ShareSheetState extends State<_ShareSheet> {
     track: widget.quote?.track,
   )!;
 
+  /// listenjar.com has the quote's captions (or won't, after a while); null
+  /// when there's nothing to hand over.
+  Future<void>? _captions;
+
+  /// [_ready], once: what the card waits for.
+  late final Future<void> _drawable;
+
   @override
   void initState() {
     super.initState();
     unawaited(_ask());
+    _captions = _handOver();
+    _drawable = _ready();
+  }
+
+  /// Hands listenjar.com the signed address of the caption track [quote]
+  /// came from, so it reads the words from YouTube wherever a chat asks for
+  /// the link's picture; one too old for YouTube is asked for again, once.
+  /// The link works without it, showing the moment instead.
+  Future<void>? _handOver() {
+    final quote = widget.quote;
+    final (track, source) = (quote?.track, quote?.source);
+    final video = source == null ? null : Uri.tryParse(source)?.queryParameters['v'];
+    if (quote?.span == null || track == null || source == null || video == null) return null;
+    final youtube = _s.youtube;
+    final token = _token;
+    Future<int> send(String url) async => (await http
+      .post(
+        Uri.parse('${currentConfig().web.origin}/captions'),
+        headers: const {'content-type': 'text/plain'},
+        body: jsonEncode({'video': video, 'track': track, 'url': url}),
+      )
+      .timeout(const Duration(seconds: 8))).statusCode;
+    return () async {
+      try {
+        if (await send(source) != 410) return;
+        final session = await youtube.session(token);
+        final fresh = (await session.captions(video, token, fresh: true)).tracks.where((t) => t.vss_id == track).firstOrNull;
+        if (fresh != null) await send(fresh.base_url);
+      } catch (e) {
+        _log.fine('the captions of $video for its link', e);
+      }
+    }();
+  }
+
+  /// Once listenjar.com has the quote's captions, or a few seconds on: what
+  /// the link's picture shows when a chat first asks is what it keeps.
+  Future<void> _ready() async {
+    await _captions?.timeout(const Duration(seconds: 6), onTimeout: () {});
   }
 
   @override
@@ -162,23 +219,31 @@ final class _ShareSheetState extends State<_ShareSheet> {
     _putInCloud();
     final address = _address;
     final title = widget.episode.title;
+    await _ready();
+    if (!mounted) return;
     Navigator.of(context).pop();
     await shareLink(button.mounted ? button : widget.outer, shareUrl(address), title: title);
   }
 
-  void _copy() {
+  Future<void> _copy() async {
     _putInCloud();
     final address = _address;
+    final outer = widget.outer;
+    await _ready();
+    if (!mounted || !outer.mounted) return;
     Navigator.of(context).pop();
-    unawaited(copyText(widget.outer, shareUrl(address), 'Link copied.'));
+    unawaited(copyText(outer, shareUrl(address), 'Link copied.'));
   }
 
-  void _card(String format) {
+  Future<void> _card(String format) async {
     _putInCloud();
     final address = _address;
     final title = widget.episode.title;
+    final outer = widget.outer;
+    await _ready();
+    if (!mounted || !outer.mounted) return;
     Navigator.of(context).pop();
-    unawaited(shareCard(widget.outer, address, format: format, title: title));
+    unawaited(shareCard(outer, address, format: format, title: title));
   }
 
   @override
@@ -196,7 +261,11 @@ final class _ShareSheetState extends State<_ShareSheet> {
             style: text.titleLarge!.copyWith(color: brand.fg, fontWeight: FontWeight.w700, letterSpacing: -0.3),
           ),
           const SizedBox(height: 16),
-          _Card(address: _address),
+          // Drawn once listenjar.com can read the quote, as a chat will see it.
+          FutureBuilder<void>(
+            future: _drawable,
+            builder: (context, ready) => _Card(address: ready.connectionState == ConnectionState.done ? _address : null),
+          ),
           if (quote != null && quote.span == null && at != null) ...[
             const SizedBox(height: 10),
             Text(
@@ -230,7 +299,7 @@ final class _ShareSheetState extends State<_ShareSheet> {
             Expanded(
               child: TextButton.icon(
                 style: brand.button(brand.Tone.quiet),
-                onPressed: _copy,
+                onPressed: () => unawaited(_copy()),
                 icon: const GlyphIcon(Glyphs.link, size: 18),
                 label: const Text('Copy link'),
               ),
@@ -240,8 +309,8 @@ final class _ShareSheetState extends State<_ShareSheet> {
           Row(mainAxisAlignment: MainAxisAlignment.center, children: [
             Text('Picture for stories:', style: text.bodySmall!.copyWith(color: brand.fgSoft)),
             const SizedBox(width: 4),
-            TextButton(onPressed: () => _card('story'), style: _small(context), child: const Text('Story')),
-            TextButton(onPressed: () => _card('square'), style: _small(context), child: const Text('Square')),
+            TextButton(onPressed: () => unawaited(_card('story')), style: _small(context), child: const Text('Story')),
+            TextButton(onPressed: () => unawaited(_card('square')), style: _small(context), child: const Text('Square')),
           ]),
         ]),
       ),
@@ -332,11 +401,14 @@ final class _Row extends StatelessWidget {
 /// flash.
 final class _Card extends StatelessWidget {
   const _Card({required this.address});
-  final String address;
+
+  /// Null until listenjar.com can draw it.
+  final String? address;
 
   @override
   Widget build(BuildContext context) {
-    final url = cardImageUrl(address, format: 'og');
+    final address = this.address;
+    final url = address == null ? null : cardImageUrl(address, format: 'og');
     return AspectRatio(
       aspectRatio: 1200 / 630,
       child: DecoratedBox(

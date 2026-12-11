@@ -624,7 +624,12 @@ final class _TranscriptViewState extends State<TranscriptView> with SingleTicker
       context,
       widget.episode,
       at: from == null ? null : _transcripts.playerTime(from.inMilliseconds),
-      quote: (text: text, span: from == null || to == null || track == null ? null : (from: from, to: to), track: track),
+      quote: (
+        text: text,
+        span: from == null || to == null || track == null ? null : (from: from, to: to),
+        track: track,
+        source: track == null ? null : _transcripts.chosen?.url,
+      ),
     ));
   }
 
