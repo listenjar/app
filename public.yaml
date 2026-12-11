@@ -952,6 +952,128 @@ paths:
           description: The token is missing, revoked or expired.
         "404":
           description: The user never subscribed.
+  /directory/search:
+    get:
+      operationId: searchDirectory
+      summary: Search Apple's podcast directory through Listenjar
+      description: >-
+        Fallback for when the device can't reach `itunes.apple.com` directly
+        (a stalled Akamai edge, a blocked host, or a flaky network). Forwards
+        only the validated query parameters to Apple's search endpoint and
+        caches answers briefly in memory. Search terms are never logged or
+        traced.
+      security: []
+      parameters:
+        - name: term
+          in: query
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 200
+        - name: entity
+          in: query
+          schema:
+            $ref: "#/components/schemas/DirectoryEntity"
+        - name: country
+          in: query
+          description: Two-letter storefront code; defaults to `us`.
+          schema:
+            type: string
+            pattern: "^[a-zA-Z]{2}$"
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+      responses:
+        "200":
+          description: Apple's search results.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DirectoryResponse"
+        "400":
+          description: A query parameter is missing or out of range.
+        "429":
+          $ref: "#/components/responses/DirectoryLimited"
+        "502":
+          description: Apple's podcast directory didn't answer.
+  /directory/lookup:
+    get:
+      operationId: lookupDirectory
+      summary: Look up shows or episodes in Apple's podcast directory through Listenjar
+      description: >-
+        Fallback for when the device can't reach `itunes.apple.com` directly.
+        Forwards validated Apple IDs to Apple's lookup endpoint and caches
+        answers in memory.
+      security: []
+      parameters:
+        - name: id
+          in: query
+          required: true
+          description: One to fifty comma-separated numeric Apple IDs.
+          schema:
+            type: string
+        - name: entity
+          in: query
+          schema:
+            $ref: "#/components/schemas/DirectoryEntity"
+        - name: country
+          in: query
+          description: Two-letter storefront code; defaults to `us`.
+          schema:
+            type: string
+            pattern: "^[a-zA-Z]{2}$"
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+      responses:
+        "200":
+          description: Apple's lookup results.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DirectoryResponse"
+        "400":
+          description: A query parameter is missing or malformed.
+        "429":
+          $ref: "#/components/responses/DirectoryLimited"
+        "502":
+          description: Apple's podcast directory didn't answer.
+  /directory/charts:
+    get:
+      operationId: directoryCharts
+      summary: Top podcasts in a region from Apple's podcast directory through Listenjar
+      description: >-
+        Fallback for when the device can't reach Apple's charts or lookup
+        directly. Fetches the region's top 50 shows from Apple, resolves their
+        feeds in chart order, and caches the answer in memory for an hour.
+      security: []
+      parameters:
+        - name: country
+          in: query
+          description: Two-letter storefront code; defaults to `us`.
+          schema:
+            type: string
+            pattern: "^[a-zA-Z]{2}$"
+      responses:
+        "200":
+          description: The region's top shows, in chart order.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DirectoryResponse"
+        "400":
+          description: The country code is malformed.
+        "429":
+          $ref: "#/components/responses/DirectoryLimited"
+        "502":
+          description: Apple's podcast directory didn't answer.
   /tunnel/passes:
     post:
       operationId: newTunnelPass
@@ -1250,6 +1372,15 @@ components:
       description: >-
         Too many emails asked for this address lately, or from this network;
         nothing was sent. `Retry-After` says when one would go.
+      headers:
+        Retry-After:
+          description: Seconds until the request would pass.
+          schema:
+            type: integer
+    DirectoryLimited:
+      description: >-
+        Too many podcast directory requests from this network lately.
+        `Retry-After` says when the network may try again.
       headers:
         Retry-After:
           description: Seconds until the request would pass.
@@ -1833,6 +1964,16 @@ components:
         expiresAt:
           type: string
           format: date-time
+    DirectoryEntity:
+      type: string
+      enum: [podcast, podcastEpisode]
+    DirectoryResponse:
+      type: object
+      description: >-
+        Apple's podcast directory JSON object (`resultCount` and `results`),
+        forwarded from `itunes.apple.com` (and ranked in chart order for
+        `/directory/charts`).
+      additionalProperties: true
     MyPasswordLinkRequest:
       type: object
       properties:

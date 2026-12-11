@@ -43,22 +43,24 @@ Future<HttpClientResponse> get(
   Map<String, String> headers,
   CancellationToken token, {
   bool followRedirects = true,
+  Duration? timeout,
 }) async {
   final opening = http.getUrl(url);
   final HttpClientRequest request;
   try {
     // Its own timeout is for connecting, a proxy's answer not included.
-    request = await opening.timeout(silence * 2).asCancellable(token);
-  } catch (_) {
+    request = await opening.timeout(timeout ?? silence * 2).asCancellable(token);
+  } catch (e) {
     // Nobody's when it opens: it would keep its connection.
     unawaited(opening.then(_abort, onError: (_) {}));
+    if (e is TimeoutException) closeIdle(http);
     rethrow;
   }
   headers.forEach(request.headers.set);
   request.followRedirects = followRedirects;
   final answer = request.close();
   try {
-    return await answer.timeout(silence).asCancellable(token);
+    return await answer.timeout(timeout ?? silence).asCancellable(token);
   } catch (e) {
     answer.ignore();
     _abort(request);

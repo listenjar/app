@@ -69,6 +69,7 @@ void uiTest(
       AudioServicePlatform.instance = NoOpAudioService();
       Player.makeSound = SilentSound.new;
       Watch.makePicture = SilentPicture.new;
+      MediaNetwork.reset();
       HttpOverrides.global = _Network();
       await before?.call(const Backend._());
 
@@ -443,6 +444,20 @@ abstract final class MediaNetwork {
   /// There's none.
   static bool gone = false;
 
+  /// Apple's directory (`itunes.apple.com`) accepts connections and says nothing,
+  /// or cannot be reached at all.
+  static bool appleSilent = false;
+  static bool appleGone = false;
+
+  static void reset() {
+    passes = 0;
+    resets = 0;
+    silent = 0;
+    gone = false;
+    appleSilent = false;
+    appleGone = false;
+  }
+
   /// What takes connections and says nothing.
   static final _silence = ServerSocket.bind(InternetAddress.loopbackIPv4, 0)
     .then((server) => server..listen((socket) => socket.listen((_) {}, onError: (_) {})));
@@ -467,6 +482,14 @@ final class _Network extends HttpOverrides {
               throw SocketException('Connection reset by peer', address: InternetAddress.loopbackIPv4, port: url.port);
             } else if (MediaNetwork.silent > 0) {
               MediaNetwork.silent--;
+              return Socket.startConnect(InternetAddress.loopbackIPv4, (await MediaNetwork._silence).port);
+            }
+          }
+          if (url.host == 'itunes.apple.com') {
+            if (MediaNetwork.appleGone) {
+              throw SocketException('Apple directory is unreachable', address: InternetAddress.loopbackIPv4, port: url.port);
+            }
+            if (MediaNetwork.appleSilent) {
               return Socket.startConnect(InternetAddress.loopbackIPv4, (await MediaNetwork._silence).port);
             }
           }

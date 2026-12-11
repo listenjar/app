@@ -124,6 +124,8 @@ final class _SearchPageState extends State<SearchPage> {
   }
 
   Future<void> _loadCharts() async {
+    if (_charts != null) return;
+    if (_chartsError != null) setState(() => _chartsError = null);
     try {
       final charts = await Services.of(context).directory.charts(_life);
       if (mounted) setState(() => _charts = charts);
@@ -450,9 +452,13 @@ final class _SearchPageState extends State<SearchPage> {
       if (charts == null && _chartsError == null)
         const ResultsSkeleton()
       else if (_chartsError != null)
-        problem(context, 'Couldn’t load the charts. Search still works.', _chartsError)
-      else
-        rowsPanel([for (final p in charts!.take(30)) _podcastRow(context, p)]),
+        Row(children: [
+          Expanded(child: problem(context, 'Couldn’t load the charts. Search still works.', _chartsError)),
+          const SizedBox(width: 8),
+          TextButton(style: _plainButton, onPressed: () => unawaited(_loadCharts()), child: const Text('Try again')),
+        ])
+      else if (charts!.isNotEmpty)
+        rowsPanel([for (final p in charts.take(30)) _podcastRow(context, p)]),
     ];
   }
 

@@ -161,6 +161,7 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
     onRestart: () {
       final s = Services.of(context);
       s.youtube.wake();
+      s.directory.wake();
       unawaited(s.player.wake());
     },
   );

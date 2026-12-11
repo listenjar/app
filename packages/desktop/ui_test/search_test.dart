@@ -1,5 +1,6 @@
 // Search asks a source, Podcasts or YouTube, for the kind its chips say.
 import 'package:desktop/main.dart' show appNavigation;
+import 'package:desktop/net.dart' as net;
 import 'package:desktop/shell.dart' show Section;
 import 'package:desktop/ui.dart' show EpisodeSheet;
 import 'package:desktop/youtube_results.dart' show ResultRow;
@@ -95,4 +96,22 @@ void main() => uiTest('Search narrows Podcasts and YouTube to a kind, and opens 
   appNavigation.openSearch(youtube: false);
   await ui.until('Podcasts', () => button('Shows').evaluate().isNotEmpty);
   expect(library.searchesYouTube, isFalse);
+
+  // When Apple's edge stalls without answering, search hedges through
+  // Listenjar's fallback and finds shows and episodes anyway.
+  final keptSilence = net.silence;
+  net.silence = const Duration(milliseconds: 500);
+  MediaNetwork.appleSilent = true;
+  try {
+    const stalled = 'Found through fallback';
+    await ui.click(button('Shows'));
+    await type(ui.podcast.search(stalled));
+    await ui.until('the fallback show', () => row(stalled).evaluate().isNotEmpty);
+    await ui.click(button('Episodes'));
+    await ui.until('the fallback episode', () => row(Podcasts.episode).evaluate().isNotEmpty);
+  } finally {
+    MediaNetwork.appleSilent = false;
+    net.silence = keptSilence;
+    ui.services.directory.wake();
+  }
 });

@@ -128,7 +128,8 @@ Future<AppServices> startServices(YouTubeService youtube, {Analytics? analytics}
   unawaited(account.restore());
   final library = await Library.open();
   final downloads = Downloads(library, youtube);
-  final podcasts = Podcasts(library, downloads, youtube)..paid = () => account.restoring ? null : account.user?.plan == Plan.paid;
+  final directory = PodcastDirectory();
+  final podcasts = Podcasts(library, downloads, youtube, directory)..paid = () => account.restoring ? null : account.user?.plan == Plan.paid;
   downloads.mayDownload = (episode, {required video}) async {
     await account.restored();
     return podcasts.mayDownload(episode, video: video);
@@ -176,7 +177,7 @@ Future<AppServices> startServices(YouTubeService youtube, {Analytics? analytics}
     player: player,
     watch: watch,
     downloads: downloads,
-    directory: PodcastDirectory(),
+    directory: directory,
     analytics: counting,
     stored: stored,
     transcripts: transcripts,

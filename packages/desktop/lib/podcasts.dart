@@ -82,7 +82,9 @@ List<YouTubeVideo> youtubeVideos(List<Video> videos) => [
 ];
 
 final class Podcasts extends ChangeNotifier {
-  Podcasts(this.library, this._downloads, this._youtube);
+  Podcasts(this.library, this._downloads, this._youtube, [PodcastDirectory? directory])
+    : _directory = directory ?? PodcastDirectory(),
+      _ownsDirectory = directory == null;
 
   final Library library;
 
@@ -127,7 +129,8 @@ final class Podcasts extends ChangeNotifier {
   final _http = HttpClient()
     ..connectionTimeout = const Duration(seconds: 30)
     ..userAgent = userAgent;
-  final _directory = PodcastDirectory();
+  final PodcastDirectory _directory;
+  final bool _ownsDirectory;
   final _life = CancellationToken();
 
   /// Shows being refreshed now.
@@ -782,7 +785,7 @@ final class Podcasts extends ChangeNotifier {
     _retry?.cancel();
     _life.cancel();
     _http.close(force: true);
-    _directory.close();
+    if (_ownsDirectory) _directory.close();
     super.dispose();
   }
 }

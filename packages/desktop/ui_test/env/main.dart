@@ -32,9 +32,16 @@ Future<void> main(List<String> args) async {
   await lock.lock(FileLock.blockingExclusive);
 
   final home = await Directory.systemTemp.createTemp('listenjar-ui-test');
+  final podcastsFuture = startMock(mockServer('podcast-host-mock'), 'PODCAST_HOST_MOCK_ADDRESS');
   final started = <Future<Object>>[
-    startMock(listenjarApiMock, 'LISTENJAR_API_MOCK_ADDRESS'),
-    startMock(mockServer('podcast-host-mock'), 'PODCAST_HOST_MOCK_ADDRESS'),
+    podcastsFuture.then(
+      (podcasts) => startMock(
+        listenjarApiMock,
+        'LISTENJAR_API_MOCK_ADDRESS',
+        environment: {'DIRECTORY_UPSTREAM_URL': 'http://127.0.0.1:${podcasts.port}'},
+      ),
+    ),
+    podcastsFuture,
     startMock(mockServer('duckfunnel-mock'), 'DUCKFUNNEL_MOCK_ADDRESS'),
     startYouTube(home),
   ];

@@ -327,7 +327,8 @@ final class SettingsPanePage extends StatelessWidget {
     ],
     Text(
       'Your library, your place in each episode and your downloads stay on this device. '
-      'The app fetches feeds and audio from each podcast’s host, searches podcasts through Apple’s directory, '
+      'The app fetches feeds and audio from each podcast’s host, searches podcasts through Apple’s directory '
+      '(falling back through Listenjar when Apple can’t be reached), '
       'and reaches YouTube for YouTube search and videos. '
       '${s.analytics.available
         ? 'It talks to Listenjar when you’re signed in, and while Share usage is on. '
