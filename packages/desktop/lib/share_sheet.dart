@@ -1,16 +1,17 @@
 // What Share opens, for an episode or a quote picked from its transcript
 // (transcript_view.dart): the picture a chat will show for the link, as it
-// will show it, then what the link does, then Share and Copy link. What goes
-// in a chat is the link alone: a friend reads the picture, not a block of
-// text above it, so a quote is in the picture (listenjar.com reads its words
-// back from the video's captions, by the seconds the link names). A quote
-// whose words are timed can go as a video of its own instead, made here
-// (quote_video.dart), for stories and posts that play a video in place.
+// will show it, then what the link does, then Share and Copy link, and for a
+// YouTube video its own link, from the same moment. What goes in a chat is
+// the link alone: a friend reads the picture, not a block of text above it,
+// so a quote is in the picture (listenjar.com reads its words back from the
+// video's captions, by the seconds the link names). A quote whose words are
+// timed can go as a video of its own instead, made here (quote_video.dart),
+// for stories and posts that play a video in place.
 //
 // A YouTube video plays on its page for anyone once its audio is in
-// someone's Cloud; on a plan with the Cloud, sharing puts it in the
-// listener's, alone, unless they say not to (feeds.dart). Until it's up, the
-// page opens the web app.
+// someone's Cloud; on a plan with the Cloud, turning Upload to Cloud on puts
+// it in the listener's, alone, at once (feeds.dart). Until it's up, the page
+// opens the web app.
 //
 // YouTube turns some of listenjar.com's data centres away from some videos'
 // captions, and a chat fetches the picture from anywhere: so the sheet first
@@ -75,7 +76,12 @@ Future<void> showShareSheet(BuildContext context, PodcastEpisode episode, {Durat
         backgroundColor: brand.paper,
         insetPadding: const EdgeInsets.all(40),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(brand.radiusSheet)),
-        child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 520), child: SingleChildScrollView(child: sheet)),
+        // No drag handle above the title here, as the sheet has: the title
+        // sits as far in from the top as from the sides.
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 520),
+          child: SingleChildScrollView(padding: const EdgeInsets.only(top: 16), child: sheet),
+        ),
       ),
     );
   }
@@ -125,7 +131,8 @@ final class _ShareSheetState extends State<_ShareSheet> {
   late final Services _s = Services.of(context);
   late final Podcast? _show = _s.library.podcast(widget.episode.podcastId);
   late bool _startAt = (widget.at ?? Duration.zero) >= _startAtFrom;
-  bool _upload = true;
+  /// Upload to Cloud is on: the video is going in the listener's Cloud.
+  bool _adding = false;
   _Plays _plays = _Plays.asking;
 
   /// The feed of the listener's Cloud the video is in: the video's own, or
@@ -158,6 +165,16 @@ final class _ShareSheetState extends State<_ShareSheet> {
     quote: widget.quote?.span,
     track: widget.quote?.track,
   )!;
+
+  /// The video on YouTube, from the moment the link opens at; null for an
+  /// episode that isn't one.
+  String? get _youTube {
+    final video = widget.episode.videoId;
+    if (video == null) return null;
+    final quote = widget.quote;
+    final at = quote?.span?.from ?? (quote == null ? _moment : widget.at);
+    return at == null || at.inSeconds <= 0 ? youTubeVideoUrl(video) : '${youTubeVideoUrl(video)}&t=${at.inSeconds}';
+  }
 
   /// listenjar.com has the quote's captions (or won't, after a while); null
   /// when there's nothing to hand over.
@@ -254,26 +271,34 @@ final class _ShareSheetState extends State<_ShareSheet> {
     }
   }
 
-  /// Puts the video in the listener's Cloud, alone, when they said to: the
-  /// sync uploads it from here (sync.dart). Sharing doesn't wait for it.
-  void _putInCloud() {
+  /// Puts the video in the listener's Cloud, alone, as Upload to Cloud goes
+  /// on: the sync uploads it from here (sync.dart), and the row follows it.
+  /// It goes on if the sheet closes; sharing doesn't wait for it.
+  Future<void> _uploadToCloud() async {
     final video = _video;
-    if (video == null || _plays != _Plays.canUpload || !_upload) return;
+    if (video == null || _plays != _Plays.canUpload || _adding) return;
+    setState(() => _adding = true);
     final outer = widget.outer;
-    final feeds = _s.feeds;
-    unawaited(() async {
-      try {
-        await feeds.add(youTubeVideoUrl(video), TimeoutCancellationToken(const Duration(minutes: 1)));
-      } on PlanLimit catch (e) {
-        if (outer.mounted) tell(outer, e.storageFull ? 'Your Cloud is full, so the link opens the web app.' : e.message);
-      } catch (e) {
-        if (outer.mounted) tell(outer, 'It didn’t go in your Cloud, so the link opens the web app.', e);
+    try {
+      final feed = await _s.feeds.add(youTubeVideoUrl(video), TimeoutCancellationToken(const Duration(minutes: 1)));
+      if (!mounted) return;
+      setState(() {
+        _adding = false;
+        _cloudFeed = feed;
+        _plays = _Plays.uploading;
+      });
+    } catch (e) {
+      if (mounted) setState(() => _adding = false);
+      if (!outer.mounted) return;
+      if (e is PlanLimit) {
+        tell(outer, e.storageFull ? 'Your Cloud is full, so the link opens the web app.' : e.message);
+      } else {
+        tell(outer, 'It didn’t go in your Cloud, so the link opens the web app.', e);
       }
-    }());
+    }
   }
 
   Future<void> _share(BuildContext button) async {
-    _putInCloud();
     final address = _address;
     final title = widget.episode.title;
     await _ready();
@@ -283,13 +308,19 @@ final class _ShareSheetState extends State<_ShareSheet> {
   }
 
   Future<void> _copy() async {
-    _putInCloud();
     final address = _address;
     final outer = widget.outer;
     await _ready();
     if (!mounted || !outer.mounted) return;
     Navigator.of(context).pop();
     unawaited(copyText(outer, shareUrl(address), 'Link copied.'));
+  }
+
+  /// Copies the video's own link: nothing goes in the Cloud for it.
+  void _copyYouTube(String url) {
+    final outer = widget.outer;
+    Navigator.of(context).pop();
+    if (outer.mounted) unawaited(copyText(outer, url, 'YouTube link copied.'));
   }
 
   /// Makes the quote's video, then hands it to the system's share menu from
@@ -330,6 +361,7 @@ final class _ShareSheetState extends State<_ShareSheet> {
     final quote = widget.quote;
     final chapter = widget.chapter;
     final at = widget.at;
+    final youTube = _youTube;
     return SafeArea(
       top: false,
       child: Padding(
@@ -391,8 +423,19 @@ final class _ShareSheetState extends State<_ShareSheet> {
               ),
             ),
           ]),
-          if (quote != null) ...[
+          if (youTube != null) ...[
             const SizedBox(height: 10),
+            Center(
+              child: TextButton.icon(
+                onPressed: () => _copyYouTube(youTube),
+                style: _small(context),
+                icon: const GlyphIcon(Glyphs.video, size: 18),
+                label: const Text('Copy YouTube link'),
+              ),
+            ),
+          ],
+          if (quote != null) ...[
+            SizedBox(height: youTube == null ? 10 : 0),
             _videoLine(context, quote),
           ],
         ]),
@@ -484,12 +527,14 @@ final class _ShareSheetState extends State<_ShareSheet> {
       _ => const _Row(glyph: Glyphs.cloud, title: 'Uploading to your Cloud', body: 'Until it’s up, the link opens the web app.'),
     },
     _Plays.canUpload => _Row(
-      glyph: _upload ? Glyphs.cloudFilled : Glyphs.cloud,
-      tint: _upload ? brand.accent : null,
-      title: 'Put in your Cloud',
-      body: _upload ? 'Uploads from here, then it plays on the page for anyone.' : 'Until it’s in a Cloud, the link opens the web app.',
-      trailing: _toggle(_upload, (on) => setState(() => _upload = on)),
-      onTap: () => setState(() => _upload = !_upload),
+      glyph: _adding ? Glyphs.cloudFilled : Glyphs.cloud,
+      tint: _adding ? brand.accent : null,
+      title: 'Upload to Cloud',
+      body: _adding ? 'Uploads from here, then it plays on the page for anyone.' : 'Until it’s in a Cloud, the link opens the web app.',
+      trailing: _toggle(_adding, (on) {
+        if (on) unawaited(_uploadToCloud());
+      }),
+      onTap: () => unawaited(_uploadToCloud()),
     ),
     _Plays.inWebApp => _Row(
       glyph: Glyphs.cloud,

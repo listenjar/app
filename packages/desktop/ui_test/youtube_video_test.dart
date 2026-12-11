@@ -1,6 +1,6 @@
 // A YouTube video's picture stays on this device: watched and downloaded, all
 // that goes to the Cloud is its sound. A right-click on one of its chapters
-// shares it.
+// shares it, by its Listenjar link or by YouTube's.
 import 'dart:io';
 
 import 'package:desktop/library.dart' show DownloadState;
@@ -105,10 +105,19 @@ void main() => uiTest(
     });
     await ui.click(find.text('Copy link').hitTestable());
     await ui.until('the link copied', () => copied != null);
-    messenger.setMockMethodCallHandler(SystemChannels.platform, null);
     final link = Uri.parse(copied!);
     expect(link.path, '/podcasts/youtube/video/$_video');
     expect(link.queryParameters['t'], '1', reason: 'from the chapter’s start');
+    await ui.until('the note gone', () => find.byType(SnackBar).evaluate().isEmpty);
+    // The video's own link, from the same moment.
+    copied = null;
+    await ui.tester.tap(second.first, buttons: kSecondaryMouseButton, kind: PointerDeviceKind.mouse);
+    final youTube = find.text('Copy YouTube link').hitTestable();
+    await ui.until('the sheet again', () => youTube.evaluate().isNotEmpty);
+    await ui.click(youTube);
+    await ui.until('the YouTube link copied', () => copied != null);
+    messenger.setMockMethodCallHandler(SystemChannels.platform, null);
+    expect(copied, 'https://www.youtube.com/watch?v=$_video&t=1');
     await ui.until('the note gone', () => find.byType(SnackBar).evaluate().isEmpty);
     await player.play();
 
