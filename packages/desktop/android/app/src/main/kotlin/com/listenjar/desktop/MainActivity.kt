@@ -12,6 +12,9 @@ import java.lang.ref.WeakReference
 // AudioServiceActivity shares one Flutter engine with the playback service,
 // so the player keeps going when the activity goes away.
 //
+// `listenjar/wakelock` and `listenjar/updates` answer Dart from the newest
+// activity to show the engine.
+//
 // Links shared to Listenjar wait in SharedLinks.java for
 // lib/shared_links.dart, which takes them over JNI.
 class MainActivity : AudioServiceActivity() {
@@ -51,6 +54,18 @@ class MainActivity : AudioServiceActivity() {
             val flag = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
             if (call.arguments == true) window?.addFlags(flag) else window?.clearFlags(flag)
             result.success(null)
+        }
+        // lib/updates.dart: this runner starts the app again (Restart.java),
+        // which the ones before it don't.
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "listenjar/updates").setMethodCallHandler { call, result ->
+            when (call.method) {
+                "state" -> result.success(mapOf("restarts" to true))
+                "restart" -> {
+                    result.success(null)
+                    activity.get()?.let(Restart::now)
+                }
+                else -> result.notImplemented()
+            }
         }
     }
 }

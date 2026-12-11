@@ -33,6 +33,9 @@ struct _MyApplication {
   // lib/wakelock.dart: the session's idle inhibitor, while one is held.
   FlMethodChannel* wakelock;
   guint idle_inhibitor;
+  // lib/updates.dart: whether the app quit to start again ("restart").
+  FlMethodChannel* updates;
+  gboolean restart;
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
@@ -96,6 +99,43 @@ static void wakelock_call_cb(FlMethodChannel* channel, FlMethodCall* call,
       gtk_application_uninhibit(app, self->idle_inhibitor);
       self->idle_inhibitor = 0;
     }
+    response = FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
+  } else {
+    response = FL_METHOD_RESPONSE(fl_method_not_implemented_response_new());
+  }
+  fl_method_call_respond(call, response, nullptr);
+}
+
+// Closes the window, which shuts the engine down, and quits, for main() to
+// start the app again. In a turn of its own: the call that asked came through
+// the view this destroys.
+static gboolean restart_cb(gpointer user_data) {
+  MyApplication* self = MY_APPLICATION(user_data);
+  self->restart = TRUE;
+  GList* windows =
+      g_list_copy(gtk_application_get_windows(GTK_APPLICATION(self)));
+  for (GList* window = windows; window != nullptr; window = window->next) {
+    gtk_widget_destroy(GTK_WIDGET(window->data));
+  }
+  g_list_free(windows);
+  g_application_quit(G_APPLICATION(self));
+  return G_SOURCE_REMOVE;
+}
+
+// Linux has no updater of its own: Dart asks only whether the app can start
+// itself again ("state"), onto a patch that waits, and to do it ("restart").
+static void updates_call_cb(FlMethodChannel* channel, FlMethodCall* call,
+                            gpointer user_data) {
+  MyApplication* self = MY_APPLICATION(user_data);
+  g_autoptr(FlMethodResponse) response = nullptr;
+  const gchar* method = fl_method_call_get_name(call);
+  if (strcmp(method, "state") == 0) {
+    g_autoptr(FlValue) state = fl_value_new_map();
+    fl_value_set_string_take(state, "available", fl_value_new_bool(FALSE));
+    fl_value_set_string_take(state, "restarts", fl_value_new_bool(TRUE));
+    response = FL_METHOD_RESPONSE(fl_method_success_response_new(state));
+  } else if (strcmp(method, "restart") == 0) {
+    g_idle_add(restart_cb, self);
     response = FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
   } else {
     response = FL_METHOD_RESPONSE(fl_method_not_implemented_response_new());
@@ -171,6 +211,11 @@ static void my_application_activate(GApplication* application) {
       fl_engine_get_binary_messenger(fl_view_get_engine(view)),
       "listenjar/wakelock", FL_METHOD_CODEC(codec));
   fl_method_channel_set_method_call_handler(self->wakelock, wakelock_call_cb,
+                                            self, nullptr);
+  self->updates = fl_method_channel_new(
+      fl_engine_get_binary_messenger(fl_view_get_engine(view)),
+      "listenjar/updates", FL_METHOD_CODEC(codec));
+  fl_method_channel_set_method_call_handler(self->updates, updates_call_cb,
                                             self, nullptr);
 
   gtk_widget_grab_focus(GTK_WIDGET(view));
@@ -284,6 +329,7 @@ static void my_application_dispose(GObject* object) {
   g_clear_pointer(&self->dart_entrypoint_arguments, g_strfreev);
   g_clear_object(&self->links);
   g_clear_object(&self->wakelock);
+  g_clear_object(&self->updates);
   g_clear_pointer(&self->pending_links, g_ptr_array_unref);
   G_OBJECT_CLASS(my_application_parent_class)->dispose(object);
 }
@@ -300,6 +346,10 @@ static void my_application_class_init(MyApplicationClass* klass) {
 
 static void my_application_init(MyApplication* self) {
   self->pending_links = g_ptr_array_new_with_free_func(g_free);
+}
+
+gboolean my_application_restarts(MyApplication* self) {
+  return self->restart;
 }
 
 MyApplication* my_application_new() {

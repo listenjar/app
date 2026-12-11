@@ -78,6 +78,14 @@
             <!-- The link only focuses the app: no route to push. -->
             <meta-data android:name="flutter_deeplinking_enabled" android:value="false"/>
         </activity>
+        <!-- "Restart to update": ends the app's process and opens the app
+             again, from a process of its own (Restart.java). -->
+        <activity
+            android:name=".Restart"
+            android:process=":restart"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"/>
         <!-- The player, as a media session the system, headphones, cars and
              watches can control (audio_service). -->
         <service

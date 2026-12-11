@@ -18,4 +18,12 @@ G_DECLARE_FINAL_TYPE(MyApplication,
  */
 MyApplication* my_application_new();
 
+/**
+ * my_application_restarts:
+ *
+ * Whether the application quit to be started again ("Restart to update",
+ * lib/patch_notice.dart), which main() does.
+ */
+gboolean my_application_restarts(MyApplication* self);
+
 #endif  // FLUTTER_MY_APPLICATION_H_

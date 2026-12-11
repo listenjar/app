@@ -45,8 +45,14 @@ bool FlutterWindow::OnCreate() {
   updates_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
       flutter_controller_->engine()->messenger(), "listenjar/updates",
       &flutter::StandardMethodCodec::GetInstance());
-  updates_->SetMethodCallHandler([](const auto& call, auto result) {
+  updates_->SetMethodCallHandler([window = GetHandle()](const auto& call, auto result) {
     const std::string& method = call.method_name();
+    if (method == "restart") {
+      // After this call has answered, as the window takes the engine with it.
+      ::PostMessageW(window, kRestart, 0, 0);
+      result->Success();
+      return;
+    }
     if (method == "check") {
       CheckForUpdates();
       result->Success();
@@ -61,6 +67,8 @@ bool FlutterWindow::OnCreate() {
     }
     flutter::EncodableMap state{
         {flutter::EncodableValue("available"), flutter::EncodableValue(UpdatesAvailable())},
+        // This runner has `restart`, which the ones before it don't.
+        {flutter::EncodableValue("restarts"), flutter::EncodableValue(true)},
         {flutter::EncodableValue("version"), flutter::EncodableValue(std::string(AppVersion()))}};
     if (UpdatesAvailable()) {
       state[flutter::EncodableValue("canCheck")] = flutter::EncodableValue(true);
@@ -130,6 +138,12 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   switch (message) {
     case kQuitForUpdate:
       // WinSparkle has started the installer: quit, not just hide.
+      Destroy();
+      return 0;
+    case kRestart:
+      // Quit the same way; main() opens the app again once this window, which
+      // a second Listenjar.exe would only bring to the front, is gone.
+      restart_ = true;
       Destroy();
       return 0;
     case WM_FONTCHANGE:

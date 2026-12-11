@@ -33,6 +33,10 @@ inline constexpr ULONG_PTR kOpenLink = 0x4C4A4C4B;  // "LJLK"
 // false when there is none.
 bool FocusRunningInstance(const std::vector<std::string>& links);
 
+// Starts this executable again, with no arguments, for an app that is on its
+// way out. False if Windows wouldn't.
+bool StartAgain();
+
 // Points kUrlScheme at this executable for the current user
 // (HKCU\Software\Classes), so the link works however the app was installed.
 void RegisterUrlScheme();

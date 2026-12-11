@@ -50,5 +50,11 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   }
 
   ::CoUninitialize();
+  // "Restart to update" (lib/patch_notice.dart): the window and its engine
+  // are gone, so the new process finds no window to hand over to, and starts
+  // on the patch this one downloaded.
+  if (window.restart()) {
+    StartAgain();
+  }
   return EXIT_SUCCESS;
 }

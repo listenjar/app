@@ -14,6 +14,13 @@
 // can replace the app (tool/windows-installer.iss waits for it).
 inline constexpr UINT kQuitForUpdate = WM_APP + 0x4C4A;  // "LJ"
 
+// Asks the window to close for good and has main() start the app again
+// (StartAgain in instance.h), for lib/updates.dart's restartToUpdate: onto a
+// patch that waits. WinSparkle holds no version back for the next quit, as a
+// Mac's Sparkle does: it asks, downloads and runs the installer, which opens
+// the new version itself, so there is none to install on the way.
+inline constexpr UINT kRestart = WM_APP + 0x4C4B;
+
 // Starts checking, every day unless turned off. Does nothing without a key.
 void StartUpdates(HWND window);
 

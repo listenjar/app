@@ -5,6 +5,10 @@
 // release builds carry (tool/release.ts; on Android, the APK's own signing
 // key); debug and local builds have no key, so no updater. Linux and iOS
 // update elsewhere.
+//
+// The same channel restarts the app, onto a patch or a version that waits
+// (patch_notice.dart), on every runner that can start itself again: Mac,
+// Windows, Linux and Android. An iPhone's or iPad's app can't.
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
@@ -22,7 +26,8 @@ import 'theme.dart' as brand;
 ///
 /// `ready` is the version that's downloaded and installs when the app quits,
 /// where the native updater says (a Mac's Sparkle). `restarts` is whether the
-/// runner can quit the app and open it again ([restartToUpdate]).
+/// runner can quit the app and open it again ([restartToUpdate]): on Linux,
+/// which has no updater, all the runner says.
 typedef UpdateState = ({String version, bool available, bool canCheck, bool automatic, bool? automaticDownloads, String? status, String? ready, bool restarts});
 
 /// Whether this platform updates from inside the app at all.
@@ -37,20 +42,43 @@ final _log = Logger('updates');
 /// Reads the updater's state and follows its changes: Sparkle's own window
 /// can turn automatic installs on.
 Future<void> startUpdates() async {
-  if (!updatesSupported) return;
   if (Platform.isAndroid) {
+    // The update is Dart's (apk_updates.dart); the restart is the runner's.
+    var restarts = false;
     void follow() => updates.value = switch (apkUpdates.value) {
       null => null,
-      final a => (version: a.version, available: a.available, canCheck: true, automatic: a.automatic, automaticDownloads: null, status: a.status, ready: null, restarts: false),
+      final a => (version: a.version, available: a.available, canCheck: true, automatic: a.automatic, automaticDownloads: null, status: a.status, ready: null, restarts: restarts),
     };
     apkUpdates.addListener(follow);
+    // Asked beside the updater's start, which waits for the disk. An engine
+    // the playback service started with no activity has nobody to answer:
+    // then the notice says how to reopen the app, until the app next starts.
+    unawaited(_runnerState().then((state) {
+      restarts = state?.restarts ?? false;
+      follow();
+    }));
     return startApkUpdates();
   }
+  if (Platform.isLinux) {
+    updates.value = await _runnerState();
+    return;
+  }
+  if (!updatesSupported) return;
   _channel.setMethodCallHandler((call) async {
     if (call.method == 'changed') updates.value = _parse(call.arguments);
   });
   updates.value = _parse(await _channel.invokeMethod<Object?>('state'));
   _log.info('${updates.value}');
+}
+
+/// What the runner says, where the channel came with a later release than
+/// the first to take patches (Android, Linux): null on a patch of an older one.
+Future<UpdateState?> _runnerState() async {
+  try {
+    return _parse(await _channel.invokeMethod<Object?>('state'));
+  } on MissingPluginException {
+    return null;
+  }
 }
 
 /// Checks now; the native updater shows what it finds in its own window,
@@ -67,8 +95,10 @@ Future<void> setAutomaticDownloads(bool enabled) async =>
 
 /// Quits the app and opens it again: onto the version that's [UpdateState.ready],
 /// installed on the way, or with none onto a patch that waits (patches.dart).
-/// A Mac's runner does, from the release that says [UpdateState.restarts];
-/// nowhere else yet.
+/// Every runner but an iPhone's or iPad's does, from the release that says
+/// [UpdateState.restarts]: a Mac's installs the version on the way, the
+/// others start again on the patch (Windows' and Android's updaters hand a
+/// version to an installer as soon as it's downloaded, so none waits there).
 Future<void> restartToUpdate() => _channel.invokeMethod<void>('restart');
 
 /// For `ext.listenjar.state` (main.dart).
@@ -82,6 +112,7 @@ Map<String, Object?>? updatesState() => switch (updates.value) {
     'automaticDownloads': u.automaticDownloads,
     if (u.status != null) 'status': u.status,
     if (u.ready != null) 'ready': u.ready,
+    'restarts': u.restarts,
     if (Platform.isAndroid) 'android': apkUpdatesState(),
   },
 };

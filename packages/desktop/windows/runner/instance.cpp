@@ -23,6 +23,29 @@ bool FocusRunningInstance(const std::vector<std::string>& links) {
   return true;
 }
 
+bool StartAgain() {
+  // Longer than MAX_PATH where long paths are on.
+  std::wstring path(32768, L'\0');
+  DWORD length =
+      ::GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
+  if (length == 0 || length == path.size()) {
+    return false;
+  }
+  path.resize(length);
+  // CreateProcessW may write to its command line.
+  std::wstring command = L"\"" + path + L"\"";
+  STARTUPINFOW startup{};
+  startup.cb = sizeof(startup);
+  PROCESS_INFORMATION process{};
+  if (!::CreateProcessW(path.c_str(), command.data(), nullptr, nullptr, FALSE, 0,
+                        nullptr, nullptr, &startup, &process)) {
+    return false;
+  }
+  ::CloseHandle(process.hThread);
+  ::CloseHandle(process.hProcess);
+  return true;
+}
+
 namespace {
 
 bool SetValue(HKEY root, const std::wstring& key, const wchar_t* name,

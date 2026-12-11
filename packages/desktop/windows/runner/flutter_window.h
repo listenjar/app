@@ -17,6 +17,10 @@ class FlutterWindow : public Win32Window {
   explicit FlutterWindow(const flutter::DartProject& project);
   virtual ~FlutterWindow();
 
+  // Whether the window closed for the app to start again (kRestart in
+  // updates.h): main() does, once it's gone.
+  bool restart() const { return restart_; }
+
  protected:
   // Win32Window:
   bool OnCreate() override;
@@ -34,6 +38,8 @@ class FlutterWindow : public Win32Window {
   // Links a second Listenjar.exe hands over (instance.h), for
   // lib/shared_links.dart.
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> links_;
+
+  bool restart_ = false;
 
   // In-app updates (updates.h), for lib/updates.dart.
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> updates_;

@@ -525,7 +525,9 @@ place of one still waiting, its patch has all of their changes, or its release h
    none is, and version.yaml makes the next release instead.
 
 The app's engine looks for a patch as it starts, and downloads it beside whatever else it does; the
-app runs it from its next start. [patches.dart](packages/desktop/lib/patches.dart) looks every hour
+app runs it from its next start, which Library and Settings offer as "Restart to update" on a Mac,
+Windows, Linux and Android, whose runners start the app again (`restart` on `listenjar/updates`); an
+iPhone or iPad can't, and says to close the app and open it again. [patches.dart](packages/desktop/lib/patches.dart) looks every hour
 too, as the app stays open for weeks in the tray. Settings' updates and a support email say which patch runs,
 as `0.2.33 (patch 4)`, and `ext.listenjar.state` which is next. The Settings switches for new
 versions don't stop patches. An engine that can't start a patch goes back to the one before.
