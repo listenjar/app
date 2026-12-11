@@ -1,4 +1,4 @@
-// What UI tests read from Listenjar's duckfunnel, duckfunnel-mock (mocks.dart),
+// What UI tests read from Listenjar's duckfunnel, duckfunnel-mock (started by e2eenv),
 // in the models generated from duckfunnel.yaml: each test is a client of its
 // own, whose ID is its name, and any secret does.
 import 'package:desktop/duckfunnel/models.dart';

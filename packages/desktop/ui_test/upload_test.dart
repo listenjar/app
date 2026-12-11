@@ -29,7 +29,7 @@ const List<_Shape> _shapes = [
 ];
 
 Feed _feed(_Shape shape) => Feed(
-  id: 'upload-${shape.name}',
+  id: episodeIdOf('https://www.youtube.com/playlist?list=${_playlist(shape)}'),
   title: 'Two seconds, ${shape.name}',
   createdAt: '2026-11-25T00:00:00Z',
   libraryUrl: 'https://www.youtube.com/playlist?list=${_playlist(shape)}',

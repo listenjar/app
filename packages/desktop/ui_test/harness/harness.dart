@@ -1,10 +1,13 @@
 // Runs the app under a UI test, headless (flutter_tester: no window, no app)
-// in the test env (env/main.dart): its library, settings and token in a
-// temporary directory, Listenjar's API, YouTube and the podcast's host the
-// env's, no other host reachable, audio that plays to nobody
+// in the test env (e2eenv in the listenjar monorepo; env/): its library,
+// settings and token in a temporary directory, Listenjar's API the real
+// backend on a database of the test's own (env/backend.dart), YouTube and the
+// podcast's host the env's mocks, no other host reachable, audio that plays
+// to nobody
 // (silent_player.dart) and video that draws nothing (silent_picture.dart). Everything else is the app's own, SQLite included.
 //
 // Waits are for what they wait for, never for a time. One uiTest a file.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data' show BytesBuilder;
@@ -37,6 +40,8 @@ import 'silent_picture.dart';
 import 'silent_player.dart';
 
 export 'package:desktop/backend/models.dart' show EpisodeState, Feed, FeedVisibility, Follow, Passkey, Plan, Source, SourceKind, SyncResponse;
+// A YouTube feed's id is its source's, as an episode's is.
+export 'package:desktop/sync.dart' show episodeIdOf;
 export 'package:flutter/services.dart' show LogicalKeyboardKey;
 export 'package:flutter_test/flutter_test.dart';
 
@@ -71,16 +76,18 @@ void uiTest(
       Watch.makePicture = SilentPicture.new;
       MediaNetwork.reset();
       HttpOverrides.global = _Network();
-      await before?.call(const Backend._());
+      final backend = await Backend._start();
+      addTearDown(backend._stop);
+      await before?.call(backend);
 
       final services = await app.startServices(
         YouTubeService(),
         analytics: counted == null ? null : Analytics(
-          (url: Uri.http('127.0.0.1:${env.Address.duckfunnel.port}'), id: counted.client, secret: 'secret'),
+          (url: env.Address.duckfunnel.url, id: counted.client, secret: 'secret'),
           asks: counted.asks,
         ),
       );
-      final ui = Ui._(tester, services);
+      final ui = Ui._(tester, services, backend);
       await tester.pumpWidget(app.App(services: services, links: IncomingLinks(const [])));
       binding
         ..handleAppLifecycleStateChanged(AppLifecycleState.resumed)
@@ -123,10 +130,10 @@ Future<void> _fonts() async {
 
 /// The app under test.
 final class Ui {
-  Ui._(this.tester, this.services);
+  Ui._(this.tester, this.services, this.backend);
   final WidgetTester tester;
   final app.AppServices services;
-  final backend = const Backend._();
+  final Backend backend;
   final podcast = const Podcasts();
   final youtube = const YouTube();
 
@@ -233,12 +240,56 @@ final class Ui {
   }
 }
 
-/// Listenjar's backend, which every test in the run shares.
+/// Listenjar's backend, the test's own: the real one, with a database
+/// nothing else is in, until the test ends (env/backend.dart).
 final class Backend {
-  const Backend._();
+  Backend._(this.port, this._release);
 
-  /// Makes an account that signs in with [password], or without one with
-  /// Google, and with its [passkeys]. No other test may have its [email].
+  /// Where it listens on this machine, in place of the app's API
+  /// ([localPort]).
+  final int port;
+  final void Function() _release;
+
+  /// The one the test under way runs against.
+  static Backend? current;
+
+  /// Asks the env for a backend, and holds the request that keeps it.
+  static Future<Backend> _start() async {
+    final client = HttpClient();
+    final request = await client.postUrl(env.Address.control.url.resolve(backendsPath));
+    final response = await request.close();
+    final said = Completer<String>();
+    final held = response.transform(utf8.decoder).transform(const LineSplitter()).listen(
+      (line) {
+        if (!said.isCompleted) said.complete(line);
+      },
+      onError: (Object error) {
+        if (!said.isCompleted) said.completeError(error);
+      },
+      onDone: () {
+        if (!said.isCompleted) said.completeError(StateError('The env started no backend: ${response.statusCode}'));
+      },
+    );
+    final {'port': port as int} = jsonDecode(await said.future) as Map<String, Object?>;
+    return current = Backend._(port, () {
+      unawaited(held.cancel());
+      client.close(force: true);
+    });
+  }
+
+  void _stop() {
+    if (current == this) current = null;
+    _release();
+  }
+
+  Uri _control(String path, [Map<String, String>? query]) =>
+    env.Address.control.url.resolve(path).replace(queryParameters: query);
+
+  /// Makes an account that signs in with [password], or without one has
+  /// only its [passkeys], on a [plan] with [storageLimitBytes] of Cloud
+  /// storage if any, and its [feeds] in the Cloud. A feed of a YouTube source
+  /// has its source's id ([episodeIdOf] its URL), as the backend names it; a
+  /// podcast of the listener's own gets an id there, whatever it was given.
   Future<User> account({
     required String email,
     required String password,
@@ -247,17 +298,26 @@ final class Backend {
     List<Feed> feeds = const [],
     List<Passkey> passkeys = const [],
   }) async {
-    final user = User(id: 'user-$email', email: email, name: '', plan: plan, storageLimitBytes: storageLimitBytes);
-    await _control(
-      devConfig.api.resolve(accountsPath),
-      encodeAccount((user: user, password: password, feeds: feeds, passkeys: passkeys)),
-    );
-    return user;
+    final made = decodeAccount(await _send('POST', _control(accountsPath(port)), jsonEncode(encodeAccount((
+      email: email,
+      password: password.isEmpty ? null : password,
+      plan: plan,
+      storageLimitBytes: storageLimitBytes,
+      feeds: feeds,
+      passkeys: passkeys,
+    )))));
+    for (final (i, feed) in feeds.indexed) {
+      if (feed.source != null && made.feeds[i].id != feed.id) {
+        throw StateError('The feed of ${feed.source!.url} is ${made.feeds[i].id}, its source’s id, not ${feed.id}');
+      }
+    }
+    return User(id: made.userId, email: email, name: '', plan: plan, storageLimitBytes: storageLimitBytes);
   }
 
-  /// The installs the calls of [email]'s account came from.
+  /// The installs the calls of [email]'s account came from, as the backend
+  /// told Listenjar's duckfunnel.
   Future<List<Object?>> installs(String email) async =>
-    (await _get(devConfig.api.resolve('$installsPath/$email')))! as List<Object?>;
+    (await _send('GET', _control(installsPath(port), {'email': email})))! as List<Object?>;
 
   /// Another device of the listener's, signed in.
   Future<Device> device({required String email, required String password}) async {
@@ -265,25 +325,19 @@ final class Backend {
     return Device._(Session.fromJson(session).token);
   }
 
-  /// Another device uploads [audio] of the video at [sourceUrl], unless its
-  /// audio landed already: one copy for every feed that has it.
-  Future<void> land(String sourceUrl, Uint8List audio) async {
-    final client = HttpClient();
-    try {
-      final request = await client.putUrl(devConfig.api.resolve('$uploadsPath/${episodeIdOf(sourceUrl)}'));
-      request.headers.contentType = ContentType('audio', 'mp4');
-      request.add(audio);
-      await (await request.close()).drain<void>();
-    } finally {
-      client.close(force: true);
-    }
-  }
+  /// Another listener's device uploads [audio] of the video at [sourceUrl]
+  /// to the bucket, unless audio landed there already: whoever uploads next
+  /// finds it there first.
+  Future<void> land(String sourceUrl, Uint8List audio) =>
+    _send('PUT', _control(audioPath(port), {'sourceUrl': sourceUrl}), audio, ContentType('audio', 'mp4'));
 
   /// The audio uploaded of the video at [sourceUrl]; null until there is.
   Future<Uint8List?> audio(String sourceUrl) async {
+    final {'url': url as String?} = (await _send('GET', _control(audioPath(port), {'sourceUrl': sourceUrl})))! as Map<String, Object?>;
+    if (url == null) return null;
     final client = HttpClient();
     try {
-      final response = await (await client.getUrl(devConfig.api.resolve('$uploadsPath/${episodeIdOf(sourceUrl)}'))).close();
+      final response = await (await client.getUrl(Uri.parse(url))).close();
       final bytes = await response.fold(BytesBuilder(copy: false), (all, chunk) => all..add(chunk));
       return response.statusCode == HttpStatus.ok ? bytes.takeBytes() : null;
     } finally {
@@ -291,6 +345,32 @@ final class Backend {
     }
   }
 }
+
+/// Asks the env's controls: what they answer, decoded.
+Future<Object?> _send(String method, Uri url, [Object? body, ContentType? type]) async {
+  final client = HttpClient();
+  try {
+    final request = await client.openUrl(method, url);
+    if (type != null) request.headers.contentType = type;
+    switch (body) {
+      case final String text:
+        request.write(text);
+      case final List<int> bytes:
+        request.add(bytes);
+    }
+    final response = await request.close();
+    final said = await utf8.decodeStream(response);
+    if (response.statusCode != HttpStatus.ok) throw StateError('$method $url ${response.statusCode}: $said');
+    return jsonDecode(said);
+  } finally {
+    client.close(force: true);
+  }
+}
+
+/// The email of a Google account as the env's Google makes them
+/// (google-oauth-mock): each time its page is opened, a person nobody was
+/// before.
+final googleEmail = RegExp(r'^person-[a-z0-9]+@example\.com$');
 
 /// Another device of the listener's, as Listenjar's backend knows it.
 final class Device {
@@ -325,7 +405,7 @@ Future<Object?> _post(String path, PublicJsonValue body, {String? token}) async 
 
 /// What [client] told the duckfunnel every test in the run shares.
 Future<Told> told(String client) async =>
-  decodeTold(await _get(Uri.http('127.0.0.1:${env.Address.duckfunnel.port}', '$toldPath/$client')));
+  decodeTold(await _get(env.Address.duckfunnel.url.resolve('$toldPath/$client')));
 
 Future<Object?> _get(Uri url) async {
   final client = HttpClient();
@@ -352,7 +432,7 @@ final class YouTube {
   /// Makes a playlist of [videos], each as youtube-web-mock's PlaylistVideo,
   /// [owner]'s. Their pages say the same.
   Future<void> listing(String id, List<Map<String, Object?>> videos, {String? title, ({String id, String name})? owner, ({String id, String name})? artist}) =>
-      _control(Uri.http('127.0.0.1:${env.Address.youtube.port}', '/__mock__/playlist'), {
+      _control(env.Address.youtube.url.resolve('/__mock__/playlist'), {
         'id': id,
         'title': ?title,
         'owner': ?_owner(owner),
@@ -370,7 +450,7 @@ final class YouTube {
     List<({String id, String title, bool podcast})> playlists = const [],
     List<({String id, String title})> releases = const [],
     List<({String id, String title})> shorts = const [],
-  }) => _control(Uri.http('127.0.0.1:${env.Address.youtube.port}', '/__mock__/channel'), {
+  }) => _control(env.Address.youtube.url.resolve('/__mock__/channel'), {
     'id': id,
     'handle': handle,
     'name': name,
@@ -387,7 +467,7 @@ final class YouTube {
   /// Makes [query] find [videos], or fail when they are null. No other test
   /// may search for it; a search nobody made fails too.
   Future<void> search(String query, List<({String id, String title, String channel, String length})>? videos) =>
-      _control(Uri.http('127.0.0.1:${env.Address.youtube.port}', '/__mock__/search'), {
+      _control(env.Address.youtube.url.resolve('/__mock__/search'), {
         'query': query,
         'videos': [
           for (final v in videos ?? const [])
@@ -463,8 +543,8 @@ abstract final class MediaNetwork {
     .then((server) => server..listen((socket) => socket.listen((_) {}, onError: (_) {})));
 }
 
-/// The app's API and YouTube are the env's, other servers on this machine
-/// are themselves, and the rest of the internet can't be reached.
+/// The app's API is the test's backend, YouTube the env's, other servers on
+/// this machine are themselves, and the rest of the internet can't be reached.
 final class _Network extends HttpOverrides {
   @override
   HttpClient createHttpClient(SecurityContext? context) =>

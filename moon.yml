@@ -334,32 +334,47 @@ tasks:
       runInCI: false
   ui-test:
     description: >-
-      Run the UI tests (packages/desktop/ui_test) headless on macOS, inside the test env
-      (ui_test/env): the app against one mock each of Listenjar's API, its duckfunnel, YouTube and
-      a podcast host, the monorepo's packages/listenjar-api-mock and packages/mock-servers, with
-      nothing else running and no
-      internet (DEVELOPMENT.md's UI tests). Arguments after `--` go to flutter test in place of
-      every test.
+      Run the UI tests (packages/desktop/ui_test) headless on macOS, inside the test env, e2eenv in
+      the listenjar monorepo (packages/e2eenv): each test's app against a real backend
+      (apps/backend) on a database of its own, and one mock each of Listenjar's duckfunnel, YouTube
+      and a podcast host (packages/mock-servers), with compose.yaml's services up and no internet
+      (DEVELOPMENT.md's UI tests). Arguments after `--` go to flutter test in place of every test.
     deps:
       - ~:codegen
       - ~:scripts
       - ~:pub
       - ~:engine-macos
-      # YouTube's media, in the monorepo: this repo alone has no mocks (DEVELOPMENT.md).
+      # The backend, its services and YouTube's media, in the monorepo: this repo alone has none
+      # of them (DEVELOPMENT.md).
+      - target: root:compose-up
+        optional: true
+      - target: backend:codegen
+        optional: true
       - target: youtube-web-mock:generate-fixtures
         optional: true
+    # --lock: flutter test rewrites build/native_assets, which another run in this checkout may
+    # be loading, so a second run waits for the first.
     command:
       - bash
       - -euo
       - pipefail
       - -c
-      - cd packages/desktop && exec dart ui_test/env/main.dart -- ../../tool/flutter-macos.sh test --no-pub "${@:-ui_test}"
+      - >-
+        cd packages/desktop && exec bun ../../../../packages/e2eenv/main.ts
+        --mock podcasts --mock duckfunnel --mock youtube --lock "ui-test:$PWD" --
+        ../../tool/flutter-macos.sh test --no-pub "${@:-ui_test}"
       - --
+    # The tests run in UTC and en_US, whatever this machine's.
+    env:
+      TZ: UTC
+      LANG: en_US.UTF-8
+      LC_ALL: en_US.UTF-8
     inputs:
       - "@group(sources)"
       - packages/desktop/ui_test/**/*
-      - /packages/listenjar-api-mock/**/*.go
-      - /packages/listenjar-api-mock/go.*
+      - /apps/backend/src/**/*
+      - /apps/backend/reylo/**/*
+      - /packages/e2eenv/*.ts
       - /packages/mock-servers/{youtube-web-mock,duckfunnel-mock,podcast-host-mock}/**/*.go
       - /packages/mock-servers/{youtube-web-mock,duckfunnel-mock,podcast-host-mock}/go.*
     options:

@@ -23,7 +23,7 @@ const _added = 'PLbacklogaddedaaaa';
 const _shared = 'abacklgv001';
 
 final _firstFeed = Feed(
-  id: 'backlog-first',
+  id: episodeIdOf('https://www.youtube.com/playlist?list=$_first'),
   title: 'Uploaded first',
   createdAt: '2026-12-03T00:00:00Z',
   libraryUrl: 'https://www.youtube.com/playlist?list=$_first',

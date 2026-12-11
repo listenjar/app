@@ -24,7 +24,7 @@ final _playlist = 'PLleftovers'.padRight(18, 'a');
 const _video = 'aleftover00';
 
 final _feed = Feed(
-  id: 'leftovers',
+  id: episodeIdOf('https://www.youtube.com/playlist?list=$_playlist'),
   title: _title,
   createdAt: '2026-12-08T00:00:00Z',
   libraryUrl: 'https://www.youtube.com/playlist?list=$_playlist',

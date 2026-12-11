@@ -1,30 +1,29 @@
-// Where the test env (main.dart) is, for the tests it runs: in their
-// environment.
+// Where the test env is, for the tests it runs: in their environment. The env
+// is e2eenv, in the listenjar monorepo (packages/e2eenv), which `moon run
+// app:ui-test` runs the tests in.
 import 'dart:io';
 
 enum Address {
-  backend('LISTENJAR_UI_TEST_BACKEND'),
-  podcasts('LISTENJAR_UI_TEST_PODCASTS'),
-  duckfunnel('LISTENJAR_UI_TEST_DUCKFUNNEL'),
-  youtube('LISTENJAR_UI_TEST_YOUTUBE');
+  /// e2eenv's controls, which start a backend for each test (backend.dart).
+  control('E2EENV_URL'),
+  podcasts('E2EENV_PODCASTS_URL'),
+  duckfunnel('E2EENV_DUCKFUNNEL_URL'),
+  youtube('E2EENV_YOUTUBE_URL');
 
   const Address(this.variable);
 
-  /// The variable holding its port on this machine.
+  /// The variable holding its URL on this machine.
   final String variable;
 
-  int get port => int.parse(_required(variable));
+  Uri get url => Uri.parse(_required(variable));
+
+  int get port => url.port;
 }
 
-/// The variable holding the directory a run keeps everything in.
-const homeVariable = 'LISTENJAR_UI_TEST_HOME';
+Directory get home => Directory(_required('E2EENV_HOME'));
 
-Directory get home => Directory(_required(homeVariable));
-
-/// The variable holding the path of the certificate authority YouTube signs as.
-const youtubeCaVariable = 'LISTENJAR_UI_TEST_YOUTUBE_CA';
-
-String get youtubeCa => _required(youtubeCaVariable);
+/// The path of the certificate authority YouTube signs as.
+String get youtubeCa => _required('E2EENV_YOUTUBE_CA');
 
 String _required(String variable) =>
-  Platform.environment[variable] ?? (throw StateError('UI tests run in their env: moon run app:ui-test (ui_test/env/main.dart)'));
+  Platform.environment[variable] ?? (throw StateError('UI tests run in their env: moon run app:ui-test (the listenjar monorepo’s packages/e2eenv)'));

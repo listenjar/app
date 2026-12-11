@@ -194,32 +194,38 @@ flutter run -d localhost:5555
 ## UI tests
 
 [packages/desktop/ui_test](packages/desktop/ui_test) drives the Mac app headless, in `flutter test`'s
-own engine: no window opens, no sound plays, and it needs no running backend and no internet.
+own engine: no window opens, no sound plays, and it needs no internet.
 
-`moon run app:ui-test` runs them all inside one process, the test env
-([ui_test/env/main.dart](packages/desktop/ui_test/env/main.dart)), which starts each mock once, runs
-`flutter test` with their addresses in its environment, in UTC and en_US, and stops them after. The
-mocks are the listenjar monorepo's ([mocks.dart](packages/desktop/ui_test/env/mocks.dart)), built and
-run as their own processes, so UI tests run in the monorepo, not in a checkout of this repo alone:
+`moon run app:ui-test` runs them all inside the test env, e2eenv, which is the listenjar monorepo's
+(`packages/e2eenv`), so UI tests run in the monorepo, with its `compose.yaml` up (the task starts it),
+not in a checkout of this repo alone. It runs `flutter test` with the way to everything in its
+environment ([ui_test/env/addresses.dart](packages/desktop/ui_test/env/addresses.dart)), in UTC and
+en_US, and stops everything after:
 
-- listenjar-api-mock, the monorepo's own `packages/listenjar-api-mock`: the operations of
-  [public.yaml](public.yaml) the tests use, and the tunnel the app opens in a browser. From its
-  [mock-servers](https://github.com/meoyawn/mock-servers) submodule (`packages/mock-servers`):
+- Listenjar's API is the real backend (the monorepo's `apps/backend`), one for each test: the
+  [harness](packages/desktop/ui_test/harness/harness.dart) asks e2eenv for it as the test starts, and
+  it runs on a database of its own, copied from a migrated template, until the test ends. So a test
+  shares no account, feed or storage with another, and what the backend does is what production
+  does. What a test needs there first (an account on a plan, its feeds, another device's audio) e2eenv
+  makes in that database or through the backend's API
+  ([ui_test/env/backend.dart](packages/desktop/ui_test/env/backend.dart)): the backend has no
+  endpoints for tests. Google is the monorepo's google-oauth-mock, where each sign-in is a new person.
+- From the [mock-servers](https://github.com/meoyawn/mock-servers) submodule (`packages/mock-servers`),
+  one of each for the run:
   [duckfunnel-mock](https://github.com/meoyawn/mock-servers/tree/master/duckfunnel-mock), what
-  [duckfunnel.yaml](duckfunnel.yaml) takes; and
+  [duckfunnel.yaml](duckfunnel.yaml) takes;
   [podcast-host-mock](https://github.com/meoyawn/mock-servers/tree/master/podcast-host-mock), a
-  podcast's host and Apple's directory. What any of them doesn't have answers 501 and fails the run:
-  add it there when a test needs it. What tests tell them is in
-  [ui_test/env](packages/desktop/ui_test/env), in the models generated from the two specs.
-- [YouTube](packages/desktop/ui_test/env/youtube.dart):
+  podcast's host and Apple's directory; and
   [youtube-web-mock](https://github.com/meoyawn/mock-servers/tree/master/youtube-web-mock), an HTTPS
-  proxy that answers for YouTube's hosts.
+  proxy that answers for YouTube's hosts. What the first two don't have answers 501 and fails the
+  run: add it there when a test needs it. What tests tell them is in
+  [ui_test/env](packages/desktop/ui_test/env), in the models generated from the two specs.
 
-The app in a browser runs its own tests against the same mocks: `moon run app-web:test` in the
-monorepo (apps/app-web's `test/`), in Chrome, on the release web build.
+The app in a browser runs its own tests in the same env: `moon run app-web:test` in the monorepo
+(apps/app-web's `test/`), in Chrome, on the release web build.
 
-Test files run side by side against the same mocks, each with what it names its own: an account's
-email, a show's title, a playlist's id. The
+Test files run side by side, each on its own backend, and against the same mocks with what it names
+its own there: a show's title, a playlist's id. The
 [harness](packages/desktop/ui_test/harness/harness.dart) runs the app's own services and widgets in a
 temporary directory, with a [player](packages/desktop/ui_test/harness/silent_player.dart) that plays to
 nobody and a [picture](packages/desktop/ui_test/harness/silent_picture.dart) that draws nothing, and

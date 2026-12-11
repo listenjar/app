@@ -1,25 +1,46 @@
-// What UI tests tell Listenjar's backend, listenjar-api-mock (mocks.dart): the
-// operations of public.yaml they use, in the models generated from it
-// (lib/backend), and its test controls.
+// What UI tests ask e2eenv (the listenjar monorepo's packages/e2eenv) of
+// Listenjar's backend: the real one (apps/backend there), one of each test's
+// own with a database of its own, for as long as the test holds the request
+// that asked for it. What a test needs there before its app starts is made in
+// that database or through the backend's API (e2eenv's seed.ts), under the
+// backend's port.
 import 'package:desktop/backend/models.dart';
 
-/// Where tests make accounts (harness.dart): a [TestAccount], answered 409
-/// when its email is taken, since no two tests share an account.
-const accountsPath = '/test/accounts';
+/// Where a test asks for its backend: answered one line, `{"port": …}`, on a
+/// response that stays open until the test is done with it.
+const backendsPath = '/backends';
 
-/// Where tests read, at `/<email>`, the installs an account's calls came from.
-const installsPath = '/test/installs';
+/// Where tests make accounts on the backend at [port]: a [TestAccount],
+/// answered with [MadeAccount], or 409 when its email is taken.
+String accountsPath(int port) => '$backendsPath/$port/accounts';
 
-/// Where audio is uploaded, and tests read it, under its episode's id.
-const uploadsPath = '/test/uploads';
+/// Where tests read the installs the calls of the account `email` came from.
+String installsPath(int port) => '$backendsPath/$port/installs';
 
-/// An account: without a [password] it has none, and signs in with Google
-/// alone, as the Google account of its email.
-typedef TestAccount = ({User user, String password, List<Feed> feeds, List<Passkey> passkeys});
+/// Where another device's audio of the video `sourceUrl` lands (PUT), and
+/// where tests ask for the address of what was uploaded (GET, `{"url": …}`).
+String audioPath(int port) => '$backendsPath/$port/audio';
+
+/// An account: without a [password] it has none. Its [feeds] are made as the
+/// app makes them, in the Cloud: only what a new feed says of each is used.
+typedef TestAccount = ({String email, String? password, Plan plan, int? storageLimitBytes, List<Feed> feeds, List<Passkey> passkeys});
 
 Map<String, Object?> encodeAccount(TestAccount account) => {
-  'user': account.user.toJson(),
-  'password': account.password,
-  'feeds': [for (final f in account.feeds) f.toJson()],
+  'email': account.email,
+  'password': ?account.password,
+  'plan': account.plan.value,
+  'storageLimitBytes': ?account.storageLimitBytes,
+  'feeds': [
+    for (final f in account.feeds)
+      {'title': f.title, 'source': ?f.source?.toJson(), 'inCloud': true, 'latest': ?f.latest},
+  ],
   'passkeys': [for (final p in account.passkeys) p.toJson()],
 };
+
+/// What was made: the user's id, and each feed as the backend has it.
+typedef MadeAccount = ({String userId, List<Feed> feeds});
+
+MadeAccount decodeAccount(Object? json) {
+  final {'user': user as Map<String, Object?>, 'feeds': feeds as List<Object?>} = json as Map<String, Object?>;
+  return (userId: user['id']! as String, feeds: [for (final f in feeds) Feed.fromJson(f)]);
+}

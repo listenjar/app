@@ -7,11 +7,11 @@ import 'dart:io';
 import 'package:desktop/config.dart';
 import 'package:desktop/sound.dart';
 
-import '../env/addresses.dart' as env;
+import 'harness.dart' show Backend;
 
 /// The port that [port] on this machine stands for in UI tests: the app's
-/// API is the env's.
-int localPort(int port) => port == devConfig.api.port ? env.Address.backend.port : port;
+/// API is the test's backend.
+int localPort(int port) => port == devConfig.api.port ? Backend.current!.port : port;
 
 final class SilentSound implements Sound {
   static const _length = Duration(minutes: 10);
