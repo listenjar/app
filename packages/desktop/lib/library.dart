@@ -481,6 +481,7 @@ final class Library extends ChangeNotifier {
   double? _sidebarWidth;
   late bool _searchesYouTube;
   late bool _searchesEpisodes;
+  late bool _captions;
   late ShowsView _showsView;
   late LibraryOrder _showOrder;
 
@@ -503,6 +504,7 @@ final class Library extends ChangeNotifier {
     _sidebarWidth = double.tryParse(kv['sidebar_width'] ?? '');
     _searchesYouTube = kv['searches_youtube'] == 'true';
     _searchesEpisodes = kv['searches_episodes'] == 'true';
+    _captions = kv['captions'] == 'true';
     const d = PlayerSettings();
     _settings = PlayerSettings(
       speed: double.tryParse(kv['speed'] ?? '') ?? d.speed,
@@ -651,6 +653,15 @@ final class Library extends ChangeNotifier {
   /// The show notes of [id], HTML or text.
   String description(int id) =>
     _db.select('select description from episodes where id = ?', [id]).firstOrNull?['description'] as String? ?? '';
+
+  /// The transcripts [id]'s feed lists.
+  List<TranscriptLink> transcriptLinks(int id) => switch (_db.select('select transcripts from episodes where id = ?', [id]).firstOrNull?['transcripts']) {
+    final String json => [for (final t in jsonDecode(json) as List) ?transcriptLinkFromJson(t)],
+    _ => const [],
+  };
+
+  /// The ids of every episode in the library.
+  Set<int> episodeIds() => {for (final r in _db.select('select id from episodes')) r['id'] as int};
 
   /// Unplayed episodes of the shows the listener follows, newest first:
   /// what's new.
@@ -990,6 +1001,31 @@ final class Library extends ChangeNotifier {
     ]);
     _changed();
     return podcast(rows.first['id'] as int)!;
+  }
+
+  /// Opens or updates someone else's public custom podcast on Listenjar
+  /// (`listenjar:public/<feedId>`), unfollowed until the listener follows it.
+  Podcast openPublicPodcast({
+    required String feedId,
+    required String title,
+    String? artworkUrl,
+    bool follow = false,
+  }) {
+    final url = 'listenjar:public/$feedId';
+    final now = DateTime.now().millisecondsSinceEpoch;
+    _db.execute('''
+      insert into podcasts (feed_url, kind, title, author, artwork_url, link, subscribed_at, refreshed_at, followed)
+      values (?, 'rss', ?, 'Podcast on Listenjar', ?, ?, ?, ?, ?)
+      on conflict (feed_url) do update set
+        title = excluded.title,
+        artwork_url = coalesce(excluded.artwork_url, podcasts.artwork_url),
+        refreshed_at = excluded.refreshed_at,
+        refresh_error = null,
+        followed = case when excluded.followed = 1 then 1 else podcasts.followed end
+    ''', [url, title, artworkUrl, shareUrl(hostedAddress(feedId, title)), now, now, follow ? 1 : 0]);
+    final id = _db.select('select id from podcasts where feed_url = ?', [url]).first['id'] as int;
+    _changed();
+    return podcast(id)!;
   }
 
   /// The podcast of the listener's own that is the Listenjar feed [feedId].
@@ -1366,6 +1402,14 @@ final class Library extends ChangeNotifier {
   set searchesEpisodes(bool episodes) {
     if (episodes == _searchesEpisodes) return;
     _set('searches_episodes', '${_searchesEpisodes = episodes}');
+  }
+
+  /// Whether a video shows its transcript's captions over the picture.
+  bool get captions => _captions;
+  set captions(bool on) {
+    if (on == _captions) return;
+    _set('captions', '${_captions = on}');
+    _changed();
   }
 
   /// How Library draws the shows. Library already shows it, so only it is

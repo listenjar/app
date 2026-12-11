@@ -258,6 +258,14 @@ final class Innertube {
   Future<YT.Channel> getChannel(String id, {CancellationToken? token}) async =>
     YT.Channel.fromJson(_yt, await callYouTubei(_yt, '__bridge.getChannel', {'id': id}, token: token));
 
+  /// The caption track at [base_url] (a [YT.CaptionTrackData]'s), as [fmt]:
+  /// `json3`, `srv3`, `vtt`, `ttml`. Its HTTP status, and its text when that's
+  /// 200.
+  Future<({int status, String text})> getCaptionTrack(String base_url, {String fmt = 'json3', CancellationToken? token}) async {
+    final m = await callYouTubei(_yt, '__bridge.getCaptionTrack', {'base_url': base_url, 'fmt': fmt}, token: token) as Map;
+    return (status: (m['status'] as num?)?.toInt() ?? 0, text: m['text'] as String? ?? '');
+  }
+
   /// Where a youtube.com link leads: its endpoint, whose payload names a
   /// channel's `browseId` or a video's `videoId`.
   Future<YTNodes.NavigationEndpoint> resolveURL(String url, {CancellationToken? token}) async =>

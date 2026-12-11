@@ -51,7 +51,7 @@ public final class SharedLinks {
             text = intent.getStringExtra(Intent.EXTRA_TEXT);
         } else if (Intent.ACTION_VIEW.equals(intent.getAction())) {
             Uri data = intent.getData();
-            if (data != null && ("https".equals(data.getScheme()) || "open".equals(data.getHost()))) text = data.toString();
+            if (data != null && ("https".equals(data.getScheme()) || !"sign-in".equals(data.getHost()))) text = data.toString();
         }
         if (text == null) return;
         Listener ping;

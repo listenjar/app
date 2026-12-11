@@ -111,6 +111,8 @@ final class SilentSound implements Sound {
   @override
   Future<void> setVolume(double volume) async {}
   @override
+  Future<void> setMuted(bool muted) async {}
+  @override
   Future<void> wake() async {}
   @override
   Future<void> dispose() async {}

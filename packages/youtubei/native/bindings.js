@@ -76,6 +76,7 @@ const __feed = feed => ({
 const __videoInfo = info => ({
   basic_info: __serialize(info.basic_info), playability_status: __serialize(info.playability_status),
   streaming_data: __serialize(info.streaming_data), page: [{microformat: __serialize(info.page[0]?.microformat)}], cpn: info.cpn,
+  captions: __serialize(info.captions),
 });
 const __session = session => ({user_agent: session.user_agent, logged_in: session.logged_in, player: __serialize(session.player)});
 
@@ -145,5 +146,16 @@ globalThis.__bridge = {
   },
   async getContinuation({playlist}) { return __playlist(await __live(playlist).getContinuation()); },
   async decipher({format, player}) { return __live(format).decipher(player ? __live(player) : undefined); },
+  // A caption track's text, as `fmt` (json3, srv3, vtt…), through YouTube.js's
+  // fetch, as its getStreamingInfo's text sets are.
+  async getCaptionTrack({base_url, fmt}) {
+    // The address is signed: its query stays as written, less any format it
+    // already names.
+    const at = base_url.indexOf('?');
+    const query = at < 0 ? [] : base_url.slice(at + 1).split('&').filter((part) => part && !['xosf', 'format', 'fmt'].includes(part.split('=', 1)[0]));
+    const url = `${at < 0 ? base_url : base_url.slice(0, at)}?${[...query, `fmt=${fmt}`].join('&')}`;
+    const response = await __innertube.session.http.fetch_function(url, {method: 'GET'});
+    return {status: response.status, text: response.ok ? await response.text() : ''};
+  },
   release(handles) { for (const handle of handles) __handles.delete(handle); },
 };

@@ -266,6 +266,12 @@ abstract final class Glyphs {
   static const alert = Glyph('M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0zM12 7.5v5.5M12 16.5h.01');
   static const playing = Glyph('M5 10v4M8.5 7v10M12 4.5v15M15.5 8v8M19 10.5v3');
 
+  /// A transcript: a speech bubble with its lines.
+  static const transcript = Glyph('M5 4.5h14a1.5 1.5 0 0 1 1.5 1.5v9a1.5 1.5 0 0 1-1.5 1.5h-8.5L6 20v-3.5H5A1.5 1.5 0 0 1 3.5 15V6A1.5 1.5 0 0 1 5 4.5zM7.5 9h9M7.5 12h6');
+
+  /// Captions: a screen with its subtitle lines.
+  static const captions = Glyph('M5 5h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM6.5 15h4.5M13 15h4.5M6.5 11.5h7M15.5 11.5h2');
+
   /// Share, as each OS draws it: a box with an arrow out of it on Apple's,
   /// three joined dots elsewhere. The one icon that follows the OS, since
   /// it stands for the OS's own share sheet.

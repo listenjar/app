@@ -30,6 +30,9 @@ struct _MyApplication {
   FlMethodChannel* links;
   GPtrArray* pending_links;
   gboolean links_ready;
+  // lib/wakelock.dart: the session's idle inhibitor, while one is held.
+  FlMethodChannel* wakelock;
+  guint idle_inhibitor;
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
@@ -65,6 +68,35 @@ static void links_call_cb(FlMethodChannel* channel, FlMethodCall* call,
     g_ptr_array_set_size(self->pending_links, 0);
     self->links_ready = TRUE;
     response = FL_METHOD_RESPONSE(fl_method_success_response_new(list));
+  } else {
+    response = FL_METHOD_RESPONSE(fl_method_not_implemented_response_new());
+  }
+  fl_method_call_respond(call, response, nullptr);
+}
+
+// Dart keeps the screen on while a video plays full screen, or lets it sleep
+// again ("keep"): one inhibitor at most, however often it's asked.
+static void wakelock_call_cb(FlMethodChannel* channel, FlMethodCall* call,
+                             gpointer user_data) {
+  MyApplication* self = MY_APPLICATION(user_data);
+  g_autoptr(FlMethodResponse) response = nullptr;
+  if (strcmp(fl_method_call_get_name(call), "keep") == 0) {
+    FlValue* args = fl_method_call_get_args(call);
+    gboolean on = args != nullptr &&
+                  fl_value_get_type(args) == FL_VALUE_TYPE_BOOL &&
+                  fl_value_get_bool(args);
+    GtkApplication* app = GTK_APPLICATION(self);
+    if (on && self->idle_inhibitor == 0) {
+      GList* windows = gtk_application_get_windows(app);
+      // 0 where the session can't be asked: the screen sleeps as it would.
+      self->idle_inhibitor = gtk_application_inhibit(
+          app, windows != nullptr ? GTK_WINDOW(windows->data) : nullptr,
+          GTK_APPLICATION_INHIBIT_IDLE, "Playing video");
+    } else if (!on && self->idle_inhibitor != 0) {
+      gtk_application_uninhibit(app, self->idle_inhibitor);
+      self->idle_inhibitor = 0;
+    }
+    response = FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
   } else {
     response = FL_METHOD_RESPONSE(fl_method_not_implemented_response_new());
   }
@@ -135,6 +167,11 @@ static void my_application_activate(GApplication* application) {
       "listenjar/links", FL_METHOD_CODEC(codec));
   fl_method_channel_set_method_call_handler(self->links, links_call_cb, self,
                                             nullptr);
+  self->wakelock = fl_method_channel_new(
+      fl_engine_get_binary_messenger(fl_view_get_engine(view)),
+      "listenjar/wakelock", FL_METHOD_CODEC(codec));
+  fl_method_channel_set_method_call_handler(self->wakelock, wakelock_call_cb,
+                                            self, nullptr);
 
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }
@@ -246,6 +283,7 @@ static void my_application_dispose(GObject* object) {
   MyApplication* self = MY_APPLICATION(object);
   g_clear_pointer(&self->dart_entrypoint_arguments, g_strfreev);
   g_clear_object(&self->links);
+  g_clear_object(&self->wakelock);
   g_clear_pointer(&self->pending_links, g_ptr_array_unref);
   G_OBJECT_CLASS(my_application_parent_class)->dispose(object);
 }

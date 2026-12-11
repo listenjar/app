@@ -11,10 +11,12 @@ import 'dart:typed_data';
 
 import 'package:cancellation_token/cancellation_token.dart';
 import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
 import 'package:xml/xml.dart';
 
 import 'backend/api.dart' show SourceKind;
 import 'artwork.dart';
+import 'config.dart';
 import 'directory.dart';
 import 'downloads.dart';
 import 'library.dart';
@@ -22,6 +24,7 @@ import 'links.dart';
 import 'log.dart';
 import 'net.dart';
 import 'rss.dart';
+import 'signin.dart' show apiClient;
 import 'youtube.dart';
 
 final _log = Logger('podcasts');
@@ -200,6 +203,48 @@ final class Podcasts extends ChangeNotifier {
     return show;
   }
 
+  /// Opens a public Listenjar-hosted podcast [hostedId]: uses its RSS feed
+  /// when published in Cloud, and falls back to the public API
+  /// (`GET /feeds/:id` + `GET /feeds/:id/episodes`) for Local-plan custom
+  /// podcasts that keep zero bytes in Listenjar's media bucket.
+  Future<Podcast> openHosted(String hostedId, Uri rssUri, CancellationToken token, {bool follow = false}) async {
+    try {
+      return await open(rssUri, token, follow: follow);
+    } catch (_) {
+      final client = http.Client();
+      final api = apiClient(currentConfig().api, client, () => null);
+      try {
+        final feed = await api.getFeed(id: hostedId);
+        if (feed.source case final source?) {
+          final link = parseYouTubeLink(source.url);
+          if (link != null) return openYouTubeNow(link, title: feed.title, artworkUrl: feed.imageUrl) ?? (await openChannel(link, token)).$1;
+        }
+        final episodes = await api.listPublicFeedEpisodes(id: hostedId);
+        final show = library.openPublicPodcast(
+          feedId: hostedId,
+          title: feed.title,
+          artworkUrl: feed.imageUrl,
+          follow: follow,
+        );
+        for (final ep in episodes.reversed) {
+          final link = parseYouTubeLink(ep.sourceUrl);
+          if (link == null || link.kind != SourceKind.video) continue;
+          library.addOwnVideo(
+            show.id,
+            videoId: link.id,
+            title: ep.title,
+            duration: ep.durationSeconds == null ? null : Duration(seconds: ep.durationSeconds!),
+            addedAt: DateTime.tryParse(ep.publishedAt),
+            inFeed: true,
+          );
+        }
+        return library.podcast(show.id)!;
+      } finally {
+        client.close();
+      }
+    }
+  }
+
   Future<Podcast> follow(Uri url, CancellationToken token) => open(url, token, follow: true);
 
   /// Follows [podcast]. A YouTube playlist or channel takes a plan, and its
@@ -267,6 +312,13 @@ final class Podcasts extends ChangeNotifier {
       final token = _life.merge(TimeoutCancellationToken(Duration(minutes: first ? 15 : 2)));
       if (podcast.kind == PodcastKind.youtubeFeed) {
         await _refreshYouTube(podcast.id, parseYouTubeLink(podcast.feedUrl)!, token, named: true, first: first);
+        _reached(podcast.id, true);
+        return;
+      }
+      if (podcast.feedUrl.startsWith('listenjar:public/')) {
+        final hostedId = podcast.feedUrl.substring('listenjar:public/'.length);
+        await openHosted(hostedId, hostedFeed(hostedId), token, follow: podcast.followed);
+        answered = true;
         _reached(podcast.id, true);
         return;
       }

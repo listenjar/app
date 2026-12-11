@@ -1,6 +1,7 @@
 // What shows the picture (watch.dart): its frame in Now Playing and the mini
 // player, the Video and Audio tabs in Now Playing's bar, and the whole screen
-// of it.
+// of it; over the frame and the whole screen, the transcript's captions
+// (transcript_view.dart), while the listener has them on.
 import 'dart:async';
 import 'dart:math';
 import 'dart:ui' show lerpDouble;
@@ -18,7 +19,9 @@ import 'now_playing.dart';
 import 'os.dart';
 import 'player.dart' show speeds;
 import 'theme.dart' as brand;
+import 'transcript_view.dart' show Captions;
 import 'ui.dart';
+import 'wakelock.dart' if (dart.library.js_interop) 'wakelock_web.dart';
 import 'watch.dart';
 import 'human_check.dart';
 import 'youtube.dart' show wantsApp;
@@ -253,6 +256,7 @@ final class _WatchFrameState extends State<WatchFrame> {
               ),
             ),
           ),
+          _captions(s, size: 15, bottom: _over || _menu ? 62 : 12),
           const WatchNotice(compact: true),
           Positioned(
             right: 10,
@@ -269,6 +273,7 @@ final class _WatchFrameState extends State<WatchFrame> {
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 4),
                   child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    _captionsButton(s, size: 20),
                     QualityButton(onOpen: (open) => setState(() => _menu = open)),
                     inkIcon(Glyphs.expand, 'Full screen (F)', () => showWatchFullscreen(context), size: 20),
                   ]),
@@ -281,6 +286,38 @@ final class _WatchFrameState extends State<WatchFrame> {
     );
   }
 }
+
+/// Captions on or off.
+void toggleCaptions(Services s) {
+  if (s.transcripts.available) s.library.captions = !s.library.captions;
+}
+
+/// The transcript's captions over the picture, [bottom] up from its foot,
+/// while they're on and the episode has a transcript.
+Widget _captions(Services s, {required double size, required double bottom}) => ListenableBuilder(
+  listenable: Listenable.merge([s.library, s.transcripts]),
+  builder: (context, _) => s.library.captions && s.transcripts.available ? Captions(size: size, bottom: bottom) : const SizedBox.shrink(),
+);
+
+/// Captions on or off, for an episode with a transcript: periwinkle while
+/// they're on. 44 points, as everything over the picture.
+Widget _captionsButton(Services s, {required double size}) => ListenableBuilder(
+  listenable: Listenable.merge([s.library, s.transcripts]),
+  builder: (context, _) {
+    if (!s.transcripts.available) return const SizedBox.shrink();
+    final on = s.library.captions;
+    return Semantics(
+      toggled: on,
+      child: IconButton(
+        tooltip: on ? 'Hide captions (C)' : 'Show captions (C)',
+        onPressed: () => toggleCaptions(s),
+        constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+        style: IconButton.styleFrom(foregroundColor: on ? brand.accentLight : brand.snow, hoverColor: brand.inkTile),
+        icon: GlyphIcon(Glyphs.captions, size: size),
+      ),
+    );
+  },
+);
 
 /// On the picture: that it's on its way, or why there's none.
 final class WatchNotice extends StatelessWidget {
@@ -505,6 +542,12 @@ final class _FullscreenState extends State<_Fullscreen> with WidgetsBindingObser
   Timer? _resized;
   bool _entered = false;
 
+  /// The player and the picture, which say when the screen stays on.
+  late final Listenable _playback;
+
+  /// The screen is kept on (wakelock.dart).
+  bool _screenOn = false;
+
   _Pose _pose = _still;
 
   /// Where the finger holds the picture, less where the picture was then.
@@ -525,6 +568,9 @@ final class _FullscreenState extends State<_Fullscreen> with WidgetsBindingObser
       final to = _to;
       if (from != null && to != null) setState(() => _pose = _between(from, to, min(_settle.value, _cap)));
     });
+    final s = Services.of(context);
+    _playback = Listenable.merge([s.player, s.watch])..addListener(_keepScreen);
+    _keepScreen();
     _wake();
     // Not from here: the window resizes, and tells Flutter so, before the
     // call returns, and Flutter is building.
@@ -553,6 +599,26 @@ final class _FullscreenState extends State<_Fullscreen> with WidgetsBindingObser
     });
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) => _keepScreen();
+
+  /// The screen stays on while the picture plays here, in sight: not
+  /// paused, not on the Audio tab, not with the app hidden. Let go as the
+  /// app hides and asked for again as it comes back, so an Android activity
+  /// made meanwhile has it too.
+  void _keepScreen() {
+    if (!mounted) return;
+    final s = Services.of(context);
+    final inSight = switch (WidgetsBinding.instance.lifecycleState) {
+      AppLifecycleState.hidden || AppLifecycleState.paused || AppLifecycleState.detached => false,
+      _ => true,
+    };
+    final on = inSight && s.player.playing && s.watch.offered;
+    if (on == _screenOn) return;
+    _screenOn = on;
+    unawaited(keepScreenOn(on));
+  }
+
   /// A computer's window fills the screen. A phone or tablet only hides
   /// its bars: it stays as it's held, and turns as it's turned.
   Future<void> _enter() async {
@@ -570,6 +636,8 @@ final class _FullscreenState extends State<_Fullscreen> with WidgetsBindingObser
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _playback.removeListener(_keepScreen);
+    if (_screenOn) unawaited(keepScreenOn(false));
     _hide?.cancel();
     _resized?.cancel();
     _settle.dispose();
@@ -713,6 +781,7 @@ final class _FullscreenState extends State<_Fullscreen> with WidgetsBindingObser
       bindings: [
         (on: const SingleActivator(LogicalKeyboardKey.escape), run: _leave, typing: true),
         (on: const SingleActivator(LogicalKeyboardKey.keyF), run: _leave, typing: false),
+        (on: const SingleActivator(LogicalKeyboardKey.keyC), run: () => toggleCaptions(s), typing: false),
         (on: const SingleActivator(LogicalKeyboardKey.arrowLeft), run: () => unawaited(s.player.rewind()), typing: false),
         (on: const SingleActivator(LogicalKeyboardKey.arrowRight), run: () => unawaited(s.player.fastForward()), typing: false),
       ],
@@ -763,6 +832,7 @@ final class _FullscreenState extends State<_Fullscreen> with WidgetsBindingObser
                             ),
                           ),
                         ),
+                      if (!_swiping) _captions(s, size: _computer ? 26 : 19, bottom: _shown ? (_computer ? 150 : 120) : 40),
                       if (!_swiping) const WatchNotice(),
                       if (e != null)
                         AnimatedOpacity(
@@ -833,6 +903,7 @@ final class _FullscreenState extends State<_Fullscreen> with WidgetsBindingObser
                 inkIcon(skipIcon(settings.skipForward, forward: true), 'Forward ${settings.skipForward.inSeconds} seconds', player.fastForward, size: 30),
                 Expanded(
                   child: Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+                    _captionsButton(s, size: 24),
                     QualityButton(onOpen: (open) {
                       _menu = open;
                       _wake();
@@ -899,6 +970,7 @@ final class _FullscreenState extends State<_Fullscreen> with WidgetsBindingObser
                     child: Align(alignment: AlignmentDirectional.centerEnd, child: IntrinsicWidth(child: _choices(context, s, choosing))),
                   ),
                 Scrubber(player: player, actions: [
+                  _captionsButton(s, size: 24),
                   _flat(speedLabel(player.speed), 'Playback speed', _Choosing.speed),
                   if (watch.choices.length > 1)
                     _flat(watch.pinned == null ? 'Auto' : watch.rendition?.name ?? '${watch.pinned}p', 'Video quality', _Choosing.quality),

@@ -27,10 +27,12 @@ open class FlutterMethodChannel: NSObject {
 public protocol FlutterSceneLifeCycleDelegate: AnyObject {
   func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions?) -> Bool
   func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) -> Bool
+  func scene(_ scene: UIScene, continue userActivity: NSUserActivity) -> Bool
 }
 extension FlutterSceneLifeCycleDelegate {
   public func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions?) -> Bool { false }
   public func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) -> Bool { false }
+  public func scene(_ scene: UIScene, continue userActivity: NSUserActivity) -> Bool { false }
 }
 
 public protocol FlutterPluginRegistrar: AnyObject {

@@ -7,6 +7,7 @@
 import 'dart:async';
 
 import 'package:cancellation_token/cancellation_token.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
 
 import 'library.dart';
@@ -26,11 +27,14 @@ import 'youtube_results.dart' show addVideoMenu;
 final _log = Logger('video');
 
 final class VideoSleeve extends StatefulWidget {
-  const VideoSleeve({super.key, required this.show, this.said});
+  const VideoSleeve({super.key, required this.show, this.said, this.startAt});
   final Podcast show;
 
   /// What YouTube has just said of it, if it was asked.
   final VideoPage? said;
+
+  /// Optional start timestamp (`?t=`) from a shared link.
+  final Duration? startAt;
 
   @override
   State<VideoSleeve> createState() => _VideoSleeveState();
@@ -40,11 +44,23 @@ final class _VideoSleeveState extends State<VideoSleeve> {
   final _life = CancellationToken();
   late VideoPage? _said = widget.said;
   bool _asking = false;
+  bool _jumped = false;
 
   @override
   void initState() {
     super.initState();
     if (_said == null) unawaited(_ask());
+    if (widget.startAt case final at? when at > Duration.zero) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || _jumped) return;
+        _jumped = true;
+        final s = Services.of(context);
+        final e = s.library.episodes(widget.show.id).firstOrNull;
+        if (e != null && e.live == null) {
+          unawaited(s.player.playEpisode(e, startAt: at));
+        }
+      });
+    }
   }
 
   Future<void> _ask() async {
@@ -123,7 +139,7 @@ final class _VideoSleeveState extends State<VideoSleeve> {
             icon: Glyphs.share,
             tooltip: 'Share',
             size: 21,
-            onPressed: () => unawaited(shareLink(context, link.url, title: show.title)),
+            onPressed: () => unawaited(shareLink(context, shareUrl(youtubeAddress(link)), title: show.title)),
           ),
         ),
         glassMore([
@@ -135,6 +151,7 @@ final class _VideoSleeveState extends State<VideoSleeve> {
         ]),
       ],
       children: [
+        if (kIsWeb) const WebAppInstallNudge(),
         if (notes.isNotEmpty)
           ConstrainedBox(constraints: const BoxConstraints(maxWidth: 680), child: ShowNotes(html: notes, episode: plays ? e : null, onInk: true))
         else if (_asking)

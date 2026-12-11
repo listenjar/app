@@ -37,6 +37,10 @@ class FlutterWindow : public Win32Window {
 
   // In-app updates (updates.h), for lib/updates.dart.
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> updates_;
+
+  // Keeps the display on while a video plays full screen, for
+  // lib/wakelock.dart.
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> wakelock_;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

@@ -67,6 +67,7 @@ final class ParsedEpisode {
     required this.season,
     required this.number,
     this.alternates = const [],
+    this.transcripts = const [],
   });
   final String guid;
   final String title;
@@ -85,7 +86,27 @@ final class ParsedEpisode {
 
   /// What else the feed has it as (`podcast:alternateEnclosure`).
   final List<Enclosure> alternates;
+
+  /// Its transcripts (`podcast:transcript`).
+  final List<TranscriptLink> transcripts;
 }
+
+/// A transcript a feed has of an episode (`podcast:transcript`): at [url],
+/// of the MIME [type], in [language], `captions` for [rel] when it's timed
+/// for subtitles.
+typedef TranscriptLink = ({String url, String? type, String? language, String? rel});
+
+Map<String, Object?> transcriptLinkJson(TranscriptLink t) => {'url': t.url, 'type': ?t.type, 'language': ?t.language, 'rel': ?t.rel};
+
+TranscriptLink? transcriptLinkFromJson(Object? json) => switch (json) {
+  {'url': final String url} => (
+    url: url,
+    type: json['type'] as String?,
+    language: json['language'] as String?,
+    rel: json['rel'] as String?,
+  ),
+  _ => null,
+};
 
 /// A file, or a stream in parts (HLS), a feed has of an episode.
 final class Enclosure {
@@ -290,6 +311,7 @@ ParsedFeed _rss(XmlElement root) {
       season: int.tryParse(_text(_child(item, 'season')) ?? ''),
       number: int.tryParse(_text(_child(item, 'episode')) ?? ''),
       alternates: _alternates(item, url),
+      transcripts: _transcripts(item),
     ));
   }
   return ParsedFeed(
@@ -381,6 +403,22 @@ String? _itunesImage(XmlElement parent) {
     }
   }
   return null;
+}
+
+/// The item's `podcast:transcript`s, each URL once.
+List<TranscriptLink> _transcripts(XmlElement item) {
+  final seen = <String>{};
+  return [
+    for (final e in item.childElements)
+      if (e.localName == 'transcript')
+        if (e.getAttribute('url')?.trim() case final url? when url.isNotEmpty && seen.add(url))
+          (
+            url: url,
+            type: e.getAttribute('type')?.trim(),
+            language: e.getAttribute('language')?.trim(),
+            rel: e.getAttribute('rel')?.trim(),
+          ),
+  ];
 }
 
 /// The item's other formats that play here, besides [main]. Those only a

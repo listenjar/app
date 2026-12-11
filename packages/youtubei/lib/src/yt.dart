@@ -91,6 +91,10 @@ final class VideoInfo {
       },
       page = [for (final p in list(m['page'])) IPlayerResponse._(map(p))],
       player_overlays = YTNodes.YTNode.fromJson(m['player_overlays']) as YTNodes.PlayerOverlay?,
+      captions = switch (mapOrNull(m['captions'])) {
+        final c? => PlayerCaptionsTracklist._(c),
+        null => null,
+      },
       cpn = string(m['cpn']) ?? '';
 
   @internal
@@ -107,6 +111,43 @@ final class VideoInfo {
 
   /// The client playback nonce this info's streams are requested with.
   final String cpn;
+
+  /// The player response's captions: its tracks, and what YouTube translates
+  /// them to.
+  final PlayerCaptionsTracklist? captions;
+}
+
+/// `PlayerCaptionsTracklist` (src/parser/classes/PlayerCaptionsTracklist.ts).
+final class PlayerCaptionsTracklist {
+  PlayerCaptionsTracklist._(Json m)
+    : caption_tracks = [for (final t in list(m['caption_tracks'])) CaptionTrackData._(map(t))],
+      translation_languages = [
+        for (final l in list(m['translation_languages']))
+          (language_code: string(map(l)['language_code']) ?? '', language_name: Text.fromJson(map(l)['language_name'])?.text ?? ''),
+      ];
+  final List<CaptionTrackData> caption_tracks;
+  final List<({String language_code, String language_name})> translation_languages;
+}
+
+/// `CaptionTrackData`: one track of captions, at [base_url] (YouTube's links
+/// expire, as its streams' do).
+final class CaptionTrackData {
+  CaptionTrackData._(Json m)
+    : base_url = string(m['base_url']) ?? '',
+      name = Text.fromJson(m['name'])?.text ?? '',
+      vss_id = string(m['vss_id']) ?? '',
+      language_code = string(m['language_code']) ?? '',
+      kind = string(m['kind']),
+      is_translatable = boolean(m['is_translatable']) ?? false;
+  final String base_url;
+  final String name;
+  final String vss_id;
+  final String language_code;
+
+  /// `asr` for YouTube's speech recognition, `frc` forced; null for the
+  /// creator's own.
+  final String? kind;
+  final bool is_translatable;
 }
 
 final class Search {

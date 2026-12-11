@@ -210,6 +210,10 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
 
   bool get playing => _sound.playing;
   double get speed => _sound.speed;
+
+  /// Silences what plays, whatever the volume: for whoever tests the app
+  /// (`ext.listenjar.control`'s `mute`).
+  Future<void> setMuted(bool muted) => _sound.setMuted(muted);
   Duration get position => _sound.position;
   Duration? get duration => _sound.duration ?? _current?.duration;
   Stream<Duration> get positionStream => _sound.positionStream;
@@ -485,13 +489,15 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
     },
   );
 
-  /// Plays [episode] from where the listener stopped in it, or from the
-  /// start if they finished it. Started on its show's page, listed
+  /// Plays [episode] from [startAt] if given, else where the listener stopped
+  /// in it (or the start if finished). Started on its show's page, listed
   /// [oldestFirst] or not, it plays on into the show's next ([following]).
-  Future<void> playEpisode(PodcastEpisode episode, {bool start = true, bool? oldestFirst}) async {
+  Future<void> playEpisode(PodcastEpisode episode, {bool start = true, bool? oldestFirst, Duration? startAt}) async {
+    final target = startAt != null && startAt > Duration.zero ? startAt : null;
     // Loaded or loading already: one load, one playback.
     if (_current?.id == episode.id && (_prepared || _preparing != null)) {
       if (oldestFirst != null) _showOrder = oldestFirst;
+      if (target != null) await seek(target);
       if (start) await play();
       return;
     }
@@ -505,6 +511,7 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
       _library.dequeue(here.id);
       mediaItem.add(_item(here));
       notifyListeners();
+      if (target != null) await seek(target);
       if (start) await play();
       return;
     }
@@ -513,7 +520,7 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
     _showOrder = oldestFirst;
     _current = here;
     _prepared = false;
-    _resumeAt = null;
+    _resumeAt = target;
     _failures = 0;
     _error = null;
     _chapters = const [];

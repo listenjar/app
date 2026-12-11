@@ -15,6 +15,9 @@ import UIKit
     if let registrar = engine.registrar(forPlugin: "LinkScenes") {
       LinkScenes.register(with: registrar)
     }
+    if let registrar = engine.registrar(forPlugin: "Wakelock") {
+      Wakelock.register(with: registrar)
+    }
     return engine
   }()
 
@@ -22,6 +25,20 @@ import UIKit
   static func viewController() -> FlutterViewController {
     engine.viewController = nil
     return FlutterViewController(engine: engine, nibName: nil, bundle: nil)
+  }
+}
+
+/// Keeps the screen on while a video plays full screen, for
+/// lib/wakelock.dart: the idle timer is off meanwhile. On the main thread, as
+/// every method call is.
+enum Wakelock {
+  static func register(with registrar: FlutterPluginRegistrar) {
+    FlutterMethodChannel(name: "listenjar/wakelock", binaryMessenger: registrar.messenger())
+      .setMethodCallHandler { call, result in
+        guard call.method == "keep" else { return result(FlutterMethodNotImplemented) }
+        UIApplication.shared.isIdleTimerDisabled = call.arguments as? Bool ?? false
+        result(nil)
+      }
   }
 }
 
@@ -37,11 +54,12 @@ final class LinkScenes: NSObject, FlutterPlugin, FlutterSceneLifeCycleDelegate {
     registrar.addSceneDelegate(shared)
   }
 
-  // A link that launched the app.
+  // A link or Universal Link that launched the app.
   func scene(
     _ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions?
   ) -> Bool {
     connectionOptions?.urlContexts.filter { Self.forDart($0.url) }.forEach { SharedLinks.add($0.url.absoluteString) }
+    connectionOptions?.userActivities.compactMap(Self.universalLink).forEach { SharedLinks.add($0.absoluteString) }
     return false
   }
 
@@ -50,6 +68,18 @@ final class LinkScenes: NSObject, FlutterPlugin, FlutterSceneLifeCycleDelegate {
     let links = URLContexts.filter { Self.forDart($0.url) }
     links.forEach { SharedLinks.add($0.url.absoluteString) }
     return !links.isEmpty
+  }
+
+  // A Universal Link (https://listenjar.com/podcasts/…) while it runs.
+  func scene(_ scene: UIScene, continue userActivity: NSUserActivity) -> Bool {
+    guard let url = Self.universalLink(userActivity) else { return false }
+    SharedLinks.add(url.absoluteString)
+    return true
+  }
+
+  private static func universalLink(_ activity: NSUserActivity) -> URL? {
+    guard activity.activityType == NSUserActivityTypeBrowsingWeb, let url = activity.webpageURL else { return nil }
+    return url
   }
 
   /// Every link of the scheme but sign-in's: lib/shared_links.dart opens what

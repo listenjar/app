@@ -6,19 +6,21 @@
 import 'dart:async';
 import 'dart:io' hide Platform;
 
+import 'package:cancellation_token/cancellation_token.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart' show RenderObject, RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html;
 import 'package:material_ui/material_ui.dart';
-import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'account.dart';
 import 'addresses.dart' show sharedEpisodeAddress;
 import 'analytics.dart';
 import 'backend_sync.dart';
+import 'card_share_native.dart' if (dart.library.js_interop) 'card_share_web.dart';
 import 'config.dart';
 import 'directory.dart';
 import 'downloads.dart';
@@ -31,13 +33,13 @@ import 'links.dart';
 import 'marks.dart';
 import 'menu.dart';
 import 'net_image.dart';
-import 'os.dart';
 import 'player.dart';
 import 'settings_page.dart' show SettingsPane;
 import 'shared_links.dart' show openChannelOf, openWebLink;
 import 'podcasts.dart';
 import 'stored_audio.dart';
 import 'theme.dart' as brand;
+import 'transcripts.dart';
 import 'watch.dart';
 import 'youtube.dart';
 
@@ -57,6 +59,7 @@ final class Services extends InheritedWidget {
     required this.directory,
     required this.analytics,
     required this.stored,
+    required this.transcripts,
     required super.child,
   });
 
@@ -72,6 +75,7 @@ final class Services extends InheritedWidget {
   final PodcastDirectory directory;
   final Analytics analytics;
   final StoredAudioLookup stored;
+  final Transcripts transcripts;
 
   static Services of(BuildContext context) => context.getInheritedWidgetOfExactType<Services>()!;
 
@@ -91,7 +95,7 @@ final class Navigation {
   final episode = ValueNotifier<int?>(null);
 
   void openShow(int podcastId) => target?.openShow(podcastId);
-  void openYouTube(YouTubeLink link) => target?.openYouTube(link);
+  void openYouTube(YouTubeLink link, {Duration? startAt}) => target?.openYouTube(link, startAt: startAt);
   void openNowPlaying() => target?.openNowPlaying();
   void openSearch({String? query, bool? youtube}) =>
     target?.openSearch(query: query, youtube: youtube);
@@ -108,7 +112,7 @@ abstract interface class NavigationTarget {
   void openShow(int podcastId);
 
   /// A YouTube playlist or channel, followed or to look at.
-  void openYouTube(YouTubeLink link);
+  void openYouTube(YouTubeLink link, {Duration? startAt});
   void openNowPlaying();
 
   /// Search, asking [query] if so, of YouTube or the podcast directory as
@@ -529,9 +533,22 @@ List<Widget> episodeActions(BuildContext context, PodcastEpisode e, {bool showLi
         onPressed: () => Navigation.of(context).openShow(e.podcastId),
       ),
     if (hasChannel(e, show)) MenuEntry('Go to channel', icon: Glyphs.podcast, onPressed: () => unawaited(openChannelOf(context, e))),
-    if (sharedEpisodeAddress(context, e, show) case final address?)
-      MenuEntry('Copy link', icon: Glyphs.link, onPressed: () => unawaited(copyText(context, appUrl(address), 'Link copied.'))),
-    if (episodeUrl(e) case final url?) MenuEntry('Share…', icon: Glyphs.share, onPressed: () => unawaited(shareLink(context, url, title: e.title))),
+    if (sharedEpisodeAddress(context, e, show) case final address?) ...[
+      MenuEntry('Share…', icon: Glyphs.share, onPressed: () => unawaited(shareLink(context, shareUrl(address), title: e.title))),
+      if (_episodePosition(s, e) case final pos? when pos.inSeconds >= 5)
+        if (sharedEpisodeAddress(context, e, show, startAt: pos) case final atAddress?)
+          MenuEntry(
+            'Share from ${formatClock(pos)}',
+            icon: Glyphs.clock,
+            onPressed: () => unawaited(shareLink(context, shareUrl(atAddress), title: e.title)),
+          ),
+      MenuEntry('Copy link', icon: Glyphs.link, onPressed: () => unawaited(copyText(context, shareUrl(address), 'Link copied.'))),
+      MenuEntry('Share Story card (9:16)', icon: Glyphs.image, onPressed: () => unawaited(shareCard(context, _cardAddressFor(s, context, e, show) ?? address, format: 'story', title: e.title))),
+      MenuEntry('Share Square card (1:1)', icon: Glyphs.image, onPressed: () => unawaited(shareCard(context, _cardAddressFor(s, context, e, show) ?? address, format: 'square', title: e.title))),
+    ] else if (episodeUrl(e) case final url?)
+      MenuEntry('Share…', icon: Glyphs.share, onPressed: () => unawaited(shareLink(context, url, title: e.title))),
+    if (e.videoId case final video?)
+      MenuEntry('Copy YouTube link', icon: Glyphs.link, onPressed: () => unawaited(copyText(context, youTubeVideoUrl(video), 'YouTube link copied.'))),
     if (e.link case final link? when Uri.tryParse(link)?.hasScheme ?? false)
       MenuEntry(
         e.videoId == null ? 'Open episode page' : 'Open on YouTube',
@@ -576,6 +593,121 @@ List<Widget> _downloadActions(BuildContext context, PodcastEpisode e) {
   };
 }
 
+/// Formats [d] as `M:SS` or `H:MM:SS` for timestamp share labels.
+String formatClock(Duration d) {
+  final total = d.inSeconds.clamp(0, 1 << 30);
+  final h = total ~/ 3600;
+  final m = (total % 3600) ~/ 60;
+  final s = (total % 60).toString().padLeft(2, '0');
+  return h > 0 ? '$h:${m.toString().padLeft(2, '0')}:$s' : '$m:$s';
+}
+
+Duration? _episodePosition(Services s, PodcastEpisode e) {
+  final pos = s.player.holds(e) ? s.player.position : e.position;
+  return pos > Duration.zero ? pos : null;
+}
+
+String? _cardAddressFor(Services s, BuildContext context, PodcastEpisode e, Podcast? show) {
+  final pos = _episodePosition(s, e);
+  final at = pos != null && pos.inSeconds >= 5 ? pos : null;
+  return sharedEpisodeAddress(context, e, show, startAt: at);
+}
+
+/// Fetches a Satori visual card (`story` 9:16 or `square` 1:1) from
+/// listenjar.com and hands it to the platform share sheet (or downloads it on
+/// web/Linux).
+Future<void> shareCard(
+  BuildContext context,
+  String address, {
+  required String format,
+  required String title,
+}) async {
+  final uri = cardImageUrl(address, format: format);
+  if (uri == null) return;
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  messenger
+    ?..hideCurrentSnackBar()
+    ..showSnackBar(
+      const SnackBar(
+        content: Text('Preparing card…'),
+        duration: Duration(seconds: 15),
+      ),
+    );
+  final token = TimeoutCancellationToken(const Duration(seconds: 15));
+  try {
+    final note = await shareCardBytes(
+      context,
+      uri,
+      filename: 'listenjar-$format.png',
+      title: title,
+      token: token,
+    );
+    if (messenger != null && messenger.mounted) {
+      messenger.hideCurrentSnackBar();
+      if (note != null) {
+        messenger.showSnackBar(SnackBar(content: Text(note)));
+      }
+    }
+  } catch (_) {
+    if (messenger != null && messenger.mounted) {
+      messenger.hideCurrentSnackBar();
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Couldn’t prepare the share card. Try again.')),
+      );
+    }
+  } finally {
+    token.cancel();
+  }
+}
+
+/// Subtle, dismissible banner shown only in the browser app (`app.listenjar.com`)
+/// to nudge shared-link visitors toward the native app for background play and
+/// offline downloads.
+final class WebAppInstallNudge extends StatefulWidget {
+  const WebAppInstallNudge({super.key});
+  static bool _dismissed = false;
+
+  @override
+  State<WebAppInstallNudge> createState() => _WebAppInstallNudgeState();
+}
+
+final class _WebAppInstallNudgeState extends State<WebAppInstallNudge> {
+  @override
+  Widget build(BuildContext context) {
+    if (!kIsWeb || WebAppInstallNudge._dismissed) return const SizedBox.shrink();
+    final text = Theme.of(context).textTheme;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.fromLTRB(14, 8, 6, 8),
+      decoration: BoxDecoration(color: brand.inkTile, borderRadius: BorderRadius.circular(12)),
+      child: Row(children: [
+        const GlyphIcon(Glyphs.download, size: 17, color: brand.accentLight),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Text(
+            'Get the Listenjar app for screen-off playback and offline downloads.',
+            style: text.bodySmall!.copyWith(color: brand.snow),
+          ),
+        ),
+        const SizedBox(width: 8),
+        TextButton(
+          style: brand.button(brand.Tone.quietOnInk, brand.ButtonSize.sm),
+          onPressed: () => unawaited(launchUrl(
+            Uri.parse('${currentConfig().web.origin}/download'),
+            mode: LaunchMode.externalApplication,
+          )),
+          child: const Text('Get the app'),
+        ),
+        IconButton(
+          tooltip: 'Dismiss',
+          onPressed: () => setState(() => WebAppInstallNudge._dismissed = true),
+          icon: const GlyphIcon(Glyphs.close, size: 16, color: brand.snowSoft),
+        ),
+      ]),
+    );
+  }
+}
+
 /// The page that stands for [e] when it's shared: a YouTube video's watch
 /// page, or the episode's own page; null when it has neither.
 String? episodeUrl(PodcastEpisode e) => switch (e) {
@@ -584,22 +716,12 @@ String? episodeUrl(PodcastEpisode e) => switch (e) {
   _ => null,
 };
 
-/// Hands [url] to the system share sheet: iOS and Android's sheet, the
-/// macOS sharing picker, Windows' Share. iPad and Mac anchor it on
-/// [context]'s widget. Linux has no share sheet, so the link is copied.
+/// Hands [url] to the platform share sheet (native share sheet on iOS,
+/// Android, macOS, Windows, and Web Share–capable browsers; copies the link
+/// with confirmation on Linux and desktop browsers without Web Share).
 Future<void> shareLink(BuildContext context, String url, {String? title}) async {
-  if (Platform.isLinux) {
-    await Clipboard.setData(ClipboardData(text: url));
-    if (context.mounted) tell(context, 'Link copied.');
-    return;
-  }
-  final box = context.findRenderObject() as RenderBox?;
-  await SharePlus.instance.share(ShareParams(
-    uri: Uri.parse(url),
-    title: title,
-    subject: title,
-    sharePositionOrigin: box == null || !box.hasSize ? null : box.localToGlobal(Offset.zero) & box.size,
-  ));
+  final note = await sharePlatformLink(context, url, title: title);
+  if (note != null && context.mounted) tell(context, note);
 }
 
 final class EpisodeMenu extends StatelessWidget {

@@ -68,6 +68,23 @@ bool FlutterWindow::OnCreate() {
     }
     result->Success(flutter::EncodableValue(state));
   });
+  // lib/wakelock.dart: the display stays on while a video plays full screen.
+  // The state is this thread's, the platform thread's, which every method
+  // call comes on and which lasts as long as the app.
+  wakelock_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+      flutter_controller_->engine()->messenger(), "listenjar/wakelock",
+      &flutter::StandardMethodCodec::GetInstance());
+  wakelock_->SetMethodCallHandler([](const auto& call, auto result) {
+    if (call.method_name() != "keep") {
+      result->NotImplemented();
+      return;
+    }
+    const auto* on = std::get_if<bool>(call.arguments());
+    SetThreadExecutionState(on != nullptr && *on
+                                ? ES_CONTINUOUS | ES_DISPLAY_REQUIRED
+                                : ES_CONTINUOUS);
+    result->Success();
+  });
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
@@ -86,6 +103,9 @@ void FlutterWindow::OnDestroy() {
   StopUpdates();
   updates_ = nullptr;
   links_ = nullptr;
+  // Dart, which would let the display sleep again, goes with the window.
+  wakelock_ = nullptr;
+  SetThreadExecutionState(ES_CONTINUOUS);
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }

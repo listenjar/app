@@ -193,21 +193,23 @@ final class SectionAddress extends AppAddress {
 }
 
 /// A YouTube video, playlist or channel, on a tab of the channel's page if
-/// the link says.
+/// the link says, and an optional start timestamp (`?t=<seconds>`).
 final class YouTubeAddress extends AppAddress {
-  const YouTubeAddress(this.link);
+  const YouTubeAddress(this.link, {this.startAt});
   final YouTubeLink link;
+  final Duration? startAt;
 }
 
-/// A podcast by its [feed], at its [episode] if one, by guid; a feed
-/// Listenjar hosts says its id too.
+/// A podcast by its [feed], at its [episode] if one, by guid, and an optional
+/// start timestamp (`?t=<seconds>`); a feed Listenjar hosts says its id too.
 final class PodcastAddress extends AppAddress {
-  const PodcastAddress(this.feed, {this.hostedId, this.episode});
+  const PodcastAddress(this.feed, {this.hostedId, this.episode, this.startAt});
   final Uri feed;
 
   /// The Listenjar feed it is, for a listener's own podcast.
   final String? hostedId;
   final String? episode;
+  final Duration? startAt;
 }
 
 /// Where the app is in a browser: the page's own origin when it is the one
@@ -215,34 +217,93 @@ final class PodcastAddress extends AppAddress {
 /// app.listenjar.com from the installed apps.
 String get _appOrigin => kIsWeb ? Uri.base.origin : 'https://$appHost';
 
-/// The link to [path], an address in the app, for anyone to open.
+/// The link to [path], an address in the web app.
 String appUrl(String path) => '$_appOrigin$path';
 
-/// [path] with `?episode=`[episode], if one.
-String _at(String path, String? episode) =>
-  episode == null ? path : '$path?${Uri(queryParameters: {'episode': episode}).query}';
+/// The public viral link to [path] on listenjar.com: what Share and Copy link
+/// produce, so social platforms render rich Satori cards, search engines index
+/// it, and installed apps open it via Universal/App Links.
+String shareUrl(String path) => '${currentConfig().web.origin}$path';
+
+/// Builds the Satori card PNG URL on listenjar.com for [address] (`format`:
+/// `'og'`, `'square'`, or `'story'`).
+Uri? cardImageUrl(String address, {String format = 'story'}) {
+  final uri = Uri.tryParse(address);
+  if (uri == null) return null;
+  final parsed = parseAppAddress(uri);
+  final web = currentConfig().web;
+  final base = web.origin;
+  switch (parsed) {
+    case YouTubeAddress(:final link, :final startAt):
+      final params = <String, String>{
+        if (format != 'og') 'format': format,
+        if (startAt != null && startAt.inSeconds > 0) 't': '${startAt.inSeconds}',
+      };
+      final path = youtubeAddress(link);
+      return Uri.parse('$base$path/card.png').replace(queryParameters: params.isEmpty ? null : params);
+    case PodcastAddress(hostedId: _?, :final episode, :final startAt):
+      final params = <String, String>{
+        if (episode != null && episode.isNotEmpty) 'episode': episode,
+        if (startAt != null && startAt.inSeconds > 0) 't': '${startAt.inSeconds}',
+        if (format != 'og') 'format': format,
+      };
+      return Uri.parse('$base${uri.path}/card.png').replace(queryParameters: params.isEmpty ? null : params);
+    case PodcastAddress(:final feed, :final episode, :final startAt):
+      final params = <String, String>{
+        'feed': feed.toString(),
+        if (episode != null && episode.isNotEmpty) 'episode': episode,
+        if (startAt != null && startAt.inSeconds > 0) 't': '${startAt.inSeconds}',
+        if (format != 'og') 'format': format,
+      };
+      return Uri.parse('$base/podcasts/feed-card.png').replace(queryParameters: params);
+    case SectionAddress() || null:
+      return null;
+  }
+}
+
+/// [path] with `?episode=`[episode] and/or `?t=`[startAt], if present.
+String _at(String path, {String? episode, Duration? startAt}) {
+  final params = <String, String>{
+    if (episode != null && episode.isNotEmpty) 'episode': episode,
+    if (startAt != null && startAt.inSeconds > 0) 't': '${startAt.inSeconds}',
+  };
+  return params.isEmpty ? path : '$path?${Uri(queryParameters: params).query}';
+}
 
 /// The address of the YouTube video, playlist or channel [link], on its tab
-/// if it leads to one.
-String youtubeAddress(YouTubeLink link) => [
-  '/podcasts/youtube/${link.kind.name}/${Uri.encodeComponent(link.id)}',
-  if (link.tab case final tab?) '/${tab.slug}',
-].join();
+/// if it leads to one, and optional [startAt] timestamp.
+String youtubeAddress(YouTubeLink link, {Duration? startAt}) => _at(
+  [
+    '/podcasts/youtube/${link.kind.name}/${Uri.encodeComponent(link.id)}',
+    if (link.tab case final tab?) '/${tab.slug}',
+  ].join(),
+  startAt: startAt,
+);
 
 /// The address of the podcast whose feed is at [feedUrl], at its [episode]
-/// if one: the feed's own address after `https://`, so it reads as what it is.
-String feedAddress(String feedUrl, {String? episode}) {
+/// and [startAt] if given: the feed's own address after `https://`.
+String feedAddress(String feedUrl, {String? episode, Duration? startAt}) {
   final feed = feedUrl.trim();
   final secure = !feed.toLowerCase().startsWith('http://');
   final rest = feed.replaceFirst(RegExp(r'^https?://', caseSensitive: false), '');
-  return _at(Uri(pathSegments: ['podcasts', 'feed', if (!secure) 'http:', ...rest.split('/')]).toString().replaceFirst(RegExp('^(?!/)'), '/'), episode);
+  return _at(
+    Uri(pathSegments: ['podcasts', 'feed', if (!secure) 'http:', ...rest.split('/')]).toString().replaceFirst(RegExp('^(?!/)'), '/'),
+    episode: episode,
+    startAt: startAt,
+  );
 }
 
 /// The address of the podcast Listenjar hosts as feed [id], called [title],
-/// at its [episode] if one: listenjar.com's for its page.
-String hostedAddress(String id, String title, {String? episode}) {
+/// at its [episode] and [startAt] if given: listenjar.com's for its page.
+String hostedAddress(String id, String title, {String? episode, Duration? startAt}) {
   final slug = slugify(title);
-  return _at('/podcasts/${slug.isEmpty ? id : '$slug-$id'}', episode);
+  return _at('/podcasts/${slug.isEmpty ? id : '$slug-$id'}', episode: episode, startAt: startAt);
+}
+
+Duration? _parseTimestamp(String? raw) {
+  if (raw == null || !RegExp(r'^\d+$').hasMatch(raw)) return null;
+  final seconds = int.tryParse(raw);
+  return seconds != null && seconds > 0 ? Duration(seconds: seconds) : null;
 }
 
 /// What the app's address [url] names, its path and query read: null for
@@ -253,6 +314,7 @@ AppAddress? parseAppAddress(Uri url) {
     final guid? when guid.isNotEmpty => guid,
     _ => null,
   };
+  final startAt = _parseTimestamp(url.queryParameters['t']);
   if (parts.isEmpty) return const SectionAddress('/');
   if (parts.first != 'podcasts') {
     return switch (parts) {
@@ -269,17 +331,17 @@ AppAddress? parseAppAddress(Uri url) {
       'channel' => 'https://www.youtube.com/channel/$id/${tab.firstOrNull ?? ''}',
       _ => '',
     })) {
-      final link? => YouTubeAddress(link),
+      final link? => YouTubeAddress(link, startAt: startAt),
       null => null,
     },
     ['feed', final first, ...final rest] => switch (Uri.tryParse(
       first == 'http:' ? 'http://${rest.join('/')}' : 'https://${[first, ...rest].join('/')}',
     )) {
-      final feed? when feed.host.isNotEmpty => PodcastAddress(feed, episode: episode),
+      final feed? when feed.host.isNotEmpty => PodcastAddress(feed, episode: episode, startAt: startAt),
       _ => null,
     },
     [final segment] => switch (_hostedId.firstMatch(segment)?.group(1)) {
-      final id? => PodcastAddress(hostedFeed(id), hostedId: id, episode: episode),
+      final id? => PodcastAddress(hostedFeed(id), hostedId: id, episode: episode, startAt: startAt),
       null => null,
     },
     _ => null,
@@ -290,10 +352,9 @@ AppAddress? parseAppAddress(Uri url) {
 /// `<id>`: 12 of Crockford's base32 (apps/web's podcastUrl.ts).
 final _hostedId = RegExp(r'^(?:[a-z0-9-]*-)?([0-9abcdefghjkmnpqrstvwxyz]{12})$');
 
-/// The app's address in [input]: a link to app.listenjar.com (in a browser,
-/// to the page's own origin too), or the same path at the installed apps'
-/// scheme, `listenjar://podcasts/youtube/video/…`; null for any other link,
-/// `listenjar://open?url=…` and the sign-in one among them.
+/// The app's address in [input]: a link to listenjar.com/podcasts/…,
+/// app.listenjar.com (in a browser, the page's own origin too), or the same
+/// path at the installed apps' scheme, `listenjar://podcasts/youtube/video/…`.
 AppAddress? parseAppLink(String input) {
   final text = input.trim();
   if (Uri.tryParse(text) case final link? when link.scheme == appScheme) {
@@ -303,7 +364,14 @@ AppAddress? parseAppLink(String input) {
     ));
   }
   final url = Uri.tryParse(RegExp(r'^https?://', caseSensitive: false).hasMatch(text) ? text : 'https://$text');
-  if (url == null || url.host.isEmpty || url.host.toLowerCase() != appHost && url.origin != _appOrigin) return null;
+  if (url == null || url.host.isEmpty) return null;
+  final host = url.host.toLowerCase();
+  final isWebOrigin = host == 'listenjar.com' || host == 'www.listenjar.com' || url.origin == currentConfig().web.origin;
+  if (isWebOrigin) {
+    final parsed = parseAppAddress(url);
+    return parsed is SectionAddress ? null : parsed;
+  }
+  if (host != appHost && url.origin != _appOrigin) return null;
   return parseAppAddress(url);
 }
 

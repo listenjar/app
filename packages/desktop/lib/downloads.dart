@@ -65,6 +65,10 @@ final class Downloads {
   final _http = HttpClient()..connectionTimeout = const Duration(seconds: 30);
   final _life = CancellationToken();
 
+  /// Told of each episode once all of it is downloaded: its transcript
+  /// comes to stay with it. Set where that's known.
+  void Function(PodcastEpisode episode) downloaded = (_) {};
+
   /// YouTube downloads in flight, by episode.
   final _youtubeRunning = <int, CancellationToken>{};
   transfer.Journal? _journal;
@@ -149,8 +153,10 @@ final class Downloads {
     if (episode == null) return;
     final picture = episode.downloadVideo && episode.videoPath == null && episode.videoDownloads;
     if (episode.downloaded && !picture) {
+      final was = episode.downloadState;
       _library.setDownload(id, DownloadState.done, progress: 1);
       unawaited(tidyDownloads(_library, this));
+      if (was != DownloadState.done) downloaded(episode);
       return;
     }
     if (!episode.downloaded && episode.youtubeId != null) return _inApp(episode, _youtubeSound);

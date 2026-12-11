@@ -1,5 +1,6 @@
 import Cocoa
 import FlutterMacOS
+import IOKit.pwr_mgt
 import Sparkle
 import passkeys_darwin
 
@@ -127,6 +128,39 @@ final class SharedLinks {
     channel.invokeMethod("open", arguments: link) { [weak self] result in
       let missed = result is FlutterError || (result as? NSObject) === FlutterMethodNotImplemented
       if missed { self?.pending.append(link) }
+    }
+  }
+}
+
+/// Keeps the display on while a video plays full screen, for
+/// lib/wakelock.dart: a power assertion, which `pmset -g assertions` lists
+/// as "Playing video". One at most, however often Dart asks; the system
+/// lets it go as the app quits.
+final class Wakelock {
+  /// Made with the window (MainFlutterWindow.swift).
+  static var shared: Wakelock?
+
+  private var assertion: IOPMAssertionID?
+
+  init(messenger: FlutterBinaryMessenger) {
+    FlutterMethodChannel(name: "listenjar/wakelock", binaryMessenger: messenger)
+      .setMethodCallHandler { [weak self] call, result in
+        guard call.method == "keep", let self else { return result(FlutterMethodNotImplemented) }
+        self.keep(call.arguments as? Bool ?? false)
+        result(nil)
+      }
+  }
+
+  private func keep(_ on: Bool) {
+    if on, assertion == nil {
+      var id = IOPMAssertionID(0)
+      let made = IOPMAssertionCreateWithName(
+        kIOPMAssertPreventUserIdleDisplaySleep as CFString, IOPMAssertionLevel(kIOPMAssertionLevelOn),
+        "Playing video" as CFString, &id)
+      if made == kIOReturnSuccess { assertion = id }
+    } else if !on, let id = assertion {
+      IOPMAssertionRelease(id)
+      assertion = nil
     }
   }
 }

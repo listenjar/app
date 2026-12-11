@@ -72,6 +72,11 @@ class MainFlutterWindow: NSWindow {
     // In-app updates (AppDelegate.swift).
     Updates.shared = Updates(messenger: flutterViewController.engine.binaryMessenger)
 
+    // The display stays on while a video plays full screen (AppDelegate.swift).
+    Wakelock.shared = Wakelock(messenger: flutterViewController.engine.binaryMessenger)
+    // Apple Podcasts' transcripts (AppleTranscripts.swift).
+    AppleTranscripts.register(with: flutterViewController.engine.binaryMessenger)
+
     // lib/podcast_apps.dart: "paste the feed link" over another app's window.
     FlutterMethodChannel(name: "listenjar/toast", binaryMessenger: flutterViewController.engine.binaryMessenger)
       .setMethodCallHandler { [weak self] call, result in

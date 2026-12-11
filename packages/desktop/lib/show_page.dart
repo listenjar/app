@@ -21,6 +21,7 @@ import 'dart:async';
 
 import 'package:cancellation_token/cancellation_token.dart';
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -61,22 +62,22 @@ final _log = Logger('show');
 /// The page of the YouTube video, playlist or channel [link]: at once when
 /// the library has it, or search [found] enough of it. [owner] is the
 /// channel whose page lists a playlist.
-Widget youtubePage(BuildContext context, YouTubeLink link, {SearchResult? found, ({String id, String name})? owner}) {
+Widget youtubePage(BuildContext context, YouTubeLink link, {SearchResult? found, ({String id, String name})? owner, Duration? startAt}) {
   final to = pageOf(link);
   final show = Services.of(context).podcasts.openYouTubeNow(to, found: found, owner: owner);
-  return show == null ? ShowPage.youtube(link: to) : ShowPage(podcastId: show.id, tab: to.tab);
+  return show == null ? ShowPage.youtube(link: to, startAt: startAt) : ShowPage(podcastId: show.id, tab: to.tab, startAt: startAt);
 }
 
 final class ShowPage extends StatefulWidget {
-  const ShowPage({super.key, required int this.podcastId, this.tab}) : feedId = null, link = null;
+  const ShowPage({super.key, required int this.podcastId, this.tab, this.startAt}) : feedId = null, link = null;
 
   /// A Listenjar feed made on another device that isn't a show here yet:
   /// its page, which becomes the show's once it is (cloud_shows.dart).
-  const ShowPage.feed({super.key, required String this.feedId}) : podcastId = null, link = null, tab = null;
+  const ShowPage.feed({super.key, required String this.feedId}) : podcastId = null, link = null, tab = null, startAt = null;
 
   /// A YouTube link only YouTube knows what it is, a video's or a channel's
   /// by its @handle: its page, which becomes the show's once YouTube says.
-  ShowPage.youtube({super.key, required YouTubeLink this.link}) : podcastId = null, feedId = null, tab = link.tab;
+  ShowPage.youtube({super.key, required YouTubeLink this.link, this.startAt}) : podcastId = null, feedId = null, tab = link.tab;
 
   final int? podcastId;
   final String? feedId;
@@ -84,6 +85,9 @@ final class ShowPage extends StatefulWidget {
 
   /// The tab of a channel's page to open on.
   final ChannelTab? tab;
+
+  /// Optional start timestamp (`?t=`) for a shared video link.
+  final Duration? startAt;
 
   @override
   State<ShowPage> createState() => _ShowPageState();
@@ -277,7 +281,7 @@ final class _ShowPageState extends State<ShowPage> {
             const EmptyState(title: 'This show is gone', body: 'It was removed from your library.'),
           ]);
         }
-        if (show != null && show.isYouTube) return Shown(show: show.id, child: VideoSleeve(show: show, said: _video));
+        if (show != null && show.isYouTube) return Shown(show: show.id, child: VideoSleeve(show: show, said: _video, startAt: widget.startAt));
         final own = show?.isOwn ?? feed!.source == null;
         final searching = own && _youtube.query.isNotEmpty;
         final listing = _listingFor(show);
@@ -297,9 +301,9 @@ final class _ShowPageState extends State<ShowPage> {
           title: show?.title ?? feed!.title,
           info: _info(context, show, feed, own, listed: listing == null ? null : episodes),
           actions: [
-            // A podcast of the listener's own shares its public page, and
-            // nothing while it's private: its RSS address is theirs alone.
-            if ((own ? feed?.pageUrl : show?.link) case final link? when Uri.tryParse(link)?.hasScheme ?? false)
+            // Share the canonical listenjar.com podcast page (private custom
+            // podcasts stay unshareable until made public).
+            if ((own ? feed?.pageUrl : (show == null ? null : sharedShowAddress(context, show, tab: channel != null && tab != ChannelTab.videos ? tab : null)) == null ? null : shareUrl(sharedShowAddress(context, show!, tab: channel != null && tab != ChannelTab.videos ? tab : null)!)) case final link?)
               Builder(
                 builder: (context) => GlassIcon(
                   icon: Glyphs.share,
@@ -308,7 +312,7 @@ final class _ShowPageState extends State<ShowPage> {
                   onPressed: () => unawaited(shareLink(context, link, title: show?.title ?? feed!.title)),
                 ),
               ),
-            glassMore(_menu(context, show, feed, own)),
+            glassMore(_menu(context, show, feed, own, channel != null && tab != ChannelTab.videos ? tab : null)),
           ],
           rows: switch (tab) {
             ChannelTab.videos => _rows(context, show, own, episodes, listing),
@@ -332,6 +336,7 @@ final class _ShowPageState extends State<ShowPage> {
             onDone: _doneSearching,
           ),
           children: [
+            if (kIsWeb) const WebAppInstallNudge(),
             if (feed != null && feed.inCloud && s.feeds.storageFull) ...[const StorageFullNotice(), const SizedBox(height: 16)],
             if (show != null && s.podcasts.paused(show)) ...[
               _paused(context),
@@ -690,7 +695,7 @@ final class _ShowPageState extends State<ShowPage> {
         const SizedBox(height: 16),
         _CheckedLine(show: show),
       ],
-      if (own && feed != null && inCloud) ...[
+      if (own && feed != null) ...[
         const SizedBox(height: 10),
         _visibilityLine(context, feed),
       ],
@@ -728,13 +733,14 @@ final class _ShowPageState extends State<ShowPage> {
   }
 
   /// The show's more menu, in the glass cluster at the top right.
-  List<Widget> _menu(BuildContext context, Podcast? show, Feed? feed, bool own) {
+  List<Widget> _menu(BuildContext context, Podcast? show, Feed? feed, bool own, [ChannelTab? tab]) {
     final s = Services.of(context);
     final link = feed?.source?.url ?? show?.link;
     final youtube = switch (Uri.tryParse(link ?? '')?.host) {
       final host? => host == 'youtu.be' || host == 'youtube.com' || host.endsWith('.youtube.com'),
       null => false,
     };
+    final address = show == null ? null : sharedShowAddress(context, show, tab: tab);
     return [
       if (show != null && show.followed && show.kind == PodcastKind.rss) ...[
         MenuEntry(
@@ -750,7 +756,7 @@ final class _ShowPageState extends State<ShowPage> {
         }),
         const MenuDivider(),
       ],
-      if (own && feed != null && feed.inCloud) ...[
+      if (own && feed != null) ...[
         const MenuHeader('Page on listenjar.com'),
         MenuEntry(
           'Public',
@@ -775,16 +781,22 @@ final class _ShowPageState extends State<ShowPage> {
         MenuEntry('Add unplayed to Up Next', icon: Glyphs.queueAdd, onPressed: () {
           unawaited(queueEpisodes(context, s.library.episodes(show.id, filter: EpisodeFilter.unplayed, oldestFirst: true)));
         }),
-        if (show.kind == PodcastKind.rss && feed == null)
+        if (show.kind == PodcastKind.rss && feed == null && !show.feedUrl.startsWith('listenjar:public/'))
           MenuEntry('Copy feed link', icon: Glyphs.link, onPressed: () => unawaited(copyText(context, show.feedUrl, 'Feed link copied.'))),
       ],
-      // The app's own link to it, which opens for anyone (addresses.dart).
-      if (show == null ? null : sharedShowAddress(context, show) case final address?)
-        MenuEntry('Copy link', icon: Glyphs.link, onPressed: () => unawaited(copyText(context, appUrl(address), 'Link copied.'))),
-      if (link case final link? when !own && (Uri.tryParse(link)?.hasScheme ?? false))
+      // The canonical listenjar.com link and shareable visual cards.
+      if (address != null) ...[
+        MenuEntry('Copy link', icon: Glyphs.link, onPressed: () => unawaited(copyText(context, shareUrl(address), 'Link copied.'))),
+        MenuEntry('Share Story card (9:16)', icon: Glyphs.image, onPressed: () => unawaited(shareCard(context, address, format: 'story', title: show!.title))),
+        MenuEntry('Share Square card (1:1)', icon: Glyphs.image, onPressed: () => unawaited(shareCard(context, address, format: 'square', title: show!.title))),
+      ],
+      if (link case final link? when !own && (Uri.tryParse(link)?.hasScheme ?? false)) ...[
+        if (youtube || feed?.source != null || (show?.fromYouTube ?? false))
+          MenuEntry('Copy YouTube link', icon: Glyphs.link, onPressed: () => unawaited(copyText(context, link, 'YouTube link copied.'))),
         MenuEntry(youtube || feed?.source != null || (show?.fromYouTube ?? false) ? 'Open on YouTube' : 'Open website', icon: Glyphs.external, onPressed: () {
           unawaited(launchUrl(Uri.parse(link), mode: LaunchMode.externalApplication));
         }),
+      ],
       if (feed != null && feed.inCloud) ...[
         MenuEntry('Sync now', icon: Glyphs.sync, onPressed: s.feeds.loading ? null : s.feeds.syncNow),
         const MenuDivider(),

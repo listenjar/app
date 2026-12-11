@@ -333,7 +333,7 @@ Future<void> openApplePodcasts(BuildContext context, ApplePodcastsLink link, Uri
 /// looked at, as a link to its feed would open it.
 Future<void> openAppAddress(BuildContext context, AppAddress address) async {
   if (openAppAddressNow(context, address)) return;
-  final PodcastAddress(:feed, :episode) = address as PodcastAddress;
+  final PodcastAddress(:feed, :hostedId, :episode, :startAt) = address as PodcastAddress;
   final s = Services.of(context);
   final navigation = Navigation.of(context);
   final root = Navigator.of(context, rootNavigator: true);
@@ -341,11 +341,13 @@ Future<void> openAppAddress(BuildContext context, AppAddress address) async {
   await _guard(context, () async {
     tell(context, 'Opening it…');
     final token = CancellationToken().merge(TimeoutCancellationToken(const Duration(minutes: 1)));
-    final show = await s.podcasts.open(feed, token);
+    final show = hostedId != null
+      ? await s.podcasts.openHosted(hostedId, feed, token)
+      : await s.podcasts.open(feed, token);
     if (!root.mounted) return;
     ScaffoldMessenger.maybeOf(root.context)?.hideCurrentSnackBar();
     navigation.openShow(show.id);
-    openEpisodeOver(root, show, episode);
+    openEpisodeOver(root, show, episode, startAt: startAt);
   });
 }
 
@@ -360,37 +362,44 @@ bool openAppAddressNow(BuildContext context, AppAddress address) {
   switch (address) {
     case SectionAddress(:final path):
       navigation.openSection(path);
-    case YouTubeAddress(:final link):
-      navigation.openYouTube(link);
-    case PodcastAddress(:final hostedId?) when s.feeds.feeds.any((f) => f.id == hostedId):
+    case YouTubeAddress(:final link, :final startAt):
+      navigation.openYouTube(link, startAt: startAt);
+    case PodcastAddress(:final hostedId?, :final episode, :final startAt) when s.feeds.feeds.any((f) => f.id == hostedId):
       switch (s.library.ownByFeed(hostedId)) {
         case final show?:
           navigation.openShow(show.id);
-          openEpisodeOver(root, show, address.episode);
+          openEpisodeOver(root, show, episode, startAt: startAt);
         case null:
           navigation.openFeed(hostedId);
       }
-    case PodcastAddress(:final feed, :final episode):
-      final show = s.library.podcastByUrl(feed.toString());
+    case PodcastAddress(:final feed, :final hostedId, :final episode, :final startAt):
+      final show = s.library.podcastByUrl(feed.toString()) ??
+        (hostedId == null ? null : s.library.podcastByUrl('listenjar:public/$hostedId'));
       if (show == null) return false;
       navigation.openShow(show.id);
-      openEpisodeOver(root, show, episode);
+      openEpisodeOver(root, show, episode, startAt: startAt);
   }
   return true;
 }
 
 /// [show]'s episode [guid], if one, in its sheet over the show's page once
-/// that's pushed.
-void openEpisodeOver(NavigatorState root, Podcast show, String? guid) {
-  if (guid == null) return;
+/// that's pushed. If [startAt] is given, seeks/starts playback at that moment.
+void openEpisodeOver(NavigatorState root, Podcast show, String? guid, {Duration? startAt}) {
+  if (guid == null && startAt == null) return;
   WidgetsBinding.instance.addPostFrameCallback((_) {
     if (!root.mounted) return;
     final s = Services.of(root.context);
-    switch (s.library.episodes(show.id).where((e) => e.guid == guid).firstOrNull) {
-      case final episode?:
-        unawaited(showEpisode(root.context, episode));
-      case null:
-        tell(root.context, 'Couldn’t find that episode in “${show.title}”.');
+    final episodes = s.library.episodes(show.id);
+    final episode = guid != null
+      ? episodes.where((e) => e.guid == guid).firstOrNull
+      : episodes.firstOrNull;
+    if (episode != null) {
+      if (guid != null) unawaited(showEpisode(root.context, episode));
+      if (startAt != null && startAt > Duration.zero && episode.live == null) {
+        unawaited(s.player.playEpisode(episode, startAt: startAt));
+      }
+    } else if (guid != null) {
+      tell(root.context, 'Couldn’t find that episode in “${show.title}”.');
     }
   });
 }
@@ -530,21 +539,19 @@ List<OwnPodcast> ownPodcasts(BuildContext context) {
   ];
 }
 
-/// Makes a podcast of the listener's own, asking its name, offered as
-/// [name], and on a plan with the Cloud whether it goes there at once. On
-/// such a plan it is their Listenjar feed, on every device; on Local
-/// YouTube it stays on this one. Null when they cancel or it fails, which
-/// it says.
+/// Makes a custom podcast of the listener's own, asking its name (offered as
+/// [name]) and, on Cloud, whether it goes in their Cloud at once. Synced to
+/// Listenjar on all paid plans (Local YouTube stores metadata & artwork only,
+/// never audio in the media bucket). Null when cancelled or failed.
 Future<Podcast?> newOwnPodcast(BuildContext context, {String? name}) async {
   if (!await mayMakePodcast(context) || !context.mounted) return null;
   final s = Services.of(context);
   final cloud = hasCloud(s.account.user);
   final asked = await askNewPodcast(context, name: name, cloud: cloud);
   if (asked == null || !context.mounted) return null;
-  if (!cloud) return s.library.createOwn(asked.title);
   Podcast? made;
   await _guard(context, () async {
-    final feed = await s.feeds.create(asked.title, inCloud: asked.inCloud);
+    final feed = await s.feeds.create(asked.title, inCloud: cloud && asked.inCloud);
     made = s.library.ownByFeed(feed.id) ?? s.library.createOwn(asked.title, cloudFeedId: feed.id);
   });
   return made;

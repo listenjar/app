@@ -2,8 +2,12 @@ package com.listenjar.desktop
 
 import android.content.Intent
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.core.view.WindowCompat
 import com.ryanheise.audioservice.AudioServiceActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+import java.lang.ref.WeakReference
 
 // AudioServiceActivity shares one Flutter engine with the playback service,
 // so the player keeps going when the activity goes away.
@@ -29,5 +33,24 @@ class MainActivity : AudioServiceActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         SharedLinks.add(intent)
+    }
+
+    // lib/wakelock.dart: the screen stays on while a video plays full screen,
+    // on this activity's window. The engine outlives the activity: the newest
+    // activity to show it answers, and Dart asks again as the app comes back
+    // to the front. On the main thread, as every method call is.
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        val activity = WeakReference(this)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "listenjar/wakelock").setMethodCallHandler { call, result ->
+            if (call.method != "keep") {
+                result.notImplemented()
+                return@setMethodCallHandler
+            }
+            val window = activity.get()?.window
+            val flag = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+            if (call.arguments == true) window?.addFlags(flag) else window?.clearFlags(flag)
+            result.success(null)
+        }
     }
 }

@@ -172,6 +172,8 @@ List<String> _keySources(Database db, int podcast) {
 
 String? _alternates(ParsedEpisode e) => e.alternates.isEmpty ? null : jsonEncode(e.alternates);
 
+String? _transcripts(ParsedEpisode e) => e.transcripts.isEmpty ? null : jsonEncode([for (final t in e.transcripts) transcriptLinkJson(t)]);
+
 /// An episode the listener made use of, which a listing leaves be.
 const _touched = '''
   (e.position_ms > 0 or e.played_at is not null or e.download_state != 'none'
@@ -252,15 +254,15 @@ extension LibraryRows on Library {
     // Of two the feed lists from one source, the first stays.
     final insert = _db.prepare('''
       insert into episodes (podcast_id, guid, title, description, published_at, duration_ms, audio_url, audio_type,
-        audio_bytes, artwork_url, link, season, number, played, added_at, source_url, alternates)
-      values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        audio_bytes, artwork_url, link, season, number, played, added_at, source_url, alternates, transcripts)
+      values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       on conflict do nothing
       returning id
     ''');
     final update = _db.prepare('''
       update or ignore episodes set title = ?, description = ?, published_at = ?, published_within = null, duration_ms = coalesce(?, duration_ms),
         audio_url = ?, audio_type = ?, audio_bytes = ?, artwork_url = ?, link = ?, season = ?, number = ?,
-        source_url = ?, alternates = ?, youtube_id = iif(? is null, youtube_id, null)
+        source_url = ?, alternates = ?, transcripts = ?, youtube_id = iif(? is null, youtube_id, null)
       where podcast_id = ? and guid = ?
     ''');
     _db.execute('begin');
@@ -279,14 +281,14 @@ extension LibraryRows on Library {
         if (known.contains(e.guid)) {
           update.execute([
             e.title, e.description, e.publishedAt?.millisecondsSinceEpoch, e.duration?.inMilliseconds, e.audioUrl,
-            e.audioType, e.audioBytes, e.artworkUrl, e.link, e.season, e.number, source, _alternates(e), e.audioUrl, podcast, e.guid,
+            e.audioType, e.audioBytes, e.artworkUrl, e.link, e.season, e.number, source, _alternates(e), _transcripts(e), e.audioUrl, podcast, e.guid,
           ]);
           continue;
         }
         final rows = insert.select([
           podcast, e.guid, e.title, e.description, e.publishedAt?.millisecondsSinceEpoch, e.duration?.inMilliseconds,
           e.audioUrl, e.audioType, e.audioBytes, e.artworkUrl, e.link, e.season, e.number,
-          playedBefore != null && i >= playedBefore ? 1 : 0, now, source, _alternates(e),
+          playedBefore != null && i >= playedBefore ? 1 : 0, now, source, _alternates(e), _transcripts(e),
         ]);
         if (rows.firstOrNull case final row?) {
           added.add(row['id'] as int);

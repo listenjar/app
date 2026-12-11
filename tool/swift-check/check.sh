@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # Type-checks the Apple runners' app delegates on Linux, against stubs of the
-# Flutter, UIKit and AppKit API they use (ios/, macos/ here): Swift on Linux
-# has none of those frameworks, nor Objective-C, so `@objc` is dropped first.
+# Flutter, UIKit, AppKit and IOKit API they use (ios/, macos/ here): Swift on
+# Linux has none of those frameworks, nor Objective-C, so `@objc` is dropped
+# first; a stub module has no submodules, so `import IOKit.pwr_mgt` is IOKit's;
+# and Foundation there may or may not have Core Foundation's CFString, so
+# `as CFString` goes and the stubs take Strings.
 # It catches syntax, types and calls the stubs know; Xcode still has the last
 # word. Update a stub when a runner uses more of the API.
 set -euo pipefail
@@ -17,7 +20,7 @@ check() { # platform files...
   local platform=$1; shift
   local sources=()
   for file in "$@"; do
-    sed -E 's/@objc(\([A-Za-z]+\))? //' "$app/$file" > "$out/$platform-$(basename "$file")"
+    sed -E -e 's/@objc(\([A-Za-z]+\))? //' -e 's/^import IOKit\.pwr_mgt$/import IOKit/' -e 's/ as CFString//g' "$app/$file" > "$out/$platform-$(basename "$file")"
     sources+=("$out/$platform-$(basename "$file")")
   done
   swiftc -typecheck -parse-as-library -I "$out/$platform" "${sources[@]}"
@@ -29,6 +32,7 @@ module ios UIKit
 module ios Flutter
 module macos Cocoa
 module macos FlutterMacOS
+module macos IOKit
 module macos Sparkle
 module macos passkeys_darwin
 check ios ios/Runner/AppDelegate.swift ios/Runner/SceneDelegate.swift ios/Runner/SharedLinks.swift

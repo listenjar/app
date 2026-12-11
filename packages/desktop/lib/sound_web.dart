@@ -326,6 +326,9 @@ final class _BrowserSound implements Sound {
   Future<void> setVolume(double volume) async => _audio.volume = volume.clamp(0, 1);
 
   @override
+  Future<void> setMuted(bool muted) async => _audio.muted = muted;
+
+  @override
   Future<void> wake() async {}
 
   @override

@@ -50,6 +50,9 @@ abstract class Sound {
   Future<void> setSpeed(double speed);
   Future<void> setVolume(double volume);
 
+  /// Silent or not, whatever the volume: for whoever tests the app.
+  Future<void> setMuted(bool muted);
+
   /// The app was in the background, and may have been asleep there.
   Future<void> wake();
   Future<void> dispose();
@@ -103,6 +106,8 @@ final class NoSound implements Sound {
   Future<void> setSpeed(double speed) async => this.speed = speed;
   @override
   Future<void> setVolume(double volume) async {}
+  @override
+  Future<void> setMuted(bool muted) async {}
   @override
   Future<void> wake() async {}
   @override

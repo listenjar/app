@@ -332,15 +332,29 @@ final class Media {
   final List<InnerTubeClient> _fallback;
 }
 
+/// YouTube turning this network away from its captions for a while: too
+/// many asked from its address (a VPN's or a shared one).
+final class CaptionsRefused implements Exception {
+  const CaptionsRefused();
+
+  @override
+  String toString() => 'YouTube refused captions to this network (HTTP 429)';
+}
+
 /// What plays a video, from one player response: its sound, and the pictures
 /// there are of it ([YouTube.picture]).
 final class Playback {
-  Playback._(this.audio, this.contentType, this.pictures, this._cpn, this._client);
+  Playback._(this.audio, this.contentType, this.pictures, this._cpn, this._client, {this.captions = const [], this.spoken});
   final MediaStream audio;
   final String contentType;
 
   /// Sharpest first.
   final List<PictureFormat> pictures;
+
+  /// Its caption tracks, which came with it, and the language of its sound
+  /// as recorded (not a dub's), when YouTube says.
+  final List<YT.CaptionTrackData> captions;
+  final String? spoken;
   final String _cpn;
   final InnerTubeClient _client;
 }
@@ -1071,7 +1085,18 @@ final class YouTube {
     }
     final audio = _preferredAudio(_formats(info!));
     if (audio == null) throw StateError('YouTube returned no downloadable audio for $id');
-    return (Playback._(await _stream(audio, info.cpn, client, token), _contentType(audio), _pictures(_formats(info)), info.cpn, client), null);
+    return (
+      Playback._(
+        await _stream(audio, info.cpn, client, token),
+        _contentType(audio),
+        _pictures(_formats(info)),
+        info.cpn,
+        client,
+        captions: info.captions?.caption_tracks ?? const [],
+        spoken: _spoken(info),
+      ),
+      null,
+    );
   }
 
   /// The stream of [format], one of [playback]'s pictures.
@@ -1128,6 +1153,42 @@ final class YouTube {
     }
     return false;
   }
+
+  /// The video's caption tracks, and the language it's spoken in when
+  /// YouTube says: those of its playback, while it's kept for playing it,
+  /// else of one player request as the playback client, whose tracks
+  /// YouTube serves as they are (the website's want a proof of origin).
+  /// Empty when it has none or YouTube won't say. [fresh] asks again, for
+  /// addresses that have expired.
+  Future<({List<YT.CaptionTrackData> tracks, String? spoken})> captions(String id, CancellationToken token, {bool fresh = false}) async {
+    if (_playbacks[id] case final kept? when !fresh && DateTime.now().difference(kept.at) <= _playbackFor) {
+      return (tracks: kept.playback.captions, spoken: kept.playback.spoken);
+    }
+    final (info, _) = await _playerInfo(id, _playbackClient, token);
+    return (tracks: info?.captions?.caption_tracks ?? const <YT.CaptionTrackData>[], spoken: info == null ? null : _spoken(info));
+  }
+
+  /// The language of [info]'s sound as recorded: a video dubbed in other
+  /// languages has its original among its formats.
+  String? _spoken(YT.VideoInfo info) =>
+    _formats(info).where((f) => f.has_audio && f.is_original && (f.language?.isNotEmpty ?? false)).firstOrNull?.language;
+
+  /// What a caption track says, as YouTube's json3: each word timed in its
+  /// own speech recognition's. Its address lasts hours: one that's expired
+  /// is asked for again, once. YouTube turning the network away is
+  /// [CaptionsRefused].
+  Future<String> captionTrack(YT.CaptionTrackData track, CancellationToken token) => traced(_log, 'captions ${track.vss_id}', () async {
+    var got = await _innertube.getCaptionTrack(track.base_url, token: token);
+    final id = Uri.tryParse(track.base_url)?.queryParameters['v'];
+    if (got.status != 429 && (got.status != 200 || got.text.isEmpty) && id != null) {
+      final fresh = (await captions(id, token, fresh: true)).tracks.where((t) => t.vss_id == track.vss_id).firstOrNull;
+      if (fresh != null) got = await _innertube.getCaptionTrack(fresh.base_url, token: token);
+    }
+    if (got.status == 429) throw const CaptionsRefused();
+    if (got.status != 200) throw HttpException('YouTube’s captions answered HTTP ${got.status}');
+    if (got.text.isEmpty) throw const FormatException('YouTube sent no captions');
+    return got.text;
+  }, describe: (t) => '${t.length} characters');
 
   /// The video's chapters, for one that streams from elsewhere (a
   /// Listenjar Cloud episode) or played from its download; empty when it

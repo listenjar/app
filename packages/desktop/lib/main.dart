@@ -19,6 +19,7 @@ import 'package:nativeapi_flutter/nativeapi_flutter.dart' show Application, Wind
 
 import 'account.dart';
 import 'addresses.dart';
+import 'apple_transcripts.dart';
 import 'analytics.dart';
 import 'backend/api.dart' show FeedVisibility, Plan;
 import 'backend_sync.dart';
@@ -43,6 +44,7 @@ import 'shared_links.dart' show IncomingLinks;
 import 'shell.dart';
 import 'stored_audio.dart';
 import 'theme.dart' as brand;
+import 'transcripts.dart';
 import 'tray.dart' if (dart.library.js_interop) 'tray_web.dart';
 import 'ui.dart';
 import 'updates.dart';
@@ -150,6 +152,9 @@ Future<AppServices> startServices(YouTubeService youtube, {Analytics? analytics}
   player.addListener(counting.played);
   unawaited(counting.start());
   final watch = Watch(player, library);
+  final apple = appleTranscripts();
+  final transcripts = Transcripts(library, player, youtube, apple: apple?.find, align: apple?.align);
+  downloads.downloaded = (episode) => unawaited(transcripts.prefetch(episode));
   unawaited(downloads.start());
   CloudShows(account, feeds, podcasts);
   final sync = BackendSync(account, feeds, podcasts, player);
@@ -174,6 +179,7 @@ Future<AppServices> startServices(YouTubeService youtube, {Analytics? analytics}
     directory: PodcastDirectory(),
     analytics: counting,
     stored: stored,
+    transcripts: transcripts,
   );
 }
 
@@ -211,6 +217,27 @@ Map<String, Object?> appState(AppServices? s, IncomingLinks? links) {
       'chapters': [for (final c in player.chapters) '${c.start} ${c.title}'],
     },
     'watch': s.watch.state,
+    'transcript': {
+      'tracks': [for (final t in s.transcripts.tracks) t.key],
+      'chosen': s.transcripts.chosen?.key,
+      'looking': s.transcripts.looking,
+      'fetching': s.transcripts.fetching,
+      'error': s.transcripts.error?.toString(),
+      'words': s.transcripts.transcript?.words.length,
+      'timing': s.transcripts.transcript?.timing.name,
+      'aligning': s.transcripts.aligning,
+      'stretches': s.transcripts.stretches?.length,
+      'captions': library.captions,
+      // What's being said: its word, paragraph and the words from it.
+      'saying': switch ((s.transcripts.transcript, s.transcripts.at(player.position))) {
+        (final t?, final at?) when t.wordAt(at) >= 0 => {
+          'word': t.wordAt(at),
+          'paragraph': t.paragraphOf(t.wordAt(at)),
+          'text': t.text(t.wordAt(at), math.min(t.wordAt(at) + 8, t.words.length)),
+        },
+        _ => null,
+      },
+    },
     'upNext': [for (final e in library.queue) e.title],
     // What plays after the episode when Up Next is empty.
     'then': player.following?.title,
@@ -248,6 +275,16 @@ void control(AppServices? s, Map<String, String> parameters) {
         _ => null,
       };
       unawaited(episode == null ? player.play() : player.playEpisode(episode));
+    case 'mute':
+      // Silent while it's tested: `on=false` to hear it again.
+      unawaited(player.setMuted(parameters['on'] != 'false'));
+    case 'transcript':
+      // The transcript shown: `retry` its fetch, or `choose` a track by key.
+      if (parameters['choose'] case final key?) {
+        s.transcripts.choose(s.transcripts.tracks.firstWhere((t) => t.key == key, orElse: () => throw ArgumentError('no transcript $key')));
+      } else {
+        s.transcripts.retry();
+      }
     case 'pause':
       unawaited(player.pause());
     case 'stop':
@@ -377,8 +414,9 @@ void control(AppServices? s, Map<String, String> parameters) {
       _scrolled = 'scrolling';
       unawaited(_scrollBy(Offset(at('x'), at('y')), at('dy')));
     case 'tap':
-      // A tap on the button whose tooltip is `label` ("Sleep timer"), at its
-      // middle: where it is on this layout, not where a script guesses.
+      // A tap on the button whose tooltip is `label` ("Sleep timer"), or on
+      // the text that says it (a tab), at its middle: where it is on this
+      // layout, not where a script guesses.
       final label = parameters['label'] ?? (throw ArgumentError('label?'));
       final at = _tooltipCenter(label) ?? (throw ArgumentError('no button "$label" on screen'));
       unawaited(_drag(at, Offset.zero, const Duration(milliseconds: 60), PointerDeviceKind.touch));
@@ -496,7 +534,7 @@ Future<void> _drag(Offset from, Offset by, Duration over, PointerDeviceKind kind
 Offset? _tooltipCenter(String label) {
   final boxes = <RenderBox>[];
   void visit(Element element) {
-    if (element.widget case Tooltip(:final message) when message == label) {
+    if (element.widget case Tooltip(message: final text) || Text(data: final text) when text == label) {
       if (element.renderObject case final RenderBox box when box.attached && box.hasSize && !box.size.isEmpty) boxes.add(box);
     }
     element.visitChildElements(visit);
@@ -561,6 +599,7 @@ typedef AppServices = ({
   PodcastDirectory directory,
   Analytics analytics,
   StoredAudioLookup stored,
+  Transcripts transcripts,
 });
 
 class App extends StatefulWidget {
@@ -616,6 +655,7 @@ class _AppState extends State<App> {
       directory: s.directory,
       analytics: s.analytics,
       stored: s.stored,
+      transcripts: s.transcripts,
       child: NavigationScope(
         navigation: _navigation,
         child: Keys(

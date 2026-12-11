@@ -1,7 +1,9 @@
 // What's playing, on ink (DESIGN.md: ink carries the moments that sell
 // listening): the mini player under every section, and Now Playing, which
 // it opens. Now Playing holds the cover, or the video (watch_view.dart), the scrubber, skip and play, the
-// speed, the sleep timer, Up Next, a video's chapters and the show notes.
+// speed, the sleep timer, Up Next, a video's chapters, the show notes and the
+// transcript (transcript_view.dart): in a tab beside the player on a wide
+// window, on a page of its own over Now Playing on a narrow one.
 import 'dart:async';
 import 'dart:math' show max, min;
 
@@ -10,16 +12,20 @@ import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'addresses.dart' show sharedEpisodeAddress;
 import 'backend/api.dart' show Plan;
 import 'chapters.dart';
 import 'keys.dart';
 import 'library.dart';
+import 'links.dart' show shareUrl;
 import 'marks.dart';
 import 'menu.dart';
 import 'player.dart';
 import 'shared_links.dart' show addVideoToOwnPodcast, followShow, openChannelOf, ownPodcasts;
 import 'sleeve.dart' show Glass;
 import 'theme.dart' as brand;
+import 'transcript_view.dart';
+import 'transcripts.dart';
 import 'ui.dart';
 import 'watch_view.dart';
 import 'human_check.dart';
@@ -623,6 +629,7 @@ final class NowPlaying extends StatelessWidget {
       bindings: [
         (on: const SingleActivator(LogicalKeyboardKey.escape), run: () => Navigator.of(context).maybePop(), typing: true),
         (on: const SingleActivator(LogicalKeyboardKey.keyF), run: () => unawaited(showWatchFullscreen(context)), typing: false),
+        (on: const SingleActivator(LogicalKeyboardKey.keyC), run: () => toggleCaptions(s), typing: false),
         (on: const SingleActivator(LogicalKeyboardKey.arrowLeft), run: () => unawaited(s.player.rewind()), typing: false),
         (on: const SingleActivator(LogicalKeyboardKey.arrowRight), run: () => unawaited(s.player.fastForward()), typing: false),
       ],
@@ -630,7 +637,7 @@ final class NowPlaying extends StatelessWidget {
         backgroundColor: brand.ink,
         body: brand.inkSurface(
           child: ListenableBuilder(
-            listenable: Listenable.merge([s.player, s.library, s.watch, s.podcasts]),
+            listenable: Listenable.merge([s.player, s.library, s.watch, s.podcasts, s.transcripts]),
             builder: (context, _) {
               final e = s.player.current;
               if (e == null) {
@@ -690,23 +697,32 @@ final class NowPlaying extends StatelessWidget {
   // episode rather than to its sound: keep it, Up Next, share it, more. As
   // many of those as the width leaves room for, giving way from the end into
   // More; the tabs drop their labels only when More itself wouldn't fit.
-  Widget _topBar(BuildContext context, Services s, PodcastEpisode e) => _grip(
+  Widget _topBar(BuildContext context, Services s, PodcastEpisode e, {required bool narrow}) => _grip(
     Padding(
       padding: const EdgeInsets.fromLTRB(4, 4, 4, 0),
       child: ListenableBuilder(
         listenable: Listenable.merge([s.account, s.feeds]),
-        builder: (context, _) => LayoutBuilder(builder: (context, box) => _barRow(context, s, e, box.maxWidth)),
+        builder: (context, _) => LayoutBuilder(builder: (context, box) => _barRow(context, s, e, box.maxWidth, narrow: narrow)),
       ),
     ),
   );
 
-  Widget _barRow(BuildContext context, Services s, PodcastEpisode e, double width) {
+  Widget _barRow(BuildContext context, Services s, PodcastEpisode e, double width, {required bool narrow}) {
     const close = 48.0;
     const more = 48.0;
     const gap = 8.0;
     final tabs = s.player.canWatch(e);
     final queued = s.library.queue.length;
     final actions = <({double width, Widget button, List<Widget> folded})>[
+      // A wide window has it in a tab beside the player.
+      if (narrow && s.transcripts.available)
+        (
+          width: _barButtonSize,
+          button: Builder(
+            builder: (context) => _barButton(context, icon: Glyphs.transcript, tip: 'Transcript', onTap: () => unawaited(_showTranscript(context))),
+          ),
+          folded: [MenuEntry('Transcript', icon: Glyphs.transcript, onPressed: () => unawaited(_showTranscript(context)))],
+        ),
       if (e.youtubeId != null)
         (width: _barButtonSize, button: _AddVideoButton(episode: e), folded: _keepEntries(context, e)),
       (
@@ -716,8 +732,10 @@ final class NowPlaying extends StatelessWidget {
           MenuEntry('Up Next', icon: Glyphs.queue, count: queued == 0 ? null : '$queued', onPressed: () => _showUpNext(context, s.library)),
         ],
       ),
-      // More shares it too.
-      if (episodeUrl(e) case final url?)
+      // More shares it too (including "Share from MM:SS" and Story/Square cards).
+      if ((sharedEpisodeAddress(context, e, s.library.podcast(e.podcastId)) != null
+          ? shareUrl(sharedEpisodeAddress(context, e, s.library.podcast(e.podcastId))!)
+          : episodeUrl(e)) case final url?)
         (
           width: _barButtonSize,
           button: Builder(
@@ -725,7 +743,7 @@ final class NowPlaying extends StatelessWidget {
               context,
               icon: Glyphs.share,
               iconSize: 22,
-              tip: e.youtubeId == null ? 'Share' : 'Share YouTube link',
+              tip: 'Share',
               onTap: () => unawaited(shareLink(context, url, title: e.title)),
             ),
           ),
@@ -794,19 +812,21 @@ final class NowPlaying extends StatelessWidget {
 
   /// The scrubber, then one row for the sound: speed, back, play, forward,
   /// sleep, the way the lock screen lays them out.
-  Widget _controls(BuildContext context, Services s) {
+  /// The scrubber and the transport row; [compact] under a transcript, which
+  /// shows the chapter over its words and wants the room for them.
+  Widget _controls(BuildContext context, Services s, {bool compact = false}) {
     final player = s.player;
     final settings = s.library.settings;
     return Column(mainAxisSize: MainAxisSize.min, children: [
-      Scrubber(player: player),
-      const SizedBox(height: 8),
+      Scrubber(player: player, chapter: !compact),
+      SizedBox(height: compact ? 2 : 8),
       Row(children: [
         Expanded(child: Align(alignment: Alignment.centerLeft, child: SpeedButton(player: player, inline: true))),
-        inkIcon(skipIcon(settings.skipBack, forward: false), 'Back ${settings.skipBack.inSeconds} seconds', player.rewind, size: 34),
-        const SizedBox(width: 14),
-        InkPlay(player: player, size: 68),
-        const SizedBox(width: 14),
-        inkIcon(skipIcon(settings.skipForward, forward: true), 'Forward ${settings.skipForward.inSeconds} seconds', player.fastForward, size: 34),
+        inkIcon(skipIcon(settings.skipBack, forward: false), 'Back ${settings.skipBack.inSeconds} seconds', player.rewind, size: compact ? 30 : 34),
+        SizedBox(width: compact ? 18 : 14),
+        InkPlay(player: player, size: compact ? 58 : 68),
+        SizedBox(width: compact ? 18 : 14),
+        inkIcon(skipIcon(settings.skipForward, forward: true), 'Forward ${settings.skipForward.inSeconds} seconds', player.fastForward, size: compact ? 30 : 34),
         Expanded(child: Align(alignment: Alignment.centerRight, child: _SleepButton(player: player, inline: true))),
       ]),
       if (player.problem case final problem?) ...[
@@ -900,7 +920,7 @@ final class NowPlaying extends StatelessWidget {
         delegate: _Stage(
           inset: inset,
           page: box.maxWidth,
-          bar: _topBar(context, s, e),
+          bar: _topBar(context, s, e, narrow: true),
           frame: _mouseGrip(_cover(s, e, width)),
           size: Size(width, width / aspect),
           title: _stripTitle(context, e),
@@ -935,7 +955,7 @@ final class NowPlaying extends StatelessWidget {
     final video = s.player.canWatch(e);
     final aspect = _aspect(s, e);
     return Column(children: [
-      _topBar(context, s, e),
+      _topBar(context, s, e, narrow: false),
       Expanded(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(56, 8, 56, 0),
@@ -969,13 +989,7 @@ final class NowPlaying extends StatelessWidget {
             const SizedBox(width: 48),
             Expanded(
               flex: 4,
-              child: DecoratedBox(
-                decoration: BoxDecoration(color: brand.inkTile, borderRadius: BorderRadius.circular(brand.radiusCard)),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(brand.radiusCard),
-                  child: _SidePanel(key: ValueKey(e.id), player: s.player, notes: _notes(context, s, e)),
-                ),
-              ),
+              child: _SidePanel(key: ValueKey(e.id), episode: e, player: s.player, transcripts: s.transcripts, notes: _notes(context, s, e)),
             ),
           ]),
         ),
@@ -1117,8 +1131,12 @@ final class _Stage extends SliverPersistentHeaderDelegate {
 
 /// The scrubber: drag to seek, the time gone and the time left.
 final class Scrubber extends StatefulWidget {
-  const Scrubber({super.key, required this.player, this.actions});
+  const Scrubber({super.key, required this.player, this.actions, this.chapter = true});
   final Player player;
+
+  /// The chapter playing between the times, unless something over the page
+  /// shows it already.
+  final bool chapter;
 
   /// Full screen on a touch screen: one row of the time, the chapter and
   /// these over the bar, which is as tall as a finger needs.
@@ -1204,7 +1222,7 @@ final class _ScrubberState extends State<Scrubber> {
           Row(children: [
             Text(clock(shown), style: time),
             Expanded(
-              child: chapters.isEmpty
+              child: chapters.isEmpty || !widget.chapter
                 ? const SizedBox.shrink()
                 : _ChapterNav(player: widget.player, chapters: chapters, at: shown),
             ),
@@ -1459,56 +1477,236 @@ final class _ChapterListState extends State<_ChapterList> {
   }
 }
 
-/// Beside the player on a wide window: the show notes, and a video's
-/// chapters in a tab before them.
+/// Beside the player on a wide window, in tabs: the transcript, a video's
+/// chapters and the show notes. It opens on the chapters, or the notes; the
+/// transcript once the listener has gone to it, for the episodes after too.
 final class _SidePanel extends StatefulWidget {
-  const _SidePanel({super.key, required this.player, required this.notes});
+  const _SidePanel({super.key, required this.episode, required this.player, required this.transcripts, required this.notes});
+  final PodcastEpisode episode;
   final Player player;
+  final Transcripts transcripts;
   final Widget notes;
 
   @override
   State<_SidePanel> createState() => _SidePanelState();
 }
 
+enum _Side { transcript, chapters, notes }
+
+/// Beside the player, on the ink itself: tabs over the transcript (under the
+/// chapter playing), the chapters, or the show notes, one at a time; each
+/// fades into the next.
 final class _SidePanelState extends State<_SidePanel> {
-  bool _notes = false;
+  /// The tab gone to last, this run.
+  static _Side? _last;
 
   @override
   Widget build(BuildContext context) {
     final chapters = widget.player.chapters;
+    final transcripts = widget.transcripts;
+    final tabs = [
+      // Kept while it's looked for, for a listener reading along.
+      if (transcripts.available || transcripts.looking && _last == _Side.transcript) _Side.transcript,
+      if (chapters.isNotEmpty) _Side.chapters,
+      _Side.notes,
+    ];
+    final tab = tabs.contains(_last) ? _last! : tabs.firstWhere((t) => t != _Side.transcript);
     final heading = Theme.of(context).textTheme.titleLarge!;
-    if (chapters.isEmpty) {
-      return ListView(padding: const EdgeInsets.all(28), children: [
-        Text('Show notes', style: heading.copyWith(color: brand.snow)),
-        const SizedBox(height: 14),
-        widget.notes,
-      ]);
-    }
-    Widget tab(String label, bool selected, bool notes) => Semantics(
-      selected: selected,
-      button: true,
+    Widget label(_Side side) => Semantics(
+      selected: side == tab,
+      button: tabs.length > 1,
       child: InkWell(
         borderRadius: BorderRadius.circular(10),
         hoverColor: brand.inkTile,
-        onTap: () => setState(() => _notes = notes),
+        onTap: tabs.length < 2 ? null : () => setState(() => _last = side),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-          child: Text(label, style: heading.copyWith(color: selected ? brand.snow : brand.snowFaint)),
+          child: AnimatedDefaultTextStyle(
+            duration: brand.quick,
+            style: heading.copyWith(color: side == tab ? brand.snow : brand.snowFaint),
+            child: Text(switch (side) {
+              _Side.transcript => 'Transcript',
+              _Side.chapters => 'Chapters',
+              _Side.notes => 'Show notes',
+            }),
+          ),
         ),
       ),
     );
-    return ListView(padding: const EdgeInsets.fromLTRB(20, 24, 20, 28), children: [
-      Row(children: [
-        tab('Chapters', !_notes, false),
-        const SizedBox(width: 8),
-        tab('Show notes', _notes, true),
-      ]),
-      const SizedBox(height: 12),
-      if (_notes)
-        Padding(padding: const EdgeInsets.symmetric(horizontal: 8), child: widget.notes)
-      else
-        _ChapterList(player: widget.player, chapters: chapters),
+    final body = switch (tab) {
+      _Side.transcript => TranscriptView(
+        episode: widget.episode,
+        padding: const EdgeInsets.only(left: 16, bottom: 24),
+        top: chapters.isEmpty ? null : _ChapterBar(player: widget.player, chapters: chapters),
+      ),
+      _Side.chapters => EdgeFade(
+        child: ListView(padding: const EdgeInsets.fromLTRB(0, 12, 0, 48), children: [_ChapterList(player: widget.player, chapters: chapters)]),
+      ),
+      _Side.notes => EdgeFade(child: ListView(padding: const EdgeInsets.fromLTRB(16, 12, 0, 48), children: [widget.notes])),
+    };
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      // Each title over the words under it: a label's own 8px, and 8 more.
+      Padding(
+        padding: const EdgeInsetsDirectional.only(start: 8, top: 8, bottom: 4),
+        child: Wrap(spacing: 8, children: [for (final side in tabs) label(side)]),
+      ),
+      Expanded(
+        child: AnimatedSwitcher(
+          duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 240),
+          switchInCurve: Curves.easeOut,
+          switchOutCurve: Curves.easeIn,
+          child: KeyedSubtree(key: ValueKey(tab), child: body),
+        ),
+      ),
     ]);
+  }
+}
+
+/// The chapter playing, over the transcript as Apple Podcasts puts it: its
+/// title and "Chapter 3 of 10" on a faint ground; a click lists them all, to
+/// play from another.
+final class _ChapterBar extends StatelessWidget {
+  const _ChapterBar({required this.player, required this.chapters});
+  final Player player;
+  final List<Chapter> chapters;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    return StreamBuilder<Duration>(
+      stream: player.positionStream,
+      initialData: player.position,
+      builder: (context, at) {
+        final i = chapterAt(chapters, at.data ?? player.position);
+        return Dropdown(
+          tone: MenuTone.ink,
+          items: [
+            for (final (j, c) in chapters.indexed)
+              MenuEntry(c.title, checked: j == i, count: clock(c.start), onPressed: () => unawaited(player.seek(c.start))),
+          ],
+          builder: (context, menu) => Semantics(
+            button: true,
+            label: i < 0 ? 'Chapters' : '${chapters[i].title}, chapter ${i + 1} of ${chapters.length}',
+            excludeSemantics: true,
+            child: Material(
+              color: brand.snow.withValues(alpha: menu.isOpen ? 0.14 : 0.08),
+              borderRadius: BorderRadius.circular(12),
+              child: InkWell(
+                onTap: menu.toggle,
+                borderRadius: BorderRadius.circular(12),
+                hoverColor: brand.snow.withValues(alpha: 0.05),
+                child: SizedBox(
+                  height: 52,
+                  child: Padding(
+                    padding: const EdgeInsets.only(left: 16, right: 12),
+                    child: Row(children: [
+                      Expanded(
+                        child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Text(
+                            i < 0 ? 'Chapters' : chapters[i].title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: text.labelLarge!.copyWith(color: brand.snow, fontSize: 14, fontWeight: FontWeight.w600, height: 1.25),
+                          ),
+                          Text(
+                            i < 0 ? '${chapters.length} chapters' : 'Chapter ${i + 1} of ${chapters.length}',
+                            style: text.labelMedium!.copyWith(color: brand.snowSoft, fontSize: 12, height: 1.3, fontFeatures: const [FontFeature.tabularFigures()]),
+                          ),
+                        ]),
+                      ),
+                      const GlyphIcon(Glyphs.chevronDown, size: 18, color: brand.snowSoft),
+                    ]),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// The transcript on a page of its own, over a narrow Now Playing: the
+/// episode at the top, the transcript under it, and the scrubber and the
+/// controls at the bottom, so the listener reads and steers in one place.
+Future<void> _showTranscript(BuildContext context) => Navigator.of(context).push(PageRouteBuilder<void>(
+  transitionDuration: brand.flightSpeed,
+  reverseTransitionDuration: brand.flightSpeed,
+  pageBuilder: (context, _, _) => const _TranscriptPage(),
+  transitionsBuilder: (context, animation, _, child) {
+    final curved = CurvedAnimation(parent: animation, curve: brand.easeOutExpo, reverseCurve: brand.easeOutExpo.flipped);
+    return FadeTransition(
+      opacity: curved,
+      child: SlideTransition(position: Tween(begin: const Offset(0, 0.06), end: Offset.zero).animate(curved), child: child),
+    );
+  },
+));
+
+final class _TranscriptPage extends StatelessWidget {
+  const _TranscriptPage();
+
+  @override
+  Widget build(BuildContext context) {
+    final s = Services.of(context);
+    return Keys(
+      bindings: [
+        (on: const SingleActivator(LogicalKeyboardKey.escape), run: () => Navigator.of(context).maybePop(), typing: true),
+        (on: const SingleActivator(LogicalKeyboardKey.arrowLeft), run: () => unawaited(s.player.rewind()), typing: false),
+        (on: const SingleActivator(LogicalKeyboardKey.arrowRight), run: () => unawaited(s.player.fastForward()), typing: false),
+      ],
+      child: Scaffold(
+        backgroundColor: brand.ink,
+        body: brand.inkSurface(
+          child: ListenableBuilder(
+            listenable: Listenable.merge([s.player, s.library]),
+            builder: (context, _) {
+              final e = s.player.current;
+              if (e == null) {
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (context.mounted) Navigator.of(context).maybePop();
+                });
+                return const SizedBox.expand();
+              }
+              final inset = MediaQuery.paddingOf(context);
+              const page = NowPlaying();
+              return Padding(
+                padding: EdgeInsets.only(top: inset.top, left: inset.left, right: inset.right),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(4, 4, 20, 8),
+                    child: Row(children: [
+                      IconButton(
+                        tooltip: 'Close (Esc)',
+                        onPressed: () => Navigator.of(context).maybePop(),
+                        style: IconButton.styleFrom(foregroundColor: brand.snow, hoverColor: brand.inkTile),
+                        icon: const GlyphIcon(Glyphs.chevronDown, size: 30),
+                      ),
+                      const SizedBox(width: 8),
+                      Artwork(url: e.artwork, title: e.podcastTitle, size: 48, radius: 10),
+                      const SizedBox(width: 12),
+                      Expanded(child: page._stripTitle(context, e)),
+                    ]),
+                  ),
+                  Expanded(
+                    child: TranscriptView(
+                      episode: e,
+                      padding: const EdgeInsets.symmetric(horizontal: 24),
+                      top: s.player.chapters.isEmpty ? null : _ChapterBar(player: s.player, chapters: s.player.chapters),
+                    ),
+                  ),
+                  // The words fade out above it: no line between.
+                  Padding(
+                    padding: EdgeInsets.fromLTRB(24, 0, 24, max(inset.bottom, 12)),
+                    child: page._controls(context, s, compact: true),
+                  ),
+                ]),
+              );
+            },
+          ),
+        ),
+      ),
+    );
   }
 }
 

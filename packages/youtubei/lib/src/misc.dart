@@ -95,6 +95,8 @@ final class Format {
       is_type_otf = boolean(m['is_type_otf']) ?? false,
       has_audio = boolean(m['has_audio']) ?? false,
       has_video = boolean(m['has_video']) ?? false,
+      language = string(m['language']),
+      is_original = boolean(m['is_original']) ?? false,
       drm_families = list(m['drm_families']).whereType<String>().toList(),
       xtags = string(m['xtags']),
       audio_quality = string(m['audio_quality']),
@@ -135,6 +137,11 @@ final class Format {
   final bool is_type_otf;
   final bool has_audio;
   final bool has_video;
+
+  /// The language of its sound, and whether that's the sound as recorded
+  /// rather than a dub or a description.
+  final String? language;
+  final bool is_original;
   final List<String> drm_families;
   final String? xtags;
   final String? audio_quality;

@@ -8,11 +8,21 @@
 const episodeTitle = 'Ten minutes of nothing';
 
 /// The feed, at the host on [port], of a show titled [title], whose page is
-/// [link], with as many [episodes], which have [video] too, if so. The host's
-/// search answers the same URL.
-Uri feedAt(int port, String title, {String? link, bool video = false, int episodes = 1}) => Uri.http('localhost:$port', '/feed.xml', {
-  'title': title, 'link': ?link, if (video) 'video': 'true', if (episodes != 1) 'episodes': '$episodes',
-});
+/// [link], with as many [episodes], which have [video] and a [transcript]
+/// too, if so. The host's search answers the same URL.
+Uri feedAt(int port, String title, {String? link, bool video = false, bool transcript = false, int episodes = 1}) =>
+  Uri.http('localhost:$port', '/feed.xml', {
+    'title': title, 'link': ?link, if (video) 'video': 'true', if (transcript) 'transcript': 'true', if (episodes != 1) 'episodes': '$episodes',
+  });
+
+/// Every episode's transcript's lines, when its feed has one, and when each
+/// starts.
+const transcriptLines = [
+  (at: Duration.zero, text: 'Ten minutes of nothing, and this is how it starts.'),
+  (at: Duration(seconds: 5), text: 'Nothing happens for a long while after that.'),
+  (at: Duration(minutes: 5), text: 'Halfway through, the quiet goes on.'),
+  (at: Duration(minutes: 9, seconds: 50), text: 'And that was ten minutes of nothing.'),
+];
 
 /// Every episode's audio, at the host on [port].
 Uri audioAt(int port) => Uri.http('localhost:$port', '/silence.mp3');

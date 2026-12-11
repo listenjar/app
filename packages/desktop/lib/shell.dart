@@ -293,13 +293,13 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
           }
           // A sheet over it closes too.
           navigator.currentState?.popUntil((r) => r == route);
-          if (episode != null && named is PodcastAddress) {
+          if (named is PodcastAddress && (episode != null || named.startAt != null)) {
             final s = Services.of(context);
             final show = switch (named.hostedId) {
-              final id? => s.library.ownByFeed(id),
+              final id? => s.library.ownByFeed(id) ?? s.library.podcastByUrl('listenjar:public/$id'),
               null => null,
             } ?? s.library.podcastByUrl(named.feed.toString());
-            if (show != null) openEpisodeOver(Navigator.of(context), show, episode);
+            if (show != null) openEpisodeOver(Navigator.of(context), show, episode, startAt: named.startAt);
           }
           return;
         }
@@ -499,7 +499,7 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
   };
 
   @override
-  void openYouTube(YouTubeLink link) => _openPage(youtubePage(context, link));
+  void openYouTube(YouTubeLink link, {Duration? startAt}) => _openPage(youtubePage(context, link, startAt: startAt));
 
   void _openPage(Widget page) {
     if (_sidebarShow != null) {

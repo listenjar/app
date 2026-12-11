@@ -52,10 +52,16 @@ final class CloudShows {
   /// Cloud, as last pulled.
   final _pulled = <String, (String?, bool)>{};
 
-  /// Signed in on a plan with the Cloud, with the feeds loaded so a show
-  /// isn't given a second one, nor let go over a list that is out of date.
-  bool get _ready => switch (_account.user) {
-    User(plan: Plan.paid, storageLimitBytes: _?) => _podcasts.paid() == true && _feeds.loaded,
+  /// Signed in on any paid plan (Local YouTube or Cloud), with feeds loaded so
+  /// custom podcasts sync metadata & artwork cleanly across devices.
+  bool get _paidReady => switch (_account.user) {
+    User(plan: Plan.paid) => _podcasts.paid() == true && _feeds.loaded,
+    _ => false,
+  };
+
+  /// Signed in on a plan with Listenjar Cloud (Cloud 10 GB / 100 GB).
+  bool get _cloudReady => switch (_account.user) {
+    User(plan: Plan.paid, storageLimitBytes: _?) => _paidReady,
     _ => false,
   };
 
@@ -104,8 +110,8 @@ final class CloudShows {
   };
 
   Future<void> _pass() async {
-    if (!_ready) return;
-    await _followCloud();
+    if (!_paidReady) return;
+    if (_cloudReady) await _followCloud();
     // Gone from the list: deleted on another device, or another
     // listener's, from before they signed in here.
     final live = {for (final f in _feeds.own) f.id};
@@ -117,11 +123,11 @@ final class CloudShows {
       }
     }
     for (final feed in _feeds.own) {
-      if (!_ready) return;
+      if (!_paidReady) return;
       await _step('pull ${feed.id}', () => _pull(feed));
     }
     for (final show in [..._library.podcasts]) {
-      if (!_ready) return;
+      if (!_paidReady) return;
       if (!show.isOwn || !show.followed) continue;
       await _step('push ${show.id}', () => _push(show));
     }

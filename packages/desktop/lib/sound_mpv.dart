@@ -369,6 +369,12 @@ final class MpvSound implements Sound {
     await _player.setVolume(volume * 100);
   }
 
+  @override
+  Future<void> setMuted(bool muted) async {
+    await _ready;
+    await _native.setProperty('mute', muted ? 'yes' : 'no');
+  }
+
   /// Between hearing that it should be moving and taking it for stuck.
   static const _stuck = Duration(seconds: 2);
 

@@ -17,40 +17,42 @@ import 'show_page.dart' show ShowPage;
 import 'ui.dart' show Services;
 
 /// The address of [show], on the tab of a channel's page [tab] if one, at
-/// its [episode] (a guid) if one; null for a podcast of the listener's own
-/// on this device, which nobody else can open.
-String? showAddress(Podcast show, {ChannelTab? tab, String? episode}) {
-  if (show.tabOf case (final channel, final listed)) return youtubeAddress(channelLink(channel, tab: listed));
+/// its [episode] (a guid) and [startAt] timestamp if given; null for a custom
+/// podcast on this device that isn't synced yet.
+String? showAddress(Podcast show, {ChannelTab? tab, String? episode, Duration? startAt}) {
+  if (show.tabOf case (final channel, final listed)) return youtubeAddress(channelLink(channel, tab: listed), startAt: startAt);
   if (show.source case final source?) {
-    return youtubeAddress(tab == null ? source : YouTubeLink(source.kind, source.id, source.url, tab: tab));
+    return youtubeAddress(tab == null ? source : YouTubeLink(source.kind, source.id, source.url, tab: tab), startAt: startAt);
   }
-  if (show.isOwn && show.cloudFeedId != null) return hostedAddress(show.cloudFeedId!, show.title, episode: episode);
+  if (show.isOwn && show.cloudFeedId != null) return hostedAddress(show.cloudFeedId!, show.title, episode: episode, startAt: startAt);
   // Someone else's podcast on Listenjar, at its page's address.
-  if (hostedFeedId(show.feedUrl) case final id?) return hostedAddress(id, show.title, episode: episode);
-  if (show.kind == PodcastKind.rss) return feedAddress(show.feedUrl, episode: episode);
+  if (hostedFeedId(show.feedUrl) case final id?) return hostedAddress(id, show.title, episode: episode, startAt: startAt);
+  if (show.feedUrl.startsWith('listenjar:public/')) {
+    return hostedAddress(show.feedUrl.substring('listenjar:public/'.length), show.title, episode: episode, startAt: startAt);
+  }
+  if (show.kind == PodcastKind.rss) return feedAddress(show.feedUrl, episode: episode, startAt: startAt);
   return null;
 }
 
-/// The address of [episode], of [show]: a YouTube video's own, any other
-/// at its show's.
-String? episodeAddress(PodcastEpisode episode, Podcast? show) {
+/// The address of [episode], of [show], optionally at [startAt]: a YouTube
+/// video's own, any other at its show's.
+String? episodeAddress(PodcastEpisode episode, Podcast? show, {Duration? startAt}) {
   if (show == null) return null;
   if (episode.videoId case final video? when show.fromYouTube) {
-    return youtubeAddress(YouTubeLink(SourceKind.video, video, youTubeVideoUrl(video)));
+    return youtubeAddress(YouTubeLink(SourceKind.video, video, youTubeVideoUrl(video)), startAt: startAt);
   }
-  return showAddress(show, episode: episode.guid);
+  return showAddress(show, episode: episode.guid, startAt: startAt);
 }
 
-/// [show]'s address for others to open, the menus' Copy link: none for a
-/// podcast of the listener's own on Listenjar while its page is private, as
-/// its feed's address is theirs alone till then.
-String? sharedShowAddress(BuildContext context, Podcast show) =>
-  _shared(context, show) ? showAddress(show) : null;
+/// [show]'s address for others to open (on listenjar.com): none for a custom
+/// podcast while its page is private, as its feed is private till then.
+String? sharedShowAddress(BuildContext context, Podcast show, {ChannelTab? tab}) =>
+  _shared(context, show) ? showAddress(show, tab: tab) : null;
 
-/// [episode]'s, of [show], for others to open: a YouTube video's is
-/// YouTube's, anyone's.
-String? sharedEpisodeAddress(BuildContext context, PodcastEpisode episode, Podcast? show) => switch (show) {
-  final show? when show.fromYouTube && episode.videoId != null || _shared(context, show) => episodeAddress(episode, show),
+/// [episode]'s, of [show], for others to open, optionally at [startAt]: a
+/// YouTube video's is YouTube's, anyone's.
+String? sharedEpisodeAddress(BuildContext context, PodcastEpisode episode, Podcast? show, {Duration? startAt}) => switch (show) {
+  final show? when show.fromYouTube && episode.videoId != null || _shared(context, show) => episodeAddress(episode, show, startAt: startAt),
   _ => null,
 };
 
