@@ -718,6 +718,28 @@ final class Library extends ChangeNotifier {
     )
   ''', args);
 
+  /// Shares the nearest known publication date of each video in [sources]
+  /// across non-own shows (podcasts of the listener's own keep when the video
+  /// was added to them).
+  static void _shareDates(Database db, String sources, List<Object?> args) => db.execute('''
+    update episodes set (published_at, published_within) = (
+      select s.published_at, s.published_within from episodes s
+      join podcasts sp on sp.id is s.podcast_id
+      where s.source_url is not null and s.source_url is episodes.source_url
+        and s.published_at is not null and sp.kind is not 'own'
+      order by coalesce(s.published_within, 0), s.id limit 1
+    )
+    where source_url is not null and source_url in ($sources)
+      and podcast_id not in (select id from podcasts where kind is 'own')
+      and exists (
+        select 1 from episodes s
+        join podcasts sp on sp.id is s.podcast_id
+        where s.source_url is not null and s.source_url is episodes.source_url
+          and s.published_at is not null and sp.kind is not 'own'
+          and (episodes.published_at is null or episodes.published_within > coalesce(s.published_within, 0))
+      )
+  ''', args);
+
   /// [podcast]'s episodes took places from elsewhere: so do the same videos
   /// in other shows.
   void sharePlaces(int podcast) => _share(_db, _sourcesOf, [podcast]);
@@ -804,6 +826,11 @@ final class Library extends ChangeNotifier {
     _changed();
   }
 
+  /// Whether [podcast], a followed YouTube channel or playlist, has been
+  /// scanned whole since listings began carrying when each video came out.
+  bool youtubeDated(int podcast) =>
+    _db.select('select dated from podcasts where id is ?', [podcast]).firstOrNull?['dated'] == 1;
+
   /// Keeps a YouTube video as a show of one episode, in the library if
   /// [follow].
   Podcast addYouTubeVideo({
@@ -816,31 +843,34 @@ final class Library extends ChangeNotifier {
     required Duration? duration,
     required String description,
     required DateTime? publishedAt,
+    RoughDate? published,
     LiveState? live,
     DateTime? startsAt,
   }) {
     final url = _watchUrl(videoId);
     final now = DateTime.now().millisecondsSinceEpoch;
+    final [at, within] = publishedAt != null ? [publishedAt.millisecondsSinceEpoch, null] : _published(published);
     _db.execute('''
       insert into podcasts (feed_url, kind, title, author, description, artwork_url, link, subscribed_at, refreshed_at, followed)
       values (?, 'youtube', ?, ?, ?, ?, ?, ?, ?, ?)
       on conflict (feed_url) do update set followed = max(podcasts.followed, excluded.followed)
     ''', [url, title, channel, description, artworkUrl, url, now, now, follow ? 1 : 0]);
-    final id = _db.select('select id from podcasts where feed_url = ?', [url]).first['id'] as int;
+    final id = _db.select('select id from podcasts where feed_url is ?', [url]).first['id'] as int;
     _db.execute('''
-      insert into episodes (podcast_id, guid, title, description, published_at, duration_ms, artwork_url, link, youtube_id, added_at,
+      insert into episodes (podcast_id, guid, title, description, published_at, published_within, duration_ms, artwork_url, link, youtube_id, added_at,
         source_url, channel_id, channel, live, starts_at)
-      values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       on conflict (podcast_id, guid) do update set
-        description = case when episodes.description = '' then excluded.description else episodes.description end,
-        published_at = iif(episodes.published_within is null, coalesce(episodes.published_at, excluded.published_at), coalesce(excluded.published_at, episodes.published_at)),
-        published_within = iif(excluded.published_at is null, episodes.published_within, null),
+        description = case when episodes.description is '' then excluded.description else episodes.description end,
+        published_at = iif($_nearer, excluded.published_at, episodes.published_at),
+        published_within = iif($_nearer, excluded.published_within, episodes.published_within),
         channel_id = coalesce(excluded.channel_id, episodes.channel_id), channel = coalesce(excluded.channel, episodes.channel)
     ''', [
-      id, 'yt:$videoId', title, description, publishedAt?.millisecondsSinceEpoch, duration?.inMilliseconds, artworkUrl, url, videoId,
+      id, 'yt:$videoId', title, description, at, within, duration?.inMilliseconds, artworkUrl, url, videoId,
       now, url, channelId, channelId == null ? null : channel, live?.name, startsAt?.millisecondsSinceEpoch,
     ]);
     _share(_db, _sourcesOf, [id]);
+    _shareDates(_db, _sourcesOf, [id]);
     _changed();
     return podcast(id)!;
   }
@@ -896,27 +926,30 @@ final class Library extends ChangeNotifier {
     if (title != null) {
       _db.execute('''
         update episodes set title = ?1, page_titled = 1
-        where youtube_id is not null and source_url = (select source_url from episodes where id = ?2) and (title is not ?1 or not page_titled)
+        where youtube_id is not null and source_url is not null
+          and source_url is (select source_url from episodes where id is ?2)
+          and (title is not ?1 or not page_titled)
       ''', [title, episode]);
     }
     final titled = title != null && _db.updatedRows > 0;
     _db.execute('''
-      update episodes set published_at = ?, published_within = null
-      where published_within is not null and source_url = (select source_url from episodes where id = ?)
+      update episodes set published_at = ?1, published_within = null
+      where (published_at is null or published_within is not null)
+        and (id is ?2 or source_url is not null and source_url is (select source_url from episodes where id is ?2))
     ''', [publishedAt.millisecondsSinceEpoch, episode]);
     final dated = _db.updatedRows > 0;
     final changed = description.isEmpty ? const <Row>[] : _db.select('''
-      update episodes set description = ?, published_at = coalesce(published_at, ?)
-      where id = ? and description = ''
+      update episodes set description = ?1
+      where id is ?2 and description is ''
       returning podcast_id
-    ''', [description, publishedAt.millisecondsSinceEpoch, episode]);
+    ''', [description, episode]);
     if (changed.isEmpty) {
       if (titled || dated) _changed();
       return;
     }
     // A video kept on its own is a show of one: its description is the show's.
     _db.execute(
-      "update podcasts set description = ? where id = ? and kind = 'youtube' and description = ''",
+      "update podcasts set description = ?1 where id is ?2 and kind is 'youtube' and description is ''",
       [description, changed.first['podcast_id']],
     );
     _changed();

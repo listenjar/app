@@ -236,6 +236,13 @@ final class _OwnSearchResultsState extends State<OwnSearchResults> {
       SourceRefKind.playlist => found.podcast ? 'YouTube podcast' : kindLabel(SourceKind.playlist),
       SourceRefKind.channel => kindLabel(SourceKind.channel),
     };
+    final published = switch ((episode, found.live)) {
+      (final e?, _) when e.publishedAt != null => spokenPublished(e),
+      (_, LiveState.live || LiveState.upcoming) => null,
+      _ when found.publishedAt != null => spokenDate(found.publishedAt!),
+      _ when found.published != null => spokenRoughDate(found.published!),
+      _ => null,
+    };
     return LayoutBuilder(builder: (context, box) {
       final compact = box.maxWidth < compactRow;
       return ResultRow(
@@ -245,7 +252,7 @@ final class _OwnSearchResultsState extends State<OwnSearchResults> {
         },
         leading: ResultThumbnail(result: found, width: compact ? 120 : 160, episode: episode),
         title: found.title,
-        subtitle: [?kind, ...found.details].join(' · '),
+        subtitle: [?kind, ...found.details, ?published].join(' · '),
         trailing: link == null
           ? null
           : !video

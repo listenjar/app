@@ -784,6 +784,9 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
         return Source(id, url, pictures: pictures);
       }
       final playback = await _look(id, token);
+      if (playback.publishedAt case final at?) {
+        _library.fillVideoDetails(episode.id, title: null, description: playback.description, publishedAt: at);
+      }
       final url = await _streams.serve(
         playback.audio,
         token,
@@ -923,7 +926,8 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
   /// server, listenjar.com reads them ([_siteChapters]).
   Future<List<Chapter>> _youtubeChapters(PodcastEpisode episode, String id, CancellationToken token) async {
     final kept = _library.youtubeChapters(id);
-    if (kept != null && (kIsWeb || _library.description(episode.id).isNotEmpty)) return kept;
+    final complete = _library.description(episode.id).isNotEmpty && episode.publishedAt != null && episode.publishedWithin == null;
+    if (kept != null && (kIsWeb || complete)) return kept;
     Future<List<Chapter>> fromSite() async {
       final found = await traced(_log, 'chapters of $id from listenjar.com', () => _siteChapters(id), describe: (c) => '${c.length} chapters');
       _library.keepYouTubeChapters(id, found);
@@ -934,14 +938,19 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
     final VideoDetails? found;
     try {
       final session = await _youtube.session(token);
-      found = await traced(_log, 'details of $id', () => session.details(id, token), describe: (d) => '${d?.chapters.length} chapters');
+      found = await traced(
+        _log,
+        'details of $id',
+        () => session.details(id, token, chapters: kept == null),
+        describe: (d) => '${d?.chapters.length} chapters',
+      );
     } catch (e) {
       _log.fine('Chapters for $id: YouTube said nothing', e);
       return kept ?? await fromSite();
     }
     if (found == null) return kept ?? const [];
     _library.fillVideoDetails(episode.id, title: found.title, description: found.description, publishedAt: found.publishedAt);
-    _library.keepYouTubeChapters(id, found.chapters);
+    if (kept == null) _library.keepYouTubeChapters(id, found.chapters);
     return kept ?? found.chapters;
   }
 

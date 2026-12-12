@@ -537,7 +537,8 @@ final class _SearchPageState extends State<SearchPage> {
         (_, LiveState.live) => 'Live now',
         (_, LiveState.upcoming) => 'Upcoming',
         _ => [
-          if (r.published case final at?) spokenAge(DateTime.now().difference(at.at)),
+          if (r.publishedAt case final at?) spokenDate(at)
+          else if (r.published case final at?) spokenRoughDate(at),
           if (r.length case final d?) spokenDuration(d),
         ].join(' · '),
       };

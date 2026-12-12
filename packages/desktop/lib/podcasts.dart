@@ -309,12 +309,13 @@ final class Podcasts extends ChangeNotifier {
     // Its feed's server did: from then on, only YouTube may not.
     var answered = false;
     try {
-      // Just followed, a playlist or channel lists whole: 3,000 videos take
-      // YouTube 15 seconds.
+      // Just followed, or not yet scanned whole for dates, a playlist or
+      // channel lists whole: 3,000 videos take YouTube 15 seconds.
       final first = podcast.kind == PodcastKind.youtubeFeed && podcast.refreshedAt == null;
-      final token = _life.merge(TimeoutCancellationToken(Duration(minutes: first ? 15 : 2)));
+      final whole = first || podcast.kind == PodcastKind.youtubeFeed && !library.youtubeDated(podcast.id);
+      final token = _life.merge(TimeoutCancellationToken(Duration(minutes: whole ? 15 : 2)));
       if (podcast.kind == PodcastKind.youtubeFeed) {
-        await _refreshYouTube(podcast.id, parseYouTubeLink(podcast.feedUrl)!, token, named: true, first: first);
+        await _refreshYouTube(podcast.id, parseYouTubeLink(podcast.feedUrl)!, token, named: true, first: first, whole: whole);
         _reached(podcast.id, true);
         return;
       }
@@ -452,6 +453,7 @@ final class Podcasts extends ChangeNotifier {
       duration: found.length,
       description: found.description ?? '',
       publishedAt: found.publishedAt,
+      published: found.published,
       live: found.live,
       follow: follow,
     );
@@ -678,10 +680,10 @@ final class Podcasts extends ChangeNotifier {
   /// [first] time, all of them,
   /// its back catalogue. A playlist [named] by YouTube takes its name, owner
   /// and picture from there.
-  Future<void> _refreshYouTube(int podcast, YouTubeLink link, CancellationToken token, {required bool named, required bool first}) async {
+  Future<void> _refreshYouTube(int podcast, YouTubeLink link, CancellationToken token, {required bool named, required bool first, required bool whole}) async {
     final session = await _youtube.session(token);
     final channel = link.kind == SourceKind.channel;
-    final snapshot = await session.snapshot(sourceOf(link), token, pages: channel && !first ? 1 : null);
+    final snapshot = await session.snapshot(sourceOf(link), token, pages: channel && !whole ? 1 : null);
     var listed = [for (final v in snapshot.videos) if (v.title != null) v];
     if (channel) {
       final here = {for (final e in library.episodes(podcast)) ?e.videoId};
@@ -710,6 +712,7 @@ final class Podcasts extends ChangeNotifier {
       videos: youtubeVideos(listed),
       dated: !first,
       numbered: !channel,
+      whole: whole || !channel,
     );
   }
 

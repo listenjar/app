@@ -344,7 +344,17 @@ final class CaptionsRefused implements Exception {
 /// What plays a video, from one player response: its sound, and the pictures
 /// there are of it ([YouTube.picture]).
 final class Playback {
-  Playback._(this.audio, this.contentType, this.pictures, this._cpn, this._client, {this.captions = const [], this.spoken});
+  Playback._(
+    this.audio,
+    this.contentType,
+    this.pictures,
+    this._cpn,
+    this._client, {
+    this.captions = const [],
+    this.spoken,
+    this.description = '',
+    this.publishedAt,
+  });
   final MediaStream audio;
   final String contentType;
 
@@ -355,6 +365,10 @@ final class Playback {
   /// as recorded (not a dub's), when YouTube says.
   final List<YT.CaptionTrackData> captions;
   final String? spoken;
+
+  /// What the player response said of the video itself, when present.
+  final String description;
+  final DateTime? publishedAt;
   final String _cpn;
   final InnerTubeClient _client;
 }
@@ -791,10 +805,18 @@ final class YouTube {
   Future<Snapshot> _videoSnapshot(String id, CancellationToken token) async {
     final (info, _) = await _playerInfo(id, InnerTubeClient.WEB, token);
     final title = info?.basic_info.title?.trim() ?? '';
+    final published = info == null ? null : _published(info, channel: false);
     return Snapshot(
       title: title.isEmpty ? 'YouTube video $id' : title,
       artworkUrl: _thumbnail(info?.basic_info.thumbnail ?? const []),
-      videos: [Video(id: id, title: title.isEmpty ? 'YouTube video $id' : title, durationSeconds: _seconds(info?.basic_info.duration))],
+      videos: [
+        Video(
+          id: id,
+          title: title.isEmpty ? 'YouTube video $id' : title,
+          durationSeconds: _seconds(info?.basic_info.duration),
+          published: published == null ? null : (at: published, within: Duration.zero),
+        ),
+      ],
       canRemove: false,
     );
   }
@@ -1094,6 +1116,8 @@ final class YouTube {
         client,
         captions: info.captions?.caption_tracks ?? const [],
         spoken: _spoken(info),
+        description: info.basic_info.short_description ?? '',
+        publishedAt: _published(info, channel: false),
       ),
       null,
     );
@@ -1110,16 +1134,17 @@ final class YouTube {
     playback.pictures.where((p) => _sameRendition(p._format, of._format)).firstOrNull;
 
   /// What the video's page says of it; null when YouTube won't say (the
-  /// video is unavailable).
-  Future<VideoDetails?> details(String id, CancellationToken token) async {
-    final (info, reason) = await _playerInfo(id, InnerTubeClient.WEB, token, next: true);
+  /// video is unavailable). With [chapters], its next response comes too, in
+  /// parallel, for its chapters.
+  Future<VideoDetails?> details(String id, CancellationToken token, {bool chapters = true}) async {
+    final (info, reason) = await _playerInfo(id, InnerTubeClient.WEB, token, next: chapters);
     if (reason != null) return null;
     final title = info!.basic_info.title?.trim() ?? '';
     return (
       title: title.isEmpty ? null : title,
       description: info.basic_info.short_description ?? '',
       publishedAt: _publication(info, channel: false),
-      chapters: _chapters(info),
+      chapters: chapters ? _chapters(info) : const <Chapter>[],
     );
   }
 
@@ -1554,7 +1579,7 @@ Video _playlistVideo(YTNodes.YTNode item) {
         channelId: channelId,
         channel: channelId == null ? null : author!.name.trim(),
         live: is_upcoming ? LiveState.upcoming : is_live ? LiveState.live : null,
-        published: item.video_info?.text?.split('•').map(listedAge).nonNulls.firstOrNull,
+        published: item.video_info?.text?.split(RegExp(r'[•·]')).map(listedAge).nonNulls.firstOrNull,
       );
     case YTNodes.LockupView(content_id: final id?, :final content_type, :final metadata, :final content_image) when _videoId.hasMatch(id):
       if (!const {'VIDEO', 'SHORT', 'STATION'}.contains(content_type)) throw StateError('Unsupported playlist item; listing is incomplete');

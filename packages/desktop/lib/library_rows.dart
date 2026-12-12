@@ -296,7 +296,10 @@ extension LibraryRows on Library {
           if (source != null) bySource[source] = e.guid;
         }
       }
-      if (keyed) Library._share(_db, Library._sourcesOf, [podcast]);
+      if (keyed) {
+        Library._share(_db, Library._sourcesOf, [podcast]);
+        Library._shareDates(_db, Library._sourcesOf, [podcast]);
+      }
       _db.execute('commit');
     } catch (_) {
       _db.execute('rollback');
@@ -376,6 +379,7 @@ extension LibraryRows on Library {
       }
       insert.close();
       Library._share(_db, Library._sourcesOf, [podcast]);
+      Library._shareDates(_db, Library._sourcesOf, [podcast]);
       _db.execute('commit');
     } catch (_) {
       _db.execute('rollback');
@@ -395,15 +399,15 @@ extension LibraryRows on Library {
 
   /// Stores the videos a YouTube playlist or channel lists now, as
   /// [YouTubeVideo]s in its order, titled as listed now where no video's
-  /// own page has titled them, and returns the episodes new to it. The
-  /// first listing ([dated] false) is the back catalogue, undated, in its
-  /// order, and all but its first few count as
-  /// played, as a feed's do, those looked at before following among them;
-  /// videos found later are dated when they turned up, so they count as
-  /// new. A playlist's
+  /// own page has titled them, dated from what the listing says where the
+  /// episode has none or a rougher one, and returns the episodes new to it.
+  /// The first listing ([dated] false) is the back catalogue, in its order,
+  /// and all but its first few count as played, as a feed's do, those looked
+  /// at before following among them; videos found later without a listing date
+  /// are dated when they turned up, so they count as new. A playlist's
   /// ([numbered]) are numbered in its order, from 1, every time, and the
   /// show is serial: it lists them as the playlist does. Live ones come once
-  /// they ended.
+  /// they ended. [whole] marks the show as scanned whole for its videos' dates.
   List<PodcastEpisode> youtubeFeedRefreshed(
     int podcast, {
     required String? title,
@@ -413,6 +417,7 @@ extension LibraryRows on Library {
     required List<YouTubeVideo> videos,
     required bool dated,
     required bool numbered,
+    bool whole = true,
   }) {
     final now = DateTime.now().millisecondsSinceEpoch;
     final added = <int>[];
@@ -421,18 +426,20 @@ extension LibraryRows on Library {
     try {
       _db.execute(
         'update podcasts set title = coalesce(?, title), artwork_url = coalesce(?, artwork_url), author = coalesce(?, author), '
-        'channel_id = coalesce(?, channel_id), refreshed_at = ?, refresh_error = null, serial = ? where id = ?',
-        [title, artworkUrl, author, channelId, now, numbered ? 1 : 0, podcast],
+        'channel_id = coalesce(?, channel_id), refreshed_at = ?, refresh_error = null, serial = ?, dated = max(dated, ?) where id is ?',
+        [title, artworkUrl, author, channelId, now, numbered ? 1 : 0, whole ? 1 : 0, podcast],
       );
       // Oldest first, so the newest gets the highest id and lists first.
       for (final (i, v) in videos.indexed.toList().reversed) {
         final url = _watchUrl(v.id);
         if (v.live case final live?) {
           // Looked at before it was followed, it may be here.
-          _db.execute('update episodes set live = ? where podcast_id = ? and source_url = ?', [live.name, podcast, url]);
+          _db.execute('update episodes set live = ? where podcast_id is ? and source_url is ?', [live.name, podcast, url]);
           continue;
         }
         _ended(v, url);
+        final [publishedAt, publishedWithin] = _published(v.published);
+        final insertPublished = publishedAt != null ? [publishedAt, publishedWithin] : dated ? [now, null] : const [null, null];
         // A video the show has already, uploaded to its Listenjar feed
         // under the feed's guid, is the same episode: one per source.
         final rows = _db.select('''
@@ -442,24 +449,33 @@ extension LibraryRows on Library {
           on conflict do nothing
           returning id
         ''', [
-          podcast, 'yt:${v.id}', v.title, ...dated ? [now, null] : _published(v.published), v.seconds == null ? null : v.seconds! * 1000,
+          podcast, 'yt:${v.id}', v.title, ...insertPublished, v.seconds == null ? null : v.seconds! * 1000,
           url, v.id, !dated && i >= Library._newestCount ? 1 : 0, now, url, numbered ? i + 1 : null, dated ? null : i, v.channelId, v.channel,
         ]);
-        // Renamed on YouTube since, as far as a listing can say.
+        // Renamed on YouTube since, as far as a listing can say, and its
+        // listing's date where the episode has none or a rougher one.
         if (rows.isEmpty) {
           _db.execute(
-            'update episodes set title = ?1 where podcast_id = ?2 and source_url = ?3 and title is not ?1 and not page_titled',
+            'update episodes set title = ?1 where podcast_id is ?2 and source_url is ?3 and title is not ?1 and not page_titled',
             [v.title, podcast, url],
           );
+          if (publishedAt != null) {
+            _db.execute('''
+              update episodes set published_at = ?1, published_within = ?2
+              where podcast_id is ?3 and source_url is ?4
+                and (published_at is null or published_within >= coalesce(?2, 0))
+            ''', [publishedAt, publishedWithin, podcast, url]);
+          }
         }
         // The stream it was when last looked at has ended.
         final ended = rows.isNotEmpty ? const <Row>[] : _db.select('''
           update episodes set live = null, starts_at = null, duration_ms = coalesce(?1, duration_ms), added_at = ?2,
-            published_at = coalesce(?3, published_at), published_within = iif(?3 is null, published_within, null),
-            number = ?4, place = case when ?5 then null else place end
-          where podcast_id = ?6 and source_url = ?7 and live is not null
+            published_at = iif(?3 is not null and (published_at is null or published_within >= coalesce(?4, 0)), ?3, published_at),
+            published_within = iif(?3 is not null and (published_at is null or published_within >= coalesce(?4, 0)), ?4, published_within),
+            number = ?5, place = case when ?6 then null else place end
+          where podcast_id is ?7 and source_url is ?8 and live is not null
           returning id
-        ''', [v.seconds == null ? null : v.seconds! * 1000, now, dated ? now : null, numbered ? i + 1 : null, dated ? 1 : 0, podcast, url]);
+        ''', [v.seconds == null ? null : v.seconds! * 1000, now, ...insertPublished, numbered ? i + 1 : null, dated ? 1 : 0, podcast, url]);
         if (rows.isNotEmpty) {
           added.add(rows.first['id'] as int);
         } else if (dated && ended.isNotEmpty) {
@@ -468,16 +484,17 @@ extension LibraryRows on Library {
           // Looked at before it was followed.
           _db.execute('''
             update episodes as e set number = ?, place = ?, played = case when ? and not $_touched then 1 else played end
-            where podcast_id = ? and source_url = ?
+            where podcast_id is ? and source_url is ?
           ''', [numbered ? i + 1 : null, i, i >= Library._newestCount ? 1 : 0, podcast, url]);
         } else if (numbered) {
           // Moved in the playlist.
-          _db.execute('update episodes set number = ? where podcast_id = ? and source_url = ? and number is not ?', [i + 1, podcast, url, i + 1]);
+          _db.execute('update episodes set number = ? where podcast_id is ? and source_url is ? and number is not ?', [i + 1, podcast, url, i + 1]);
           moved |= _db.updatedRows > 0;
         }
       }
       if (added.isNotEmpty || moved) _changedNow(podcast, now);
       Library._share(_db, Library._sourcesOf, [podcast]);
+      Library._shareDates(_db, Library._sourcesOf, [podcast]);
       _db.execute('commit');
     } catch (_) {
       _db.execute('rollback');

@@ -6,6 +6,7 @@
 import 'dart:async';
 import 'dart:io' hide Platform;
 
+import 'package:cancellation_token/cancellation_token.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart' show RenderObject, RenderParagraph;
@@ -29,6 +30,7 @@ import 'human_check.dart';
 import 'keys.dart' show listenerTypes;
 import 'library.dart';
 import 'links.dart';
+import 'log.dart';
 import 'marks.dart';
 import 'menu.dart';
 import 'net_image.dart';
@@ -42,6 +44,8 @@ import 'theme.dart' as brand;
 import 'transcripts.dart';
 import 'watch.dart';
 import 'youtube.dart';
+
+final _log = Logger('ui');
 
 /// Everything the screens use, made once in main.dart.
 final class Services extends InheritedWidget {
@@ -186,6 +190,10 @@ String spokenPublished(PodcastEpisode e) => switch ((e.publishedAt, e.publishedW
   (final at?, _) => spokenAge(DateTime.now().difference(at)),
   _ => '',
 };
+
+/// When a YouTube listing's [RoughDate] says a video came out.
+String spokenRoughDate(RoughDate published) =>
+  published.within == Duration.zero ? spokenDate(published.at) : spokenAge(DateTime.now().difference(published.at));
 
 /// How long ago, as YouTube rounds it down: days to two weeks, weeks to a
 /// month, months to a year, then years.
@@ -1134,9 +1142,45 @@ final class OpenOnYouTube extends StatelessWidget {
   );
 }
 
-final class EpisodeSheet extends StatelessWidget {
+final class EpisodeSheet extends StatefulWidget {
   const EpisodeSheet({super.key, required this.episodeId});
   final int episodeId;
+
+  @override
+  State<EpisodeSheet> createState() => _EpisodeSheetState();
+}
+
+final class _EpisodeSheetState extends State<EpisodeSheet> {
+  final _life = CancellationToken();
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_ask());
+  }
+
+  /// Asks YouTube for a video's own page when its date or notes aren't
+  /// known yet, so opening it fills both across every show that has it.
+  Future<void> _ask() async {
+    await Future<void>.delayed(Duration.zero);
+    if (!mounted) return;
+    final s = Services.of(context);
+    final e = s.library.episode(widget.episodeId);
+    final id = e?.youtubeId;
+    if (id == null || e!.live != null) return;
+    if (e.publishedAt != null && e.publishedWithin == null && s.library.description(e.id).isNotEmpty) return;
+    try {
+      await s.podcasts.videoPage(id, _life.merge(TimeoutCancellationToken(const Duration(seconds: 30))));
+    } catch (err) {
+      if (!_life.isCancelled) _log.fine('Couldn’t ask for video $id', err);
+    }
+  }
+
+  @override
+  void dispose() {
+    _life.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1145,7 +1189,7 @@ final class EpisodeSheet extends StatelessWidget {
     return ListenableBuilder(
       listenable: s.library,
       builder: (context, _) {
-        final e = s.library.episode(episodeId);
+        final e = s.library.episode(widget.episodeId);
         if (e == null) return const SizedBox(height: 200);
         final show = s.library.podcast(e.podcastId);
         final single = show?.isYouTube ?? false;
