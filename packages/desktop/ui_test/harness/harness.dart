@@ -386,6 +386,20 @@ final class Device {
     _since = answer.version;
     return answer;
   }
+
+  /// Removes the feed [id] from the listener's Cloud, RSS and all.
+  Future<void> removeFeed(String id) async {
+    final client = HttpClient();
+    try {
+      final request = await client.deleteUrl(devConfig.api.resolve('/me/feeds/$id'));
+      request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $_token');
+      final response = await request.close();
+      await response.drain<void>();
+      if (response.statusCode != HttpStatus.noContent) throw StateError('DELETE /me/feeds/$id ${response.statusCode}');
+    } finally {
+      client.close(force: true);
+    }
+  }
 }
 
 Future<Object?> _post(String path, PublicJsonValue body, {String? token}) async {

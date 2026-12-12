@@ -93,6 +93,13 @@ final class _BeforeStart implements Exception {
   const _BeforeStart();
 }
 
+/// The feed is gone from the listener's Cloud (the API answers 404 for it):
+/// removed, or taken out of the Cloud, on another device. Nothing more of it
+/// is asked for.
+final class _FeedGone implements Exception {
+  const _FeedGone();
+}
+
 /// A partial download nothing wrote to for this long is deleted, and starts
 /// over if it's still wanted: one waiting for room in the Cloud, or for a
 /// network, doesn't hold the device's storage for longer.
@@ -196,6 +203,10 @@ final class SyncEngine {
   /// Called at the end of a round with when YouTube answered for each feed's
   /// source, by the feed's id. Feeds it brings ([updateFeeds]) go next.
   Future<void> Function(Map<String, DateTime> checked)? onChecked;
+
+  /// Called when the API no longer has [Feed] `feedId`, which this device
+  /// still lists: the list is to be asked for again.
+  void Function(String feedId)? onGone;
 
   /// Called, at most ten times a second, when any feed's status changes.
   void addListener(void Function() listener) => _listeners.add(listener);
@@ -742,12 +753,17 @@ final class SyncEngine {
     PlanLimit? stopped;
     // The rest are older than one from before the show's start.
     var past = false;
+    // The feed left the listener's Cloud elsewhere: none of the rest has
+    // anywhere to go.
+    var gone = false;
     Future<void> worker() async {
-      while (next < additions.length && limited == null && stopped == null && !past) {
+      while (next < additions.length && limited == null && stopped == null && !past && !gone) {
         try {
           await _transferVideo(feed, channel, additions[next++], youtube, journal, status, token);
         } on _BeforeStart {
           past = true;
+        } on _FeedGone {
+          gone = true;
         } on RateLimited catch (e) {
           limited = e;
         } on PlanLimit catch (e) {
@@ -765,6 +781,19 @@ final class SyncEngine {
 
     await Future.wait([for (var i = 0; i < _videoWorkers; i++) worker()]);
     if (limited case final RateLimited e) throw e;
+    if (gone) {
+      // Not a failure, so nothing tries it again; the list this device has
+      // is out of date, and the one asked for now drops the feed
+      // ([updateFeeds]).
+      _log.info('Feed ${feed.id} is no longer in the Cloud: its sync stops');
+      status
+        ..phase = FeedPhase.upToDate
+        ..error = null
+        ..queued = 0
+        ..videos.clear();
+      onGone?.call(feed.id);
+      return;
+    }
     if (past) status.queued = 0;
     if (stopped case final PlanLimit e) {
       status
@@ -813,18 +842,25 @@ final class SyncEngine {
         if (addition.episodeId != null) {
           episode = null;
         } else {
-          episode = await _addEpisode(
-            feed,
-            NewEpisode(
-              sourceUrl: url,
-              title: _clip(media.title, 500),
-              description: _clip(media.description, 10000),
-              publishedAt: media.publishedAt.toIso8601String(),
-              durationSeconds: media.durationSeconds,
-              number: addition.number,
-            ),
-            token,
-          );
+          try {
+            episode = await _addEpisode(
+              feed,
+              NewEpisode(
+                sourceUrl: url,
+                title: _clip(media.title, 500),
+                description: _clip(media.description, 10000),
+                publishedAt: media.publishedAt.toIso8601String(),
+                durationSeconds: media.durationSeconds,
+                number: addition.number,
+              ),
+              token,
+            );
+          } on ApiStatusException catch (e) {
+            // 404: the feed left the listener's Cloud meanwhile, on another
+            // device, and so has every video after this one.
+            if (e.statusCode == HttpStatus.notFound) throw const _FeedGone();
+            rethrow;
+          }
           // Not asked again for a day, nor are the older ones after it.
           if (episode.beforeStart == true) {
             journal.skip(key, _beforeStart);

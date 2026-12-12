@@ -105,6 +105,8 @@ final class Feeds extends ChangeNotifier {
       _sync = SyncEngine(_account.api, _youtube, getApplicationSupportDirectory)
         ..addListener(notifyListeners)
         ..onPublished = ((_) => askSoon?.call())
+        // A feed the API no longer has: the list as it is now drops it.
+        ..onGone = ((_) => unawaited(_report(const {})))
         ..onChecked = _report;
       _restoring = _restore(_account.user!.id);
     } else if (signedIn && _plan != _planOf(_account.user!)) {
