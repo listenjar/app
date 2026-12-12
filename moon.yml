@@ -304,11 +304,12 @@ tasks:
       runInCI: true
       outputStyle: stream
       os: macos
-  testflight:
+  out:
     description: >-
-      Say which build TestFlight's testers have, the newest Apple approved, and which one Apple is
-      yet to decide on (tool/testflight.ts tested).
-    command: node tool/testflight.ts tested
+      Say which version is out: the newest GitHub release (internal), the build TestFlight's
+      testers have and the one Apple is yet to decide on (testflight), and each platform's
+      Shorebird patch (shorebird), asked at once (tool/out.ts).
+    command: node tool/out.ts
     inputs: []
     options:
       cache: false

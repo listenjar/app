@@ -7,5 +7,20 @@ String? get browserUserAgent => null;
 /// What the browser is on, where it knows better than its User-Agent.
 String? get browserDevice => null;
 
-/// What this build is: its version and build number.
-Future<PackageInfo> packageInfo() => PackageInfo.fromPlatform();
+/// What this build is: its version and build number. An iPhone's and iPad's
+/// says X.Y.0 of itself for every release of X.Y, as TestFlight reviews a
+/// version's first build in full and waves the rest through, so its build is
+/// told which release it is (tool/build.ts).
+Future<PackageInfo> packageInfo() async {
+  final info = await PackageInfo.fromPlatform();
+  const release = String.fromEnvironment('LISTENJAR_VERSION');
+  if (release.isEmpty) return info;
+  return PackageInfo(
+    appName: info.appName,
+    packageName: info.packageName,
+    version: release,
+    buildNumber: info.buildNumber,
+    buildSignature: info.buildSignature,
+    installerStore: info.installerStore,
+  );
+}

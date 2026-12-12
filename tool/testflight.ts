@@ -24,7 +24,7 @@
 //
 // `tested` says which build the Public group's testers have, the newest Apple
 // approved, and which one Apple is yet to decide on: every release after the
-// first is one no iPhone or iPad runs yet (`moon run app:testflight`).
+// first is one no iPhone or iPad runs yet (`moon run app:out` prints it).
 //
 //   APP_STORE_CONNECT_KEY_ID, APP_STORE_CONNECT_ISSUER_ID  an App Store Connect
 //   APP_STORE_CONNECT_KEY_PATH                             API key (Admin) and its .p8
@@ -88,7 +88,10 @@ async function once404sClear<T>(step: () => Promise<T>): Promise<T> {
 
 const ipa = process.argv[2] ?? (() => { throw new Error("Usage: node tool/testflight.ts <ipa>|submit|reaches|tested") })()
 const node = (...args: string[]) => JSON.parse(execFileSync("node", ["tool/release.ts", ...args], { encoding: "utf8" }))
-const { version, build } = node("identity")
+const { version: release, build } = node("identity")
+// What an iPhone's build of the release says of itself: X.Y.0 (tool/build.ts).
+// Apple reviews a version's first build in full and waves the rest through.
+const version = (release as string).replace(/\.\d+$/, ".0")
 
 const [app] = await list(`/v1/apps?filter[bundleId]=${bundleId}&fields[apps]=bundleId`)
 if (!app) throw new Error(`No App Store Connect app for ${bundleId}`)
@@ -123,8 +126,14 @@ async function submitNewest(): Promise<void> {
   if (!external) throw new Error(`No external TestFlight group named ${group}`)
   await once404sClear(() =>
     api("POST", `/v1/betaGroups/${external.id}/relationships/builds`, { data: [{ type: "builds", id: newest.id }] }))
-  await once404sClear(() => api("POST", "/v1/betaAppReviewSubmissions",
-    { data: { type: "betaAppReviewSubmissions", relationships: { build: { data: { type: "builds", id: newest.id } } } } }))
+  try {
+    await once404sClear(() => api("POST", "/v1/betaAppReviewSubmissions",
+      { data: { type: "betaAppReviewSubmissions", relationships: { build: { data: { type: "builds", id: newest.id } } } } }))
+  } catch (e) {
+    // Apple takes so many a day: the hourly `submit` sends the newest once it takes more.
+    if (!String(e).includes("SUBMISSION_LIMIT_REACHED")) throw e
+    return console.log(`Apple takes no more builds for review today: build ${newest.number} waits for the next \`submit\``)
+  }
   console.log(`Submitted build ${newest.number} to Beta App Review`)
 }
 
@@ -138,9 +147,9 @@ if (ipa === "reaches") {
   const submitted = released && (await api("GET", `/v1/builds/${released.id}/betaAppReviewSubmission`))?.data as Resource | null | undefined
   const state = submitted?.attributes.betaReviewState
   if (released?.attributes.expired !== false || state === "REJECTED") {
-    throw new Error(`${version} (${build}) doesn't reach testers: ${released ? released.attributes.expired ? "expired" : state : "not on TestFlight"}`)
+    throw new Error(`${release} (${build}) doesn't reach testers: ${released ? released.attributes.expired ? "expired" : state : "not on TestFlight"}`)
   }
-  console.log(`${version} (${build}) on TestFlight: ${state ?? "not in Beta App Review yet"}`)
+  console.log(`${release} (${build}) on TestFlight: ${state ?? "not in Beta App Review yet"}`)
   process.exit()
 }
 
@@ -171,20 +180,28 @@ async function external(): Promise<{ number: number; version: string; state?: st
 
 if (ipa === "tested") {
   const builds = await external()
-  const name = (each: { number: number; version: string }) => `${each.version} (${each.number})`
+  // By its release where this checkout has the tag: every build of X.Y says X.Y.0.
+  const name = (each: { number: number; version: string }) => {
+    let tag: string | null = null
+    try { tag = node("tag-of", String(each.number)) } catch {}
+    return `${tag ? tag.slice(1) : each.version} (${each.number})`
+  }
   const tested = builds.find(each => each.state === "IN_BETA_TESTING")
   const undecided = builds.find(each => each.state === "WAITING_FOR_BETA_REVIEW" || each.state === "IN_BETA_REVIEW")
-  console.log(tested ? `Testers have ${name(tested)}, the newest build Apple approved` : "No tester has a build yet")
-  if (undecided) console.log(`Apple is yet to decide on ${name(undecided)}: ${undecided.state}`)
-  if (builds[0] && builds[0] !== tested && builds[0] !== undecided) console.log(`The newest build is ${name(builds[0])}`)
+  console.log(`in testing: ${tested ? name(tested) : "none"}`)
+  console.log(`${undecided?.state === "IN_BETA_REVIEW" ? "in review" : "waiting for review"}: ${undecided ? name(undecided) : "none"}`)
+  if (builds[0] && builds[0] !== tested && builds[0] !== undecided) {
+    console.log(`not submitted: ${name(builds[0])}, the newest${undecided ? `, which goes once Apple has decided on build ${undecided.number}` : ""}`)
+  }
   process.exit()
 }
 
 // The tag of the release the Public group's testers last got: the newest build
-// before this one that TestFlight gave them.
+// before this one that TestFlight gave them, which names its release by its
+// number alone.
 async function lastTested(): Promise<string | undefined> {
   const tested = (await external()).find(each => each.number < Number(build) && each.state === "IN_BETA_TESTING")
-  return tested?.version ? `v${tested.version}` : undefined
+  return (tested && node("tag-of", String(tested.number))) ?? undefined
 }
 
 // A lookup that fails costs What to Test some lines, never the release.
@@ -209,9 +226,9 @@ const whatsNew = whatsNewOf(kept).slice(0, 4000)
 
 let uploaded = await find()
 if (uploaded) {
-  console.log(`${version} build ${build} is already on App Store Connect`)
+  console.log(`${release} (${version} build ${build}) is already on App Store Connect`)
 } else {
-  console.log(`Uploading ${ipa} (${version} build ${build})`)
+  console.log(`Uploading ${ipa} (${release}, as ${version} build ${build})`)
   execFileSync("xcrun", ["altool", "--upload-package", ipa, "--api-key", keyId, "--api-issuer", issuer, "--p8-file-path", keyPath],
     { stdio: "inherit" })
 }
@@ -244,6 +261,6 @@ await once404sClear(async () => {
   await api("PATCH", `/v1/buildBetaDetails/${details.id}`,
     { data: { type: "buildBetaDetails", id: details.id, attributes: { autoNotifyEnabled: true } } })
 })
-console.log(`Testers get told of ${version} (${build}) once Apple approves it`)
+console.log(`Testers get told of ${release} (${build}) once Apple approves it`)
 
 await submitNewest()

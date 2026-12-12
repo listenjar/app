@@ -13,7 +13,9 @@
 //
 // pubspec.yaml's `version: X.Y.Z+N` is the release: tag vX.Y.Z, shown as
 // X.Y.Z, and N is the build number both updaters compare, so N only grows
-// (tool/release-tag.sh reserves each). macOS and Windows sign
+// (tool/release-tag.sh reserves each). An iPhone's and iPad's build is
+// X.Y.0+N to TestFlight and Shorebird (tool/build.ts), so N is what names a
+// release on every platform (`tag-of`). macOS and Windows sign
 // their payload with their own Ed25519 seed, and the apps carry the matching
 // public key (macos/Runner/Info.plist, windows/runner/updates.h). Android
 // needs no key of its own: Android installs an update only when it is signed
@@ -33,6 +35,7 @@
 // GH_TOKEN in Actions, what was published.
 //
 //   node tool/release.ts identity [tag]
+//   node tool/release.ts tag-of BUILD
 //   node tool/release.ts notes [tag]
 //   node tool/release.ts notes-since <earlier tag> [tag]
 //   node tool/release.ts prepare <platform> <payload> <directory>
@@ -114,6 +117,21 @@ function* publishedBefore(release: Release): Generator<string> {
   for (const tag of git("tag", "--list", "v*", "--sort=-v:refname").split("\n")) {
     if (!/^v\d+\.\d+\.\d+$/.test(tag) || !published.has(tag)) continue
     if (git("rev-parse", `${tag}^{commit}`) !== release.commit && contains(tag)) yield tag
+  }
+}
+
+/**
+ * The tag of the release whose build number is [build], if this checkout has
+ * it: what TestFlight knows an iPhone's build by, as each says X.Y.0 of itself
+ * (tool/build.ts).
+ */
+function tagOf(build: number): string | undefined {
+  for (const tag of git("tag", "--list", "v*", "--sort=-v:refname").split("\n")) {
+    if (!/^v\d+\.\d+\.\d+$/.test(tag)) continue
+    const numbered = Number(/^version:\s*\S+\+(\d+)\s*$/m.exec(git("show", `${tag}:packages/desktop/pubspec.yaml`))?.[1])
+    if (numbered === build) return tag
+    // Builds only grow, so no older tag has it.
+    if (numbered < build) return undefined
   }
 }
 
@@ -383,6 +401,8 @@ if (command === "identity") {
   }
 } else if (command === "notes") {
   console.log(JSON.stringify(releaseNotes(await identity(args[0]))))
+} else if (command === "tag-of" && /^\d+$/.test(args[0] ?? "")) {
+  console.log(JSON.stringify(tagOf(Number(args[0])) ?? null))
 } else if (command === "notes-since" && args.length >= 1) {
   console.log(JSON.stringify(notesSinceRelease(args[0], await identity(args[1]))))
 } else if (command === "prepare" && args.length === 3) {
@@ -392,5 +412,5 @@ if (command === "identity") {
 } else if (command === "publish" && args.length === 1) {
   await publish(args[0])
 } else {
-  throw new Error("Usage: release.ts identity [tag] | notes [tag] | notes-since TAG [tag] | prepare PLATFORM PAYLOAD DIRECTORY | verify DIRECTORY | publish DIRECTORY")
+  throw new Error("Usage: release.ts identity [tag] | notes [tag] | notes-since TAG [tag] | tag-of BUILD | prepare PLATFORM PAYLOAD DIRECTORY | verify DIRECTORY | publish DIRECTORY")
 }

@@ -10,7 +10,8 @@
 # and the updaters' build), committed on top of the pushed commit as "Release
 # vX.Y.Z" with a Source-commit trailer. Only the tag points at that commit;
 # master never moves. Raise the base in pubspec.yaml to start a new minor or
-# major.
+# major: an iPhone's and iPad's build is X.Y.0 for every release of X.Y
+# (tool/build.ts), so that is also when TestFlight reviews one in full again.
 #
 # A Shorebird patch (DEVELOPMENT.md's Patches) changes the newest release where
 # it is installed, so it takes one that is out, and no change since but to

@@ -3,7 +3,7 @@
 //
 //   node tool/build.ts release macos|ios|windows|linux|android [arguments]
 //   node tool/build.ts patch macos|ios|windows|linux|android [arguments]
-//   node tool/build.ts promote <patch number>, one for each of the builds
+//   node tool/build.ts promote <patch number>, one for each of the builds, iOS's last
 //
 // `release` builds with Shorebird when given SHOREBIRD_TOKEN, which only
 // release.yaml has: that build takes patches, and what Shorebird compiled goes
@@ -19,6 +19,14 @@
 // alone, as Shorebird has no arm64 Linux. It tries each three times, so a dropped
 // connection doesn't leave some platforms on the patch and the rest without it:
 // promoting a patch that's already on stable does nothing, and succeeds.
+//
+// An iPhone's and iPad's build is X.Y.0+N for every release X.Y.Z+N: TestFlight
+// reviews the first build of a version in full, for about a day, and waves the
+// rest of that version's through, so only a new minor version waits. The build
+// is told its release (LISTENJAR_VERSION, lib/browser.dart), which Settings,
+// support emails and analytics say. To Shorebird it is the release X.Y.0+N, as
+// that's what the app says of itself there: iOS's patch goes to that one, the
+// other platforms' to X.Y.Z+N.
 //
 // A release and its patches are built with the Flutter mise.toml pins and the
 // same arguments: Shorebird refuses a patch whose --dart-defines differ, as when
@@ -41,6 +49,11 @@ function pinned(file: string, pattern: RegExp): string {
 /** X.Y.Z+N: the release this builds, or patches. */
 const version = () => pinned("packages/desktop/pubspec.yaml", /^version:\s*(\d+\.\d+\.\d+\+\d+)\s*$/m)
 const flutter = () => pinned("mise.toml", /^flutter = "(.+)"$/m)
+/** The release as Shorebird and the platform know it: X.Y.0+N on iOS. */
+const versionOn = (platform: string) => (platform === "ios" ? version().replace(/\.\d+\+/, ".0+") : version())
+/** What makes an iOS build X.Y.0, and tells it its release. */
+const named = (platform: string) =>
+  platform === "ios" ? [`--build-name=${versionOn("ios").split("+")[0]}`, `--dart-define=LISTENJAR_VERSION=${version().split("+")[0]}`] : []
 
 // Windows' are .bat files, which only its shell runs. Nothing here needs quoting there.
 // Failing, it exits as the command did, and doesn't say with what arguments, as
@@ -69,10 +82,10 @@ const defined = [`--dart-define=LISTENJAR_ANALYTICS=${process.env.LISTENJAR_ANAL
 function release(platform: string, args: string[]) {
   if (process.env.SHOREBIRD_TOKEN) {
     const artifact = platform === "android" ? ["--artifact=apk"] : []
-    run("shorebird", ["release", platform, `--flutter-version=${flutter()}`, ...artifact, ...defined, ...args])
+    run("shorebird", ["release", platform, `--flutter-version=${flutter()}`, ...artifact, ...defined, ...named(platform), ...args])
   } else {
     const target = { ios: "ipa", android: "apk" }[platform] ?? platform
-    run("flutter", ["build", target, "--release", ...defined, ...args])
+    run("flutter", ["build", target, "--release", ...defined, ...named(platform), ...args])
   }
 }
 
@@ -86,22 +99,24 @@ const linked = { ios: ["--min-link-percentage=95"] } as Record<string, string[]>
 function patch(platform: string, args: string[]) {
   const said = run(
     "shorebird",
-    ["patch", platform, `--release-version=${version()}`, "--track=staging", "--json", ...(linked[platform] ?? []), ...defined, ...args],
+    ["patch", platform, `--release-version=${versionOn(platform)}`, "--track=staging", "--json", ...(linked[platform] ?? []), ...defined, ...named(platform), ...args],
     "pipe",
   )
   // Shorebird's first command on a machine says first that it installed its
   // shell completions: the JSON is what starts a line with "{".
   const number = (JSON.parse(said.slice(said.search(/^\{/m))) as Patched).data.patches[0].patch_number
-  console.log(`Patch ${number} of ${version()} for ${platform}`)
+  console.log(`Patch ${number} of ${versionOn(platform)} for ${platform}`)
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `number=${number}\n`)
 }
 
 type Patched = { data: { patches: { patch_number: number }[] } }
 
+// The last number is iOS's (release.yaml's promote), a patch of its own release.
 function promote(numbers: string[]) {
-  for (const number of numbers) {
-    run("shorebird", ["patches", "promote", `--release-version=${version()}`, `--patch-number=${number}`], "inherit", 3)
-  }
+  numbers.forEach((number, index) => {
+    const release = versionOn(index === numbers.length - 1 ? "ios" : "macos")
+    run("shorebird", ["patches", "promote", `--release-version=${release}`, `--patch-number=${number}`], "inherit", 3)
+  })
 }
 
 const [command, ...rest] = process.argv.slice(2)

@@ -272,7 +272,14 @@ they have, if that can carry it, or as the next release:
    the App Store, and [tool/testflight.ts](tool/testflight.ts) uploads it, waits for App Store
    Connect to process it, adds it to the external **Public** group and submits it to Beta App
    Review, unless Apple is yet to decide on a build before it. That one keeps its place: taken out
-   for each newer release, none got reviewed on a day with several. Every hour
+   for each newer release, none got reviewed on a day with several. The build is X.Y.0+N for
+   every release X.Y.Z+N ([tool/build.ts](tool/build.ts)): Apple reviews the first build of a
+   version in full, for about a day, and says the rest of that version's may not need it, so only
+   a release that starts a minor version should wait. The build is told its release
+   (`LISTENJAR_VERSION`), which Settings and support emails say; TestFlight and Shorebird know it
+   by its build number, and `node tool/release.ts tag-of N` names its release. `moon run app:out`
+   says which build testers have, beside the newest GitHub release and each platform's patch.
+   Apple takes six builds a day for review: past that, the hourly run sends the newest. Every hour
    [testflight.yaml](.github/workflows/testflight.yaml) sends the newest build once the queue is
    free (`node tool/testflight.ts submit`). Anyone joins with the group's public link, up to 10,000 testers:
    <https://testflight.apple.com/join/HHHDHV2a>; each build reaches them, and TestFlight tells
@@ -532,7 +539,7 @@ too, as the app stays open for weeks in the tray. Settings' updates and a suppor
 as `0.2.33 (patch 4)`, and `ext.listenjar.state` which is next. The Settings switches for new
 versions don't stop patches. An engine that can't start a patch goes back to the one before.
 
-Undo one with `mise exec -- shorebird patches rollback --release-version X.Y.Z+N --patch-number P`
+Undo one with `mise exec -- shorebird patches rollback --release-version X.Y.Z+N --patch-number P` (iOS's is a patch of X.Y.0+N)
 in `packages/desktop`, once per platform's patch: installs drop it as they would take one. Then fix
 master: the next patch carries all of it again. `shorebird patches list` and the
 [console](https://console.shorebird.dev) show what is out.
