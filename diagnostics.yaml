@@ -30,7 +30,7 @@ paths:
               $ref: "#/components/schemas/ErrorReport"
       responses:
         "204":
-          description: Taken.
+          description: Taken; or dropped, when everyone together has reported too much this hour.
         "400":
           description: Not an `ErrorReport`.
         "429":
