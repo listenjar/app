@@ -272,21 +272,21 @@ they have, if that can carry it, or as the next release:
 4. Beside them, the ios job sends the release to TestFlight for iPhone and iPad. It runs on
    GitHub's `xcode-27` image, as App Store Connect takes only iOS 27 SDK builds from April 2027:
    `app:package-ios` ([tool/package-ios.sh](tool/package-ios.sh)) builds an IPA signed for
-   the App Store, and [tool/testflight.ts](tool/testflight.ts) uploads it, waits for App Store
-   Connect to process it, adds it to the external **Public** group and submits it to Beta App
-   Review, unless Apple is yet to decide on a build before it. That one keeps its place: taken out
-   for each newer release, none got reviewed on a day with several. Then
-   [testflight.yaml](.github/workflows/testflight.yaml), which every release and patch starts, waits
-   for Apple (`node tool/testflight.ts deliver`), sends the newest build once the queue is free, and
-   ends when testers have it. It asks every five minutes, and starts itself again before GitHub's six
-   hours are up; a newer release's takes its place. Apple takes six builds a day for review: past
-   that, it goes on trying.
+   the App Store, and [tool/testflight.ts](tool/testflight.ts) uploads it and waits for App Store
+   Connect to process it.
 
-   Nobody has to watch it. A release tells Grafana the build it published, and `deliver` the one
-   testers have ([tool/reach.ts](tool/reach.ts)): when one published two days ago is still newer than
-   the testers', whatever the reason, Grafana emails hello@listenjar.com (listenjar's
-   `terraform/testflight.tf`). `moon run app:out` says which build testers have, beside the newest
-   GitHub release and each platform's patch.
+   [testflight.yaml](.github/workflows/testflight.yaml) takes it from there
+   (`node tool/testflight.ts deliver`), and stays until testers have it: it waits for Apple to
+   decide on a build before it, adds it to the external **Public** group, submits it to Beta App
+   Review and sees it reach them. A build that waits keeps its place: taken out for each newer
+   release, none got reviewed on a day with several. Deliver looks every five minutes at where Apple
+   has the builds and does what comes next, so it can die anywhere and be started again. Every
+   release and patch starts it, a run that ends before testers have the build starts the next,
+   whether its time was up, it failed or its machine died, and every push to master starts one if
+   none is running, as GitHub's hourly schedule does when it runs at all. It stops only once testers
+   have the newest build or Apple has rejected it, and then the run is red. `moon run app:out` says
+   which build testers have, beside the newest GitHub release and each platform's patch; by hand,
+   `gh workflow run testflight.yaml` starts it if it isn't running.
 
    TestFlight keeps one version, and only its build number goes up: the build is X.Y.0+N for
    every release X.Y.Z+N ([tool/build.ts](tool/build.ts)), so release 0.3.1 is 0.3.0 (149) there. Apple
@@ -335,9 +335,8 @@ in the listenjar monorepo fills it from `~/.secrets/listenjar/desktop-signing`.
   `IOS_SHARE_PROVISIONING_PROFILE_BASE64` (the Apple Distribution certificate and the App Store
   profiles of the app and its share extension, renewed yearly), `APP_STORE_CONNECT_KEY_P8_BASE64`,
   `APP_STORE_CONNECT_KEY_ID`, `APP_STORE_CONNECT_ISSUER_ID` (an Admin App Store Connect API
-  key, for TestFlight), `SHOREBIRD_TOKEN` (a Shorebird API key, given only to the steps that
-  build; without it releases are built by Flutter alone, and take no patches), and `GRAFANA_OTLP`
-  (Grafana's OTLP gateway with a token that only sends, for [tool/reach.ts](tool/reach.ts)).
+  key, for TestFlight), and `SHOREBIRD_TOKEN` (a Shorebird API key, given only to the steps that
+  build; without it releases are built by Flutter alone, and take no patches).
 - Variables: `MACOS_SIGNING_IDENTITY`, `MACOS_TEAM_ID`, `MACOS_UPDATE_PUBLIC_KEY`,
   `WINDOWS_UPDATE_PUBLIC_KEY` (the matching public keys, which the builds compile in), and
   `ANDROID_KEY_ALIAS` (the APK release key's alias).

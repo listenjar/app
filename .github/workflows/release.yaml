@@ -424,9 +424,8 @@ jobs:
         run: moon run app:deploy-web
 
   # Every release goes to TestFlight too, for iPhone and iPad: signed for the
-  # App Store, added to the external "Public" group (its public link takes up
-  # to 10,000 testers), set to tell them of it once approved and submitted to
-  # Beta App Review (tool/testflight.ts).
+  # App Store and uploaded here, and taken to the external "Public" group's
+  # testers (its public link takes up to 10,000) by the testflight job below.
   # The GitHub release doesn't wait for it. It runs on the Xcode 27 image, as
   # App Store Connect takes only iOS 27 SDK builds from April 2027 (ITMS-90725).
   ios:
@@ -467,8 +466,10 @@ jobs:
         if: needs.generate.outputs.patch != 'true'
         env:
           SHOREBIRD_TOKEN: ${{ secrets.SHOREBIRD_TOKEN }}
-        run: moon run app:package-ios
-      - name: Upload to TestFlight, add to the public group and submit for review
+        # Again if a download or Apple's signing service failed. Shorebird
+        # refuses a version it has already, so not if it failed after that.
+        run: moon run app:package-ios || { sleep 60; moon run app:package-ios; }
+      - name: Upload to TestFlight
         if: needs.generate.outputs.patch != 'true'
         env:
           # What to Test falls back to the release's own notes (tool/release.ts).
@@ -478,9 +479,8 @@ jobs:
         if: always()
         run: bash tool/ios-signing.sh cleanup
 
-  # Then testflight.yaml stays with it until testers have it: it waits for
-  # Apple to decide on the build before, which can take a day, sends this one
-  # and sees it through. After a patch too, and when the ios job failed, for
+  # testflight.yaml takes it from there, and stays until testers have it, as
+  # Apple can take a day. After a patch too, and when the ios job failed, for
   # the build that's already there.
   testflight:
     if: always() && github.ref_type == 'tag'
@@ -491,7 +491,12 @@ jobs:
     steps:
       - env:
           GH_TOKEN: ${{ github.token }}
-        run: gh workflow run testflight.yaml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME"
+        run: |
+          for wait in 0 30 120 300; do
+            sleep "$wait"
+            gh workflow run testflight.yaml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" && exit
+          done
+          exit 1
 
   # always() keeps a publish that has started from being cancelled (a cancel,
   # by hand now, re-evaluates it with every build already succeeded), so it
@@ -541,13 +546,6 @@ jobs:
           subject-path: artifacts/Listenjar-*
       - name: Upload and make it the latest release
         run: node tool/release.ts publish artifacts
-      # Grafana emails when iPhones are still behind it in two days. The release
-      # is out, whether or not Grafana answers.
-      - name: Tell Grafana this build is published
-        continue-on-error: true
-        env:
-          GRAFANA_OTLP: ${{ secrets.GRAFANA_OTLP }}
-        run: node tool/reach.ts published
 
   # Every platform's patch to its installs at once, or none. As publish is, not
   # cancelled once started.

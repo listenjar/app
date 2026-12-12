@@ -51,7 +51,7 @@ takes_release() {
     ':(exclude)tool/dev.dart' ':(exclude)tool/diagnose-macos.sh' ':(exclude)tool/reinstall-macos.sh' \
     ':(exclude)tool/swift-check' ':(exclude)tool/windows-check' \
     ':(exclude).github' ':(exclude)tool/release-tag.sh' ':(exclude)tool/patchable.sh' \
-    ':(exclude)tool/ships.sh' ':(exclude)tool/testflight.ts' ':(exclude)tool/reach.ts' \
+    ':(exclude)tool/ships.sh' ':(exclude)tool/testflight.ts' \
     ':(exclude)tool/mise-shorebird/lib/pin.lua' ':(exclude)mise.toml' ':(exclude)mise.lock'
   for pins in mise.toml mise.lock; do
     [ "$(without_shorebird "$1" "$pins")" = "$(without_shorebird "$2" "$pins")" ] || echo "$pins"

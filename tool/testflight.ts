@@ -1,29 +1,26 @@
-// Takes a release's iOS build to TestFlight's testers: uploads the .ipa that
-// tool/package-ios.sh exported, waits for App Store Connect to process it,
-// sets its What to Test to the notes since the build the external "Public"
-// group's testers last got (`tool/release.ts notes-since`), has TestFlight tell
-// them of it, adds it to that group, whose public link takes up to 10,000
-// testers, and submits it to Beta App Review, once past which it reaches them,
-// unless Apple is yet to decide on a build before it (see `submitNewest`).
-// Each step it finds already done it skips, so a rerun picks up where a failed
-// one stopped.
+// Takes a release's iOS build to TestFlight's testers, in two halves:
 //
-//   node tool/testflight.ts <ipa>
-//   node tool/testflight.ts deliver
-//   node tool/testflight.ts submit
+//   node tool/testflight.ts <ipa>     on a Mac: uploads the .ipa that
+//                                     tool/package-ios.sh exported, waits for
+//                                     App Store Connect to process it and sets
+//                                     its What to Test
+//   node tool/testflight.ts deliver   anywhere: stays until testers have it
 //   node tool/testflight.ts reaches
 //   node tool/testflight.ts tested
 //
-// `deliver` stays until the testers have the newest build: it asks Apple every
-// five minutes, sends the newest build to Beta App Review once Apple has
-// decided on the one before it, and is done when TestFlight has given it to
-// them. testflight.yaml runs it after every release and patch. It fails if
-// Apple rejects the newest build, and after five and a half hours, as GitHub
-// stops a job at six, writes again=true to $GITHUB_OUTPUT, for another run to
-// go on. Each time it tells Grafana which build testers have (tool/reach.ts),
-// which emails when that falls two days behind what's published.
+// `deliver` looks every five minutes at where Apple has the builds, and does
+// the one thing that comes next for the newest: waits for Apple to decide on a
+// build before it, adds it to the external "Public" group, whose public link
+// takes up to 10,000 testers, has TestFlight tell them of it and submits it to
+// Beta App Review, then sees it reach them. It keeps nothing between looks, so
+// it can die anywhere and be started again, at any time and by anything:
+// testflight.yaml says by what. Nothing else submits a build. What fails is
+// tried again at the next look.
 //
-// `submit` is one such step, by hand.
+// It writes done=true to $GITHUB_OUTPUT once testers have the build, or once
+// Apple has rejected it, which fails it: only another build helps then. After
+// five and a half hours, as GitHub stops a job at six, it ends without, for
+// another run to go on.
 //
 // `reaches` fails unless pubspec.yaml's release is on TestFlight, neither
 // expired nor rejected: a patch of it (tool/build.ts) reaches no one otherwise.
@@ -41,7 +38,6 @@ import { execFileSync } from "node:child_process"
 import { createPrivateKey, sign } from "node:crypto"
 import { appendFileSync, existsSync, readFileSync } from "node:fs"
 import { homedir } from "node:os"
-import { report } from "./reach.ts"
 
 const bundleId = "com.listenjar.desktop"
 const group = "Public"
@@ -65,16 +61,32 @@ function token(): string {
 type Resource = { id: string; attributes: Record<string, unknown> }
 type Linked = Resource & { type: string; relationships?: Record<string, { data?: { id: string } | null }> }
 type Document = { data: Resource | Resource[] }
+/** What Apple answered to a request it won't take however often it's asked. */
+class Refused extends Error {}
 
+// Apple's side now and then answers 401 to a good key, 429 or 5xx, or not at
+// all: each is asked again, for about a minute.
 async function api(method: string, path: string, body?: object): Promise<Document | undefined> {
-  const response = await fetch(`https://api.appstoreconnect.apple.com${path}`, {
-    method,
-    headers: { Authorization: `Bearer ${token()}`, "Content-Type": "application/json" },
-    body: body && JSON.stringify(body),
-  })
-  const text = await response.text()
-  if (!response.ok) throw new Error(`${method} ${path}: ${response.status} ${text}`)
-  return text ? JSON.parse(text) : undefined
+  for (let wait = 2; ; wait *= 2) {
+    let said: string
+    try {
+      const response = await fetch(`https://api.appstoreconnect.apple.com${path}`, {
+        method,
+        headers: { Authorization: `Bearer ${token()}`, "Content-Type": "application/json" },
+        body: body && JSON.stringify(body),
+        signal: AbortSignal.timeout(60_000),
+      })
+      const text = await response.text()
+      if (response.ok) return text ? JSON.parse(text) : undefined
+      said = `${method} ${path}: ${response.status} ${text}`
+      if (response.status !== 401 && response.status !== 429 && response.status < 500) throw new Refused(said)
+    } catch (e) {
+      if (e instanceof Refused) throw e
+      said ??= `${method} ${path}: ${e}`
+    }
+    if (wait > 32) throw new Error(said)
+    await sleep(wait * 1000)
+  }
 }
 const list = async (path: string) => (await api("GET", path))!.data as Resource[]
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
@@ -95,7 +107,7 @@ async function once404sClear<T>(step: () => Promise<T>): Promise<T> {
   }
 }
 
-const ipa = process.argv[2] ?? (() => { throw new Error("Usage: node tool/testflight.ts <ipa>|deliver|submit|reaches|tested") })()
+const ipa = process.argv[2] ?? (() => { throw new Error("Usage: node tool/testflight.ts <ipa>|deliver|reaches|tested") })()
 const node = (...args: string[]) => JSON.parse(execFileSync("node", ["tool/release.ts", ...args], { encoding: "utf8" }))
 const { version: release, build } = node("identity")
 // What an iPhone's build of the release says of itself: X.Y.0 (tool/build.ts).
@@ -112,7 +124,8 @@ type Build = {
   id: string
   number: number
   version: string
-  processed: boolean
+  /** PROCESSING, VALID, or FAILED or INVALID, which no tester will get. */
+  processing: string
   /** Beta App Review's word on it, if it was sent there: WAITING_FOR_REVIEW, IN_REVIEW, REJECTED or APPROVED. */
   review?: string
   /**
@@ -136,7 +149,7 @@ async function allBuilds(): Promise<Build[]> {
       id: each.id,
       number: Number(each.attributes.version),
       version: linked(each, "preReleaseVersion", "preReleaseVersions")?.version as string,
-      processed: each.attributes.processingState === "VALID",
+      processing: each.attributes.processingState as string,
       review: linked(each, "betaAppReviewSubmission", "betaAppReviewSubmissions")?.betaReviewState as string | undefined,
       external: linked(each, "buildBetaDetail", "buildBetaDetails")?.externalBuildState as string | undefined,
     }))
@@ -144,13 +157,6 @@ async function allBuilds(): Promise<Build[]> {
 }
 const inTesting = (builds: Build[]) => builds.find(each => each.external === "IN_BETA_TESTING")
 const undecided = (builds: Build[]) => builds.find(each => each.review === "WAITING_FOR_REVIEW" || each.review === "IN_REVIEW")
-
-// TestFlight gives an external group a build only by telling its testers of it:
-// one Apple approved without that waits at Approved, behind App Store
-// Connect's Notify Testers, and reaches no one. So every build tells them once
-// approved. Apple reviews one build at a time (submitNewest), so that's about
-// as often as Apple approves one, not every release, and testers skip the
-// builds in between: What to Test lists everything since the one they last got.
 
 // Sets this checkout's build's What to Test to what's new since the build
 // before it that testers last got, whose number alone names its release.
@@ -187,62 +193,89 @@ async function describe(buildId: string, builds: Build[]): Promise<void> {
   }
 }
 
-// Sends the newest processed build to Beta App Review, unless Apple is yet to
-// decide on one, or the newest was sent before. A build that waits is never
-// taken out of Apple's queue for a newer one, which put every release at the
-// back of it and left testers days behind.
-async function submitNewest(builds: Build[]): Promise<void> {
+// TestFlight gives an external group a build only by telling its testers of it:
+// one Apple approved without that waits at Approved, behind App Store
+// Connect's Notify Testers, and reaches no one. So every build tells them once
+// approved. Apple reviews one build at a time (`advance`), so that's about
+// as often as Apple approves one, not every release, and testers skip the
+// builds in between: What to Test lists everything since the one they last got.
+async function tellTesters(buildId: string): Promise<void> {
+  const details = (await api("GET", `/v1/builds/${buildId}/buildBetaDetail`))!.data as Resource
+  if (details.attributes.autoNotifyEnabled === true) return
+  await api("PATCH", `/v1/buildBetaDetails/${details.id}`,
+    { data: { type: "buildBetaDetails", id: details.id, attributes: { autoNotifyEnabled: true } } })
+}
+
+// Approved builds that were still not with testers at the last look.
+const held = new Set<number>()
+
+// Does what comes next for the newest build, and says how it stands. A build
+// that waits for Apple is never taken out of its queue for a newer one, which
+// put every release at the back of it and left testers days behind. A build
+// newer than this checkout's is its own release's to deliver.
+async function advance(): Promise<"delivered" | "rejected" | "waiting"> {
+  const builds = (await allBuilds()).filter(each => each.processing !== "FAILED" && each.processing !== "INVALID")
+  const newest = builds.find(each => each.number <= Number(build))
+  if (!newest) {
+    console.log("No build on TestFlight to deliver")
+    return "delivered"
+  }
+  if (newest.external === "IN_BETA_TESTING") {
+    console.log(`Testers have build ${newest.number}, the newest`)
+    return "delivered"
+  }
+  if (newest.review === "REJECTED") return "rejected"
+  if (newest.review === "APPROVED") {
+    console.log(`Apple approved build ${newest.number}, which testers don't have yet (${newest.external})`)
+    await tellTesters(newest.id)
+    // TestFlight does it within minutes. Left at Approved, it's asked to, as Notify Testers does.
+    if (held.has(newest.number)) {
+      await api("POST", "/v1/buildBetaNotifications",
+        { data: { type: "buildBetaNotifications", relationships: { build: { data: { type: "builds", id: newest.id } } } } })
+      console.log(`Told testers of build ${newest.number}`)
+    }
+    held.add(newest.number)
+    return "waiting"
+  }
   const waiting = undecided(builds)
-  if (waiting) return console.log(`Build ${waiting.number} is with Beta App Review (${waiting.review}): the newest build goes once Apple has decided on it`)
-  const newest = builds.find(each => each.processed)
-  if (!newest) return console.log("No processed build to submit")
-  if (newest.review) return console.log(`Build ${newest.number}, the newest, has been to Beta App Review: ${newest.review}, ${newest.external}`)
+  if (waiting) {
+    console.log(`Build ${waiting.number} is with Beta App Review (${waiting.review})${waiting === newest ? "" : `: build ${newest.number} goes once Apple has decided on it`}`)
+    return "waiting"
+  }
+  if (newest.processing !== "VALID") {
+    console.log(`App Store Connect is still processing build ${newest.number}`)
+    return "waiting"
+  }
+
   const external = (await list(`/v1/apps/${app.id}/betaGroups`))
     .find(each => each.attributes.name === group && each.attributes.isInternalGroup === false)
   if (!external) throw new Error(`No external TestFlight group named ${group}`)
   // Testers may have got another build since this one was uploaded.
-  if (newest.number === Number(build)) await once404sClear(() => describe(newest.id, builds))
-  await once404sClear(() =>
-    api("POST", `/v1/betaGroups/${external.id}/relationships/builds`, { data: [{ type: "builds", id: newest.id }] }))
-  try {
-    await once404sClear(() => api("POST", "/v1/betaAppReviewSubmissions",
-      { data: { type: "betaAppReviewSubmissions", relationships: { build: { data: { type: "builds", id: newest.id } } } } }))
-  } catch (e) {
-    // Apple takes so many a day: `deliver` sends the newest once it takes more.
-    if (!String(e).includes("SUBMISSION_LIMIT_REACHED")) throw e
-    return console.log(`Apple takes no more builds for review today: build ${newest.number} waits`)
-  }
+  if (newest.number === Number(build)) await describe(newest.id, builds)
+  await tellTesters(newest.id)
+  await api("POST", `/v1/betaGroups/${external.id}/relationships/builds`, { data: [{ type: "builds", id: newest.id }] })
+  // Apple takes so many a day (SUBMISSION_LIMIT_REACHED): the next looks try again.
+  await api("POST", "/v1/betaAppReviewSubmissions",
+    { data: { type: "betaAppReviewSubmissions", relationships: { build: { data: { type: "builds", id: newest.id } } } } })
   console.log(`Submitted build ${newest.number} to Beta App Review`)
-}
-
-if (ipa === "submit") {
-  await submitNewest(await allBuilds())
-  process.exit()
+  return "waiting"
 }
 
 if (ipa === "deliver") {
+  const done = () => process.env.GITHUB_OUTPUT && appendFileSync(process.env.GITHUB_OUTPUT, "done=true\n")
   const until = Date.now() + 5.5 * 3_600_000
   for (;;) {
-    let newest: Build | undefined
-    // What fails now, Apple's side or Grafana's, is tried again: if it never
-    // works, testers fall behind what's published, and Grafana emails.
-    try {
-      const builds = await allBuilds()
-      await submitNewest(builds)
-      const tested = inTesting(builds)
-      if (tested) await report("testflight", tested.number)
-      newest = builds.find(each => each.processed)
-    } catch (e) {
-      console.log(`Trying again in five minutes: ${e}`)
-    }
-    if (newest?.external === "IN_BETA_TESTING") {
-      console.log(`Testers have build ${newest.number}, the newest`)
+    const stands = await advance().catch(e => console.log(`Trying again in five minutes: ${e}`))
+    if (stands === "delivered") {
+      done()
       process.exit()
     }
-    if (newest?.review === "REJECTED") throw new Error(`Apple rejected build ${newest.number}: App Store Connect's TestFlight tab says why`)
+    if (stands === "rejected") {
+      done()
+      throw new Error("Apple rejected the newest build: App Store Connect's TestFlight tab says why")
+    }
     if (Date.now() > until) {
       console.log("Another run goes on from here")
-      if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, "again=true\n")
       process.exit()
     }
     await sleep(5 * 60_000)
@@ -280,12 +313,19 @@ if (ipa === "tested") {
 }
 
 let uploaded = await find()
-if (uploaded) {
-  console.log(`${release} (${version} build ${build}) is already on App Store Connect`)
-} else {
+if (uploaded) console.log(`${release} (${version} build ${build}) is already on App Store Connect`)
+for (let attempt = 1; !uploaded; attempt++) {
   console.log(`Uploading ${ipa} (${release}, as ${version} build ${build})`)
-  execFileSync("xcrun", ["altool", "--upload-package", ipa, "--api-key", keyId, "--api-issuer", issuer, "--p8-file-path", keyPath],
-    { stdio: "inherit" })
+  try {
+    execFileSync("xcrun", ["altool", "--upload-package", ipa, "--api-key", keyId, "--api-issuer", issuer, "--p8-file-path", keyPath],
+      { stdio: "inherit" })
+    break
+  } catch (e) {
+    if (attempt === 3) throw e
+    console.log("The upload failed; trying again in two minutes, unless it got there")
+    await sleep(120_000)
+    uploaded = await find()
+  }
 }
 
 // Processing usually takes 5–20 minutes.
@@ -301,14 +341,7 @@ for (;;) {
 }
 const buildId = uploaded!.id
 
-// The Internal group's testers have it from now on, before its turn at Apple.
-await describe(buildId, await allBuilds())
-
-await once404sClear(async () => {
-  const details = (await api("GET", `/v1/builds/${buildId}/buildBetaDetail`))!.data as Resource
-  await api("PATCH", `/v1/buildBetaDetails/${details.id}`,
-    { data: { type: "buildBetaDetails", id: details.id, attributes: { autoNotifyEnabled: true } } })
-})
-console.log(`Testers get told of ${release} (${build}) once Apple approves it`)
-
-await submitNewest(await allBuilds())
+// The Internal group's testers have it from now on. `deliver` takes it to the Public group's,
+// which writes What to Test again as it does: failing to here costs nobody the build.
+await once404sClear(async () => describe(buildId, await allBuilds())).catch(e => console.log(`No What to Test yet: ${e}`))
+console.log(`${release} (${version} build ${build}) is on TestFlight`)

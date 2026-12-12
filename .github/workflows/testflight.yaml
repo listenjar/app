@@ -2,26 +2,28 @@
 # Apple to decide on the build before it, sends it to Beta App Review, and
 # stays until they have it (`node tool/testflight.ts deliver`).
 #
-# Apple reviews a build in about a day and several releases go out in one, so
-# a release's ios job (release.yaml) submits its build only when none waits. A
-# build that waits is never taken out of Apple's queue for a newer one: this
-# sends the newest when the queue is free again.
+# Apple reviews one build at a time, in about a day, and several releases go
+# out in one, so this can take days. Deliver reads where everything stands from
+# Apple each time it looks, so a run can die at any point and another goes on
+# from there. What starts one:
 #
-# Every release and patch starts this on its tag (release.yaml), and the newest
-# takes the place of the one running. GitHub stops a job at six hours, so a run
-# ends before that by starting the next. The schedule is only there to start it
-# again if a run died: GitHub drops scheduled runs, and ran this one, hourly,
-# once in its first twenty hours, when all depended on it.
+# - every release and patch, on its tag, in the place of the one running
+#   (release.yaml)
+# - a run that ends before testers have the build, whether its time was up
+#   (GitHub stops a job at six hours), it failed or its machine died
+# - every push to master, and every hour, if none is running. GitHub drops most
+#   hourly runs: nothing waits for one
 #
-# Nor does anyone have to look here: Grafana emails hello@listenjar.com when a
-# build published two days ago still hasn't reached testers (tool/reach.ts).
+# So it stops only once testers have the newest build, or Apple has rejected it.
 #
 # The App Store Connect key is in the desktop-release environment, which only
-# v* tags can use. So the scheduled run, on master, has no secret: it dispatches
-# this workflow on the newest release's tag.
+# v* tags can use. So a run on master has no secret: it starts this workflow on
+# the newest tag.
 name: TestFlight
 
 on:
+  push:
+    branches: [master]
   schedule:
     - cron: "17 * * * *"
   workflow_dispatch:
@@ -33,23 +35,6 @@ env:
   MISE_VERSION: '2026.11.11'
 
 jobs:
-  dispatch:
-    name: Run this on the newest release's tag, unless it's running
-    if: github.ref_type != 'tag'
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-      actions: write
-    steps:
-      - env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          running=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow testflight.yaml --limit 20 --json status,headBranch \
-            --jq '[.[] | select(.status != "completed" and (.headBranch | test("^v[0-9]")))] | length')
-          if [ "$running" != 0 ]; then echo 'One is running.'; exit; fi
-          tag=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
-          gh workflow run testflight.yaml --repo "$GITHUB_REPOSITORY" --ref "$tag"
-
   deliver:
     name: Take the newest build to testers
     if: github.ref_type == 'tag'
@@ -60,7 +45,7 @@ jobs:
       group: testflight-deliver
       cancel-in-progress: true
     outputs:
-      again: ${{ steps.deliver.outputs.again }}
+      done: ${{ steps.deliver.outputs.done }}
     steps:
       # What to Test is written from the commits and tags since the testers' build.
       - uses: actions/checkout@v7
@@ -76,7 +61,6 @@ jobs:
           APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
           APP_STORE_CONNECT_KEY_P8_BASE64: ${{ secrets.APP_STORE_CONNECT_KEY_P8_BASE64 }}
-          GRAFANA_OTLP: ${{ secrets.GRAFANA_OTLP }}
           GH_TOKEN: ${{ github.token }}
         run: |
           key=$RUNNER_TEMP/app-store-connect.p8
@@ -84,14 +68,38 @@ jobs:
           printf '%s' "$APP_STORE_CONNECT_KEY_P8_BASE64" | base64 --decode > "$key"
           APP_STORE_CONNECT_KEY_PATH=$key node tool/testflight.ts deliver
 
-  again:
-    name: Go on in another run
+  # Always on the newest tag, whose build is the newest: a run of an older one
+  # would take its place. A cancelled run was told to stop, by a newer one in
+  # its place or by hand.
+  start:
+    name: Start one on the newest tag, unless it's done or running
     needs: deliver
-    if: needs.deliver.outputs.again == 'true'
+    if: >-
+      always() && (github.ref_type != 'tag'
+      || (needs.deliver.result != 'cancelled' && needs.deliver.outputs.done != 'true'))
     runs-on: ubuntu-24.04
     permissions:
+      contents: read
       actions: write
     steps:
       - env:
           GH_TOKEN: ${{ github.token }}
-        run: gh workflow run testflight.yaml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME"
+          FAILED: ${{ needs.deliver.result == 'failure' }}
+        run: |
+          start() {
+            running=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow testflight.yaml --limit 50 --json databaseId,status,headBranch \
+              --jq "[.[] | select(.status != \"completed\" and .databaseId != $GITHUB_RUN_ID and (.headBranch | test(\"^v[0-9]\")))] | length") || return
+            if [ "$running" != 0 ]; then echo 'One is running.'; return; fi
+            tag=$(git ls-remote --tags --refs "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" 'v*' | sed 's#.*refs/tags/##' \
+              | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+(-patch\.[0-9]+)?$' | sort -V | tail -n 1)
+            [ -n "$tag" ] || return
+            echo "Starting it on $tag"
+            gh workflow run testflight.yaml --repo "$GITHUB_REPOSITORY" --ref "$tag"
+          }
+          # Whatever broke a run gets ten minutes to mend.
+          if [ "$FAILED" = true ]; then sleep 600; fi
+          for wait in 0 30 120 300 600; do
+            sleep "$wait"
+            start && exit
+          done
+          exit 1
