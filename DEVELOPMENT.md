@@ -44,7 +44,8 @@ release older than the bundle in use, or one that fails to evaluate, is never ru
 | [video.dart](packages/desktop/lib/video.dart) | What there is to watch of an episode: YouTube's formats, a feed's files, an HLS stream's variants |
 | [stream_server.dart](packages/desktop/lib/stream_server.dart) | Loopback servers libmpv reads YouTube's streams and feeds' video files from, one for each thing that plays, gone with it |
 | [downloads.dart](packages/desktop/lib/downloads.dart) | Episode downloads ([background_downloader](https://pub.dev/packages/background_downloader)), YouTube's through youtubei, its sound and picture as a file each, and the storage rules (`tidyDownloads`) |
-| [storage_page.dart](packages/desktop/lib/storage_page.dart) | Settings → Storage: the space downloads take, show by show, and the rules for it |
+| [card.dart](packages/desktop/lib/card.dart) | Downloads on an Android phone's SD card: they arrive on the phone as everywhere, and `settleDownloads` moves each finished one to the app's folder on the card, or back; a card that's out keeps its downloads |
+| [storage_page.dart](packages/desktop/lib/storage_page.dart) | Settings → Storage: the space downloads take, show by show, the rules for it, and the SD card |
 
 The media session is the platform's own: Android's and iOS's through audio_service, macOS's
 Now Playing, MPRIS on Linux ([audio_service_mpris](https://pub.dev/packages/audio_service_mpris))
