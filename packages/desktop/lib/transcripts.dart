@@ -10,8 +10,10 @@ import 'dart:typed_data' show BytesBuilder;
 
 import 'package:cancellation_token/cancellation_token.dart';
 import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
 import 'package:youtubei/yt.dart' as YT; // ignore: library_prefixes
 
+import 'config.dart' show currentConfig;
 import 'library.dart';
 import 'log.dart';
 import 'net.dart' as net;
@@ -458,7 +460,7 @@ final class Transcripts extends ChangeNotifier {
   Future<Transcript> fetch(PodcastEpisode episode, TranscriptTrack track, CancellationToken token) async {
     if (await _kept(episode.id, track) case final kept?) return kept;
     final body = await traced(_log, 'transcript ${track.key}', () async {
-      if (track.caption case final caption?) return (await _youtube.session(token)).captionTrack(caption, token);
+      if (track.caption case final caption?) return _captions(caption, token);
       return utf8.decode(await _bytes(Uri.parse(track.url), token), allowMalformed: true);
     }, describe: (b) => '${b.length} characters');
     token.throwIfCancelled();
@@ -468,6 +470,49 @@ final class Transcripts extends ChangeNotifier {
     final json = jsonEncode(t.toJson());
     await _save(file, utf8.encode(json));
     return t;
+  }
+
+  /// What YouTube's caption track [caption] says, as its json3. In a browser
+  /// every listener asks YouTube from the one address of Listenjar's server,
+  /// which its caption server turns away ([CaptionsRefused]): there, and only
+  /// there, listenjar.com's copy of the track does instead ([_siteCaptions]).
+  /// An installed app asks YouTube itself, and nobody else.
+  Future<String> _captions(YT.CaptionTrackData caption, CancellationToken token) async {
+    try {
+      return await (await _youtube.session(token)).captionTrack(caption, token);
+    } on CaptionsRefused {
+      if (!kIsWeb) rethrow;
+      final address = Uri.tryParse(caption.base_url);
+      final video = address?.queryParameters['v'];
+      // A translation is YouTube's alone: listenjar.com keeps what was said.
+      if (video == null || address!.queryParameters.containsKey('tlang')) rethrow;
+      try {
+        return await traced(
+          _log,
+          'captions ${caption.vss_id} of $video from listenjar.com',
+          () => _siteCaptions(video, caption.vss_id).asCancellable(token),
+          describe: (t) => '${t.length} characters',
+        );
+      } on CancelledException {
+        rethrow;
+      } catch (e) {
+        _log.fine('listenjar.com has no captions ${caption.vss_id} of $video either', e);
+      }
+      rethrow;
+    }
+  }
+
+  /// The json3 of track [vssId] of the YouTube video [id] that listenjar.com
+  /// keeps, or reads from YouTube on the edge (apps/web's GET /captions,
+  /// which answers the app in a browser alone).
+  static Future<String> _siteCaptions(String id, String vssId) async {
+    final response = await http
+      .get(currentConfig().web.replace(path: '/captions', queryParameters: {'video': id, 'track': vssId}))
+      .timeout(const Duration(seconds: 20));
+    if (response.statusCode != 200) throw HttpException('listenjar.com answered ${response.statusCode} for the captions of $id');
+    final body = utf8.decode(response.bodyBytes, allowMalformed: true);
+    if (body.isEmpty) throw FormatException('listenjar.com sent no captions for $id');
+    return body;
   }
 
   // Off the UI's thread, from functions of their own: a closure made in a

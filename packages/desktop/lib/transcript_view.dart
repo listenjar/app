@@ -12,7 +12,7 @@
 import 'dart:async';
 import 'dart:math' show max, min;
 
-import 'package:flutter/foundation.dart' show ValueListenable, defaultTargetPlatform;
+import 'package:flutter/foundation.dart' show ValueListenable, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/gestures.dart' show PointerDeviceKind, kPrimaryButton, kTouchSlop;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart' show Ticker;
@@ -32,7 +32,7 @@ import 'theme.dart' as brand;
 import 'transcript.dart';
 import 'transcripts.dart';
 import 'ui.dart';
-import 'youtube.dart' show CaptionsRefused;
+import 'youtube.dart' show CaptionsRefused, refusedInBrowser;
 
 /// The transcript of [episode], the one playing, following what plays.
 final class TranscriptView extends StatefulWidget {
@@ -807,11 +807,15 @@ final class _TranscriptViewState extends State<TranscriptView> with SingleTicker
             ),
             if (failed) ...[
               const SizedBox(height: 12),
-              OutlinedButton(
-                onPressed: _transcripts.retry,
-                style: OutlinedButton.styleFrom(foregroundColor: brand.snow, side: const BorderSide(color: brand.inkLine)),
-                child: const Text('Try again'),
-              ),
+              Wrap(spacing: 10, runSpacing: 10, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                OutlinedButton(
+                  onPressed: _transcripts.retry,
+                  style: OutlinedButton.styleFrom(foregroundColor: brand.snow, side: const BorderSide(color: brand.inkLine)),
+                  child: const Text('Try again'),
+                ),
+                // The installed app asks YouTube from the listener's own address.
+                if (_refusedInBrowser(_transcripts.error)) getTheApp(context, onInk: true),
+              ]),
             ],
           ]),
         );
@@ -1045,8 +1049,14 @@ final class _TranscriptViewState extends State<TranscriptView> with SingleTicker
     );
   }
 
+  /// YouTube refusing captions to a browser, whose address is Listenjar's
+  /// server's and no network of the listener's, with no copy of them on
+  /// listenjar.com either (transcripts.dart).
+  static bool _refusedInBrowser(Object? error) => kIsWeb && error is CaptionsRefused;
+
   /// What went wrong, as the listener can act on it.
   static String _why(Object? error) => switch (error) {
+    final e when _refusedInBrowser(e) => refusedInBrowser,
     CaptionsRefused() => 'YouTube is turning away caption requests from this network for now. Try again later, or on another network.',
     FormatException() => 'Listenjar can’t read this transcript.',
     _ => 'The transcript didn’t load. Check your connection and try again.',
