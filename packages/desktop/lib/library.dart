@@ -15,6 +15,7 @@ import 'db.dart';
 
 import 'backend/api.dart' show SourceKind;
 import 'chapters.dart';
+import 'card.dart' show cardDirectory;
 import 'directory.dart' show AppleEpisodeArt;
 import 'links.dart';
 import 'migrations.dart';
@@ -509,6 +510,8 @@ final class Library extends ChangeNotifier {
     _captions = kv['captions'] == 'true';
     _volume = (double.tryParse(kv['volume'] ?? '') ?? 1).clamp(0.0, 1.0);
     _muted = kv['muted'] == 'true';
+    _onCard = kv['downloads_on_card'] == 'true';
+    _cardHolds = kv['card_holds'] == 'true';
     const d = PlayerSettings();
     _settings = PlayerSettings(
       speed: double.tryParse(kv['speed'] ?? '') ?? d.speed,
@@ -1180,7 +1183,7 @@ final class Library extends ChangeNotifier {
       _share(_db, _sourcesOf, [podcast]);
       _db.execute('commit');
       for (final path in files) {
-        File('${directory.path}/$path').delete().ignore();
+        stored(path).delete().ignore();
       }
     } catch (_) {
       _db.execute('rollback');
@@ -1364,31 +1367,103 @@ final class Library extends ChangeNotifier {
   }
 
   /// Where [episode]'s download is on this device. Paths are kept relative
-  /// to [directory], which iOS moves between launches.
+  /// to [directory], which iOS moves between launches, and to the SD card's
+  /// folder ([stored]).
   File? downloadFile(PodcastEpisode episode) => switch (episode.downloadPath) {
-    final path? => File('${directory.path}/$path'),
+    final path? => stored(path),
     null => null,
   };
 
   /// Where [episode]'s picture is on this device.
   File? videoFile(PodcastEpisode episode) => switch (episode.videoPath) {
-    final path? => File('${directory.path}/$path'),
+    final path? => stored(path),
     null => null,
   };
 
   /// [episode]'s files on this device.
   Set<String> downloadPaths(PodcastEpisode episode) => {?episode.downloadPath, ?episode.videoPath};
 
+  /// Every file a download has finished, by its path.
+  Set<String> downloadedPaths() => {
+    for (final row in _db.select('select download_path, video_path from episodes where download_path is not null or video_path is not null')) ...{
+      ?row['download_path'] as String?,
+      ?row['video_path'] as String?,
+    },
+  };
+
   /// The bytes [episode]'s files take on this device.
   int downloadBytes(PodcastEpisode episode) => downloadPaths(episode).fold(0, (sum, path) {
     try {
-      return sum + File('${directory.path}/$path').lengthSync();
+      return sum + stored(path).lengthSync();
     } on FileSystemException {
       return sum;
     }
   });
 
-  /// Downloads that were running when the app last stopped.
+  // The SD card (card.dart).
+
+  Directory? _card;
+  late bool _onCard;
+  late bool _cardHolds;
+  var _cardFull = false;
+
+  /// The app's own folder on the SD card in the phone, if one is in.
+  Directory? get card => _card;
+
+  /// Whether finished downloads go to the SD card.
+  bool get downloadsOnCard => _onCard;
+
+  /// Whether downloads may be on an SD card that's out of the phone: they're
+  /// kept, and nothing deletes them, until it's back.
+  bool get cardAway => _cardHolds && _card == null;
+
+  /// Whether the SD card had no room for the last download moved to it.
+  bool get cardFull => _cardFull;
+  set cardFull(bool full) {
+    if (_cardFull == full) return;
+    _cardFull = full;
+    notifyListeners();
+  }
+
+  /// The downloaded file at [path], wherever it is: on the SD card, else in
+  /// [directory], where it also is until it has moved.
+  File stored(String path) {
+    if (_card case final card?) {
+      final there = File('${card.path}/$path');
+      if (there.existsSync()) return there;
+    }
+    return File('${directory.path}/$path');
+  }
+
+  /// Whether the download at [path] is here to play: not on an SD card
+  /// that's out.
+  bool holds(String path) => !cardAway || stored(path).existsSync();
+
+  /// Looks whether an SD card is in, which changes without the app being
+  /// told.
+  Future<void> lookForCard() async {
+    final found = await cardDirectory();
+    if (found?.path == _card?.path) return;
+    _card = found;
+    notifyListeners();
+  }
+
+  /// The listener picks where downloads are kept. The phone, picked with the
+  /// card out, gives the card up: what was on it downloads again.
+  void keepDownloadsOnCard(bool on) {
+    _set('downloads_on_card', '${_onCard = on}');
+    if (on || _card == null) _set('card_holds', '${_cardHolds = on}');
+    if (!on) _cardFull = false;
+    notifyListeners();
+  }
+
+  /// Every download is back on the phone.
+  void cardEmptied() {
+    if (!_cardHolds) return;
+    _set('card_holds', '${_cardHolds = false}');
+    notifyListeners();
+  }
+
   List<PodcastEpisode> unfinishedDownloads() =>
     _episodes("e.download_state in ('queued', 'downloading')", const [], 'e.id');
 

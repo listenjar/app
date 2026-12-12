@@ -23,6 +23,7 @@ import 'package:cancellation_token/cancellation_token.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 
 import 'backups.dart' if (dart.library.js_interop) 'backups_web.dart';
+import 'card.dart';
 import 'faststart.dart';
 import 'library.dart';
 import 'log.dart';
@@ -95,8 +96,14 @@ final class Downloads {
     for (final episode in _library.unfinishedDownloads()) {
       unawaited(_resume(episode));
     }
-    _tidyTimer ??= Timer.periodic(_tidyEvery, (_) => unawaited(tidyDownloads(_library, this)));
+    _tidyTimer ??= Timer.periodic(_tidyEvery, (_) {
+      unawaited(tidyDownloads(_library, this));
+      unawaited(settleDownloads(_library));
+    });
+    // Before the rules run: they wait for a card that's out.
+    await _library.lookForCard();
     await tidyDownloads(_library, this);
+    await settleDownloads(_library);
   }
 
   /// Whether downloading [episode] gets its picture too, unless the listener
@@ -156,6 +163,7 @@ final class Downloads {
       final was = episode.downloadState;
       _library.setDownload(id, DownloadState.done, progress: 1);
       unawaited(tidyDownloads(_library, this));
+      unawaited(settleDownloads(_library));
       if (was != DownloadState.done) downloaded(episode);
       return;
     }
@@ -225,7 +233,8 @@ final class Downloads {
     Future<String?> move(String? path, String mark) async {
       if (path == null) return null;
       final to = '$_folder/${heir.id}$mark${path.substring(path.lastIndexOf('.'))}';
-      await File('${_library.directory.path}/$path').rename('${_library.directory.path}/$to');
+      final file = _library.stored(path);
+      await file.rename('${file.parent.parent.path}/$to');
       return to;
     }
 
@@ -253,7 +262,7 @@ final class Downloads {
   /// Deletes files left behind by a show the listener stopped following.
   Future<void> deleteFiles(Iterable<String> relativePaths) async {
     for (final path in relativePaths) {
-      final file = File('${_library.directory.path}/$path');
+      final file = _library.stored(path);
       if (await file.exists()) await file.delete();
     }
   }
@@ -521,6 +530,8 @@ Future<void> tidyDownloads(Library library, Downloads downloads) async {
 }
 
 Future<void> _tidy(Library library, Downloads downloads) async {
+  // Deleting what's on an SD card that's out would only forget it.
+  if (library.cardAway) return;
   final settings = library.settings;
   final now = DateTime.now();
   // The same video may be playing or queued in another show.

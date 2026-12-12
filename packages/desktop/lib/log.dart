@@ -9,8 +9,8 @@
 // the one before it in listenjar.1.log, at most [_fileBytes] each, without
 // the links' queries (YouTube's carry the listener's address). Nothing sends
 // them; Settings saves or shares them ([diagnosticLog]). Of the errors among
-// them, what says nothing of the listener goes to Listenjar while the app's
-// use is counted (diagnostics.dart). On a Mac and Linux,
+// them, what says nothing of the listener goes to Listenjar from a release
+// (diagnostics.dart). On a Mac and Linux,
 // SIGUSR1 has a running app write what it's doing to logs/state.json, so an
 // installed release can be asked (`moon run app:diagnose`).
 //

@@ -6,7 +6,7 @@ import 'package:flutter/foundation.dart';
 /// Besides these the app reaches only podcast hosts, Apple's podcast
 /// directory, YouTube, to count its use [currentAnalytics], and for its own
 /// patches Shorebird (patches.dart; README.md). What goes wrong it tells the
-/// API, while its use is counted (diagnostics.dart): no other tracing or crash
+/// API, from a release (diagnostics.dart): no other tracing or crash
 /// reports.
 typedef Config = ({Uri api, Uri web, Uri rss});
 

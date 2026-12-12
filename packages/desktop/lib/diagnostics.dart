@@ -2,9 +2,9 @@
 // logs (log.dart), uncaught ones among them, go to the API's `reportErrors`
 // (diagnostics.yaml), which keeps them a short time with the server's own traces.
 //
-// Only while the listener lets the app's use be counted (analytics.dart), by
-// the same switch and the same question, and never with who they are: no
-// session, no install ID. Nor with what they play, follow or search for: of an
+// A release sends them whatever the listener said of counting its use
+// (analytics.dart): nothing asks, and no switch turns them off, as they say
+// nothing of anyone. Never with who they are: no session, no install ID. Nor with what they play, follow or search for: of an
 // error goes its kind, where in the app it happened, the stack, and its first
 // line with everything that could name a show, an episode or a place cut out
 // ([scrub]): links, IDs, numbers, file paths and anything in quotes.
@@ -56,7 +56,7 @@ const _stackLength = 4000;
 const _stackLines = 16;
 
 final class Diagnostics {
-  /// [allowed] says whether the listener lets the app's use be counted, now.
+  /// [allowed] says whether this build reports at all: a release does.
   Diagnostics(Uri api, http.Client client, {required this.allowed}) : _api = PublicApiClient(baseUri: api, send: client.send);
 
   final bool Function() allowed;
@@ -113,8 +113,6 @@ final class Diagnostics {
   }
 
   Future<void> _send() async {
-    // Turned off meanwhile: nothing of it goes.
-    if (!allowed()) return _waiting.clear();
     final keys = _waiting.keys.take(_mostAtOnce).toList();
     final errors = [
       for (final key in keys)

@@ -380,8 +380,8 @@ final class SettingsPanePage extends StatelessWidget {
         _switch(
           context,
           'Share usage',
-          'Tells Listenjar that the app was opened, that something played and what went wrong, never what you play. '
-          'Off, the usage this device shared is deleted.',
+          'Tells Listenjar that the app was opened and something played, never what. '
+          'Off, what this device shared is deleted.',
           s.analytics.install != null,
           (v) => unawaited(_count(context, v)),
         ),
@@ -395,7 +395,8 @@ final class SettingsPanePage extends StatelessWidget {
       '(falling back through Listenjar when Apple can’t be reached), '
       'and reaches YouTube for YouTube search and videos. '
       '${s.analytics.available
-        ? 'It talks to Listenjar when you’re signed in, and while Share usage is on. '
+        ? 'It talks to Listenjar when you’re signed in, while Share usage is on, and when something goes wrong: '
+          'the kind of error, never what you play or who you are. '
         : 'It talks to Listenjar only when you’re signed in. '}'
       '${patches.value == null
         ? ''

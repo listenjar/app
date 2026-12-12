@@ -209,6 +209,15 @@ final class Ui {
     if (back) await this.back();
   }
 
+  /// Puts an SD card in the phone, or takes it out, while another app is in
+  /// front, as a listener would; what's on it stays. Returns the app's folder
+  /// on it.
+  Future<Directory> card({required bool inside}) async {
+    final paths = PathProviderPlatform.instance as _Paths;
+    await away(() => paths.card = inside);
+    return Directory('${paths.root}/card');
+  }
+
   /// Tells Flutter that the window is in front.
   Future<void> back() async {
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
@@ -598,4 +607,12 @@ final class _Paths extends PathProviderPlatform {
   Future<String?> getApplicationDocumentsPath() => _made('documents');
   @override
   Future<String?> getTemporaryPath() => _made('tmp');
+
+  /// Whether an SD card is in the phone ([Ui.card]).
+  var card = false;
+
+  /// As Android answers: the phone's shared storage, then a card that's in.
+  @override
+  Future<List<String>?> getExternalStoragePaths({StorageDirectory? type}) async =>
+    [await _made('shared'), if (card) await _made('card')];
 }

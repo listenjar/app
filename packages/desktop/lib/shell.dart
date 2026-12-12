@@ -19,6 +19,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'addresses.dart';
+import 'card.dart' show settleDownloads;
 import 'cloud.dart';
 import 'downloads_page.dart';
 import 'home_page.dart';
@@ -149,6 +150,8 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
       s.feeds.cameToFront();
       s.sync.cameToFront();
       s.analytics.cameToFront();
+      // An SD card may have gone in or out meanwhile.
+      unawaited(settleDownloads(s.library));
     },
     onShow: () => Services.of(context).analytics.cameToFront(),
     onHide: () {

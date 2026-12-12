@@ -581,8 +581,8 @@ switch. To try it, give a build a duckfunnel of your own:
 `LISTENJAR_ANALYTICS=http://<id>:<secret>@localhost:8080 moon run app:dev`. An event says no more than
 the website's privacy page does. A release also asks Shorebird for its [patches](#patches)
 (`api.shorebird.dev`, `cdn.shorebird.cloud`) as it starts and every hour, sending its version, platform
-and patch and a random ID of the install, and tells it whether a patch it downloaded works. While its use is
-counted it also reports the errors it logs to the API ([diagnostics.yaml](diagnostics.yaml),
+and patch and a random ID of the install, and tells it whether a patch it downloaded works. It also reports,
+whatever the listener said of counting, the errors it logs to the API ([diagnostics.yaml](diagnostics.yaml),
 [diagnostics.dart](packages/desktop/lib/diagnostics.dart)): their kind, where, and the stack, scrubbed of
 what could name a show or a person, with no install ID; the backend puts them on its traces as
 `app error` spans. Nothing else: no other tracing or crash reports; the log stays on the device. The [README](README.md#privacy) says

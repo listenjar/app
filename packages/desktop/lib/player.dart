@@ -741,11 +741,15 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
   /// What [episode] plays on the tab it's on: the [Source.id] of it.
   String? _sourceId(PodcastEpisode episode) {
     if (episode.pictureVideoId == null && watches(episode)) {
-      if (episode.videoPath case final path?) return path;
-      if (canWatch(episode)) return _enclosure(episode)?.url ?? episode.downloadPath;
+      if (_here(episode.videoPath) case final path?) return path;
+      if (canWatch(episode)) return _enclosure(episode)?.url ?? _here(episode.downloadPath);
     }
-    return episode.downloadPath ?? episode.youtubeId ?? _enclosure(episode)?.url;
+    return _here(episode.downloadPath) ?? episode.youtubeId ?? _enclosure(episode)?.url;
   }
+
+  /// The download at [path], unless it's on an SD card that's out: the
+  /// episode streams until the card is back.
+  String? _here(String? path) => path != null && _library.holds(path) ? path : null;
 
   /// Where [episode]'s sound comes from: its download, its feed's URL, or
   /// YouTube's stream, looked up now since YouTube's links expire; and its
@@ -753,7 +757,10 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
   /// stream too.
   Future<Source> _find(PodcastEpisode episode, CancellationToken token, {Duration? from}) async {
     for (final path in _library.downloadPaths(episode)) {
-      if (await File('${_library.directory.path}/$path').exists()) continue;
+      if (await _library.stored(path).exists()) continue;
+      // On an SD card taken out since the app last looked, it stays.
+      await _library.lookForCard();
+      if (_library.cardAway || await _library.stored(path).exists()) continue;
       if (path == episode.downloadPath) {
         _library.setDownload(episode.downloadId, DownloadState.none);
       } else {
@@ -763,7 +770,7 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
     }
     final id = _sourceId(episode);
     if (id == null) throw StateError('This episode has no audio');
-    final local = id == episode.videoPath || id == episode.downloadPath ? File('${_library.directory.path}/$id') : null;
+    final local = id == episode.videoPath || id == episode.downloadPath ? _library.stored(id) : null;
     final video = episode.pictureVideoId;
     final Future<List<Rendition>> Function()? pictures;
     if (_library.videoFile(episode) case final file? when video != null || local?.path == file.path) {

@@ -8,6 +8,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import 'card.dart' show settleDownloads;
 import 'downloads.dart' show tidyDownloads;
 import 'library.dart';
 import 'plans.dart' show formatBytes;
@@ -119,6 +120,10 @@ final class _StoragePageState extends State<StoragePage> {
             )
           else
             _overview(context, parts, total),
+          if (s.library.card != null || s.library.cardAway || s.library.downloadsOnCard) ...[
+            sectionHeading(context, 'SD card'),
+            rowsPanel([_place(context, s.library)]),
+          ],
           sectionHeading(context, 'Maximum size'),
           _limit(context, settings, total, set),
           sectionHeading(context, 'Delete on their own'),
@@ -156,6 +161,40 @@ final class _StoragePageState extends State<StoragePage> {
         ]);
       },
     );
+  }
+
+  /// Where downloads are kept, on a phone that takes an SD card.
+  Widget _place(BuildContext context, Library library) {
+    final onCard = library.downloadsOnCard;
+    final out = library.card == null;
+    return settingChoice(
+      context,
+      'Keep downloads on',
+      switch ((onCard, out)) {
+        (true, true) => 'The SD card is out. Downloads on it play from the internet until it’s back, and new ones stay on this device.',
+        (true, false) when library.cardFull => 'The SD card is full: some downloads stay on this device.',
+        (true, false) => 'Downloads move to the SD card once they finish.',
+        (false, true) => 'Put the SD card back to move its downloads here. Without it, they download again.',
+        (false, false) => 'Pick the SD card to move downloads there and free this device’s storage.',
+      },
+      onCard,
+      // A card that's out can't be picked.
+      [false, if (!out || onCard) true],
+      (card) => card ? 'SD card' : 'This device',
+      (card) {
+        library.keepDownloadsOnCard(card);
+        unawaited(settleDownloads(library));
+      },
+    );
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    // A card may have gone in or out since the app last looked.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(settleDownloads(Services.of(context).library));
+    });
   }
 
   Widget _caption(BuildContext context, String text, {TextAlign? align}) => Text(
