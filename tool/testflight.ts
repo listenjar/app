@@ -1,26 +1,33 @@
-// Sends a release's iOS build to TestFlight: uploads the .ipa that
+// Takes a release's iOS build to TestFlight's testers: uploads the .ipa that
 // tool/package-ios.sh exported, waits for App Store Connect to process it,
 // sets its What to Test to the notes since the build the external "Public"
 // group's testers last got (`tool/release.ts notes-since`), has TestFlight tell
 // them of it, adds it to that group, whose public link takes up to 10,000
 // testers, and submits it to Beta App Review, once past which it reaches them,
-// unless Apple is yet to decide on a build before it (see `submit`).
+// unless Apple is yet to decide on a build before it (see `submitNewest`).
 // Each step it finds already done it skips, so a rerun picks up where a failed
 // one stopped.
 //
 //   node tool/testflight.ts <ipa>
+//   node tool/testflight.ts deliver
 //   node tool/testflight.ts submit
 //   node tool/testflight.ts reaches
 //   node tool/testflight.ts tested
 //
-// `submit` sends the newest build to Beta App Review once Apple has decided on
-// the one before it, and does nothing until then: a build that waits is never
-// taken out of Apple's queue for a newer one, which put every release at the
-// back of it and left testers days behind. testflight.yaml runs it every hour.
+// `deliver` stays until the testers have the newest build: it asks Apple every
+// five minutes, sends the newest build to Beta App Review once Apple has
+// decided on the one before it, and is done when TestFlight has given it to
+// them. testflight.yaml runs it after every release and patch. It fails if
+// Apple rejects the newest build, and after five and a half hours, as GitHub
+// stops a job at six, writes again=true to $GITHUB_OUTPUT, for another run to
+// go on. Each time it tells Grafana which build testers have (tool/reach.ts),
+// which emails when that falls two days behind what's published.
+//
+// `submit` is one such step, by hand.
 //
 // `reaches` fails unless pubspec.yaml's release is on TestFlight, neither
 // expired nor rejected: a patch of it (tool/build.ts) reaches no one otherwise.
-// One not yet in Beta App Review passes: `submit` sends it, or a newer one.
+// One not yet in Beta App Review passes: `deliver` sends it, or a newer one.
 //
 // `tested` says which build the Public group's testers have, the newest Apple
 // approved, and which one Apple is yet to decide on: every release after the
@@ -32,8 +39,9 @@
 // Without them, on a Mac, the key is ~/.secrets/listenjar/desktop-signing/ios's.
 import { execFileSync } from "node:child_process"
 import { createPrivateKey, sign } from "node:crypto"
-import { existsSync, readFileSync } from "node:fs"
+import { appendFileSync, existsSync, readFileSync } from "node:fs"
 import { homedir } from "node:os"
+import { report } from "./reach.ts"
 
 const bundleId = "com.listenjar.desktop"
 const group = "Public"
@@ -55,6 +63,7 @@ function token(): string {
 }
 
 type Resource = { id: string; attributes: Record<string, unknown> }
+type Linked = Resource & { type: string; relationships?: Record<string, { data?: { id: string } | null }> }
 type Document = { data: Resource | Resource[] }
 
 async function api(method: string, path: string, body?: object): Promise<Document | undefined> {
@@ -86,7 +95,7 @@ async function once404sClear<T>(step: () => Promise<T>): Promise<T> {
   }
 }
 
-const ipa = process.argv[2] ?? (() => { throw new Error("Usage: node tool/testflight.ts <ipa>|submit|reaches|tested") })()
+const ipa = process.argv[2] ?? (() => { throw new Error("Usage: node tool/testflight.ts <ipa>|deliver|submit|reaches|tested") })()
 const node = (...args: string[]) => JSON.parse(execFileSync("node", ["tool/release.ts", ...args], { encoding: "utf8" }))
 const { version: release, build } = node("identity")
 // What an iPhone's build of the release says of itself: X.Y.0 (tool/build.ts).
@@ -99,47 +108,145 @@ if (!app) throw new Error(`No App Store Connect app for ${bundleId}`)
 const find = async () => (await list(`/v1/builds?filter[app]=${app.id}&filter[version]=${build}`
   + `&filter[preReleaseVersion.version]=${version}&fields[builds]=processingState,version,expired`))[0]
 
-// Sends the newest processed build to Beta App Review, unless Apple is yet to
-// decide on one (it takes only a few at once, SUBMISSION_LIMIT_REACHED, and a
-// build taken out of its queue for a newer one loses its place), or the newest
-// was sent before.
-async function submitNewest(): Promise<void> {
-  type Reviewed = Resource & { relationships?: { betaAppReviewSubmission?: { data?: { id: string } | null } } }
-  const document = (await api("GET", `/v1/builds?filter[app]=${app.id}&filter[expired]=false`
-    + `&fields[builds]=version,processingState,betaAppReviewSubmission&include=betaAppReviewSubmission`
-    + `&fields[betaAppReviewSubmissions]=betaReviewState&limit=200`))! as Document & { included?: Resource[] }
-  const states = new Map((document.included ?? []).map(each => [each.id, each.attributes.betaReviewState as string]))
-  const builds = (document.data as Reviewed[])
-    .map(each => ({ id: each.id, number: Number(each.attributes.version), processed: each.attributes.processingState === "VALID",
-      state: states.get(each.relationships?.betaAppReviewSubmission?.data?.id ?? "") }))
+type Build = {
+  id: string
+  number: number
+  version: string
+  processed: boolean
+  /** Beta App Review's word on it, if it was sent there: WAITING_FOR_REVIEW, IN_REVIEW, REJECTED or APPROVED. */
+  review?: string
+  /**
+   * What the Public group's testers see of it: IN_BETA_TESTING is one
+   * TestFlight gave them (one left at BETA_APPROVED never reached them).
+   */
+  external?: string
+}
+
+// Every build that hasn't expired, newest first.
+async function allBuilds(): Promise<Build[]> {
+  const document = (await api("GET", `/v1/builds?filter[app]=${app.id}&filter[expired]=false&sort=-uploadedDate`
+    + `&fields[builds]=version,processingState,preReleaseVersion,buildBetaDetail,betaAppReviewSubmission`
+    + `&include=preReleaseVersion,buildBetaDetail,betaAppReviewSubmission&fields[preReleaseVersions]=version`
+    + `&fields[buildBetaDetails]=externalBuildState&fields[betaAppReviewSubmissions]=betaReviewState&limit=200`))! as
+    { data: Linked[]; included?: Linked[] }
+  const included = new Map((document.included ?? []).map(each => [`${each.type}/${each.id}`, each.attributes]))
+  const linked = (each: Linked, name: string, type: string) => included.get(`${type}/${each.relationships?.[name]?.data?.id}`)
+  return document.data
+    .map(each => ({
+      id: each.id,
+      number: Number(each.attributes.version),
+      version: linked(each, "preReleaseVersion", "preReleaseVersions")?.version as string,
+      processed: each.attributes.processingState === "VALID",
+      review: linked(each, "betaAppReviewSubmission", "betaAppReviewSubmissions")?.betaReviewState as string | undefined,
+      external: linked(each, "buildBetaDetail", "buildBetaDetails")?.externalBuildState as string | undefined,
+    }))
     .sort((a, b) => b.number - a.number)
-  const undecided = builds.find(each => each.state === "WAITING_FOR_REVIEW" || each.state === "IN_REVIEW")
-  if (undecided) {
-    console.log(`Build ${undecided.number} is with Beta App Review (${undecided.state}): the newest build goes once Apple has decided on it`)
-    return
+}
+const inTesting = (builds: Build[]) => builds.find(each => each.external === "IN_BETA_TESTING")
+const undecided = (builds: Build[]) => builds.find(each => each.review === "WAITING_FOR_REVIEW" || each.review === "IN_REVIEW")
+
+// TestFlight gives an external group a build only by telling its testers of it:
+// one Apple approved without that waits at Approved, behind App Store
+// Connect's Notify Testers, and reaches no one. So every build tells them once
+// approved. Apple reviews one build at a time (submitNewest), so that's about
+// as often as Apple approves one, not every release, and testers skip the
+// builds in between: What to Test lists everything since the one they last got.
+
+// Sets this checkout's build's What to Test to what's new since the build
+// before it that testers last got, whose number alone names its release.
+async function describe(buildId: string, builds: Build[]): Promise<void> {
+  // A lookup that fails costs What to Test some lines, never the release.
+  let changes: string[]
+  try {
+    const last = inTesting(builds.filter(each => each.number < Number(build)))
+    const tested = last && node("tag-of", String(last.number))
+    changes = tested ? node("notes-since", tested) : node("notes")
+    console.log(tested ? `What to Test lists what's new since ${tested}, which testers last got` : "No tester has a build yet: What to Test lists this release's notes")
+  } catch (e) {
+    console.log(`Can't tell which build testers last got, so What to Test lists this release's notes: ${e}`)
+    changes = node("notes")
   }
+
+  // TestFlight shows the version and build above What to Test, which takes 4,000
+  // characters: a long list keeps its newest lines.
+  const footer = "\n\nFound a bug or something confusing? Take a screenshot and send it as TestFlight feedback."
+  const whatsNewOf = (lines: string[]) =>
+    `${lines.length ? `What's new:\n${lines.map(change => `• ${change}`).join("\n")}` : "Fixes behind the scenes, nothing new to try."}${footer}`
+  let kept = changes
+  while (kept.length > 1 && whatsNewOf(kept).length > 4000) kept = kept.slice(1)
+  const whatsNew = whatsNewOf(kept).slice(0, 4000)
+
+  // The relationship takes no filters.
+  const localization = (await list(`/v1/builds/${buildId}/betaBuildLocalizations`)).find(each => each.attributes.locale === locale)
+  if (localization) {
+    await api("PATCH", `/v1/betaBuildLocalizations/${localization.id}`,
+      { data: { type: "betaBuildLocalizations", id: localization.id, attributes: { whatsNew } } })
+  } else {
+    await api("POST", "/v1/betaBuildLocalizations", { data: { type: "betaBuildLocalizations", attributes: { locale, whatsNew },
+      relationships: { build: { data: { type: "builds", id: buildId } } } } })
+  }
+}
+
+// Sends the newest processed build to Beta App Review, unless Apple is yet to
+// decide on one, or the newest was sent before. A build that waits is never
+// taken out of Apple's queue for a newer one, which put every release at the
+// back of it and left testers days behind.
+async function submitNewest(builds: Build[]): Promise<void> {
+  const waiting = undecided(builds)
+  if (waiting) return console.log(`Build ${waiting.number} is with Beta App Review (${waiting.review}): the newest build goes once Apple has decided on it`)
   const newest = builds.find(each => each.processed)
   if (!newest) return console.log("No processed build to submit")
-  if (newest.state) return console.log(`Build ${newest.number}, the newest, has been to Beta App Review: ${newest.state}`)
+  if (newest.review) return console.log(`Build ${newest.number}, the newest, has been to Beta App Review: ${newest.review}, ${newest.external}`)
   const external = (await list(`/v1/apps/${app.id}/betaGroups`))
     .find(each => each.attributes.name === group && each.attributes.isInternalGroup === false)
   if (!external) throw new Error(`No external TestFlight group named ${group}`)
+  // Testers may have got another build since this one was uploaded.
+  if (newest.number === Number(build)) await once404sClear(() => describe(newest.id, builds))
   await once404sClear(() =>
     api("POST", `/v1/betaGroups/${external.id}/relationships/builds`, { data: [{ type: "builds", id: newest.id }] }))
   try {
     await once404sClear(() => api("POST", "/v1/betaAppReviewSubmissions",
       { data: { type: "betaAppReviewSubmissions", relationships: { build: { data: { type: "builds", id: newest.id } } } } }))
   } catch (e) {
-    // Apple takes so many a day: the hourly `submit` sends the newest once it takes more.
+    // Apple takes so many a day: `deliver` sends the newest once it takes more.
     if (!String(e).includes("SUBMISSION_LIMIT_REACHED")) throw e
-    return console.log(`Apple takes no more builds for review today: build ${newest.number} waits for the next \`submit\``)
+    return console.log(`Apple takes no more builds for review today: build ${newest.number} waits`)
   }
   console.log(`Submitted build ${newest.number} to Beta App Review`)
 }
 
 if (ipa === "submit") {
-  await submitNewest()
+  await submitNewest(await allBuilds())
   process.exit()
+}
+
+if (ipa === "deliver") {
+  const until = Date.now() + 5.5 * 3_600_000
+  for (;;) {
+    let newest: Build | undefined
+    // What fails now, Apple's side or Grafana's, is tried again: if it never
+    // works, testers fall behind what's published, and Grafana emails.
+    try {
+      const builds = await allBuilds()
+      await submitNewest(builds)
+      const tested = inTesting(builds)
+      if (tested) await report("testflight", tested.number)
+      newest = builds.find(each => each.processed)
+    } catch (e) {
+      console.log(`Trying again in five minutes: ${e}`)
+    }
+    if (newest?.external === "IN_BETA_TESTING") {
+      console.log(`Testers have build ${newest.number}, the newest`)
+      process.exit()
+    }
+    if (newest?.review === "REJECTED") throw new Error(`Apple rejected build ${newest.number}: App Store Connect's TestFlight tab says why`)
+    if (Date.now() > until) {
+      console.log("Another run goes on from here")
+      if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, "again=true\n")
+      process.exit()
+    }
+    await sleep(5 * 60_000)
+  }
 }
 
 if (ipa === "reaches") {
@@ -153,76 +260,24 @@ if (ipa === "reaches") {
   process.exit()
 }
 
-// TestFlight gives an external group a build only by telling its testers of it:
-// one Apple approved without that waits at Approved, behind App Store
-// Connect's Notify Testers, and reaches no one. So every build tells them once
-// approved. Apple reviews one build at a time (submitNewest), so that's about
-// as often as Apple approves one, not every release, and testers skip the
-// builds in between: What to Test lists everything since the one they last got.
-type Linked = Resource & { type: string; relationships?: Record<string, { data?: { id: string } | null }> }
-
-// Every build that hasn't expired, newest first, with what the Public group's
-// testers see of it: IN_BETA_TESTING is one TestFlight gave them (one left at
-// BETA_APPROVED never reached them), WAITING_FOR_BETA_REVIEW and
-// IN_BETA_REVIEW one Apple is yet to decide on.
-async function external(): Promise<{ number: number; version: string; state?: string }[]> {
-  const document = (await api("GET", `/v1/builds?filter[app]=${app.id}&filter[expired]=false&sort=-uploadedDate`
-    + `&fields[builds]=version,preReleaseVersion,buildBetaDetail&include=preReleaseVersion,buildBetaDetail`
-    + `&fields[preReleaseVersions]=version&fields[buildBetaDetails]=externalBuildState&limit=200`))! as { data: Linked[]; included?: Linked[] }
-  const included = new Map((document.included ?? []).map(each => [`${each.type}/${each.id}`, each.attributes]))
-  const linked = (each: Linked, name: string, type: string) => included.get(`${type}/${each.relationships?.[name]?.data?.id}`)
-  return document.data
-    .map(each => ({ number: Number(each.attributes.version),
-      version: linked(each, "preReleaseVersion", "preReleaseVersions")?.version as string,
-      state: linked(each, "buildBetaDetail", "buildBetaDetails")?.externalBuildState as string | undefined }))
-    .sort((a, b) => b.number - a.number)
-}
-
 if (ipa === "tested") {
-  const builds = await external()
-  // By its release where this checkout has the tag: every build of X.Y says X.Y.0.
-  const name = (each: { number: number; version: string }) => {
+  const builds = await allBuilds()
+  // As TestFlight names it, and by its release where this checkout has the tag:
+  // every build of X.Y says X.Y.0.
+  const name = (each: Build) => {
     let tag: string | null = null
     try { tag = node("tag-of", String(each.number)) } catch {}
-    return `${tag ? tag.slice(1) : each.version} (${each.number})`
+    return `${each.version} (${each.number})${tag ? `, release ${tag.slice(1)}` : ""}`
   }
-  const tested = builds.find(each => each.state === "IN_BETA_TESTING")
-  const undecided = builds.find(each => each.state === "WAITING_FOR_BETA_REVIEW" || each.state === "IN_BETA_REVIEW")
+  const tested = inTesting(builds)
+  const waiting = undecided(builds)
   console.log(`in testing: ${tested ? name(tested) : "none"}`)
-  console.log(`${undecided?.state === "IN_BETA_REVIEW" ? "in review" : "waiting for review"}: ${undecided ? name(undecided) : "none"}`)
-  if (builds[0] && builds[0] !== tested && builds[0] !== undecided) {
-    console.log(`not submitted: ${name(builds[0])}, the newest${undecided ? `, which goes once Apple has decided on build ${undecided.number}` : ""}`)
+  console.log(`${waiting?.review === "IN_REVIEW" ? "in review" : "waiting for review"}: ${waiting ? name(waiting) : "none"}`)
+  if (builds[0] && builds[0] !== tested && builds[0] !== waiting) {
+    console.log(`not submitted: ${name(builds[0])}, the newest${waiting ? `, which goes once Apple has decided on build ${waiting.number}` : ""}`)
   }
   process.exit()
 }
-
-// The tag of the release the Public group's testers last got: the newest build
-// before this one that TestFlight gave them, which names its release by its
-// number alone.
-async function lastTested(): Promise<string | undefined> {
-  const tested = (await external()).find(each => each.number < Number(build) && each.state === "IN_BETA_TESTING")
-  return (tested && node("tag-of", String(tested.number))) ?? undefined
-}
-
-// A lookup that fails costs What to Test some lines, never the release.
-let changes: string[]
-try {
-  const tested = await lastTested()
-  changes = tested ? node("notes-since", tested) : node("notes")
-  console.log(tested ? `What to Test lists what's new since ${tested}, which testers last got` : "No tester has a build yet: What to Test lists this release's notes")
-} catch (e) {
-  console.log(`Can't tell which build testers last got, so What to Test lists this release's notes: ${e}`)
-  changes = node("notes")
-}
-
-// TestFlight shows the version and build above What to Test, which takes 4,000
-// characters: a long list keeps its newest lines.
-const footer = "\n\nFound a bug or something confusing? Take a screenshot and send it as TestFlight feedback."
-const whatsNewOf = (lines: string[]) =>
-  `${lines.length ? `What's new:\n${lines.map(change => `• ${change}`).join("\n")}` : "Fixes behind the scenes, nothing new to try."}${footer}`
-let kept = changes
-while (kept.length > 1 && whatsNewOf(kept).length > 4000) kept = kept.slice(1)
-const whatsNew = whatsNewOf(kept).slice(0, 4000)
 
 let uploaded = await find()
 if (uploaded) {
@@ -246,15 +301,8 @@ for (;;) {
 }
 const buildId = uploaded!.id
 
-// The relationship takes no filters.
-const localization = (await list(`/v1/builds/${buildId}/betaBuildLocalizations`)).find(each => each.attributes.locale === locale)
-if (localization) {
-  await api("PATCH", `/v1/betaBuildLocalizations/${localization.id}`,
-    { data: { type: "betaBuildLocalizations", id: localization.id, attributes: { whatsNew } } })
-} else {
-  await api("POST", "/v1/betaBuildLocalizations", { data: { type: "betaBuildLocalizations", attributes: { locale, whatsNew },
-    relationships: { build: { data: { type: "builds", id: buildId } } } } })
-}
+// The Internal group's testers have it from now on, before its turn at Apple.
+await describe(buildId, await allBuilds())
 
 await once404sClear(async () => {
   const details = (await api("GET", `/v1/builds/${buildId}/buildBetaDetail`))!.data as Resource
@@ -263,4 +311,4 @@ await once404sClear(async () => {
 })
 console.log(`Testers get told of ${release} (${build}) once Apple approves it`)
 
-await submitNewest()
+await submitNewest(await allBuilds())

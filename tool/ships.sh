@@ -17,6 +17,11 @@ tag=$(git ls-remote --tags origin 'refs/tags/v*' \
 git fetch --quiet --no-tags origin "refs/tags/$tag:refs/tags/$tag"
 
 [ -z "$(git status --porcelain --untracked-files=no)" ] || echo 'Uncommitted changes are not counted.'
+
+# iOS builds are X.Y.0 for all of X.Y (tool/build.ts), so a new one waits for a full review.
+minor() { git show "$1:$manifest" | sed -nE 's/^version: ([0-9]+\.[0-9]+)\..*/\1/p'; }
+[ "$(minor HEAD)" = "$(minor "$tag")" ] \
+  || echo "pubspec.yaml starts $(minor HEAD), a new version to TestFlight, which Apple reviews in full. Was that asked for?"
 paths=$(takes_release "$tag" HEAD)
 if [ -n "$paths" ]; then
   echo "A push makes the release after $tag, with a new TestFlight build, for:"

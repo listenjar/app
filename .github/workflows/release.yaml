@@ -478,6 +478,21 @@ jobs:
         if: always()
         run: bash tool/ios-signing.sh cleanup
 
+  # Then testflight.yaml stays with it until testers have it: it waits for
+  # Apple to decide on the build before, which can take a day, sends this one
+  # and sees it through. After a patch too, and when the ios job failed, for
+  # the build that's already there.
+  testflight:
+    if: always() && github.ref_type == 'tag'
+    needs: ios
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run testflight.yaml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME"
+
   # always() keeps a publish that has started from being cancelled (a cancel,
   # by hand now, re-evaluates it with every build already succeeded), so it
   # never leaves a half-uploaded draft; the result checks stand in for the
@@ -526,6 +541,13 @@ jobs:
           subject-path: artifacts/Listenjar-*
       - name: Upload and make it the latest release
         run: node tool/release.ts publish artifacts
+      # Grafana emails when iPhones are still behind it in two days. The release
+      # is out, whether or not Grafana answers.
+      - name: Tell Grafana this build is published
+        continue-on-error: true
+        env:
+          GRAFANA_OTLP: ${{ secrets.GRAFANA_OTLP }}
+        run: node tool/reach.ts published
 
   # Every platform's patch to its installs at once, or none. As publish is, not
   # cancelled once started.

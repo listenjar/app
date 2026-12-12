@@ -1,14 +1,24 @@
-# Every hour: sends the newest TestFlight build to Beta App Review, once Apple
-# has decided on the one before it (`node tool/testflight.ts submit`).
+# Takes the newest iPhone and iPad build to TestFlight's testers: waits for
+# Apple to decide on the build before it, sends it to Beta App Review, and
+# stays until they have it (`node tool/testflight.ts deliver`).
 #
 # Apple reviews a build in about a day and several releases go out in one, so
 # a release's ios job (release.yaml) submits its build only when none waits. A
 # build that waits is never taken out of Apple's queue for a newer one: this
 # sends the newest when the queue is free again.
 #
+# Every release and patch starts this on its tag (release.yaml), and the newest
+# takes the place of the one running. GitHub stops a job at six hours, so a run
+# ends before that by starting the next. The schedule is only there to start it
+# again if a run died: GitHub drops scheduled runs, and ran this one, hourly,
+# once in its first twenty hours, when all depended on it.
+#
+# Nor does anyone have to look here: Grafana emails hello@listenjar.com when a
+# build published two days ago still hasn't reached testers (tool/reach.ts).
+#
 # The App Store Connect key is in the desktop-release environment, which only
-# v* tags can use. So the hourly run, on master, has no secret: it dispatches
-# this workflow on the newest release's tag, and that run submits.
+# v* tags can use. So the scheduled run, on master, has no secret: it dispatches
+# this workflow on the newest release's tag.
 name: TestFlight
 
 on:
@@ -24,7 +34,7 @@ env:
 
 jobs:
   dispatch:
-    name: Run this on the newest release's tag
+    name: Run this on the newest release's tag, unless it's running
     if: github.ref_type != 'tag'
     runs-on: ubuntu-24.04
     permissions:
@@ -34,29 +44,54 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          running=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow testflight.yaml --limit 20 --json status,headBranch \
+            --jq '[.[] | select(.status != "completed" and (.headBranch | test("^v[0-9]")))] | length')
+          if [ "$running" != 0 ]; then echo 'One is running.'; exit; fi
           tag=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
           gh workflow run testflight.yaml --repo "$GITHUB_REPOSITORY" --ref "$tag"
 
-  submit:
-    name: Submit the newest build for review
+  deliver:
+    name: Take the newest build to testers
     if: github.ref_type == 'tag'
     runs-on: ubuntu-24.04
+    timeout-minutes: 355
     environment: desktop-release
     concurrency:
-      group: testflight-submit
+      group: testflight-deliver
+      cancel-in-progress: true
+    outputs:
+      again: ${{ steps.deliver.outputs.again }}
     steps:
+      # What to Test is written from the commits and tags since the testers' build.
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: jdx/mise-action@v5
         with:
           version: ${{ env.MISE_VERSION }}
           install_args: node
-      - name: Submit it, unless Apple is yet to decide on one
+      - name: Wait for Apple, send the newest build and see it reach testers
+        id: deliver
         env:
           APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
           APP_STORE_CONNECT_KEY_P8_BASE64: ${{ secrets.APP_STORE_CONNECT_KEY_P8_BASE64 }}
+          GRAFANA_OTLP: ${{ secrets.GRAFANA_OTLP }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           key=$RUNNER_TEMP/app-store-connect.p8
+          trap 'rm -f "$key"' EXIT
           printf '%s' "$APP_STORE_CONNECT_KEY_P8_BASE64" | base64 --decode > "$key"
-          APP_STORE_CONNECT_KEY_PATH=$key node tool/testflight.ts submit
-          rm "$key"
+          APP_STORE_CONNECT_KEY_PATH=$key node tool/testflight.ts deliver
+
+  again:
+    name: Go on in another run
+    needs: deliver
+    if: needs.deliver.outputs.again == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run testflight.yaml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME"

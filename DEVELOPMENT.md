@@ -275,16 +275,28 @@ they have, if that can carry it, or as the next release:
    the App Store, and [tool/testflight.ts](tool/testflight.ts) uploads it, waits for App Store
    Connect to process it, adds it to the external **Public** group and submits it to Beta App
    Review, unless Apple is yet to decide on a build before it. That one keeps its place: taken out
-   for each newer release, none got reviewed on a day with several. The build is X.Y.0+N for
-   every release X.Y.Z+N ([tool/build.ts](tool/build.ts)): Apple reviews the first build of a
-   version in full, for about a day, and says the rest of that version's may not need it, so only
-   a release that starts a minor version should wait. The build is told its release
-   (`LISTENJAR_VERSION`), which Settings and support emails say; TestFlight and Shorebird know it
-   by its build number, and `node tool/release.ts tag-of N` names its release. `moon run app:out`
-   says which build testers have, beside the newest GitHub release and each platform's patch.
-   Apple takes six builds a day for review: past that, the hourly run sends the newest. Every hour
-   [testflight.yaml](.github/workflows/testflight.yaml) sends the newest build once the queue is
-   free (`node tool/testflight.ts submit`). Anyone joins with the group's public link, up to 10,000 testers:
+   for each newer release, none got reviewed on a day with several. Then
+   [testflight.yaml](.github/workflows/testflight.yaml), which every release and patch starts, waits
+   for Apple (`node tool/testflight.ts deliver`), sends the newest build once the queue is free, and
+   ends when testers have it. It asks every five minutes, and starts itself again before GitHub's six
+   hours are up; a newer release's takes its place. Apple takes six builds a day for review: past
+   that, it goes on trying.
+
+   Nobody has to watch it. A release tells Grafana the build it published, and `deliver` the one
+   testers have ([tool/reach.ts](tool/reach.ts)): when one published two days ago is still newer than
+   the testers', whatever the reason, Grafana emails hello@listenjar.com (listenjar's
+   `terraform/testflight.tf`). `moon run app:out` says which build testers have, beside the newest
+   GitHub release and each platform's patch.
+
+   TestFlight keeps one version, and only its build number goes up: the build is X.Y.0+N for
+   every release X.Y.Z+N ([tool/build.ts](tool/build.ts)), so release 0.3.1 is 0.3.0 (149) there. Apple
+   reviews the first build of a version in full, for about a day, and says the rest of that version's
+   may not need it. So X.Y goes up in the pubspec only when the owner asks, and `moon run app:ships`
+   says so when it does. The build is told its release (`LISTENJAR_VERSION`), which Settings and
+   support emails say; TestFlight and Shorebird know it by its build number, and
+   `node tool/release.ts tag-of N` names its release.
+
+   Anyone joins with the group's public link, up to 10,000 testers:
    <https://testflight.apple.com/join/HHHDHV2a>; each build reaches them, and TestFlight tells
    them of it, once Apple approves it, and expires after 90 days. The internal **Internal**
    group, for App Store Connect users, gets every build as soon as it's processed, with no
@@ -323,8 +335,9 @@ in the listenjar monorepo fills it from `~/.secrets/listenjar/desktop-signing`.
   `IOS_SHARE_PROVISIONING_PROFILE_BASE64` (the Apple Distribution certificate and the App Store
   profiles of the app and its share extension, renewed yearly), `APP_STORE_CONNECT_KEY_P8_BASE64`,
   `APP_STORE_CONNECT_KEY_ID`, `APP_STORE_CONNECT_ISSUER_ID` (an Admin App Store Connect API
-  key, for TestFlight), and `SHOREBIRD_TOKEN` (a Shorebird API key, given only to the steps that
-  build; without it releases are built by Flutter alone, and take no patches).
+  key, for TestFlight), `SHOREBIRD_TOKEN` (a Shorebird API key, given only to the steps that
+  build; without it releases are built by Flutter alone, and take no patches), and `GRAFANA_OTLP`
+  (Grafana's OTLP gateway with a token that only sends, for [tool/reach.ts](tool/reach.ts)).
 - Variables: `MACOS_SIGNING_IDENTITY`, `MACOS_TEAM_ID`, `MACOS_UPDATE_PUBLIC_KEY`,
   `WINDOWS_UPDATE_PUBLIC_KEY` (the matching public keys, which the builds compile in), and
   `ANDROID_KEY_ALIAS` (the APK release key's alias).
