@@ -439,13 +439,12 @@ tasks:
       its contents the rest, with what the page serves beside it: SQLite's wasm, libcurl.js and
       the YouTube.js worker's scripts; under an index.html and a service worker that name them
       (tool/web.ts). Counted as LISTENJAR_ANALYTICS says, as the releases are (tool/build.ts). Its
-      types keep their names (--no-minify-wasm, which costs nothing) and its functions theirs
-      (--no-strip-wasm, 0.4 MB more to download): the errors it reports (diagnostics.dart) say their
-      kind and where in the code, as an installed app's do.
+      functions keep their names (--no-strip-wasm, 0.4 MB more to download): the errors it reports
+      (diagnostics.dart) say where in the code, as an installed app's do.
     deps: [~:pub, ~:codegen, ~:sqlite-wasm, ~:tunnel-client, ~:scripts-web]
     script: |-
       set -euo pipefail
-      (cd packages/desktop && flutter build web --wasm --web-content-hash --release --no-pub --no-minify-wasm --no-strip-wasm "--dart-define=LISTENJAR_ANALYTICS=${LISTENJAR_ANALYTICS:-}")
+      (cd packages/desktop && flutter build web --wasm --web-content-hash --release --no-pub --no-strip-wasm "--dart-define=LISTENJAR_ANALYTICS=${LISTENJAR_ANALYTICS:-}")
       node tool/web.ts
     inputs: []
     options:

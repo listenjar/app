@@ -14,6 +14,7 @@
 // report with a count, and reports go a minute apart at most; what waits when
 // the app closes is lost. One per process; no widgets here.
 import 'dart:async';
+import 'dart:io' show IOException;
 
 import 'package:cancellation_token/cancellation_token.dart';
 import 'package:flutter/foundation.dart';
@@ -23,8 +24,18 @@ import 'package:logging/logging.dart';
 import 'diagnostics/api.dart';
 import 'browser.dart' if (dart.library.js_interop) 'browser_web.dart';
 import 'os.dart';
-import 'transfer.dart' show passing;
-import 'youtube.dart' show MediaUnavailable, RateLimited, SignInRequired;
+import 'package:youtubei/youtubei.dart' show InnertubeError;
+
+import 'artwork.dart' show UnreadablePicture;
+import 'faststart.dart' show NotRewritable;
+import 'human_check.dart' show HumanCheckFailed;
+import 'rss.dart' show FeedStatus, NotAFeed;
+import 'signin.dart' show SignInRefused;
+import 'sound.dart' show SoundException;
+import 'sync.dart' show PlanLimit;
+import 'transfer.dart' show TransferStatusException, passing;
+import 'uploads.dart' show NotAudio;
+import 'youtube.dart' show CaptionsRefused, MediaUnavailable, RateLimited, SignInRequired;
 
 final _log = Logger('diagnostics');
 
@@ -127,14 +138,47 @@ final _platform = kIsWeb ? ErrorReportPlatform.web : ErrorReportPlatform.fromJso
 
 String _cut(String text, int length) => text.length <= length ? text : '${text.substring(0, length - 1)}…';
 
-/// What kind of error [error] is: its type's name, which a build may shorten
-/// to nothing readable, so the errors worth telling apart say their own.
-String kindOf(Object error) => switch (error) {
-  RateLimited() => 'RateLimited',
-  SignInRequired() => 'SignInRequired',
-  MediaUnavailable() => 'MediaUnavailable',
-  _ => '${error.runtimeType}',
-};
+/// What kind of error [error] is: its type's name. A browser's build has no
+/// names for its types (`minified:Class3904`), so there the app's own errors
+/// and Dart's usual ones say theirs here, and any other the nearest of them
+/// with what the build calls it, which still tells one kind from another
+/// within a build.
+String kindOf(Object error) {
+  final named = '${error.runtimeType}';
+  if (!named.startsWith('minified:')) return named;
+  final known = switch (error) {
+    RateLimited() => 'RateLimited',
+    SignInRequired() => 'SignInRequired',
+    MediaUnavailable() => 'MediaUnavailable',
+    CaptionsRefused() => 'CaptionsRefused',
+    HumanCheckFailed() => 'HumanCheckFailed',
+    InnertubeError() => 'InnertubeError',
+    SoundException() => 'SoundException',
+    TransferStatusException() => 'TransferStatusException',
+    NotAFeed() => 'NotAFeed',
+    FeedStatus() => 'FeedStatus',
+    PlanLimit() => 'PlanLimit',
+    SignInRefused() => 'SignInRefused',
+    NotAudio() => 'NotAudio',
+    NotRewritable() => 'NotRewritable',
+    UnreadablePicture() => 'UnreadablePicture',
+    ApiStatusException() => 'ApiStatusException',
+    http.ClientException() => 'ClientException',
+    FormatException() => 'FormatException',
+    TimeoutException() => 'TimeoutException',
+    IOException() => 'IOException',
+    RangeError() => 'RangeError',
+    ArgumentError() => 'ArgumentError',
+    StateError() => 'StateError',
+    UnsupportedError() => 'UnsupportedError',
+    TypeError() => 'TypeError',
+    AssertionError() => 'AssertionError',
+    NoSuchMethodError() => 'NoSuchMethodError',
+    ConcurrentModificationError() => 'ConcurrentModificationError',
+    _ => null,
+  };
+  return known ?? '${error is Error ? 'Error' : 'Exception'} ($named)';
+}
 
 /// The first [_stackLines] frames of [stack]: where in the app's code, with
 /// no link's query (log.dart's rule too).
