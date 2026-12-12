@@ -932,7 +932,10 @@ paths:
         (its `client_reference_id` is their id). The app opens `url` in the
         browser; Stripe sends it back to `returnUrl`, which brings the app to
         the front, whether they paid or left. The webhook makes them paid, and
-        `getMe` says so from then on.
+        `getMe` says so from then on. Asking again within half an hour for the
+        same price and `returnUrl` answers the same session, still open, so
+        trying again costs nothing; a new session is one of the few an account
+        gets an hour, past which it answers 429 with `Retry-After`.
       requestBody:
         required: true
         content:

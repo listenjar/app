@@ -145,17 +145,31 @@ final class BackendSync {
       null => null,
     };
     if (now == _as) return;
+    final signedIn = _as == null;
     _as = now;
     _soon?.cancel();
     _retry?.cancel();
-    if (now != null) unawaited(sync());
+    if (now == null) return;
+    // A page back from Stripe (stripe_page_web.dart) knows who is signed in
+    // only now: the plan may still be on its way.
+    if (signedIn && _front && _stripeOpened) {
+      unawaited(_awaitPlan());
+    } else {
+      unawaited(sync());
+    }
   }
+
+  /// Whether Stripe was opened lately enough that the plan may yet change.
+  bool get _stripeOpened => switch (_account.stripeOpenedAt) {
+    final at? => DateTime.now().difference(at) < _checkout,
+    null => false,
+  };
 
   /// The window came to the front, or is back from a browser, where they may
   /// have paid.
   void cameToFront() {
     _front = true;
-    if (_account.stripeOpenedAt case final at? when DateTime.now().difference(at) < _checkout) {
+    if (_stripeOpened) {
       unawaited(_awaitPlan());
       return;
     }
@@ -172,7 +186,8 @@ final class BackendSync {
   bool _awaiting = false;
 
   Future<void> _awaitPlan() async {
-    if (_awaiting) return;
+    // Nobody yet: who is signed in is still being read, and asks then.
+    if (_awaiting || _account.user == null) return;
     _awaiting = true;
     final before = _as;
     try {

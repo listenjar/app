@@ -15,6 +15,7 @@ import 'package:path_provider/path_provider.dart';
 import 'backend/api.dart';
 import 'config.dart';
 import 'google_return.dart' if (dart.library.js_interop) 'google_return_web.dart';
+import 'stripe_page.dart' if (dart.library.js_interop) 'stripe_page_web.dart';
 import 'signin.dart' hide signInWithGoogle, signInWithPasskey, signInWithPassword, signUp, requestPasswordLink;
 import 'signin.dart' as auth;
 
@@ -90,8 +91,9 @@ final class Account extends ChangeNotifier {
   ({Object? error})? googleConnected;
 
   /// When Stripe's checkout or billing portal was last opened, until the plan
-  /// changed: it may change any moment (backend_sync.dart).
-  DateTime? stripeOpenedAt;
+  /// changed: it may change any moment (backend_sync.dart). In a browser the
+  /// page left for it and is back (stripe_page_web.dart).
+  DateTime? stripeOpenedAt = takeStripeReturn();
 
   /// Cancelled with the account, and after [callTimeout].
   CancellationToken timeout() => _life.merge(TimeoutCancellationToken(callTimeout));

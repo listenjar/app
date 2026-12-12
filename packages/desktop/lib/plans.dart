@@ -16,17 +16,16 @@ import 'dart:async';
 import 'package:cancellation_token/cancellation_token.dart';
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import 'account.dart';
 import 'backend/api.dart';
 import 'cloud.dart' show failure;
-import 'config.dart';
 import 'feeds.dart';
 import 'links.dart';
 import 'marks.dart';
 import 'pricing/catalog.dart' as pricing;
 import 'sign_in_form.dart';
+import 'stripe_page.dart' if (dart.library.js_interop) 'stripe_page_web.dart';
 import 'support.dart';
 import 'theme.dart' as brand;
 import 'ui.dart' show Artwork, Services;
@@ -86,15 +85,10 @@ String _money(int cents, String currency) {
 /// "about 170 hours", from the plan's description.
 String? _hours(pricing.Plan plan) => RegExp(r'\((about [^)]+)\)').firstMatch(plan.description)?.group(1);
 
-/// Where Stripe sends the browser back, whether the listener paid, left or
-/// changed their plan: this app's own address, which brings it to the front,
-/// and coming back asks for the plan (backend_sync.dart).
-String get _stripeReturn => Uri(scheme: appScheme, host: 'plans').toString();
-
 /// Stripe Checkout for [price], made by the API for the signed-in listener.
 Future<Uri> _checkoutUrl(Account account, pricing.PlanPrice price) async {
   final checkout = await account.api
-    .createCheckout(body: CheckoutRequest(price: price.lookupKey, returnUrl: _stripeReturn))
+    .createCheckout(body: CheckoutRequest(price: price.lookupKey, returnUrl: stripeReturn))
     .asCancellable(account.timeout());
   return Uri.parse(checkout.url);
 }
@@ -103,15 +97,17 @@ Future<Uri> _checkoutUrl(Account account, pricing.PlanPrice price) async {
 /// their plan.
 Future<Uri> _portalUrl(Account account) async {
   final portal = await account.api
-    .createBillingPortal(body: BillingPortalRequest(returnUrl: _stripeReturn))
+    .createBillingPortal(body: BillingPortalRequest(returnUrl: stripeReturn))
     .asCancellable(account.timeout());
   return Uri.parse(portal.url);
 }
 
-/// Opens [url], one of Stripe's pages, in the browser.
+/// Opens [url], one of Stripe's pages: in the browser, or in a browser as
+/// the page itself, which then says nothing (stripe_page_web.dart).
 Future<void> _openStripe(Account account, ScaffoldMessengerState? messenger, Uri url) async {
   account.stripeOpenedAt = DateTime.now();
-  final opened = await launchUrl(url, mode: LaunchMode.externalApplication);
+  final opened = await openStripePage(url);
+  if (opened == null) return;
   messenger
     ?..hideCurrentSnackBar()
     ..showSnackBar(SnackBar(
