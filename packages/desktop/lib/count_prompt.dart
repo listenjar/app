@@ -106,7 +106,7 @@ final class _Question extends StatelessWidget {
                   style: text.bodyMedium!.copyWith(color: brand.fgSoft),
                 ),
                 const SizedBox(height: 20),
-                point(Glyphs.playing, 'Counts opening the app and playing'),
+                point(Glyphs.playing, 'Counts opening the app, playing and errors'),
                 const SizedBox(height: 10),
                 point(Glyphs.lock, 'Never your shows, searches or links'),
                 const SizedBox(height: 10),

@@ -9,6 +9,7 @@ analyzer:
     - android/**
     - lib/backend/**
     - lib/duckfunnel/**
+    - lib/diagnostics/**
     # JNIgen's (tool/jnigen.dart) and FFIgen's (tool/ffigen.dart).
     - lib/android_app.g.dart
     - lib/apk_installer.g.dart

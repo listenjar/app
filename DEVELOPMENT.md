@@ -153,7 +153,7 @@ moon run app:check     # flutter analyze, then the UI tests
 moon run app:ui-test   # the UI tests alone
 ```
 
-`app:codegen` (public.yaml → `lib/backend`, [pricing](pricing) → `lib/pricing`), `app:scripts` (packages/youtubejs →
+`app:codegen` (public.yaml → `lib/backend`, duckfunnel.yaml → `lib/duckfunnel`, diagnostics.yaml → `lib/diagnostics`, [pricing](pricing) → `lib/pricing`), `app:scripts` (packages/youtubejs →
 `packages/youtubei/native/youtubejs.js` → `native/scripts.g.c`) and the platform's `app:engine-*`
 run before each of those, and moon caches them on their inputs. For other platforms run `moon run app:codegen
 app:scripts`, then `flutter run -d windows|linux|ios|<android device>` in `packages/desktop`.
@@ -488,7 +488,7 @@ download page (`apps/web/src/lib/downloads.ts` in the monorepo).
 [Shorebird](https://docs.shorebird.dev/code-push/) changes the Dart of the release that's out where
 it's installed, on every platform but Linux on arm64: Mac, Windows, x64 Linux, Android, and iPhone and iPad by TestFlight. A push
 to master patches it when all that changed since that release is Dart (`packages/*/lib`,
-`public.yaml`, `duckfunnel.yaml`, `pricing/`), ships in no build (docs, UI tests), or is a newer
+`public.yaml`, `duckfunnel.yaml`, `diagnostics.yaml`, `pricing/`), ships in no build (docs, UI tests), or is a newer
 Shorebird, which builds the patch and changes nothing the release runs, or is what makes and sends a
 release (`.github`, tool/release-tag.sh, tool/testflight.ts); tool/patchable.sh names the paths.
 `moon run app:ships` says, before a push, which of the two HEAD would be, and which paths take a release.
@@ -572,6 +572,9 @@ switch. To try it, give a build a duckfunnel of your own:
 `LISTENJAR_ANALYTICS=http://<id>:<secret>@localhost:8080 moon run app:dev`. An event says no more than
 the website's privacy page does. A release also asks Shorebird for its [patches](#patches)
 (`api.shorebird.dev`, `cdn.shorebird.cloud`) as it starts and every hour, sending its version, platform
-and patch and a random ID of the install, and tells it whether a patch it downloaded works. Nothing
-else: no tracing or crash reports; the log stays on the device. The [README](README.md#privacy) says
+and patch and a random ID of the install, and tells it whether a patch it downloaded works. While its use is
+counted it also reports the errors it logs to the API ([diagnostics.yaml](diagnostics.yaml),
+[diagnostics.dart](packages/desktop/lib/diagnostics.dart)): their kind, where, and the stack, scrubbed of
+what could name a show or a person, with no install ID; the backend puts them on its traces as
+`app error` spans. Nothing else: no other tracing or crash reports; the log stays on the device. The [README](README.md#privacy) says
 the same for listeners.

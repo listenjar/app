@@ -47,7 +47,8 @@ app.*.map.json
 # Widget Preview related
 .widget_preview/
 
-# Generated from public.yaml, duckfunnel.yaml and ../../pricing/catalog.live.json by `moon run app:codegen`.
+# Generated from public.yaml, duckfunnel.yaml, diagnostics.yaml and ../../pricing/catalog.live.json by `moon run app:codegen`.
 /lib/backend/
 /lib/duckfunnel/
+/lib/diagnostics/
 /lib/pricing/

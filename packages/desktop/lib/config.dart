@@ -5,7 +5,9 @@ import 'package:flutter/foundation.dart';
 /// the podcasts Listenjar hosts have their feeds (links.dart's addresses).
 /// Besides these the app reaches only podcast hosts, Apple's podcast
 /// directory, YouTube, to count its use [currentAnalytics], and for its own
-/// patches Shorebird (patches.dart; README.md): no tracing or crash reports.
+/// patches Shorebird (patches.dart; README.md). What goes wrong it tells the
+/// API, while its use is counted (diagnostics.dart): no other tracing or crash
+/// reports.
 typedef Config = ({Uri api, Uri web, Uri rss});
 
 /// Release and profile builds.

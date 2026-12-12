@@ -13,6 +13,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_web_plugins/url_strategy.dart';
+import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:nativeapi/nativeapi.dart' as native show Size;
 import 'package:nativeapi_flutter/nativeapi_flutter.dart' show Application, WindowManager;
@@ -26,6 +27,7 @@ import 'backend_sync.dart';
 import 'cloud_shows.dart';
 import 'config.dart';
 import 'count_prompt.dart';
+import 'diagnostics.dart';
 import 'directory.dart';
 import 'downloads.dart';
 import 'feeds.dart';
@@ -78,6 +80,8 @@ Future<void> main([List<String> arguments = const []]) async {
     unawaited(SyncSchedule().start(s.feeds, s.podcasts));
     unawaited(startUpdates());
     unawaited(startPatches());
+    // The process's, as the tray is: UI tests, which start the rest, report nothing.
+    Diagnostics(currentConfig().api, http.Client(), allowed: () => s.analytics.install != null).start();
     services = s;
     runApp(App(links: links, services: s));
   } catch (error, stack) {

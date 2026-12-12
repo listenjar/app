@@ -53,10 +53,11 @@ directory and YouTube, and talks to Listenjar when you're signed in. The release
 also count use, on Listenjar's own server: that the app was opened and something played, under a
 random ID of the install. Never what: no titles, links or searches. They ask first where the law wants
 a yes (the EU, the EEA and the UK), and Settings → Share usage turns it off anywhere and deletes what
-was sent ([what we count](https://listenjar.com/privacy#use)). They get small fixes from
+was sent ([what we count](https://listenjar.com/privacy#use)). While it's on they also tell Listenjar
+what went wrong: the kind of error and where in the code, with links, IDs, file names and titles
+removed and no ID of you or the install. They get small fixes from
 [Shorebird](https://shorebird.dev/privacy), which sees a random ID of the install, its version and
-platform, and whether each fix works. Builds from source do neither. No ads, other trackers or crash
-reports. A log of what the app did lately stays on your device, and leaves it only if you save it from
+platform, and whether each fix works. Builds from source do none of it. No ads or other trackers. A log of what the app did lately stays on your device, and leaves it only if you save it from
 Settings and send it to someone.
 
 ## Support

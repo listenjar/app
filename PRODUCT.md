@@ -74,7 +74,7 @@ The podcast app for YouTube lovers, not another general podcast app: any video p
 whole YouTube channels (Local YouTube) and feeds for any podcast app (Cloud) are what people pay
 for. Downloads from
 YouTube happen on the listener's own device, not on a server. The app is
-open source and sends no crash reports; it counts use, never what anyone listens to, and asks
+open source; it counts use and reports its own errors, never what anyone listens to, and asks
 first where the law wants that. It asks Shorebird for its own patches.
 
 ## Operating Context

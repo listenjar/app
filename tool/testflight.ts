@@ -11,6 +11,7 @@
 //   node tool/testflight.ts <ipa>
 //   node tool/testflight.ts submit
 //   node tool/testflight.ts reaches
+//   node tool/testflight.ts tested
 //
 // `submit` sends the newest build to Beta App Review once Apple has decided on
 // the one before it, and does nothing until then: a build that waits is never
@@ -21,20 +22,29 @@
 // expired nor rejected: a patch of it (tool/build.ts) reaches no one otherwise.
 // One not yet in Beta App Review passes: `submit` sends it, or a newer one.
 //
+// `tested` says which build the Public group's testers have, the newest Apple
+// approved, and which one Apple is yet to decide on: every release after the
+// first is one no iPhone or iPad runs yet (`moon run app:testflight`).
+//
 //   APP_STORE_CONNECT_KEY_ID, APP_STORE_CONNECT_ISSUER_ID  an App Store Connect
 //   APP_STORE_CONNECT_KEY_PATH                             API key (Admin) and its .p8
+//
+// Without them, on a Mac, the key is ~/.secrets/listenjar/desktop-signing/ios's.
 import { execFileSync } from "node:child_process"
 import { createPrivateKey, sign } from "node:crypto"
-import { readFileSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
+import { homedir } from "node:os"
 
 const bundleId = "com.listenjar.desktop"
 const group = "Public"
 const locale = "en-US"
 
-const env = (name: string) => process.env[name] || (() => { throw new Error(`Set ${name}`) })()
-const keyId = env("APP_STORE_CONNECT_KEY_ID")
-const issuer = env("APP_STORE_CONNECT_ISSUER_ID")
-const keyPath = env("APP_STORE_CONNECT_KEY_PATH")
+const secrets = `${homedir()}/.secrets/listenjar/desktop-signing/ios`
+const saved: Record<string, string> = existsSync(`${secrets}/config.json`) ? JSON.parse(readFileSync(`${secrets}/config.json`, "utf8")) : {}
+const env = (name: string, ours?: string) => process.env[name] || ours || (() => { throw new Error(`Set ${name}`) })()
+const keyId = env("APP_STORE_CONNECT_KEY_ID", saved.appStoreConnectKeyId)
+const issuer = env("APP_STORE_CONNECT_ISSUER_ID", saved.appStoreConnectIssuerId)
+const keyPath = env("APP_STORE_CONNECT_KEY_PATH", saved.appStoreConnectKeyId && `${secrets}/app-store-connect.p8`)
 const key = createPrivateKey(readFileSync(keyPath))
 
 function token(): string {
@@ -76,7 +86,7 @@ async function once404sClear<T>(step: () => Promise<T>): Promise<T> {
   }
 }
 
-const ipa = process.argv[2] ?? (() => { throw new Error("Usage: node tool/testflight.ts <ipa>|submit|reaches") })()
+const ipa = process.argv[2] ?? (() => { throw new Error("Usage: node tool/testflight.ts <ipa>|submit|reaches|tested") })()
 const node = (...args: string[]) => JSON.parse(execFileSync("node", ["tool/release.ts", ...args], { encoding: "utf8" }))
 const { version, build } = node("identity")
 
@@ -142,21 +152,39 @@ if (ipa === "reaches") {
 // builds in between: What to Test lists everything since the one they last got.
 type Linked = Resource & { type: string; relationships?: Record<string, { data?: { id: string } | null }> }
 
-// The tag of the release the Public group's testers last got: the newest build
-// before this one that TestFlight gave them (IN_BETA_TESTING; one left at
-// BETA_APPROVED never reached them).
-async function lastTested(): Promise<string | undefined> {
+// Every build that hasn't expired, newest first, with what the Public group's
+// testers see of it: IN_BETA_TESTING is one TestFlight gave them (one left at
+// BETA_APPROVED never reached them), WAITING_FOR_BETA_REVIEW and
+// IN_BETA_REVIEW one Apple is yet to decide on.
+async function external(): Promise<{ number: number; version: string; state?: string }[]> {
   const document = (await api("GET", `/v1/builds?filter[app]=${app.id}&filter[expired]=false&sort=-uploadedDate`
     + `&fields[builds]=version,preReleaseVersion,buildBetaDetail&include=preReleaseVersion,buildBetaDetail`
     + `&fields[preReleaseVersions]=version&fields[buildBetaDetails]=externalBuildState&limit=200`))! as { data: Linked[]; included?: Linked[] }
   const included = new Map((document.included ?? []).map(each => [`${each.type}/${each.id}`, each.attributes]))
   const linked = (each: Linked, name: string, type: string) => included.get(`${type}/${each.relationships?.[name]?.data?.id}`)
-  const [tested] = document.data
-    .filter(each => Number(each.attributes.version) < Number(build)
-      && linked(each, "buildBetaDetail", "buildBetaDetails")?.externalBuildState === "IN_BETA_TESTING")
-    .sort((a, b) => Number(b.attributes.version) - Number(a.attributes.version))
-  const testedVersion = tested && linked(tested, "preReleaseVersion", "preReleaseVersions")?.version
-  return testedVersion ? `v${testedVersion}` : undefined
+  return document.data
+    .map(each => ({ number: Number(each.attributes.version),
+      version: linked(each, "preReleaseVersion", "preReleaseVersions")?.version as string,
+      state: linked(each, "buildBetaDetail", "buildBetaDetails")?.externalBuildState as string | undefined }))
+    .sort((a, b) => b.number - a.number)
+}
+
+if (ipa === "tested") {
+  const builds = await external()
+  const name = (each: { number: number; version: string }) => `${each.version} (${each.number})`
+  const tested = builds.find(each => each.state === "IN_BETA_TESTING")
+  const undecided = builds.find(each => each.state === "WAITING_FOR_BETA_REVIEW" || each.state === "IN_BETA_REVIEW")
+  console.log(tested ? `Testers have ${name(tested)}, the newest build Apple approved` : "No tester has a build yet")
+  if (undecided) console.log(`Apple is yet to decide on ${name(undecided)}: ${undecided.state}`)
+  if (builds[0] && builds[0] !== tested && builds[0] !== undecided) console.log(`The newest build is ${name(builds[0])}`)
+  process.exit()
+}
+
+// The tag of the release the Public group's testers last got: the newest build
+// before this one that TestFlight gave them.
+async function lastTested(): Promise<string | undefined> {
+  const tested = (await external()).find(each => each.number < Number(build) && each.state === "IN_BETA_TESTING")
+  return tested?.version ? `v${tested.version}` : undefined
 }
 
 // A lookup that fails costs What to Test some lines, never the release.

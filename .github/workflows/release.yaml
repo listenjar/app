@@ -81,6 +81,7 @@ jobs:
           path: |
             packages/desktop/lib/backend
             packages/desktop/lib/duckfunnel
+            packages/desktop/lib/diagnostics
             packages/desktop/lib/pricing
             packages/youtubei/native/scripts.g.c
             packages/youtubei/native/youtubejs.js

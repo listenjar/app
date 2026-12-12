@@ -1,0 +1,92 @@
+openapi: 3.2.0
+info:
+  title: Listenjar diagnostics
+  version: 1.0.0
+  description: >-
+    What the Listenjar app tells the Listenjar API of the errors it runs into,
+    so they can be fixed (packages/desktop/lib/diagnostics.dart). Only while
+    the listener lets the app's use be counted, and never with who they are:
+    it takes no session and no install ID.
+servers:
+  - url: https://api.listenjar.com
+paths:
+  /errors:
+    post:
+      operationId: reportErrors
+      summary: What went wrong in the app, for whoever fixes it
+      description: >-
+        The app reports the errors it ran into, only while the listener lets its
+        use be counted, and never with who they are: no session, no install ID.
+        Each says what kind of error it was, where in the app, and the stack;
+        the app cuts links, IDs, file paths and quoted text out of the message
+        first, so none says what anyone plays, follows or searches for. The
+        server keeps them a short time with its own traces and stores no
+        address with them.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ErrorReport"
+      responses:
+        "204":
+          description: Taken.
+        "400":
+          description: Not an `ErrorReport`.
+        "429":
+          $ref: "#/components/responses/ErrorsLimited"
+components:
+  responses:
+    ErrorsLimited:
+      description: >-
+        Too many error reports from this network lately. `Retry-After` says
+        when it may send more; what it had to say meanwhile is dropped.
+      headers:
+        Retry-After:
+          description: Seconds until a report would pass.
+          schema:
+            type: integer
+  schemas:
+    ErrorReport:
+      type: object
+      required: [platform, errors]
+      properties:
+        version:
+          type: string
+          maxLength: 40
+          description: The app's version.
+        platform:
+          type: string
+          enum: [macos, windows, linux, ios, android, web]
+        errors:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items:
+            $ref: "#/components/schemas/AppError"
+    AppError:
+      type: object
+      required: [type, where]
+      properties:
+        type:
+          type: string
+          maxLength: 100
+          description: The kind of error, as the app's code names it.
+          examples: [SignInRequired]
+        message:
+          type: string
+          maxLength: 500
+          description: What it said, without links, IDs, file paths or quoted text.
+        where:
+          type: string
+          maxLength: 200
+          description: The part of the app that ran into it, and what it was doing.
+          examples: ["player: Couldn’t play"]
+        stack:
+          type: string
+          maxLength: 4000
+          description: The frames of the app's code it came through.
+        count:
+          type: integer
+          minimum: 1
+          description: How many times it happened since the app last reported it, when more than once.

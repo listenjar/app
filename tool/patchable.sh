@@ -5,7 +5,7 @@
 # A Shorebird patch (DEVELOPMENT.md's Patches) changes the Dart of the release
 # that's out where it is installed. So a push patches it when all that changed
 # since that release is Dart, or ships in no build: what isn't excluded below
-# takes a release. pricing/, public.yaml and duckfunnel.yaml are in the app as
+# takes a release. pricing/, public.yaml, duckfunnel.yaml and diagnostics.yaml are in the app as
 # the Dart generated from them. What makes and sends a release (.github, and
 # the tools named below) is in none. A newer Shorebird
 # (tool/mise-shorebird/lib/pin.lua and its version in mise.toml and mise.lock)
@@ -45,7 +45,7 @@ takes_release() {
   git diff --name-only "$1" "$2" -- $hot | sed 's/$/ (hot Dart)/'
   git diff --name-only "$1" "$2" -- . ":(exclude)$manifest" \
     ':(exclude)packages/desktop/lib' ':(exclude)packages/youtubei/lib' \
-    ':(exclude)pricing' ':(exclude)public.yaml' ':(exclude)duckfunnel.yaml' \
+    ':(exclude)pricing' ':(exclude)public.yaml' ':(exclude)duckfunnel.yaml' ':(exclude)diagnostics.yaml' \
     ':(exclude,glob)**/*.md' ':(exclude)LICENSE' ':(exclude).impeccable' ':(exclude)resources' \
     ':(exclude)packages/desktop/ui_test' ':(exclude)packages/desktop/test_driver' \
     ':(exclude)tool/dev.dart' ':(exclude)tool/diagnose-macos.sh' ':(exclude)tool/reinstall-macos.sh' \

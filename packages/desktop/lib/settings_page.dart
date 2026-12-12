@@ -380,8 +380,8 @@ final class SettingsPanePage extends StatelessWidget {
         _switch(
           context,
           'Share usage',
-          'Tells Listenjar that the app was opened and something played, never what. '
-          'Off, what this device shared is deleted.',
+          'Tells Listenjar that the app was opened, that something played and what went wrong, never what you play. '
+          'Off, the usage this device shared is deleted.',
           s.analytics.install != null,
           (v) => unawaited(_count(context, v)),
         ),
@@ -402,7 +402,7 @@ final class SettingsPanePage extends StatelessWidget {
         : 'It gets fixes to itself from Shorebird, which sees a random ID of this install, its version and '
           'whether each fix works. '}'
       '${s.analytics.available
-        ? 'No ads or crash reports.'
+        ? 'No ads.'
         : patches.value == null
         ? 'No telemetry, tracing or crash reports.'
         : 'No other telemetry, tracing or crash reports.'}',

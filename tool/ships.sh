@@ -21,7 +21,7 @@ paths=$(takes_release "$tag" HEAD)
 if [ -n "$paths" ]; then
   echo "A push makes the release after $tag, with a new TestFlight build, for:"
   echo "$paths" | sed 's/^/  /'
-elif git diff --quiet "$tag" HEAD -- packages/desktop/lib packages/youtubei/lib pricing public.yaml duckfunnel.yaml; then
+elif git diff --quiet "$tag" HEAD -- packages/desktop/lib packages/youtubei/lib pricing public.yaml duckfunnel.yaml diagnostics.yaml; then
   echo "A push ships nothing: no Dart has changed since $tag."
 else
   echo "A push patches $tag."

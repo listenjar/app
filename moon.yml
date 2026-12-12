@@ -21,6 +21,7 @@ fileGroups:
     - pubspec.lock
     - public.yaml
     - duckfunnel.yaml
+    - diagnostics.yaml
     - packages/desktop/{hook,lib,native}/**/*
     - packages/desktop/assets/**/*
     - packages/desktop/pubspec.yaml
@@ -165,15 +166,17 @@ tasks:
     description: >-
       Generate with oasmith the Dart clients in packages/desktop/lib/backend, of the API, from
       public.yaml, and in packages/desktop/lib/duckfunnel, of the server that counts the app's use,
-      from duckfunnel.yaml; and the plans and prices in packages/desktop/lib/pricing from the Stripe
+      from duckfunnel.yaml, and in packages/desktop/lib/diagnostics, of the errors it reports, from
+      diagnostics.yaml; and the plans and prices in packages/desktop/lib/pricing from the Stripe
       catalog (pricing/).
-    inputs: [public.yaml, duckfunnel.yaml, pricing/catalog.live.json, pricing/catalog.ts, tool/pricing-dart.ts]
-    outputs: [packages/desktop/lib/backend/**/*, packages/desktop/lib/duckfunnel/**/*, packages/desktop/lib/pricing/**/*]
+    inputs: [public.yaml, duckfunnel.yaml, diagnostics.yaml, pricing/catalog.live.json, pricing/catalog.ts, tool/pricing-dart.ts]
+    outputs: [packages/desktop/lib/backend/**/*, packages/desktop/lib/duckfunnel/**/*, packages/desktop/lib/diagnostics/**/*, packages/desktop/lib/pricing/**/*]
     script: |-
       set -euo pipefail
-      rm -rf packages/desktop/lib/backend packages/desktop/lib/duckfunnel
+      rm -rf packages/desktop/lib/backend packages/desktop/lib/duckfunnel packages/desktop/lib/diagnostics
       oasmith --openapi public.yaml --mode client --lang dart --out packages/desktop/lib/backend
       oasmith --openapi duckfunnel.yaml --mode client --lang dart --out packages/desktop/lib/duckfunnel
+      oasmith --openapi diagnostics.yaml --mode client --lang dart --out packages/desktop/lib/diagnostics
       node tool/pricing-dart.ts packages/desktop/lib/pricing/catalog.dart
     options:
       cache: true
@@ -301,6 +304,15 @@ tasks:
       runInCI: true
       outputStyle: stream
       os: macos
+  testflight:
+    description: >-
+      Say which build TestFlight's testers have, the newest Apple approved, and which one Apple is
+      yet to decide on (tool/testflight.ts tested).
+    command: node tool/testflight.ts tested
+    inputs: []
+    options:
+      cache: false
+      runInCI: false
   pub:
     description: Fetch the workspace's Dart packages, once for the tasks that then run side by side.
     command: flutter pub get --enforce-lockfile
