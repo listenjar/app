@@ -65,6 +65,7 @@ final class Diagnostics {
 
   /// Reports what's logged from now on.
   void start() {
+    keepDeepStacks();
     _records ??= Logger.root.onRecord.listen(_logged);
     unawaited(packageInfo().then<void>((info) => _version = info.version, onError: (_) {}));
   }
@@ -80,8 +81,12 @@ final class Diagnostics {
       ..build = _build(_version)
       ..report(
         error,
-        // What was logged without one still says who logged it.
-        r.stackTrace ?? _loggedFrom(StackTrace.current),
+        // What was logged without one, or with an empty one (an error that
+        // came from another thread), still says who logged it.
+        switch (r.stackTrace) {
+          final stack? when '$stack'.trim().isNotEmpty => stack,
+          _ => _loggedFrom(StackTrace.current),
+        },
         type: kind,
         // A kind alone is the whole message of most of the app's own errors.
         message: _runtimes(error) ? scrubCode('$error') : scrub('$error'),
