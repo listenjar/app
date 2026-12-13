@@ -142,6 +142,9 @@ version = "25.0.5+8.0.LTS"
 backend = "core:java"
 specifiers = ["25.0.5+8.0.LTS"]
 
+[tools.java.options]
+shorthand_vendor = "temurin"
+
 [tools.java."platforms.linux-arm64"]
 checksum = "sha256:bb5b2ded252f21c6090cf780b0a408ad0d83bbb557e702955643557f13231880"
 url = "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5%2B8/OpenJDK25U-jdk_aarch64_linux_hotspot_25.0.5_8.tar.gz"

@@ -1,17 +1,17 @@
-// Tells Listenjar's error tracker (oops.listenjar.com, github.com/meoyawn/oops)
+// Tells Listenjar's error tracker (kaput.listenjar.com, github.com/meoyawn/kaput)
 // of a build, so the errors that build reports (lib/diagnostics.dart) link to
 // their lines at its commit, and a web build's stacks can be read at all:
 //
-//   node tool/oops.ts web                 the build in packages/desktop/build/web, and its source maps
-//   node tool/oops.ts macos|ios|…         pubspec.yaml's release for that platform
-//   node tool/oops.ts macos|ios|… <patch> that release's patch
+//   node tool/kaput.ts web                 the build in packages/desktop/build/web, and its source maps
+//   node tool/kaput.ts macos|ios|…         pubspec.yaml's release for that platform
+//   node tool/kaput.ts macos|ios|… <patch> that release's patch
 //
 // A web build is known by its commit, which it is built with (app:web); a
 // release by its platform and version, and a patch by its number too, which
 // are all an installed app knows of itself (no define tells it its commit:
 // tool/build.ts). Each is of the commit checked out.
 //
-// It needs OOPS_KEY, a key that can only add builds, which only release.yaml
+// It needs KAPUT_KEY, a key that can only add builds, which only release.yaml
 // has: without one it says so and does nothing. The tracker's command line is
 // its release's binary, pinned here with its checksum.
 import { spawnSync } from "node:child_process"
@@ -21,14 +21,14 @@ import path from "node:path"
 
 const root = path.join(import.meta.dirname, "..")
 const built = path.join(root, "packages/desktop/build/web")
-const server = process.env.OOPS_URL ?? "https://oops.listenjar.com"
+const server = process.env.KAPUT_URL ?? "https://kaput.listenjar.com"
 const repository = "https://github.com/listenjar/app"
 
-const RELEASE = "v0.1.1"
+const RELEASE = "v0.2.0"
 const BINARIES: Record<string, string> = {
-  "darwin-arm64": "17d49e4c7c052123e6f5ba355ee11b9fab1247d50dc14e56a960dcbb303d26c9",
-  "linux-amd64": "945c54f0db3684108ac94ec2b1cbb5dc52fb5a0100be2b8e1cb7813283b26f9d",
-  "linux-arm64": "fefb5b457f6a525b9622e4345a0f2a20984a593808caf6cfa55aa53c8674d798",
+  "darwin-arm64": "1d71ea365e9862ba362a3a3af5926a993ba2c052d3407ce5a9a4a8ff7fac4dcc",
+  "linux-amd64": "748951666cd30d23753df0c745147eda6162a925e045bb6e2ca6f68ec987a9a5",
+  "linux-arm64": "d55cd61edc2af67534f5650e4f2cb07d9f621ef5251e0f85e0af7f1856da9f52",
 }
 
 /**
@@ -49,14 +49,14 @@ const ROOTS = [
 async function binary(): Promise<string> {
   const target = `${process.platform}-${{ x64: "amd64", arm64: "arm64" }[process.arch as string]}`
   const sum = BINARIES[target]
-  if (!sum) throw new Error(`oops ${RELEASE} has no binary for ${target}`)
-  const file = path.join(root, "build/tools", `oops-${RELEASE}-${target}`)
+  if (!sum) throw new Error(`kaput ${RELEASE} has no binary for ${target}`)
+  const file = path.join(root, "build/tools", `kaput-${RELEASE}-${target}`)
   if (!existsSync(file)) {
-    const response = await fetch(`https://github.com/meoyawn/oops/releases/download/${RELEASE}/oops-${target}`)
-    if (!response.ok) throw new Error(`oops ${RELEASE} for ${target}: ${response.status}`)
+    const response = await fetch(`https://github.com/meoyawn/kaput/releases/download/${RELEASE}/kaput-${target}`)
+    if (!response.ok) throw new Error(`kaput ${RELEASE} for ${target}: ${response.status}`)
     const bytes = Buffer.from(await response.arrayBuffer())
     const got = createHash("sha256").update(bytes).digest("hex")
-    if (got !== sum) throw new Error(`oops ${RELEASE} for ${target} is ${got}, not ${sum}`)
+    if (got !== sum) throw new Error(`kaput ${RELEASE} for ${target} is ${got}, not ${sum}`)
     mkdirSync(path.dirname(file), { recursive: true })
     writeFileSync(file, bytes)
     chmodSync(file, 0o755)
@@ -72,8 +72,8 @@ function git(...args: string[]): string {
 
 const [platform, patch] = process.argv.slice(2)
 if (!platform) throw new Error("Which platform?")
-if (!process.env.OOPS_KEY) {
-  console.log("No OOPS_KEY: the error tracker isn't told of this build")
+if (!process.env.KAPUT_KEY) {
+  console.log("No KAPUT_KEY: the error tracker isn't told of this build")
   process.exit(0)
 }
 
@@ -115,6 +115,6 @@ const { status } = spawnSync(
     ...ROOTS.map(root => `--root=${root}`),
     ...(platform === "web" ? maps() : []),
   ],
-  { stdio: "inherit", env: { ...process.env, OOPS_URL: server } },
+  { stdio: "inherit", env: { ...process.env, KAPUT_URL: server } },
 )
 process.exit(status ?? 1)
