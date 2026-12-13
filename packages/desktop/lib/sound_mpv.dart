@@ -39,11 +39,55 @@ Sound openSound() {
 /// [d] as libmpv takes it.
 String mpvSeconds(Duration d) => (d.inMicroseconds / Duration.microsecondsPerSecond).toStringAsFixed(3);
 
-/// A property libmpv says in seconds; null when it has none.
-Duration? mpvDuration(String value) => switch (double.tryParse(value)) {
-  final s? when s.isFinite => Duration(microseconds: (s * Duration.microsecondsPerSecond).round()),
-  _ => null,
-};
+/// Observes libmpv [observe] properties with typed formats so every value
+/// arrives in `MPV_EVENT_PROPERTY_CHANGE`, rather than media_kit's
+/// `observeProperty`, which calls synchronous `mpv_get_property_string` on the
+/// UI thread and blocks on `mp_dispatch_lock` while VideoToolbox decodes.
+///
+/// Properties media_kit already observes (`time-pos`, `duration`,
+/// `demuxer-cache-time`, `paused-for-cache`, `eof-reached`) arrive here without
+/// being passed in [observe].
+Future<void> observeMpvProperties(
+  mk.NativePlayer native,
+  Map<String, int> observe,
+  void Function(String name, int format, Pointer<Void> data) onChange,
+) async {
+  await native.observeEvent(mpv.mpv_event_id.MPV_EVENT_PROPERTY_CHANGE, (event) async {
+    final prop = event.ref.data.cast<mpv.mpv_event_property>().ref;
+    if (prop.name != nullptr) onChange(prop.name.cast<Utf8>().toDartString(), prop.format, prop.data);
+  });
+  final ctx = Pointer<mpv.mpv_handle>.fromAddress(await native.handle);
+  for (final MapEntry(key: property, value: format) in observe.entries) {
+    final name = property.toNativeUtf8();
+    try {
+      native.mpv.mpv_observe_property(ctx, 0, name.cast(), format);
+    } finally {
+      calloc.free(name);
+    }
+  }
+}
+
+/// A seconds property from `MPV_EVENT_PROPERTY_CHANGE`; null when unavailable.
+Duration? mpvDurationData(int format, Pointer<Void> data) {
+  if (format != mpv.mpv_format.MPV_FORMAT_DOUBLE || data == nullptr) return null;
+  final s = data.cast<Double>().value;
+  return s.isFinite ? Duration(microseconds: (s * Duration.microsecondsPerSecond).round()) : null;
+}
+
+/// A flag property from `MPV_EVENT_PROPERTY_CHANGE`.
+bool mpvFlagData(int format, Pointer<Void> data) =>
+  format == mpv.mpv_format.MPV_FORMAT_FLAG && data != nullptr && data.cast<Int32>().value != 0;
+
+/// An integer property from `MPV_EVENT_PROPERTY_CHANGE`; null when unavailable.
+int? mpvIntData(int format, Pointer<Void> data) =>
+  format == mpv.mpv_format.MPV_FORMAT_INT64 && data != nullptr ? data.cast<Int64>().value : null;
+
+/// A string property from `MPV_EVENT_PROPERTY_CHANGE`; empty when unavailable.
+String mpvStringData(int format, Pointer<Void> data) {
+  if (format != mpv.mpv_format.MPV_FORMAT_STRING || data == nullptr) return '';
+  final value = data.cast<Pointer<Utf8>>().value;
+  return value == nullptr ? '' : value.toDartString();
+}
 
 /// How long libmpv waits for [url], in seconds: for the stream server, longer
 /// than it takes to give up.
@@ -140,41 +184,45 @@ final class MpvSound implements Sound {
     if (Platform.resolvedExecutable.contains('/CoreSimulator/')) await _native.setProperty('ao', 'null');
     // Taking the site's screenshots plays real episodes: silently.
     if (screenshots) await _native.setProperty('mute', 'yes');
-    await _native.observeProperty('time-pos', (value) async {
-      final at = mpvDuration(value);
-      if (at == null || _loading != null) return;
-      _moves++;
-      _clock.set(at);
-      _positions.add(position);
-    });
-    await _native.observeProperty('duration', (value) async {
-      final d = mpvDuration(value);
-      if (d == null || d <= Duration.zero || _loading != null || d == _duration) return;
-      _duration = d;
-      _durations.add(d);
-      _changed();
-    });
-    await _native.observeProperty('demuxer-cache-time', (value) async {
-      _buffered = mpvDuration(value) ?? _buffered;
-      _buffers.add(_buffered);
-    });
-    await _native.observeProperty('paused-for-cache', (value) async {
-      _waiting = value == 'yes';
-      _settle();
-    });
-    await _native.observeProperty('seeking', (value) async {
-      _seeking = value == 'yes';
-      _settle();
-    });
-    await _native.observeProperty('eof-reached', (value) async {
-      if (value != 'yes' || _loading != null || _state == SoundState.idle) return;
-      _to(SoundState.completed);
+    await observeMpvProperties(_native, const {'seeking': mpv.mpv_format.MPV_FORMAT_FLAG}, (name, format, data) {
+      switch (name) {
+        case 'time-pos':
+          final at = mpvDurationData(format, data);
+          if (at == null || _loading != null) return;
+          _moves++;
+          _clock.set(at);
+          // While advancing, [_positionTimer] drives UI listeners at 5 Hz
+          // rather than on every audio frame (~40 Hz).
+          if (!_advancing) _positions.add(position);
+        case 'duration':
+          final d = mpvDurationData(format, data);
+          if (d == null || d <= Duration.zero || _loading != null || d == _duration) return;
+          _duration = d;
+          _durations.add(d);
+          _changed();
+        case 'demuxer-cache-time':
+          final b = mpvDurationData(format, data);
+          if (b == null) return;
+          _buffered = b;
+          _buffers.add(_buffered);
+        case 'paused-for-cache':
+          _waiting = mpvFlagData(format, data);
+          _settle();
+        case 'seeking':
+          final was = _seeking;
+          _seeking = mpvFlagData(format, data);
+          _settle();
+          if (was && !_seeking) _positions.add(position);
+        case 'eof-reached':
+          if (!mpvFlagData(format, data) || _loading != null || _state == SoundState.idle) return;
+          _to(SoundState.completed);
+      }
     });
     await _native.observeEvent(mpv.mpv_event_id.MPV_EVENT_FILE_LOADED, (_) async {
       final loading = _loading;
       _loading = null;
       // Paused, or not, while it was opening.
-      unawaited(_native.setProperty('pause', _wanted ? 'no' : 'yes'));
+      unawaited(_native.command(['set', 'pause', _wanted ? 'no' : 'yes']));
       _to(SoundState.buffering);
       _settle();
       if (loading != null && !loading.isCompleted) loading.complete();
@@ -310,7 +358,7 @@ final class MpvSound implements Sound {
     if (!await (await AudioSession.instance).setActive(true)) return;
     _want(true);
     await _ready;
-    if (_wanted && _state != SoundState.idle) await _native.setProperty('pause', 'no');
+    if (_wanted && _state != SoundState.idle) await _native.command(['set', 'pause', 'no']);
   }
 
   @override
@@ -318,8 +366,9 @@ final class MpvSound implements Sound {
     _interrupted = false;
     if (!_wanted) return;
     _want(false);
+    _positions.add(position);
     await _ready;
-    if (!_wanted) await _native.setProperty('pause', 'yes');
+    if (!_wanted) await _native.command(['set', 'pause', 'yes']);
   }
 
   void _want(bool playing) {
@@ -359,7 +408,7 @@ final class MpvSound implements Sound {
     _speed = speed;
     _clock.set(at);
     await _ready;
-    await _native.setProperty('speed', '$speed');
+    await _native.command(['set', 'speed', '$speed']);
     _changed();
   }
 
@@ -372,7 +421,7 @@ final class MpvSound implements Sound {
   @override
   Future<void> setMuted(bool muted) async {
     await _ready;
-    await _native.setProperty('mute', muted ? 'yes' : 'no');
+    await _native.command(['set', 'mute', muted ? 'yes' : 'no']);
   }
 
   /// Between hearing that it should be moving and taking it for stuck.
@@ -388,8 +437,8 @@ final class MpvSound implements Sound {
     await Future<void>.delayed(_stuck);
     if (!_advancing || _moves != moves) return;
     _log.info('The sound stands still after the app was away; starting it again');
-    await _native.setProperty('pause', 'yes');
-    if (_wanted) await _native.setProperty('pause', 'no');
+    await _native.command(['set', 'pause', 'yes']);
+    if (_wanted) await _native.command(['set', 'pause', 'no']);
   }
 
   @override

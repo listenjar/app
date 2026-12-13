@@ -14,10 +14,17 @@
 // A podcast's video file ([StreamServer.share]): the sound's player and the
 // picture's read the same file, a little apart, and this fetches it once.
 //
+// An HLS stream ([StreamServer.serveHls]): libmpv's FFmpeg HLS client drops its
+// TLS socket on every cross-host redirect (such as Flightcast's 302 per chunk),
+// paying two cold TLS handshakes per segment. Proxying through Dart's
+// [HttpClient] reuses pooled TLS connections across both hosts and prefetches
+// upcoming segments ahead of libmpv.
+//
 // Where the network fails on the way, this asks again from where it was.
 // libmpv can't: it would hear only that its own connection, to here, ended.
 // Once this gives up, [StreamServer.failure] says why.
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
@@ -64,7 +71,7 @@ final class StreamServer {
   final HttpClient _http;
 
   /// What's served, by port: what's playing, and at times what plays after.
-  final _served = <int, _Served>{};
+  final _served = <int, _Entry>{};
 
   /// A URL that plays [stream] until [token] is cancelled, with the segment
   /// at [from], where playing starts, fetched ahead. A stream the media
@@ -99,6 +106,16 @@ final class StreamServer {
     return file == null ? url : _serve(file, 'mp4');
   }
 
+  /// A URL that plays the HLS media playlist at [url] through this server's
+  /// pooled connections until [token] is cancelled, prefetching ahead of
+  /// [from] and keeping recent segments for seeks.
+  Future<Uri> serveHls(Uri url, CancellationToken token, {Duration from = Duration.zero}) async {
+    if (kIsWeb) return url;
+    final hls = _Hls(_http, url, token);
+    await hls.open(from);
+    return _bind(hls, '/playlist.m3u8', hls.handle);
+  }
+
   /// Why what's served at [url] couldn't be fetched, however often it was
   /// asked for; null when it could, or isn't from here.
   Object? failure(Uri url) => _served[_key(url)]?.failure;
@@ -125,6 +142,10 @@ final class StreamServer {
 
   Future<Uri> _serve(_Served served, String extension) async {
     if (kIsWeb) return _serveInPage(served, extension);
+    return _bind(served, '/stream.$extension', (request) => _handle(served, request));
+  }
+
+  Future<Uri> _bind(_Entry entry, String path, Future<void> Function(HttpRequest) handle) async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     void close() {
       _served.remove(server.port);
@@ -132,12 +153,12 @@ final class StreamServer {
       unawaited(server.close());
     }
 
-    if (served.token.isCancelled) close();
-    served.token.throwIfCancelled();
-    _served[server.port] = served;
-    CancellableCompleter<void>(served.token, onCancel: close).future.ignore();
-    server.listen((request) => unawaited(_handle(served, request)));
-    return Uri(scheme: 'http', host: server.address.address, port: server.port, path: '/stream.$extension');
+    if (entry.token.isCancelled) close();
+    entry.token.throwIfCancelled();
+    _served[server.port] = entry;
+    CancellableCompleter<void>(entry.token, onCancel: close).future.ignore();
+    server.listen((request) => unawaited(handle(request)));
+    return Uri(scheme: 'http', host: server.address.address, port: server.port, path: path);
   }
 
   /// In a browser the page's service worker stands where the loopback
@@ -215,14 +236,17 @@ final class StreamServer {
   }
 }
 
-abstract base class _Served {
-  int get length;
-  String get contentType;
+abstract base class _Entry {
   CancellationToken get token;
-  Stream<List<int>> bytes(int start, int end);
 
   /// Why the last of it asked for couldn't be fetched; null once more comes.
   Object? failure;
+}
+
+abstract base class _Served extends _Entry {
+  int get length;
+  String get contentType;
+  Stream<List<int>> bytes(int start, int end);
 }
 
 /// Bytes fetched before libmpv asks for them.
@@ -261,12 +285,20 @@ final class _Stream extends _Served {
   /// file's first bytes.
   static const _seekWait = Duration(milliseconds: 250);
 
+  /// How many cached range blocks to keep beside the file's header.
+  static const _maxBlocks = 10;
+
   void _block(int start, int end, Future<Uint8List> bytes) {
     bytes.ignore();
     _blocks.add((start: start, end: end, bytes: bytes));
+    while (_blocks.length > _maxBlocks) {
+      final drop = _blocks.indexWhere((b) => b.start > 0);
+      if (drop < 0) break;
+      _blocks.removeAt(drop);
+    }
   }
 
-  /// Fetches the file's start, and its segment at [from].
+  /// Fetches the file's start, and its segments at [from].
   Future<void> ahead(Duration from) async {
     final index = _stream.format.index_range;
     final init = _stream.format.init_range;
@@ -288,10 +320,22 @@ final class _Stream extends _Served {
     if (sidx == null) return;
     var offset = index.end + 1 + sidx.firstOffset;
     var at = 0.0;
-    for (final (size, duration) in sidx.segments) {
+    for (var i = 0; i < sidx.segments.length; i++) {
+      final (size, duration) = sidx.segments[i];
       at += duration / sidx.timescale;
       if (at * 1000 > from.inMilliseconds) {
-        if (offset + size <= length) _block(offset, offset + size, transfer.fetchRange(_http, _stream, offset, offset + size, length, token));
+        if (offset + size <= length) {
+          _block(offset, offset + size, transfer.fetchRange(_http, _stream, offset, offset + size, length, token));
+        }
+        // Prefetch the following segment too so the first seek doesn't wait
+        // again if playback advances across the segment boundary while opening.
+        if (i + 1 < sidx.segments.length) {
+          final nextOffset = offset + size;
+          final nextSize = sidx.segments[i + 1].$1;
+          if (nextOffset + nextSize <= length) {
+            _block(nextOffset, nextOffset + nextSize, transfer.fetchRange(_http, _stream, nextOffset, nextOffset + nextSize, length, token));
+          }
+        }
         return;
       }
       offset += size;
@@ -320,20 +364,30 @@ final class _Stream extends _Served {
       }
       final until = _blocks.where((b) => b.start > at && b.start < end).fold(end, (least, b) => min(least, b.start));
       final stream = _stream;
+      var chunkStart = at;
+      final cached = BytesBuilder(copy: false);
       try {
         await for (final chunk in transfer.streamRange(_http, stream, at, until, length, token)) {
           at += chunk.length;
           tries.got();
           _refused = false;
+          cached.add(chunk);
+          if (cached.length >= transfer.rangeBytes) {
+            _block(chunkStart, at, Future.value(cached.takeBytes()));
+            chunkStart = at;
+          }
           yield chunk;
         }
+        if (cached.isNotEmpty) _block(chunkStart, at, Future.value(cached.takeBytes()));
       } on MediaUnavailable {
+        if (cached.isNotEmpty) _block(chunkStart, at, Future.value(cached.takeBytes()));
         try {
           await _renew(stream);
         } catch (e, stack) {
           await tries.again(e, stack, 'Renewing the stream');
         }
       } catch (e, stack) {
+        if (cached.isNotEmpty) _block(chunkStart, at, Future.value(cached.takeBytes()));
         await tries.again(e, stack, 'Fetching from $at');
       }
     }
@@ -445,6 +499,331 @@ final class _Shared extends _Served {
       final until = min(end, (part + 1) * _part);
       yield Uint8List.sublistView(bytes, at - part * _part, until - part * _part);
       at = until;
+    }
+  }
+}
+
+typedef _Segment = ({Uint8List bytes, String contentType});
+
+/// An HLS media playlist proxied over loopback so Dart's [HttpClient] reuses
+/// persistent TLS connections across redirects and prefetches segments ahead
+/// of libmpv.
+final class _Hls extends _Entry {
+  _Hls(this._http, this._url, this.token);
+
+  final HttpClient _http;
+  final Uri _url;
+  @override
+  final CancellationToken token;
+
+  static final _uriAttr = RegExp(r'URI="([^"]+)"');
+  static final _extPattern = RegExp(r'\.([a-zA-Z0-9]{1,5})$');
+  static const _maxCacheBytes = 24 << 20;
+  static const _maxCacheEntries = 16;
+
+  Uint8List _playlist = Uint8List(0);
+  List<Uri> _segments = const [];
+  List<double> _durations = const [];
+  List<Uri> _resources = const [];
+  bool _byteRange = false;
+  bool _ended = false;
+  Duration _from = Duration.zero;
+
+  final _cache = <int, Future<_Segment>>{};
+  final _sizes = <int, int>{};
+  int _cachedBytes = 0;
+  final _resourceCache = <int, Future<_Segment>>{};
+
+  Future<void> open(Duration from) async {
+    _from = from;
+    await _refresh();
+    if (!_byteRange && _segments.isNotEmpty) {
+      var at = 0.0;
+      var start = 0;
+      final target = from.inMicroseconds / Duration.microsecondsPerSecond;
+      for (var i = 0; i < _durations.length; i++) {
+        if (at + _durations[i] > target) {
+          start = i;
+          break;
+        }
+        at += _durations[i];
+        start = i;
+      }
+      _getSegment(start).ignore();
+      if (start + 1 < _segments.length) _getSegment(start + 1).ignore();
+    }
+    if (_resources.isNotEmpty) _getResource(0).ignore();
+  }
+
+  Future<void> _refresh() async {
+    final tries = _Tries(token);
+    while (true) {
+      try {
+        final response = await net.get(_http, _url, const {HttpHeaders.userAgentHeader: userAgent}, token);
+        if (response.statusCode != HttpStatus.ok) {
+          unawaited(response.listen((_) {}).cancel());
+          throw transfer.TransferStatusException('HLS playlist', response.statusCode);
+        }
+        final text = await net.audible(_http, response).transform(const Utf8Decoder(allowMalformed: true)).join().asCancellable(token);
+        final base = response.redirects.fold(_url, (at, redirect) => at.resolveUri(redirect.location));
+        _rewrite(text, base);
+        failure = null;
+        return;
+      } catch (e, stack) {
+        if (e is! CancelledException) failure = e;
+        await tries.again(e, stack, 'Fetching HLS playlist');
+      }
+    }
+  }
+
+  void _rewrite(String text, Uri base) {
+    final segments = <Uri>[];
+    final durations = <double>[];
+    final resources = <Uri>[];
+    var byteRange = false;
+    var ended = false;
+    var pendingDuration = 0.0;
+    final out = StringBuffer();
+    for (final raw in const LineSplitter().convert(text)) {
+      final line = raw.trim();
+      if (line.isEmpty) {
+        out.writeln();
+        continue;
+      }
+      if (!line.startsWith('#')) {
+        final target = base.resolve(line);
+        final i = segments.length;
+        segments.add(target);
+        durations.add(pendingDuration);
+        pendingDuration = 0.0;
+        final ext = _extPattern.firstMatch(target.path)?[0] ?? '.ts';
+        out.writeln('/seg/$i$ext');
+        continue;
+      }
+      if (line.startsWith('#EXTINF:')) {
+        pendingDuration = double.tryParse(line.substring(8).split(',').first.trim()) ?? 0.0;
+        out.writeln(line);
+      } else if (line.startsWith('#EXT-X-BYTERANGE:')) {
+        byteRange = true;
+        out.writeln(line);
+      } else if (line == '#EXT-X-ENDLIST') {
+        ended = true;
+        out.writeln(line);
+      } else if (line.contains('URI="')) {
+        out.writeln(line.replaceAllMapped(_uriAttr, (m) {
+          final r = resources.length;
+          resources.add(base.resolve(m[1]!));
+          return 'URI="/res/$r"';
+        }));
+      } else {
+        out.writeln(line);
+      }
+    }
+    _segments = segments;
+    _durations = durations;
+    _resources = resources;
+    _byteRange = byteRange;
+    _ended = ended;
+    _playlist = Uint8List.fromList(utf8.encode(out.toString()));
+  }
+
+  Future<_Segment> _getSegment(int index) {
+    if (_cache.remove(index) case final kept?) return _cache[index] = kept;
+    final pending = _fetch(_segments[index], 'HLS segment $index', meter: true);
+    _cache[index] = pending;
+    pending.then(
+      (seg) {
+        if (!identical(_cache[index], pending)) return;
+        _sizes[index] = seg.bytes.length;
+        _cachedBytes += seg.bytes.length;
+        _evict();
+      },
+      onError: (Object _) {
+        if (identical(_cache[index], pending)) _cache.remove(index);
+      },
+    );
+    _evict();
+    return pending;
+  }
+
+  void _evict() {
+    while (_cache.length > _maxCacheEntries || (_cachedBytes > _maxCacheBytes && _cache.length > 2)) {
+      final oldest = _cache.keys.first;
+      _cache.remove(oldest);
+      _cachedBytes -= _sizes.remove(oldest) ?? 0;
+    }
+  }
+
+  Future<_Segment> _getResource(int index) =>
+    _resourceCache[index] ??= _fetch(_resources[index], 'HLS resource $index', meter: false)..then<void>((_) {}, onError: (Object _) {
+      _resourceCache.remove(index);
+    });
+
+  Future<_Segment> _fetch(Uri url, String what, {required bool meter}) async {
+    final tries = _Tries(token);
+    while (true) {
+      if (meter) transfer.network.begin();
+      try {
+        final response = await net.get(_http, url, const {HttpHeaders.userAgentHeader: userAgent}, token);
+        if (response.statusCode != HttpStatus.ok && response.statusCode != HttpStatus.partialContent) {
+          unawaited(response.listen((_) {}).cancel());
+          throw transfer.TransferStatusException(what, response.statusCode);
+        }
+        final expected = response.contentLength;
+        final builder = BytesBuilder(copy: false);
+        final done = Completer<void>();
+        final subscription = net.audible(_http, response).listen(
+          (chunk) {
+            if (meter) transfer.network.received(chunk.length);
+            builder.add(chunk);
+          },
+          onError: done.completeError,
+          onDone: () => done.isCompleted ? null : done.complete(),
+          cancelOnError: true,
+        );
+        try {
+          await done.future.asCancellable(token);
+        } finally {
+          await subscription.cancel();
+        }
+        final bytes = builder.takeBytes();
+        if (expected >= 0 && bytes.length != expected) throw HttpException('$what was truncated');
+        failure = null;
+        return (bytes: bytes, contentType: response.headers.contentType?.mimeType ?? 'video/mp2t');
+      } catch (e, stack) {
+        if (e is! CancelledException) failure = e;
+        await tries.again(e, stack, 'Fetching $what');
+      } finally {
+        if (meter) transfer.network.end();
+      }
+    }
+  }
+
+  Future<void> _proxyRange(Uri target, String? range, HttpRequest request) async {
+    final response = request.response;
+    final tries = _Tries(token);
+    while (true) {
+      transfer.network.begin();
+      try {
+        final upstream = await net.get(_http, target, {
+          HttpHeaders.userAgentHeader: userAgent,
+          HttpHeaders.rangeHeader: ?range,
+        }, token);
+        if (upstream.statusCode != HttpStatus.ok && upstream.statusCode != HttpStatus.partialContent) {
+          unawaited(upstream.listen((_) {}).cancel());
+          throw transfer.TransferStatusException('HLS range', upstream.statusCode);
+        }
+        response.statusCode = upstream.statusCode;
+        response.headers.set(HttpHeaders.contentTypeHeader, upstream.headers.contentType?.mimeType ?? 'video/mp2t');
+        if (upstream.headers.value(HttpHeaders.contentRangeHeader) case final cr?) {
+          response.headers.set(HttpHeaders.contentRangeHeader, cr);
+        }
+        if (upstream.contentLength >= 0) response.headers.set(HttpHeaders.contentLengthHeader, '${upstream.contentLength}');
+        response.bufferOutput = false;
+        if (request.method == 'HEAD') {
+          unawaited(upstream.listen((_) {}).cancel());
+        } else {
+          final controller = StreamController<List<int>>();
+          final subscription = net.audible(_http, upstream).listen(
+            (chunk) {
+              transfer.network.received(chunk.length);
+              failure = null;
+              controller.add(chunk);
+            },
+            onError: controller.addError,
+            onDone: controller.close,
+            cancelOnError: true,
+          );
+          controller
+            ..onPause = subscription.pause
+            ..onResume = subscription.resume
+            ..onCancel = subscription.cancel;
+          final cancel = CancellableCompleter<void>(token, onCancel: () {
+            if (!controller.isClosed) {
+              controller.addError(CancelledException());
+              unawaited(controller.close());
+            }
+          });
+          cancel.future.ignore();
+          try {
+            await response.addStream(controller.stream);
+          } finally {
+            if (!cancel.isCompleted) cancel.complete();
+            await subscription.cancel();
+          }
+        }
+        return;
+      } catch (e, stack) {
+        if (e is! CancelledException) failure = e;
+        await tries.again(e, stack, 'Fetching HLS range');
+      } finally {
+        transfer.network.end();
+      }
+    }
+  }
+
+  Future<void> handle(HttpRequest request) async {
+    final response = request.response;
+    final path = request.uri.path;
+    try {
+      if (path == '/playlist.m3u8') {
+        if (!_ended) await _refresh();
+        response.statusCode = HttpStatus.ok;
+        response.headers.set(HttpHeaders.contentTypeHeader, 'application/vnd.apple.mpegurl');
+        response.headers.set(HttpHeaders.contentLengthHeader, '${_playlist.length}');
+        if (request.method != 'HEAD') response.add(_playlist);
+        return;
+      }
+      if (path.startsWith('/seg/')) {
+        final name = path.substring('/seg/'.length);
+        final dot = name.indexOf('.');
+        final index = int.tryParse(dot < 0 ? name : name.substring(0, dot));
+        if (index == null || index < 0 || index >= _segments.length) {
+          response.statusCode = HttpStatus.notFound;
+          return;
+        }
+        final range = request.headers.value(HttpHeaders.rangeHeader);
+        if (range != null || _byteRange) {
+          await _proxyRange(_segments[index], range, request);
+          return;
+        }
+        if (request.method != 'HEAD') {
+          if (index + 1 < _segments.length) _getSegment(index + 1).ignore();
+          if (index + 2 < _segments.length && (index > 0 || _from < const Duration(seconds: 12))) {
+            _getSegment(index + 2).ignore();
+          }
+        }
+        final seg = await _getSegment(index);
+        response.statusCode = HttpStatus.ok;
+        response.headers.set(HttpHeaders.contentTypeHeader, seg.contentType);
+        response.headers.set(HttpHeaders.contentLengthHeader, '${seg.bytes.length}');
+        if (request.method != 'HEAD') response.add(seg.bytes);
+        return;
+      }
+      if (path.startsWith('/res/')) {
+        final index = int.tryParse(path.substring('/res/'.length));
+        if (index == null || index < 0 || index >= _resources.length) {
+          response.statusCode = HttpStatus.notFound;
+          return;
+        }
+        final res = await _getResource(index);
+        response.statusCode = HttpStatus.ok;
+        response.headers.set(HttpHeaders.contentTypeHeader, res.contentType);
+        response.headers.set(HttpHeaders.contentLengthHeader, '${res.bytes.length}');
+        if (request.method != 'HEAD') response.add(res.bytes);
+        return;
+      }
+      response.statusCode = HttpStatus.notFound;
+    } on CancelledException {
+      // Another episode, quality switch, or app closing.
+    } on HttpException {
+      // libmpv hung up: it seeked, or has enough.
+    } on SocketException {
+      // The same, noticed while writing.
+    } catch (e, stack) {
+      if (!identical(e, failure)) _log.warning('HLS streaming failed', e, stack);
+    } finally {
+      await response.close().then<void>((_) {}, onError: (_) {});
     }
   }
 }

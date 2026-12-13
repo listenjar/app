@@ -138,6 +138,9 @@ final class _TranscriptViewState extends State<TranscriptView> with SingleTicker
   ({Offset at, Duration when, bool hadSelection, PointerDeviceKind kind})? _down;
   final _clock = Stopwatch()..start();
 
+  /// Whether this route is visible (not covered by an opaque fullscreen route).
+  bool _active = true;
+
   @override
   void initState() {
     super.initState();
@@ -161,6 +164,16 @@ final class _TranscriptViewState extends State<TranscriptView> with SingleTicker
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final active = TickerMode.valuesOf(context).enabled;
+    if (active != _active) {
+      _active = active;
+      if (active) _now();
+    }
+  }
+
+  @override
   void dispose() {
     _transcripts.removeListener(_changed);
     _transcripts.done();
@@ -181,7 +194,7 @@ final class _TranscriptViewState extends State<TranscriptView> with SingleTicker
     _since
       ..reset()
       ..start();
-    _now();
+    if (_active) _now();
   }
 
   /// Ticks a frame at a time only while it plays: paused, the word stays.
@@ -200,7 +213,10 @@ final class _TranscriptViewState extends State<TranscriptView> with SingleTicker
     final at = t == null || t.timing == Timing.none ? null : _transcripts.at(Duration(milliseconds: _ms()));
     final gap = t != null && t.timing != Timing.none && at == null;
     if (gap != _gap && mounted) setState(() => _gap = gap);
-    final reading = at == null ? -1.0 : readingAt(t!, at);
+    final raw = at == null ? -1.0 : readingAt(t!, at);
+    // Quantize the word-fill fraction to 16 steps (~20ms each) so 120Hz
+    // ProMotion displays don't relayout the paragraph on every vsync.
+    final reading = raw < 0 ? -1.0 : raw.floor() + ((raw - raw.floor()) * 16).round() / 16 * 0.999;
     _word.value = reading.floor();
     _at.value = reading;
   }

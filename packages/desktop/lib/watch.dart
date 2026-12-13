@@ -60,6 +60,12 @@ final class _Shown {
   int seeks = 0;
   double speed = 0;
   DateTime? soughtAt;
+  bool wasSeeking = false;
+  /// Measured time a seek takes, in seconds, used to size the next lead.
+  double seekTime = 0.8;
+  /// Seconds ahead of the sound the last seek targeted.
+  double lead = 0;
+  DateTime? startedAt;
   final since = DateTime.now();
 
   Future<void> dispose() {
@@ -189,6 +195,8 @@ final class Watch extends ChangeNotifier with WidgetsBindingObserver {
       'size': s.picture.size?.toString(),
       'ready': s.picture.ready,
       'loaded': s.picture.loaded,
+      'seeking': s.picture.seeking,
+      'seeks': s.seeks,
       'running': s.running,
       'behindMs': (_player.position - s.picture.position).inMilliseconds,
       'ahead': '${s.picture.ahead}',
@@ -413,9 +421,20 @@ final class Watch extends ChangeNotifier with WidgetsBindingObserver {
     unawaited(_load(shown));
   }
 
+  Duration _clampTarget(Duration to) {
+    if (to < Duration.zero) return Duration.zero;
+    final end = _player.duration;
+    return end != null && to > end ? end : to;
+  }
+
   Future<void> _load(_Shown shown) async {
     final running = _player.advancing;
-    final from = _player.position + (running ? const Duration(milliseconds: 300) : Duration.zero);
+    final at = _player.position;
+    final leadMs = !running
+      ? 0
+      : (shown.rendition.local || at < const Duration(seconds: 2) ? 400 : 1500) * _player.speed ~/ 1;
+    final from = _clampTarget(at + Duration(milliseconds: leadMs));
+    shown.lead = (from - at).inMicroseconds / Duration.microsecondsPerSecond;
     try {
       final url = await shown.rendition.open(shown.token, from);
       if (shown.token.isCancelled) return;
@@ -496,13 +515,34 @@ final class Watch extends ChangeNotifier with WidgetsBindingObserver {
   /// Keeps [s] in step with the sound: never the other way around.
   void _follow(_Shown s) {
     final p = s.picture;
-    if (!p.loaded || p.seeking) return;
+    if (!p.loaded) return;
+    if (p.seeking) {
+      s.wasSeeking = true;
+      return;
+    }
+    if (s.wasSeeking) {
+      s.wasSeeking = false;
+      if (s.soughtAt case final started?) {
+        final took = DateTime.now().difference(started).inMicroseconds / Duration.microsecondsPerSecond;
+        s.seekTime = max(took, s.seekTime * 0.5).clamp(0.3, 8.0);
+      }
+    }
     final running = _player.advancing;
     final at = _player.position;
     final behind = (at - p.position).inMicroseconds / Duration.microsecondsPerSecond;
-    void seek(Duration to) {
+    void seek(Duration to, {double lead = 0}) {
+      s.lead = lead;
       s.soughtAt = DateTime.now();
-      unawaited(p.seek(to));
+      unawaited(p.seek(_clampTarget(to)));
+    }
+
+    void seekAhead() {
+      s.seeks++;
+      // Lead by measured seek latency plus margin, growing on repeated misses
+      // so slow hosts never deadlock in an endless seek loop.
+      final secs = max(s.seekTime * 1.2 + 0.35, 0.5 + s.seeks * 0.7).clamp(0.5, 10.0);
+      final target = _clampTarget(at + Duration(milliseconds: (secs * _player.speed * 1000).round()));
+      seek(target, lead: (target - at).inMicroseconds / Duration.microsecondsPerSecond);
     }
 
     if (!running || !s.running) {
@@ -512,21 +552,31 @@ final class Watch extends ChangeNotifier with WidgetsBindingObserver {
         return;
       }
       if (!running) {
-        // Paused: the frame there.
-        if (behind.abs() > 0.15 && !(p.ended && behind > 0)) seek(at);
+        if (_player.playing) {
+          // Sound is seeking or buffering and will resume here: lead slightly
+          // on a jump, and don't pull back while already waiting ahead.
+          if (behind > 0.5 || behind < -max(2.0, s.lead + 1.0)) {
+            final target = _clampTarget(at + Duration(milliseconds: (1000 * _player.speed).round()));
+            seek(target, lead: (target - at).inMicroseconds / Duration.microsecondsPerSecond);
+          }
+        } else if (behind.abs() > 0.15 && !(p.ended && behind > 0)) {
+          // Paused: the frame there.
+          seek(at);
+        }
         s.seeks = 0;
         return;
       }
       // Waiting, at a frame a little on, for the sound to get there.
       if (p.ended) {
         if (behind < -1) seek(at);
-      } else if (behind >= 0.6 || behind < -5) {
-        s.seeks++;
-        seek(at + Duration(milliseconds: (500 + min(2000, s.seeks * 500)) * _player.speed ~/ 1));
+      } else if (behind < -max(5.0, s.lead + 2.0) || behind > 3.5 || (s.seeks == 0 && behind > 2.2)) {
+        seekAhead();
       } else if (behind >= -0.02) {
         s.running = true;
         s.seeks = 0;
-        _speed(s, _player.speed);
+        s.lead = 0;
+        s.startedAt ??= DateTime.now();
+        _syncSpeed(s, behind);
         unawaited(p.play());
       }
       return;
@@ -539,19 +589,39 @@ final class Watch extends ChangeNotifier with WidgetsBindingObserver {
       }
       return;
     }
-    if (behind.abs() > 0.7) {
-      // Out of data, or a seek: meets the sound a little on.
-      if (s.soughtAt != null && DateTime.now().difference(s.soughtAt!) < const Duration(seconds: 1) && behind > 0) return;
+    if (behind < -0.7) {
+      // Picture ran ahead (sound paused to buffer, or rewound): pause and let
+      // the sound catch up if close, else seek back.
       s.running = false;
       unawaited(p.pause());
-      seek(at + const Duration(milliseconds: 400));
+      if (behind <= -4.0) seekAhead();
       return;
     }
-    _speed(s, _player.speed * (behind.abs() > 0.012 ? 1 + (behind * 1.2).clamp(-0.2, 0.2) : 1));
+    if (behind > 3.5 || (behind > 1.5 && p.ahead == Duration.zero)) {
+      // Out of data, or a seek: meets the sound a little on.
+      if (s.soughtAt != null && DateTime.now().difference(s.soughtAt!) < const Duration(seconds: 1) && behind <= 4.0) return;
+      s.running = false;
+      unawaited(p.pause());
+      seekAhead();
+      return;
+    }
+    _syncSpeed(s, behind);
+  }
+
+  void _syncSpeed(_Shown s, double behind) {
+    final base = _player.speed;
+    final nudging = (s.speed - base).abs() > 0.005;
+    // Hysteresis deadband: stays silent at 1x within lip-sync tolerance
+    // instead of oscillating on every frame.
+    if (behind.abs() <= (nudging ? 0.015 : 0.035)) {
+      _speed(s, base);
+      return;
+    }
+    _speed(s, base * (1 + (behind * 0.5).clamp(-0.15, 0.25)));
   }
 
   void _speed(_Shown s, double speed) {
-    if ((s.speed - speed).abs() < 0.002) return;
+    if ((s.speed - speed).abs() < 0.005) return;
     s.speed = speed;
     unawaited(s.picture.setSpeed(speed));
   }
@@ -567,7 +637,9 @@ final class Watch extends ChangeNotifier with WidgetsBindingObserver {
     final now = DateTime.now();
     if (_changedAt != null && now.difference(_changedAt!) < const Duration(seconds: 5)) return;
     final need = s.rendition.bitrate * _player.speed;
-    if (p.ahead < _scarce && p.fetching != null && (_measured ?? 0) < need * 1.1) {
+    final runningEnough = s.running && !p.seeking && s.startedAt != null && now.difference(s.startedAt!) >= const Duration(seconds: 5);
+    final stuckLoading = !s.running && now.difference(s.since) >= const Duration(seconds: 12);
+    if ((runningEnough || stuckLoading) && p.ahead < _scarce && (p.fetching != null || stuckLoading) && (_measured ?? 0) < need * 1.1) {
       _notTill = now.add(_retrying);
       final wanted = _wanted(_measured);
       if (wanted != null && wanted.lines < s.rendition.lines) {

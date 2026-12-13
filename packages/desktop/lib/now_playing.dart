@@ -485,11 +485,14 @@ final class _SeekLineState extends State<_SeekLine> {
   }
 
   @override
-  Widget build(BuildContext context) => StreamBuilder<Duration>(
-    stream: widget.player.positionStream,
-    builder: (context, snapshot) {
-      final total = _total;
-      final at = snapshot.data ?? widget.player.current?.position ?? Duration.zero;
+  Widget build(BuildContext context) {
+    final active = TickerMode.valuesOf(context).enabled;
+    return StreamBuilder<Duration>(
+      stream: active ? widget.player.positionStream : null,
+      initialData: widget.player.position,
+      builder: (context, snapshot) {
+        final total = _total;
+        final at = snapshot.data ?? widget.player.position;
       final played = _drag ?? (total == null ? 0.0 : (at.inMilliseconds / total.inMilliseconds).clamp(0.0, 1.0));
       final hot = total != null && (_hover != null || _drag != null);
       final line = Align(
@@ -542,9 +545,10 @@ final class _SeekLineState extends State<_SeekLine> {
             ),
           ),
         ),
-      );
-    },
-  );
+        );
+      },
+    );
+  }
 
   /// The time under the pointer, floating just above the line.
   Widget _timeBubble(BuildContext overlayContext, Duration total, double? fraction) {
@@ -600,19 +604,37 @@ final class _SeekPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    if (marks.isNotEmpty) canvas.saveLayer(Offset.zero & size, Paint());
-    canvas.drawRect(Offset.zero & size, Paint()..color = brand.inkTile);
+    final w = size.width;
+    final h = size.height;
     final p = pointer;
-    if (p != null && p > played) {
-      canvas.drawRect(Rect.fromLTRB(size.width * played, 0, size.width * p, size.height), Paint()..color = brand.snow.withValues(alpha: 0.22));
+    final bg = Paint()..color = brand.inkTile;
+    final hover = p != null && p > played ? (Paint()..color = brand.snow.withValues(alpha: 0.22)) : null;
+    final fg = Paint()..color = brand.accentLight;
+    final playedX = w * played;
+    final pointerX = p == null ? 0.0 : w * p;
+    void drawSpan(double a, double b) {
+      if (b <= a) return;
+      canvas.drawRect(Rect.fromLTRB(a, 0, b, h), bg);
+      if (hover != null) {
+        final ha = max(a, playedX);
+        final hb = min(b, pointerX);
+        if (hb > ha) canvas.drawRect(Rect.fromLTRB(ha, 0, hb, h), hover);
+      }
+      final fa = min(b, playedX);
+      if (fa > a) canvas.drawRect(Rect.fromLTRB(a, 0, fa, h), fg);
     }
-    canvas.drawRect(Rect.fromLTWH(0, 0, size.width * played, size.height), Paint()..color = brand.accentLight);
-    if (marks.isEmpty) return;
-    final cut = Paint()..blendMode = BlendMode.clear;
+
+    if (marks.isEmpty) {
+      drawSpan(0, w);
+      return;
+    }
+    var x = 0.0;
     for (final mark in marks) {
-      canvas.drawRect(Rect.fromLTWH(size.width * mark - 1, 0, 2, size.height), cut);
+      final cut = w * mark;
+      drawSpan(x, min(w, cut - 1));
+      x = max(x, cut + 1);
     }
-    canvas.restore();
+    drawSpan(x, w);
   }
 
   @override
@@ -1452,11 +1474,13 @@ final class _ScrubberState extends State<Scrubber> {
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
     final time = text.bodySmall!.copyWith(color: brand.snowSoft, fontSize: 12.5, fontFeatures: const [FontFeature.tabularFigures()]);
+    final active = TickerMode.valuesOf(context).enabled;
     return StreamBuilder<Duration>(
-      stream: widget.player.positionStream,
+      stream: active ? widget.player.positionStream : null,
+      initialData: widget.player.position,
       builder: (context, snapshot) {
         final total = widget.player.duration ?? Duration.zero;
-        final at = snapshot.data ?? widget.player.current?.position ?? Duration.zero;
+        final at = snapshot.data ?? widget.player.position;
         final ms = total.inMilliseconds.toDouble();
         final value = _dragging ?? (ms == 0 ? 0.0 : at.inMilliseconds.clamp(0, ms).toDouble());
         final shown = Duration(milliseconds: value.round());
@@ -1559,8 +1583,36 @@ final class _ChapterTrack extends RoundedRectSliderTrackShape {
   }) {
     final track = getPreferredRect(parentBox: parentBox, offset: offset, sliderTheme: sliderTheme, isEnabled: isEnabled, isDiscrete: isDiscrete);
     final canvas = context.canvas;
-    // Cut through to what's under the slider, not painted over in a colour.
-    canvas.saveLayer(track.inflate(additionalActiveTrackHeight + 2), Paint());
+    // Cut through to what's under the slider with an even-odd clip rather than
+    // saveLayer + BlendMode.clear, avoiding an offscreen texture pass per frame.
+    final bounds = track.inflate(additionalActiveTrackHeight + 2);
+    final clip = Path()
+      ..fillType = PathFillType.evenOdd
+      ..addRect(bounds);
+    final cuts = <(double, double)>[
+      for (final mark in marks) () {
+        final x = textDirection == TextDirection.rtl ? track.right - track.width * mark : track.left + track.width * mark;
+        return (x - _gap / 2, x + _gap / 2);
+      }(),
+    ]..sort((a, b) => a.$1.compareTo(b.$1));
+    double? openLeft;
+    double? openRight;
+    for (final (l, r) in cuts) {
+      if (openLeft == null) {
+        openLeft = l;
+        openRight = r;
+      } else if (l <= openRight!) {
+        openRight = max(openRight, r);
+      } else {
+        clip.addRect(Rect.fromLTRB(openLeft, bounds.top, openRight, bounds.bottom));
+        openLeft = l;
+        openRight = r;
+      }
+    }
+    if (openLeft != null) clip.addRect(Rect.fromLTRB(openLeft, bounds.top, openRight!, bounds.bottom));
+    canvas
+      ..save()
+      ..clipPath(clip);
     super.paint(
       context,
       offset,
@@ -1574,11 +1626,6 @@ final class _ChapterTrack extends RoundedRectSliderTrackShape {
       isEnabled: isEnabled,
       additionalActiveTrackHeight: additionalActiveTrackHeight,
     );
-    final cut = Paint()..blendMode = BlendMode.clear;
-    for (final mark in marks) {
-      final x = textDirection == TextDirection.rtl ? track.right - track.width * mark : track.left + track.width * mark;
-      canvas.drawRect(Rect.fromLTRB(x - _gap / 2, track.top - additionalActiveTrackHeight - 2, x + _gap / 2, track.bottom + additionalActiveTrackHeight + 2), cut);
-    }
     canvas.restore();
   }
 }
@@ -1724,7 +1771,7 @@ final class _ChapterListState extends State<_ChapterList> {
         child: Listener(
           onPointerDown: (_) => _focus.requestFocus(),
           child: StreamBuilder<int>(
-            stream: widget.player.positionStream.map((p) => chapterAt(chapters, p)).distinct(),
+            stream: TickerMode.valuesOf(context).enabled ? widget.player.positionStream.map((p) => chapterAt(chapters, p)).distinct() : null,
             initialData: chapterAt(chapters, widget.player.position),
             builder: (context, snapshot) {
               final playing = snapshot.data ?? -1;
@@ -1914,11 +1961,11 @@ final class _ChapterBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
-    return StreamBuilder<Duration>(
-      stream: player.positionStream,
-      initialData: player.position,
+    return StreamBuilder<int>(
+      stream: TickerMode.valuesOf(context).enabled ? player.positionStream.map((p) => chapterAt(chapters, p)).distinct() : null,
+      initialData: chapterAt(chapters, player.position),
       builder: (context, at) {
-        final i = chapterAt(chapters, at.data ?? player.position);
+        final i = at.data ?? chapterAt(chapters, player.position);
         return Dropdown(
           tone: MenuTone.ink,
           items: [

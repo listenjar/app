@@ -179,7 +179,7 @@ final class _WatchPictureState extends State<WatchPicture> {
                   : ColoredBox(
                       key: const ValueKey('picture'),
                       color: const Color(0xFF000000),
-                      child: picture.view(),
+                      child: RepaintBoundary(child: picture.view()),
                     ),
               ),
             ),
@@ -534,6 +534,7 @@ final class _Fullscreen extends StatefulWidget {
 final class _FullscreenState extends State<_Fullscreen> with WidgetsBindingObserver, SingleTickerProviderStateMixin {
   static const _rest = Duration(seconds: 3);
   bool _shown = true;
+  bool _controlsMounted = true;
   bool _menu = false;
   _Choosing? _choosing;
   Timer? _hide;
@@ -648,7 +649,12 @@ final class _FullscreenState extends State<_Fullscreen> with WidgetsBindingObser
 
   void _wake() {
     if (_swiping) return;
-    if (!_shown) setState(() => _shown = true);
+    if (!_shown || !_controlsMounted) {
+      setState(() {
+        _shown = true;
+        _controlsMounted = true;
+      });
+    }
     _hide?.cancel();
     _hide = Timer(_rest, () {
       if (!mounted || _swiping) return;
@@ -834,10 +840,13 @@ final class _FullscreenState extends State<_Fullscreen> with WidgetsBindingObser
                         ),
                       if (!_swiping) _captions(s, size: _computer ? 26 : 19, bottom: _shown ? (_computer ? 150 : 120) : 40),
                       if (!_swiping) const WatchNotice(),
-                      if (e != null)
+                      if (e != null && (_shown || _controlsMounted))
                         AnimatedOpacity(
                           opacity: _shown ? 1 : 0,
                           duration: still ? Duration.zero : const Duration(milliseconds: 200),
+                          onEnd: () {
+                            if (!_shown && _controlsMounted && mounted) setState(() => _controlsMounted = false);
+                          },
                           child: IgnorePointer(
                             ignoring: !_shown,
                             child: Listener(

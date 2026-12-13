@@ -807,14 +807,25 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
     if (!enclosure.isVideo) return Source(id, url, pictures: pictures);
     if (enclosure.isHls) {
       final hls = await traced(_log, 'playlist $url', () => readHls(_http, url, token), describe: (h) => '${h.pictures.length} pictures');
+      final soundUrl = await _streams.serveHls(hls.sound, token, from: from ?? _startOf(episode));
       return Source(
         id,
-        hls.sound,
+        soundUrl,
         pictures: hls.pictures.isEmpty
           ? null
           : () async => [
               for (final p in hls.pictures)
-                Rendition(width: p.width, height: p.height, fps: p.fps, bitrate: p.bitrate, codec: p.codec, open: (_, _) async => p.url),
+                Rendition(
+                  width: p.width,
+                  height: p.height,
+                  fps: p.fps,
+                  bitrate: p.bitrate,
+                  codec: p.codec,
+                  metered: !kIsWeb,
+                  open: (own, at) => p.url == hls.sound
+                    ? Future.value(soundUrl)
+                    : _streams.serveHls(p.url, token.merge(own), from: at),
+                ),
             ],
       );
     }

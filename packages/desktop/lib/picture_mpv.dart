@@ -87,37 +87,58 @@ final class MpvPicture implements Picture {
       ('cache-secs', '40'),
       ('cache-on-disk', 'no'),
       ('demuxer-max-back-bytes', '8388608'),
+      // Drop non-reference frames while seeking to an exact timestamp:
+      // media_kit overrides mpv's default to 'no', making GOP seeks sluggish.
+      ('hr-seek-framedrop', 'yes'),
       ('user-agent', userAgent),
     ]) {
       await _native.setProperty(name, value);
     }
-    Future<void> observe(String name, void Function(String value) said) => _native.observeProperty(name, (value) async {
-      if (!_disposed) said(value);
+    await observeMpvProperties(_native, const {
+      'seeking': mpv.mpv_format.MPV_FORMAT_FLAG,
+      'hwdec-current': mpv.mpv_format.MPV_FORMAT_STRING,
+      'demuxer-cache-duration': mpv.mpv_format.MPV_FORMAT_DOUBLE,
+      'demuxer-cache-idle': mpv.mpv_format.MPV_FORMAT_FLAG,
+      'cache-speed': mpv.mpv_format.MPV_FORMAT_INT64,
+      'frame-drop-count': mpv.mpv_format.MPV_FORMAT_INT64,
+    }, (name, format, data) {
+      if (_disposed) return;
+      switch (name) {
+        case 'time-pos':
+          final at = mpvDurationData(format, data);
+          if (at != null && _loading == null) _clock.set(at);
+        case 'seeking':
+          final now = mpvFlagData(format, data);
+          if (now != seeking) {
+            seeking = now;
+            _changed();
+          }
+        case 'eof-reached':
+          final now = mpvFlagData(format, data);
+          if (now != ended) {
+            ended = now;
+            _changed();
+          }
+        case 'hwdec-current':
+          final now = switch (mpvStringData(format, data)) {
+            '' => null,
+            'no' => false,
+            _ => true,
+          };
+          if (now != hardware) {
+            hardware = now;
+            _changed();
+          }
+        case 'demuxer-cache-duration':
+          ahead = mpvDurationData(format, data) ?? Duration.zero;
+        case 'demuxer-cache-idle':
+          _idle = mpvFlagData(format, data);
+        case 'cache-speed':
+          _speedSeen = mpvIntData(format, data)?.toDouble();
+        case 'frame-drop-count':
+          dropped = mpvIntData(format, data) ?? 0;
+      }
     });
-    await observe('time-pos', (value) {
-      final at = mpvDuration(value);
-      if (at != null && _loading == null) _clock.set(at);
-    });
-    await observe('seeking', (value) {
-      seeking = value == 'yes';
-      _changed();
-    });
-    await observe('eof-reached', (value) {
-      ended = value == 'yes';
-      _changed();
-    });
-    await observe('hwdec-current', (value) {
-      hardware = switch (value) {
-        '' => null,
-        'no' => false,
-        _ => true,
-      };
-      _changed();
-    });
-    await observe('demuxer-cache-duration', (value) => ahead = mpvDuration(value) ?? Duration.zero);
-    await observe('demuxer-cache-idle', (value) => _idle = value == 'yes');
-    await observe('cache-speed', (value) => _speedSeen = double.tryParse(value));
-    await observe('frame-drop-count', (value) => dropped = int.tryParse(value) ?? 0);
     _player.stream.width.listen((_) => _sized());
     _player.stream.height.listen((_) => _sized());
     await _native.observeEvent(mpv.mpv_event_id.MPV_EVENT_FILE_LOADED, (_) async {
@@ -171,7 +192,7 @@ final class MpvPicture implements Picture {
   }
 
   Future<void> _set(String name, String value) async {
-    if (!_disposed) await _native.setProperty(name, value);
+    if (!_disposed) await _native.command(['set', name, value]);
   }
 
   @override
@@ -206,9 +227,11 @@ final class MpvPicture implements Picture {
 
   @override
   Widget view() => mkv.Video(
+    key: ValueKey(_controller),
     controller: _controller,
     controls: mkv.NoVideoControls,
     fill: const Color(0x00000000),
+    wakelock: false,
     pauseUponEnteringBackgroundMode: false,
     filterQuality: FilterQuality.medium,
   );
@@ -224,7 +247,7 @@ final class MpvPicture implements Picture {
       loading.completeError(const SoundException('interrupted'));
     }
     await _started.then<void>((_) {}, onError: (_) {});
-    await _native.setProperty('pause', 'yes');
+    await _native.command(['set', 'pause', 'yes']);
     await _unseen();
     await _player.dispose();
     _end?.cancel();
