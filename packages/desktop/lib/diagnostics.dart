@@ -74,7 +74,7 @@ final class Diagnostics {
     final error = r.error;
     // Its own failures would report themselves.
     if (error == null || r.level < Level.WARNING || r.loggerName == _log.name) return;
-    if (error is CancelledException || passing(error)) return;
+    if (error is CancelledException || passing(error) || _missingYouTube(error)) return;
     final kind = kindOf(error);
     _oops
       ..version = _version
@@ -123,6 +123,14 @@ StackTrace _loggedFrom(StackTrace here) {
 /// More than the logging's own frames ever are.
 const _loggingFrames = 16;
 final _logging = RegExp(r'package:logging/|\bLogger\.(log|warning|severe|shout)\b|diagnostics\.dart|Diagnostics\._logged');
+
+/// YouTube saying a channel or playlist doesn't exist: gone from YouTube, not
+/// a fault of the app.
+bool _missingYouTube(Object error) {
+  if (error is! InnertubeError) return false;
+  final message = error.message.toLowerCase();
+  return message.contains('channel does not exist') || message.contains('playlist does not exist');
+}
 
 /// The errors the language's runtime words itself, of the app's code and never
 /// of what a listener has: what they quote is a type's or a member's name.

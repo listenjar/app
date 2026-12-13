@@ -42,6 +42,7 @@ struct YtEngine {
   YtInterrupt *interrupt;
   // The call whose JavaScript is running now, 0 when unknown.
   int64_t running;
+  uint32_t calls;
 };
 
 YtInterrupt *yt_interrupt_new(void) { return calloc(1, sizeof(YtInterrupt)); }
@@ -98,6 +99,19 @@ static char *take_exception(YtEngine *engine) {
   JS_FreeValue(ctx, stack);
   JS_FreeValue(ctx, error);
   return result;
+}
+
+// Reclaims cyclic garbage and pulls the automatic GC threshold down after a
+// burst so a transient peak cannot push it past memory_limit and stall GC.
+static void maybe_gc(YtEngine *engine, int force) {
+  JSMemoryUsage usage;
+  JS_ComputeMemoryUsage(engine->runtime, &usage);
+  if (!force && usage.malloc_size <= (48 << 20)) return;
+  JS_RunGC(engine->runtime);
+  JS_ComputeMemoryUsage(engine->runtime, &usage);
+  int64_t threshold = usage.malloc_size + (usage.malloc_size >> 1);
+  if (threshold < (24 << 20)) threshold = (24 << 20);
+  JS_SetGCThreshold(engine->runtime, (size_t)threshold);
 }
 
 // Fills [out] from the system's cryptographic random source.
@@ -212,7 +226,11 @@ void yt_set_running(YtEngine *engine, int64_t call) { engine->running = call; }
 static char *eval(YtEngine *engine, const char *source, size_t len, const char *filename) {
   JS_UpdateStackTop(engine->runtime);
   JSValue value = JS_Eval(engine->context, source, len, filename, JS_EVAL_TYPE_GLOBAL);
-  if (JS_IsException(value)) return take_exception(engine);
+  if (JS_IsException(value)) {
+    char *error = take_exception(engine);
+    maybe_gc(engine, 1);
+    return error;
+  }
   JS_FreeValue(engine->context, value);
   return NULL;
 }
@@ -240,8 +258,13 @@ char *yt_pump(YtEngine *engine) {
   JS_UpdateStackTop(engine->runtime);
   while (JS_IsJobPending(engine->runtime)) {
     JSContext *context = NULL;
-    if (JS_ExecutePendingJob(engine->runtime, &context) < 0) return take_exception(engine);
+    if (JS_ExecutePendingJob(engine->runtime, &context) < 0) {
+      char *error = take_exception(engine);
+      maybe_gc(engine, 1);
+      return error;
+    }
   }
+  if ((++engine->calls & 15) == 0) maybe_gc(engine, 0);
   return NULL;
 }
 
@@ -267,6 +290,7 @@ char *yt_deliver(YtEngine *engine, const char *name, const char *json, int64_t j
   JS_FreeValue(ctx, args[1]);
   JS_FreeValue(ctx, fn);
   JS_FreeValue(ctx, global);
+  if (error) maybe_gc(engine, 1);
   return error;
 }
 
@@ -300,5 +324,6 @@ char *yt_take_outbox(YtEngine *engine, char **outbox) {
   JS_FreeValue(ctx, result);
   JS_FreeValue(ctx, fn);
   JS_FreeValue(ctx, global);
+  if (error) maybe_gc(engine, 1);
   return error;
 }

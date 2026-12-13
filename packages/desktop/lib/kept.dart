@@ -13,8 +13,12 @@ import 'package:path_provider/path_provider.dart';
 import 'os.dart';
 
 // The legacy file-based keychain on macOS needs no Keychain Sharing
-// provisioning, so unsigned and ad-hoc builds can keep things too.
-const _storage = FlutterSecureStorage(mOptions: MacOsOptions(usesDataProtectionKeychain: false));
+// provisioning, so unsigned and ad-hoc builds can keep things too; on iOS,
+// background work reads and updates the keychain after first unlock.
+const _storage = FlutterSecureStorage(
+  iOptions: IOSOptions(accessibility: KeychainAccessibility.first_unlock),
+  mOptions: MacOsOptions(usesDataProtectionKeychain: false),
+);
 
 Future<File> _file(String key) async => File('${(await getApplicationSupportDirectory()).path}/$key');
 

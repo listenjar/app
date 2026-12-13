@@ -188,6 +188,7 @@ final class Feeds extends ChangeNotifier {
   }
 
   Future<void> _keeping = Future.value();
+  var _keepSeq = 0;
 
   /// Keeps the list on this device, or forgets it once signed out.
   Future<void> _keep() => _keeping = _keeping.then((_) async {
@@ -200,9 +201,15 @@ final class Feeds extends ChangeNotifier {
       }
       if (!known) return;
       await file.parent.create(recursive: true);
-      final fresh = File('${file.path}.new');
-      await fresh.writeAsString(jsonEncode({'user': user, 'feeds': [for (final f in feeds) f.toJson()]}), flush: true);
-      await fresh.rename(file.path);
+      final fresh = File('${file.path}.${DateTime.now().microsecondsSinceEpoch}.${identityHashCode(this)}.${_keepSeq++}.new');
+      var renamed = false;
+      try {
+        await fresh.writeAsString(jsonEncode({'user': user, 'feeds': [for (final f in feeds) f.toJson()]}), flush: true);
+        await fresh.rename(file.path);
+        renamed = true;
+      } finally {
+        if (!renamed && await fresh.exists()) await fresh.delete();
+      }
     } catch (e) {
       _log.warning('Couldn’t keep the feeds here', e);
     }

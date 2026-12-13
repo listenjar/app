@@ -248,7 +248,7 @@ final class Account extends ChangeNotifier {
     _stopRetrying();
     if (mapEquals(was.toJson(), fresh.toJson())) return;
     user = fresh;
-    unawaited(keepUser(fresh));
+    unawaited(keepUser(fresh).then<void>((_) {}, onError: (Object e) => _log.info('Couldn’t keep the listener here', e)));
     notifyListeners();
   }
 

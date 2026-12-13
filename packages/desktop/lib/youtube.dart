@@ -588,8 +588,12 @@ final class YouTube {
     if (_innertube.session.player != null) return Future.value();
     final retrieving = _retrieving ??= traced(_log, 'retrieve player', () async {
       final other = await _open(player: true);
-      final id = other.session.player!.player_id;
-      await other.close();
+      final String id;
+      try {
+        id = other.session.player!.player_id;
+      } finally {
+        await other.close();
+      }
       await _innertube.createPlayer(id);
     }).whenComplete(() => _retrieving = null);
     return retrieving.asCancellable(token);
@@ -597,40 +601,101 @@ final class YouTube {
 
   Future<void>? _retrieving;
 
-  /// When the session last became someone new to YouTube, and that going on.
+  /// When the session last became someone new to YouTube, or its JavaScript
+  /// runtime was restarted after faulting, and that going on now.
   DateTime? _renewed;
-  Future<void>? _renewing;
+  DateTime? _restarted;
+  Future<void>? _replacing;
 
   /// A session that YouTube bot-checked is no sooner replaced than this: a
   /// check on the address itself meets the next one too, and new sessions
   /// one after another are what a bot looks like.
   static const _renewEvery = Duration(minutes: 10);
+  static const _restartEvery = Duration(minutes: 1);
 
   /// After a bot check: starts over as someone YouTube hasn't met, since the
   /// session data YouTube.js keeps would otherwise be checked for good, in
   /// a browser above all, where every listener asks from the one address
   /// and only this tells them apart. False when that was done lately, and
   /// the check stands.
-  Future<bool> _renew(CancellationToken token) async {
-    if (_renewing case final renewing?) {
-      await renewing.asCancellable(token);
+  Future<bool> _renew(CancellationToken token) => _replaceSession(
+    'renew session',
+    dropSession: true,
+    last: _renewed,
+    cooldown: _renewEvery,
+    mark: (at) => _renewed = at,
+    token: token,
+  );
+
+  /// Replaces a faulted or out-of-memory QuickJS runtime with a fresh one,
+  /// keeping the cached session data intact.
+  Future<bool> _restart(CancellationToken token) => _replaceSession(
+    'restart runtime',
+    dropSession: false,
+    last: _restarted,
+    cooldown: _restartEvery,
+    mark: (at) => _restarted = at,
+    token: token,
+  );
+
+  Future<bool> _replaceSession(
+    String label, {
+    required bool dropSession,
+    required DateTime? last,
+    required Duration cooldown,
+    required void Function(DateTime at) mark,
+    required CancellationToken token,
+  }) async {
+    if (_replacing case final replacing?) {
+      await replacing.asCancellable(token);
       return true;
     }
-    if (_renewed case final at? when DateTime.now().difference(at) < _renewEvery) return false;
-    final renewing = _renewing = traced(_log, 'renew session', () async {
-      // It opens a YouTube.js from the same session data.
+    if (last != null && DateTime.now().difference(last) < cooldown) return false;
+    final replacing = _replacing = traced(_log, label, () async {
+      // It opens a YouTube.js from the same session data unless dropSession.
       await _retrieving?.then<void>((_) {}, onError: (_) {});
-      await _cache.remove(_sessionData);
+      if (dropSession) await _cache.remove(_sessionData);
       final fresh = await _open(player: false);
       final old = _innertube;
       _innertube = fresh;
+      _playbacks.clear();
       unawaited(old.close().then<void>((_) {}, onError: (_) {}));
     }).whenComplete(() {
-      _renewed = DateTime.now();
-      _renewing = null;
+      mark(DateTime.now());
+      _replacing = null;
     });
-    await renewing.asCancellable(token);
+    await replacing.asCancellable(token);
     return true;
+  }
+
+  static bool _runtimeFault(InnertubeError e) =>
+    e.message.contains('out of memory') ||
+    e.message.contains('QuickJS allocation failed') ||
+    e.message.contains('YouTube runtime stopped') ||
+    (e.cause == null && e.name == 'Error' && (e.message == 'null' || e.message == 'Error: null'));
+
+  /// Runs [body], restarting the runtime on an OOM or stopped engine; retries
+  /// once when [retry] is true and safe (no handle bound to the old runtime).
+  Future<T> _recover<T>(CancellationToken token, Future<T> Function() body, {bool retry = true}) async {
+    try {
+      return await body();
+    } on InnertubeError catch (e) {
+      if (!_runtimeFault(e)) rethrow;
+      if (!retry) {
+        unawaited(_restart(CancellationToken()).then<void>((_) {}, onError: (_) {}));
+        rethrow;
+      }
+      final bool restarted;
+      try {
+        restarted = await _restart(token);
+      } on CancelledException {
+        rethrow;
+      } catch (_) {
+        throw e;
+      }
+      if (!restarted) rethrow;
+      return body();
+    }
   }
 
   /// YouTube.js's key for the session data in its cache (Session.ts).
@@ -638,7 +703,7 @@ final class YouTube {
 
   Future<void> close() async {
     await _retrieving?.then<void>((_) {}, onError: (_) {});
-    await _renewing?.then<void>((_) {}, onError: (_) {});
+    await _replacing?.then<void>((_) {}, onError: (_) {});
     await _innertube.close();
   }
 
@@ -679,7 +744,7 @@ final class YouTube {
   Future<ChannelPage> channel(SourceRef source, CancellationToken token) =>
     traced(_log, 'channel ${source.id}', () => _channel(source, token), describe: (c) => '${c.title}, ${c.tabs.map((t) => t.name).join(' ')}');
 
-  Future<ChannelPage> _channel(SourceRef source, CancellationToken token) async {
+  Future<ChannelPage> _channel(SourceRef source, CancellationToken token) => _recover(token, () async {
     // A handle, /c/ or /user/ link resolves to the channel's id first.
     var channelId = _channelUrl.firstMatch(source.url)?[1];
     if (channelId == null) {
@@ -706,14 +771,14 @@ final class YouTube {
       },
       channel: channel,
     );
-  }
+  });
 
   /// The first page of [channel]'s playlists, with the ones it calls podcasts
   /// first, or of its releases.
   Future<PlaylistsPage> firstPlaylists(ChannelPage channel, ChannelTab tab, CancellationToken token) => traced(
     _log,
     '${tab.slug} of ${channel.id}',
-    () async {
+    () => _recover(token, retry: false, () async {
       final urls = channel._channel.tab_urls;
       Future<YT.Feed?> read(String slug) async => urls.contains(slug) ? await channel._channel.getTabByURL(slug, token: token) : null;
       if (tab != ChannelTab.playlists) return _playlistsPage(await read(tab.slug));
@@ -727,7 +792,7 @@ final class YouTube {
       // A channel with courses alone.
       final rest = _playlistsPage(all ?? await read('courses'));
       return PlaylistsPage._(_once([...podcasts, ...rest.playlists]), rest._next);
-    },
+    }),
     describe: (page) => '${page.playlists.length} playlists',
   );
 
@@ -736,7 +801,7 @@ final class YouTube {
   Future<PlaylistsPage> nextPlaylists(PlaylistsPage page, CancellationToken token) => traced(
     _log,
     'next playlists',
-    () async => _playlistsPage(await page._next!.getContinuation(token: token)),
+    () => _recover(token, retry: false, () async => _playlistsPage(await page._next!.getContinuation(token: token))),
     describe: (page) => '${page.playlists.length} playlists',
   );
 
@@ -829,7 +894,7 @@ final class YouTube {
     final search = await traced(
       _log,
       'search “$query”${kind == null ? '' : ' for ${kind.name}s'}',
-      () => _innertube.search(query, type: type, token: token),
+      () => _recover(token, () => _innertube.search(query, type: type, token: token)),
       describe: (s) => '${s.results.length} items',
     );
     final results = <SearchResult>[];
@@ -881,7 +946,7 @@ final class YouTube {
     return traced(
       _log,
       'Shorts of $id among ${asked.length}',
-      () async {
+      () => _recover(token, () async {
         final order = {for (final (i, v) in listed.indexed) v.id: i};
         final found = <String>{};
         var left = asked;
@@ -912,7 +977,7 @@ final class YouTube {
           page = await page.getContinuation(token: token);
         }
         return found;
-      },
+      }),
       describe: (found) => '${found.length} Shorts',
     );
   }
@@ -931,12 +996,20 @@ final class YouTube {
     _log,
     'first videos of ${source.kind.name} ${source.id}',
     () async {
-      final response = await _innertube.actions.execute('/browse', {
-        'browseId': 'VL${_lookedAt(source)}',
-        'params': 'wgYCCAA=',
-        'client': InnerTubeClient.MWEB.name,
-      }, token: token);
-      return _videos(await YT.Playlist.create(_innertube.actions, response, token: token));
+      final list = _lookedAt(source);
+      try {
+        return await _recover(token, () async {
+          final response = await _innertube.actions.execute('/browse', {
+            'browseId': 'VL$list',
+            'params': 'wgYCCAA=',
+            'client': InnerTubeClient.MWEB.name,
+          }, token: token);
+          return _videos(await YT.Playlist.create(_innertube.actions, response, token: token));
+        });
+      } on InnertubeError catch (e) {
+        if (tabOfList(list) != null && _noSuchList(e)) return const <Video>[];
+        rethrow;
+      }
     },
     describe: (videos) => '${videos.length} videos',
   );
@@ -950,10 +1023,10 @@ final class YouTube {
     () async {
       final list = _lookedAt(source);
       try {
-        return switch (tabOfList(list)) {
+        return await _recover(token, () async => switch (tabOfList(list)) {
           (final channel, ChannelTab.shorts) => await _shortsOf(channel, token),
           _ => _listingPage(await _playlistHead(list, token)),
-        };
+        });
       } on InnertubeError catch (e) {
         if (tabOfList(list) != null && _noSuchList(e)) return const ListingPage._(videos: [], next: null);
         rethrow;
@@ -966,7 +1039,7 @@ final class YouTube {
   Future<ListingPage> nextPage(ListingPage page, CancellationToken token) => traced(
     _log,
     'next page',
-    () => page._next!(token),
+    () => _recover(token, () => page._next!(token), retry: false),
     describe: (page) => '${page.videos.length} videos',
   );
 
@@ -984,7 +1057,7 @@ final class YouTube {
   Future<({String id, String name})?> playlistOwner(SourceRef source, CancellationToken token) => traced(
     _log,
     'owner of playlist ${source.id}',
-    () async => _ownerOf(await _innertube.actions.getWatchPlaylistAuthor(source.id, token: token)),
+    () => _recover(token, () async => _ownerOf(await _innertube.actions.getWatchPlaylistAuthor(source.id, token: token))),
     describe: (owner) => owner?.id ?? 'not said',
   );
 
@@ -1045,7 +1118,7 @@ final class YouTube {
     return YT.Playlist.create(_innertube.actions, response, token: token);
   }
 
-  Future<Snapshot> _playlistSnapshot(String id, CancellationToken token, {int? pages}) async {
+  Future<Snapshot> _playlistSnapshot(String id, CancellationToken token, {int? pages}) => _recover(token, () async {
     var page = await _playlistHead(id, token);
     final title = page.info.title ?? '';
     final artwork = _thumbnail(page.info.thumbnails);
@@ -1074,7 +1147,7 @@ final class YouTube {
       page = await page.getContinuation(token: token);
     }
     return Snapshot(title: title, artworkUrl: artwork, owner: owner, videos: videos, canRemove: canRemove);
-  }
+  });
 
   /// The video's metadata and audio stream, or the reason it can't be had
   /// (private, removed, live). Throws [RateLimited] once YouTube throttles.
@@ -1249,11 +1322,11 @@ final class YouTube {
   /// is asked for again, once. YouTube turning the network away is
   /// [CaptionsRefused].
   Future<String> captionTrack(YT.CaptionTrackData track, CancellationToken token) => traced(_log, 'captions ${track.vss_id}', () async {
-    var got = await _innertube.getCaptionTrack(track.base_url, token: token);
+    var got = await _recover(token, () => _innertube.getCaptionTrack(track.base_url, token: token));
     final id = Uri.tryParse(track.base_url)?.queryParameters['v'];
     if (got.status != 429 && (got.status != 200 || got.text.isEmpty) && id != null) {
       final fresh = (await captions(id, token, fresh: true)).tracks.where((t) => t.vss_id == track.vss_id).firstOrNull;
-      if (fresh != null) got = await _innertube.getCaptionTrack(fresh.base_url, token: token);
+      if (fresh != null) got = await _recover(token, () => _innertube.getCaptionTrack(fresh.base_url, token: token));
     }
     if (got.status == 429) throw const CaptionsRefused();
     if (got.status != 200) throw HttpException('YouTube’s captions answered HTTP ${got.status}');
@@ -1323,15 +1396,17 @@ final class YouTube {
     required bool anyway,
   }) async {
     if (_limited case (:final reason, :final at) when DateTime.now().difference(at) < _limitedFor) throw reason;
-    if (client != _playbackClient) await _withPlayer(token);
     final YT.VideoInfo info;
     try {
-      info = await traced(
-        _log,
-        '${next ? 'player and next' : 'player'} $id as ${client.name}',
-        () => next ? _innertube.getInfo(id, client: client, token: token) : _innertube.getBasicInfo(id, client: client, token: token),
-        describe: (info) => info.playability_status?.status ?? 'no status',
-      );
+      info = await _recover(token, () async {
+        if (client != _playbackClient) await _withPlayer(token);
+        return traced(
+          _log,
+          '${next ? 'player and next' : 'player'} $id as ${client.name}',
+          () => next ? _innertube.getInfo(id, client: client, token: token) : _innertube.getBasicInfo(id, client: client, token: token),
+          describe: (info) => info.playability_status?.status ?? 'no status',
+        );
+      });
     } on InnertubeError catch (e) {
       // A failed request's is its body.
       final status = switch (e.info) {
@@ -1375,9 +1450,11 @@ final class YouTube {
   }
 
   Future<({Uri url, String userAgent, String identity})> _locate(Misc.Format format, String cpn, InnerTubeClient client, CancellationToken token) async {
-    if (_scrambled(format)) await _withPlayer(token);
+    if (_scrambled(format)) await _recover(token, () => _withPlayer(token), retry: false);
     final player = _innertube.session.player;
-    final resolved = Uri.parse(await traced(_log, 'decipher itag ${format.itag}', () => format.decipher(player, token: token)));
+    final resolved = Uri.parse(
+      await traced(_log, 'decipher itag ${format.itag}', () => _recover(token, () => format.decipher(player, token: token), retry: false)),
+    );
     final url = resolved.replace(queryParameters: {...resolved.queryParametersAll, 'cpn': cpn});
     // The media servers expect the user agent of the client that asked.
     final agent = switch (client) {

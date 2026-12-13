@@ -15,6 +15,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi';
+import 'dart:io';
 import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data';
@@ -51,7 +52,8 @@ final class BundleError extends StateError {
   BundleError(super.message);
 }
 
-const _memoryLimit = 768 << 20;
+// Keep QuickJS within tighter OS memory limits on phones and tablets.
+final _memoryLimit = (Platform.isIOS || Platform.isAndroid ? 384 : 768) << 20;
 // Dart runs isolates on threads with small native stacks; stay well inside.
 const _stackLimit = 512 << 10;
 
