@@ -1,4 +1,6 @@
 // The browser the app runs in (browser.dart stands in elsewhere).
+import 'dart:js_interop';
+import 'dart:js_interop_unsafe';
 import 'dart:math';
 
 import 'package:package_info_plus/package_info_plus.dart';
@@ -33,4 +35,11 @@ String? get browserDevice {
 /// package_info_plus 10.2.2 otherwise looks first in Flutter's asset folder,
 /// and a deployed build names that by a path alone (`/b/<hash>/`), whose origin
 /// it can’t read: it throws, and never gets to the page's base.
+/// A browser keeps a stack's first ten frames, which Dart's own futures,
+/// streams and logging fill before the app's code: keep enough to reach it
+/// (diagnostics.dart reads them).
+void keepDeepStacks() {
+  if (globalContext['Error'] case final JSObject error) error['stackTraceLimit'] = 64.toJS;
+}
+
 Future<PackageInfo> packageInfo() => PackageInfo.fromPlatform(baseUrl: web.document.baseURI);
