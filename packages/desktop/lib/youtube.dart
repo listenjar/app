@@ -513,12 +513,18 @@ final class YouTubeService {
 
 /// One YouTube session: one YouTube.js runtime, reused for every request.
 final class YouTube {
-  YouTube._(this._innertube, this._openWithPlayer);
+  YouTube._(this._innertube, this._open, this._cache);
 
-  final Innertube _innertube;
+  /// Replaced by [_renew] when YouTube takes this one for a bot.
+  Innertube _innertube;
 
-  /// Opens another YouTube.js like [_innertube], with its JavaScript player.
-  final Future<Innertube> Function() _openWithPlayer;
+  /// Opens another YouTube.js like [_innertube], with its JavaScript player
+  /// or without.
+  final Future<Innertube> Function({required bool player}) _open;
+
+  /// Where YouTube.js keeps the session data, and with it who YouTube takes
+  /// this session for, for as long as nothing removes it.
+  final UniversalCache _cache;
 
   /// Without a signed-in cookie, visionOS gives plain, unthrottled streams,
   /// without the JavaScript player.
@@ -536,7 +542,7 @@ final class YouTube {
       await tunnelOpen().asCancellable(token);
       return timed(request, token);
     }
-    final cache = '${(await getApplicationCacheDirectory()).path}/youtube';
+    final cache = UniversalCache(true, '${(await getApplicationCacheDirectory()).path}/youtube');
     Future<Innertube> open({required bool player}) => Innertube.create(
       bundle: bundle,
       lang: 'en',
@@ -545,7 +551,7 @@ final class YouTube {
       fail_fast: true,
       retrieve_player: player,
       // The session data and the parsed player, kept as YouTube.js keeps them.
-      cache: UniversalCache(true, cache),
+      cache: cache,
       log: _logJs,
       fetch: (request, token) {
         final url = Uri.parse(request.url);
@@ -566,7 +572,7 @@ final class YouTube {
       },
       token: token,
     );
-    final youtube = YouTube._(await open(player: false), () => open(player: true));
+    final youtube = YouTube._(await open(player: false), open, cache);
     // Ready for the first request that needs it.
     unawaited(youtube._withPlayer(token).then<void>((_) {}, onError: (_) {}));
     return youtube;
@@ -581,7 +587,7 @@ final class YouTube {
   Future<void> _withPlayer(CancellationToken token) {
     if (_innertube.session.player != null) return Future.value();
     final retrieving = _retrieving ??= traced(_log, 'retrieve player', () async {
-      final other = await _openWithPlayer();
+      final other = await _open(player: true);
       final id = other.session.player!.player_id;
       await other.close();
       await _innertube.createPlayer(id);
@@ -591,8 +597,48 @@ final class YouTube {
 
   Future<void>? _retrieving;
 
+  /// When the session last became someone new to YouTube, and that going on.
+  DateTime? _renewed;
+  Future<void>? _renewing;
+
+  /// A session that YouTube bot-checked is no sooner replaced than this: a
+  /// check on the address itself meets the next one too, and new sessions
+  /// one after another are what a bot looks like.
+  static const _renewEvery = Duration(minutes: 10);
+
+  /// After a bot check: starts over as someone YouTube hasn't met, since the
+  /// session data YouTube.js keeps would otherwise be checked for good, in
+  /// a browser above all, where every listener asks from the one address
+  /// and only this tells them apart. False when that was done lately, and
+  /// the check stands.
+  Future<bool> _renew(CancellationToken token) async {
+    if (_renewing case final renewing?) {
+      await renewing.asCancellable(token);
+      return true;
+    }
+    if (_renewed case final at? when DateTime.now().difference(at) < _renewEvery) return false;
+    final renewing = _renewing = traced(_log, 'renew session', () async {
+      // It opens a YouTube.js from the same session data.
+      await _retrieving?.then<void>((_) {}, onError: (_) {});
+      await _cache.remove(_sessionData);
+      final fresh = await _open(player: false);
+      final old = _innertube;
+      _innertube = fresh;
+      unawaited(old.close().then<void>((_) {}, onError: (_) {}));
+    }).whenComplete(() {
+      _renewed = DateTime.now();
+      _renewing = null;
+    });
+    await renewing.asCancellable(token);
+    return true;
+  }
+
+  /// YouTube.js's key for the session data in its cache (Session.ts).
+  static const _sessionData = 'innertube_session_data';
+
   Future<void> close() async {
     await _retrieving?.then<void>((_) {}, onError: (_) {});
+    await _renewing?.then<void>((_) {}, onError: (_) {});
     await _innertube.close();
   }
 
@@ -1241,13 +1287,40 @@ final class YouTube {
   /// A player response, or the reason the video is unavailable (and, when
   /// YouTube answered with an error, no response). With [next], YouTube.js's
   /// `getInfo`: the next response too, in parallel, for the chapters. A
-  /// video for the signed in throws unless it's wanted [anyway].
+  /// video for the signed in throws unless it's wanted [anyway]. A bot check
+  /// is asked again once, as a new session ([_renew]).
   Future<(YT.VideoInfo?, String?)> _playerInfo(
     String id,
     InnerTubeClient client,
     CancellationToken token, {
     bool next = false,
     bool anyway = false,
+  }) async {
+    try {
+      return await _playerInfoOnce(id, client, token, next: next, anyway: anyway);
+    } on SignInRequired catch (e) {
+      // One for the signed in says nothing of the session.
+      if (!_botCheck.hasMatch(e.reason)) rethrow;
+      final bool renewed;
+      try {
+        renewed = await _renew(token);
+      } on CancelledException {
+        rethrow;
+      } catch (_) {
+        // No new session to ask as: the check is what there is to say.
+        throw e;
+      }
+      if (!renewed) rethrow;
+      return _playerInfoOnce(id, client, token, next: next, anyway: anyway);
+    }
+  }
+
+  Future<(YT.VideoInfo?, String?)> _playerInfoOnce(
+    String id,
+    InnerTubeClient client,
+    CancellationToken token, {
+    required bool next,
+    required bool anyway,
   }) async {
     if (_limited case (:final reason, :final at) when DateTime.now().difference(at) < _limitedFor) throw reason;
     if (client != _playbackClient) await _withPlayer(token);
