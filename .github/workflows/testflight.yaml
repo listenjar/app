@@ -63,6 +63,7 @@ jobs:
           APP_STORE_CONNECT_KEY_P8_BASE64: ${{ secrets.APP_STORE_CONNECT_KEY_P8_BASE64 }}
           GH_TOKEN: ${{ github.token }}
         run: |
+          umask 077
           key=$RUNNER_TEMP/app-store-connect.p8
           trap 'rm -f "$key"' EXIT
           printf '%s' "$APP_STORE_CONNECT_KEY_P8_BASE64" | base64 --decode > "$key"

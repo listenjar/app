@@ -50,7 +50,8 @@ takes_release() {
     ':(exclude)packages/desktop/ui_test' ':(exclude)packages/desktop/test_driver' \
     ':(exclude)tool/dev.dart' ':(exclude)tool/diagnose-macos.sh' ':(exclude)tool/reinstall-macos.sh' \
     ':(exclude)tool/swift-check' ':(exclude)tool/windows-check' \
-    ':(exclude).github' ':(exclude)tool/release-tag.sh' ':(exclude)tool/patchable.sh' \
+    ':(exclude).github' ':(exclude).gitignore' ':(exclude)tool/kaput.ts' \
+    ':(exclude)tool/release-tag.sh' ':(exclude)tool/patchable.sh' \
     ':(exclude)tool/ships.sh' ':(exclude)tool/testflight.ts' \
     ':(exclude)tool/mise-shorebird/lib/pin.lua' ':(exclude)mise.toml' ':(exclude)mise.lock'
   for pins in mise.toml mise.lock; do

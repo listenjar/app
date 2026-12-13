@@ -12,3 +12,14 @@ build/
 /packages/desktop/web/libcurl.wasm
 # The YouTube.js worker's scripts, which app:scripts-web copies.
 /packages/desktop/web/youtubei/
+# Secrets live only in ~/.secrets/listenjar/, never in this public repo.
+.env
+.env.*
+*.p12
+*.p8
+*.pem
+*.key
+*.jks
+*.keystore
+*.mobileprovision
+*.provisionprofile
