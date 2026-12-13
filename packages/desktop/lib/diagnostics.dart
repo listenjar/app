@@ -1,6 +1,7 @@
 // What went wrong, told to Listenjar so it can be fixed: the errors the app
-// logs (log.dart), uncaught ones among them, go to the API's `reportErrors`
-// (diagnostics.yaml), which keeps them a short time with the server's own traces.
+// logs (log.dart), uncaught ones among them, go to oops.listenjar.com, the error
+// tracker Listenjar runs itself (github.com/meoyawn/oops), which files each
+// under its issue.
 //
 // A release sends them whatever the listener said of counting its use
 // (analytics.dart): nothing asks, and no switch turns them off, as they say
@@ -17,16 +18,18 @@ import 'dart:async';
 import 'dart:io' show IOException;
 
 import 'package:cancellation_token/cancellation_token.dart';
-import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:logging/logging.dart';
+import 'package:oops/oops.dart';
 
-import 'diagnostics/api.dart';
 import 'browser.dart' if (dart.library.js_interop) 'browser_web.dart';
+import 'log.dart' show uncaughtLogger;
 import 'os.dart';
+import 'patches.dart';
 import 'package:youtubei/youtubei.dart' show InnertubeError;
 
 import 'artwork.dart' show UnreadablePicture;
+import 'backend/api.dart' show ApiStatusException;
 import 'faststart.dart' show NotRewritable;
 import 'human_check.dart' show HumanCheckFailed;
 import 'rss.dart' show FeedStatus, NotAFeed;
@@ -39,36 +42,25 @@ import 'youtube.dart' show CaptionsRefused, MediaUnavailable, RateLimited, SignI
 
 final _log = Logger('diagnostics');
 
-/// Errors wait this long for others to go with them.
-const _gather = Duration(seconds: 5);
-
-/// Reports go no closer together than this.
-const _apart = Duration(minutes: 1);
-const _callTimeout = Duration(seconds: 30);
-
-/// As diagnostics.yaml's `ErrorReport` and `AppError` take them.
-const _mostAtOnce = 20;
-const _mostWaiting = 60;
-const _typeLength = 100;
-const _messageLength = 500;
-const _whereLength = 200;
-const _stackLength = 4000;
-const _stackLines = 16;
+/// The commit a web build is of, which its source maps were uploaded under
+/// (`moon run app:web`). A release for a device has none: [_build] names it.
+const _commit = String.fromEnvironment('LISTENJAR_BUILD');
 
 final class Diagnostics {
   /// [allowed] says whether this build reports at all: a release does.
-  Diagnostics(Uri api, http.Client client, {required this.allowed}) : _api = PublicApiClient(baseUri: api, send: client.send);
+  Diagnostics(Uri server, http.Client client, {required bool Function() allowed})
+    : _oops = Oops(
+        server,
+        platform: Platform.operatingSystem,
+        system: _system,
+        client: client,
+        allowed: allowed,
+        // Scrubbed here, each error by its kind's rule.
+        scrub: (text) => text,
+      );
 
-  final bool Function() allowed;
-  final PublicApiClient _api;
-  final _life = CancellationToken();
-
-  /// What waits to be sent, by what tells one error from another, oldest
-  /// first, and how many times each happened.
-  final _waiting = <String, (AppError, int)>{};
+  final Oops _oops;
   StreamSubscription<LogRecord>? _records;
-  Timer? _timer;
-  DateTime? _sent;
   String? _version;
 
   /// Reports what's logged from now on.
@@ -81,60 +73,58 @@ final class Diagnostics {
     final error = r.error;
     // Its own failures would report themselves.
     if (error == null || r.level < Level.WARNING || r.loggerName == _log.name) return;
-    if (error is CancelledException || passing(error) || !allowed()) return;
-    final said = scrub('$error');
-    final report = AppError(
-      type: _cut(kindOf(error), _typeLength),
-      // A kind alone is the whole message of most of the app's own errors.
-      message: said.isEmpty || said == kindOf(error) ? null : _cut(said, _messageLength),
-      where: _cut('${r.loggerName}: ${scrub(r.message)}', _whereLength),
-      stack: switch (r.stackTrace) {
-        null => null,
-        final stack => _cut(frames(stack), _stackLength),
-      },
-    );
-    final key = '${report.type}\n${report.where}\n${report.message}';
-    final before = _waiting[key];
-    if (before == null && _waiting.length >= _mostWaiting) return;
-    _waiting[key] = (before?.$1 ?? report, (before?.$2 ?? 0) + 1);
-    _schedule();
+    if (error is CancelledException || passing(error)) return;
+    final kind = kindOf(error);
+    _oops
+      ..version = _version
+      ..build = _build(_version)
+      ..report(
+        error,
+        // What was logged without one still says who logged it.
+        r.stackTrace ?? _loggedFrom(StackTrace.current),
+        type: kind,
+        // A kind alone is the whole message of most of the app's own errors.
+        message: _runtimes(error) ? scrubCode('$error') : scrub('$error'),
+        place: '${r.loggerName}: ${scrub(r.message)}',
+        handled: r.loggerName != uncaughtLogger,
+      );
   }
 
-  void _schedule() {
-    if (_timer != null || _waiting.isEmpty) return;
-    final next = switch (_sent) {
-      null => _gather,
-      final sent => _apart - DateTime.now().difference(sent),
-    };
-    _timer = Timer(next < _gather ? _gather : next, () {
-      _timer = null;
-      unawaited(_send());
-    });
-  }
-
-  Future<void> _send() async {
-    final keys = _waiting.keys.take(_mostAtOnce).toList();
-    final errors = [
-      for (final key in keys)
-        if (_waiting.remove(key) case (final error, final count)?)
-          AppError(type: error.type, message: error.message, where: error.where, stack: error.stack, count: count > 1 ? count : null),
-    ];
-    _sent = DateTime.now();
-    try {
-      await _api
-        .reportErrors(body: ErrorReport(version: _version, platform: _platform, errors: errors))
-        .asCancellable(_life.merge(TimeoutCancellationToken(_callTimeout)));
-    } catch (e) {
-      // Lost: a report that can't go isn't worth keeping.
-      _log.fine('Couldn’t report ${errors.length} errors', e);
-    }
-    _schedule();
+  /// The build the tracker knows this one as, for the commit its frames link
+  /// to: a web build's commit, a release's platform and version, and its
+  /// patch, whose Dart is a later commit's (.github/workflows/release.yaml).
+  String? _build(String? version) {
+    if (_commit.isNotEmpty) return _commit;
+    if (version == null) return null;
+    final patch = patches.value?.running;
+    return '${Platform.operatingSystem}-$version${patch == null ? '' : '-patch$patch'}';
   }
 }
 
-final _platform = kIsWeb ? ErrorReportPlatform.web : ErrorReportPlatform.fromJson(Platform.operatingSystem);
+/// `iOS 19.2`, of "Version 19.2 (Build 23C55)". A browser says its own.
+final _system = switch (Platform.operatingSystem) {
+  'web' => null,
+  final os => '${const {'ios': 'iOS', 'macos': 'macOS', 'android': 'Android', 'windows': 'Windows', 'linux': 'Linux'}[os] ?? os} ${RegExp(r'\d+(\.\d+)*').firstMatch(Platform.operatingSystemVersion)?.group(0) ?? ''}'.trim(),
+};
 
-String _cut(String text, int length) => text.length <= length ? text : '${text.substring(0, length - 1)}…';
+/// [here] without its first frames, which are the logging's own and this
+/// file's: what is left starts at whoever logged the error.
+StackTrace _loggedFrom(StackTrace here) {
+  final lines = here.toString().trimRight().split('\n');
+  final from = lines.take(_loggingFrames).toList().lastIndexWhere(_logging.hasMatch);
+  return StackTrace.fromString(lines.skip(from + 1).join('\n'));
+}
+
+/// More than the logging's own frames ever are.
+const _loggingFrames = 16;
+final _logging = RegExp(r'package:logging/|\bLogger\.(log|warning|severe|shout)\b|diagnostics\.dart|Diagnostics\._logged');
+
+/// The errors the language's runtime words itself, of the app's code and never
+/// of what a listener has: what they quote is a type's or a member's name.
+bool _runtimes(Object error) => error is NoSuchMethodError || error is TypeError || error is UnimplementedError;
+
+/// [text]'s first line, as [scrub] leaves it but with what it quotes.
+String scrubCode(String text) => text.split('\n').first.replaceAll(_link, '‹link›').replaceAll(_path, '‹path›').trim();
 
 /// What kind of error [error] is: its type's name. A browser's build has no
 /// names for its types (`minified:Class3904`), so there the app's own errors
@@ -177,13 +167,6 @@ String kindOf(Object error) {
   };
   return known ?? '${error is Error ? 'Error' : 'Exception'} ($named)';
 }
-
-/// The first [_stackLines] frames of [stack]: where in the app's code, with
-/// no link's query (log.dart's rule too).
-String frames(StackTrace stack) =>
-  stack.toString().trimRight().split('\n').take(_stackLines).map((line) => line.replaceAllMapped(_query, (m) => '${m[1]}?…')).join('\n');
-
-final _query = RegExp(r'''(\bhttps?://[^\s?"'<>]+)\?[^\s"'<>]*''');
 
 /// [text]'s first line, without what could say what a listener plays, follows
 /// or searches for, or who they are:

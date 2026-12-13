@@ -142,7 +142,9 @@ List<Object?> _runningNow() => [
   for (final (log, what, watch) in _running.values) {'logger': log.fullName, 'what': what, 'for': _took(watch)},
 ];
 
-final _uncaught = Logger('uncaught');
+/// Where what nothing caught is logged (diagnostics.dart reports it as such).
+const uncaughtLogger = 'uncaught';
+final _uncaught = Logger(uncaughtLogger);
 
 /// What the app is doing, as [startLogging] was given it.
 late final Map<String, Object?> Function() _state;

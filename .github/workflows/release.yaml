@@ -81,7 +81,6 @@ jobs:
           path: |
             packages/desktop/lib/backend
             packages/desktop/lib/duckfunnel
-            packages/desktop/lib/diagnostics
             packages/desktop/lib/pricing
             packages/youtubei/native/scripts.g.c
             packages/youtubei/native/youtubejs.js
@@ -416,6 +415,12 @@ jobs:
           install_args: flutter node aube github:responsibleapi/oasmith aqua:moonrepo/moon
       - name: Build the app for the web
         run: moon run app:web
+      # Before the site: its errors are read with these source maps (tool/oops.ts).
+      - name: Tell the error tracker of the build
+        if: github.ref_type == 'tag'
+        env:
+          OOPS_KEY: ${{ secrets.OOPS_KEY }}
+        run: node tool/oops.ts web
       - name: Deploy it to app.listenjar.com
         if: github.ref_type == 'tag'
         env:
@@ -546,6 +551,11 @@ jobs:
           subject-path: artifacts/Listenjar-*
       - name: Upload and make it the latest release
         run: node tool/release.ts publish artifacts
+      # So an error a release reports links to its lines at this commit (tool/oops.ts).
+      - name: Tell the error tracker of the release
+        env:
+          OOPS_KEY: ${{ secrets.OOPS_KEY }}
+        run: for platform in macos windows linux android ios; do node tool/oops.ts "$platform"; done
 
   # Every platform's patch to its installs at once, or none. As publish is, not
   # cancelled once started.
@@ -574,6 +584,17 @@ jobs:
           node tool/build.ts promote ${{ needs.macos.outputs.patch }}
           ${{ needs.windows.outputs.patch-x64 }} ${{ needs.windows.outputs.patch-arm64 }}
           ${{ needs.linux.outputs.patch }} ${{ needs.android.outputs.patch }} ${{ needs.ios.outputs.patch }}
+      # A patch's Dart is this commit's, not its release's (tool/oops.ts).
+      - name: Tell the error tracker of the patch
+        env:
+          OOPS_KEY: ${{ secrets.OOPS_KEY }}
+        run: |
+          node tool/oops.ts macos ${{ needs.macos.outputs.patch }}
+          node tool/oops.ts windows ${{ needs.windows.outputs.patch-x64 }}
+          node tool/oops.ts windows ${{ needs.windows.outputs.patch-arm64 }}
+          node tool/oops.ts linux ${{ needs.linux.outputs.patch }}
+          node tool/oops.ts android ${{ needs.android.outputs.patch }}
+          node tool/oops.ts ios ${{ needs.ios.outputs.patch }}
 
   # A change no patch can carry after all: the next version takes it, from
   # master as it is by now.

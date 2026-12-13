@@ -166,17 +166,15 @@ tasks:
     description: >-
       Generate with oasmith the Dart clients in packages/desktop/lib/backend, of the API, from
       public.yaml, and in packages/desktop/lib/duckfunnel, of the server that counts the app's use,
-      from duckfunnel.yaml, and in packages/desktop/lib/diagnostics, of the errors it reports, from
-      diagnostics.yaml; and the plans and prices in packages/desktop/lib/pricing from the Stripe
+      from duckfunnel.yaml; and the plans and prices in packages/desktop/lib/pricing from the Stripe
       catalog (pricing/).
-    inputs: [public.yaml, duckfunnel.yaml, diagnostics.yaml, pricing/catalog.live.json, pricing/catalog.ts, tool/pricing-dart.ts]
-    outputs: [packages/desktop/lib/backend/**/*, packages/desktop/lib/duckfunnel/**/*, packages/desktop/lib/diagnostics/**/*, packages/desktop/lib/pricing/**/*]
+    inputs: [public.yaml, duckfunnel.yaml, pricing/catalog.live.json, pricing/catalog.ts, tool/pricing-dart.ts]
+    outputs: [packages/desktop/lib/backend/**/*, packages/desktop/lib/duckfunnel/**/*, packages/desktop/lib/pricing/**/*]
     script: |-
       set -euo pipefail
       rm -rf packages/desktop/lib/backend packages/desktop/lib/duckfunnel packages/desktop/lib/diagnostics
       oasmith --openapi public.yaml --mode client --lang dart --out packages/desktop/lib/backend
       oasmith --openapi duckfunnel.yaml --mode client --lang dart --out packages/desktop/lib/duckfunnel
-      oasmith --openapi diagnostics.yaml --mode client --lang dart --out packages/desktop/lib/diagnostics
       node tool/pricing-dart.ts packages/desktop/lib/pricing/catalog.dart
     options:
       cache: true
@@ -439,12 +437,14 @@ tasks:
       its contents the rest, with what the page serves beside it: SQLite's wasm, libcurl.js and
       the YouTube.js worker's scripts; under an index.html and a service worker that name them
       (tool/web.ts). Counted as LISTENJAR_ANALYTICS says, as the releases are (tool/build.ts). Its
-      functions keep their names (--no-strip-wasm, 0.4 MB more to download): the errors it reports
-      (diagnostics.dart) say where in the code, as an installed app's do.
+      functions keep their names (--no-strip-wasm, 0.4 MB more to download), and it knows its
+      commit (LISTENJAR_BUILD), which the errors it reports name (diagnostics.dart). Its source
+      maps stay in packages/desktop/build/web for tool/oops.ts, which gives them to the error
+      tracker: the site has none.
     deps: [~:pub, ~:codegen, ~:sqlite-wasm, ~:tunnel-client, ~:scripts-web]
     script: |-
       set -euo pipefail
-      (cd packages/desktop && flutter build web --wasm --web-content-hash --release --no-pub --no-strip-wasm "--dart-define=LISTENJAR_ANALYTICS=${LISTENJAR_ANALYTICS:-}")
+      (cd packages/desktop && flutter build web --wasm --web-content-hash --source-maps --release --no-pub --no-strip-wasm "--dart-define=LISTENJAR_ANALYTICS=${LISTENJAR_ANALYTICS:-}" "--dart-define=LISTENJAR_BUILD=$(git rev-parse HEAD)")
       node tool/web.ts
     inputs: []
     options:
