@@ -206,6 +206,10 @@ final class Analytics extends ChangeNotifier {
     if (now == null) return;
     _newDay();
     if (!_played.add(now.episode)) return;
+    if (!_opened) {
+      _opened = true;
+      _count('app_opened');
+    }
     _count('episode_played', {'kind': now.youtube ? 'youtube' : 'podcast', 'downloaded': now.downloaded});
     _sayOnline();
   }

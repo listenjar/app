@@ -143,6 +143,8 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
   /// Search asked for from elsewhere, for the search page to pick up.
   final search = SearchRequest();
 
+  AppLifecycleState? _lifecycleState;
+
   late final _lifecycle = AppLifecycleListener(
     onResume: () {
       final s = Services.of(context);
@@ -158,6 +160,16 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
       final s = Services.of(context);
       s.sync.leftFront();
       s.analytics.leftFront();
+    },
+    onStateChange: (state) {
+      final was = _lifecycleState;
+      _lifecycleState = state;
+      // On Windows the window stays hidden until the first frame; opening unfocused
+      // can move detached/hidden -> inactive without firing onShow or onResume.
+      if (state == AppLifecycleState.inactive &&
+          (was == null || was == AppLifecycleState.detached || was == AppLifecycleState.hidden)) {
+        Services.of(context).analytics.cameToFront();
+      }
     },
     // A phone's, back from the background.
     onRestart: () {
@@ -207,6 +219,7 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
     _lifecycle;
     final s = Services.of(context);
     final state = WidgetsBinding.instance.lifecycleState;
+    _lifecycleState ??= state;
     if (state != AppLifecycleState.hidden) s.sync.cameToFront();
     if (state case null || AppLifecycleState.inactive || AppLifecycleState.resumed) s.analytics.cameToFront();
   }
