@@ -21,11 +21,11 @@ aube = "2.10.1"
 "github:responsibleapi/oasmith" = "0.1.0"
 # Moon: every task (moon run desktop:<task>), from here or from the monorepo.
 "aqua:moonrepo/moon" = "2.6.5"
-# The APK (app:release-android): Gradle runs on Java 21, and the Android
+# The APK (app:release-android): Gradle runs on Java 25 LTS, and the Android
 # SDK's command-line tools (Android CLI) set ANDROID_HOME to their install.
 # Flutter needs platform-tools there to call it an SDK; Gradle then downloads
 # the platform, build tools and NDK the build asks for into it.
-java = { version = "temurin-21.0.13.1+2.0.LTS", os = ["linux", "macos"] }
+java = { version = "25.0.5+8.0.LTS", os = ["linux", "macos"] }
 android-sdk = { version = "23.0", os = ["linux", "macos"], postinstall = '"$MISE_TOOL_INSTALL_PATH/cmdline-tools/$MISE_TOOL_VERSION/bin/sdkmanager" platform-tools' }
 # Swift, Linux only: type-checks the iOS and macOS runners against stubs
 # (moon run app:swift-check). macOS has Xcode's.
