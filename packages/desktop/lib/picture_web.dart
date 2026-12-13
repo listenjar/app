@@ -8,7 +8,9 @@
 // the player by hand.
 import 'dart:async';
 import 'dart:js_interop';
+import 'dart:js_interop_unsafe';
 
+import 'package:flutter/rendering.dart' show PlatformViewHitTestBehavior;
 import 'package:flutter/widgets.dart';
 import 'package:web/web.dart' as web;
 
@@ -27,6 +29,8 @@ final class _Changes extends ChangeNotifier {
 }
 
 Duration _duration(num seconds) => Duration(microseconds: (seconds * Duration.microsecondsPerSecond).round());
+
+typedef _Host = ({web.Element element, int priority, int order});
 
 final class _BrowserPicture implements Picture {
   _BrowserPicture() {
@@ -48,15 +52,32 @@ final class _BrowserPicture implements Picture {
     }).toJS);
     on('loadedmetadata', _opened);
     on('loadeddata', _framed);
+    on('canplay', _framed);
     on('resize', _sized);
     on('error', _failed);
+    on('pause', () {
+      if (_wantPlaying && !_video.ended) {
+        _recordVideo('unexpected_pause');
+        _scheduleResume();
+      }
+    });
+    on('playing', () {
+      _resumeAttempts = 0;
+      _cancelResume();
+      _framed();
+      _changed();
+    });
+    on('seeked', () {
+      _framed();
+      _changed();
+    });
     for (final event in const ['waiting', 'stalled', 'suspend', 'abort', 'ended']) {
       on(event, () {
         _recordVideo(event);
         _changed();
       });
     }
-    for (final event in const ['seeking', 'seeked', 'playing', 'progress']) {
+    for (final event in const ['seeking', 'progress']) {
       on(event, _changed);
     }
     _cancelFrames = web_diag.watchVideoFrames(_video, (mediaTime) {
@@ -68,10 +89,15 @@ final class _BrowserPicture implements Picture {
   final _video = web.HTMLVideoElement();
   final _changes = _Changes();
 
-  /// Where it's drawn: the last of them has the element, which the page has
-  /// only one place for.
-  final _hosts = <web.Element>[];
+  /// Active places in the page for the element; the highest ([priority], [order])
+  /// holds it so an offstaged or covered viewer never steals it on rebuild.
+  final _hosts = <_Host>[];
   bool _disposed = false;
+  bool _wantPlaying = false;
+  bool _resumeQueued = false;
+  Timer? _resumeTimer;
+  int _resumeAttempts = 0;
+  static const _maxResumeAttempts = 6;
 
   /// Where a load starts, until the browser has opened it and can seek.
   Duration _from = Duration.zero;
@@ -123,7 +149,10 @@ final class _BrowserPicture implements Picture {
     final ranges = _video.buffered;
     final at = _video.currentTime;
     for (var i = 0; i < ranges.length; i++) {
-      if (ranges.start(i) <= at && at <= ranges.end(i)) return _duration(ranges.end(i) - at);
+      if (ranges.start(i) <= at + 0.1 && at <= ranges.end(i)) {
+        final left = ranges.end(i) - at;
+        return left > 0 ? _duration(left) : Duration.zero;
+      }
     }
     return Duration.zero;
   }
@@ -157,6 +186,8 @@ final class _BrowserPicture implements Picture {
       'ready': ready,
       'broken': _broken,
       'connected': _video.isConnected,
+      'hosts': _hosts.length,
+      'wantPlaying': _wantPlaying,
       'paused': _video.paused,
       'ended': _video.ended,
       'seeking': _video.seeking,
@@ -197,10 +228,12 @@ final class _BrowserPicture implements Picture {
     _sized();
     _recordVideo('loadedmetadata');
     loading.complete();
+    _framed();
   }
 
   void _framed() {
-    if (!loaded || ready) return;
+    if (!loaded || ready || _video.seeking) return;
+    if (_video.readyState < web.HTMLMediaElement.HAVE_CURRENT_DATA) return;
     ready = true;
     _recordVideo('loadeddata');
     _changed();
@@ -241,6 +274,9 @@ final class _BrowserPicture implements Picture {
     if (_disposed) return Future.value();
     final loading = _loading = Completer();
     loaded = ready = _broken = false;
+    _wantPlaying = false;
+    _resumeAttempts = 0;
+    _cancelResume();
     _failure = null;
     _lastErrorCode = null;
     _lastErrorMessage = null;
@@ -257,16 +293,18 @@ final class _BrowserPicture implements Picture {
     return loading.future;
   }
 
-  @override
-  Future<void> play() async {
-    if (_disposed) return;
+  void _startPlay() {
+    if (_disposed || !_wantPlaying || _video.ended) return;
     // Muted, it needs no press first; one that's paused again meanwhile says
     // so here, and nobody minds.
     unawaited(_video.play().toDart.then<void>((_) {
       _lastPlayError = null;
     }, onError: (Object e) {
+      if (_disposed) return;
       final text = '$e';
-      if (!text.contains('AbortError')) {
+      if (text.contains('AbortError')) {
+        if (_wantPlaying && !_video.ended) _scheduleResume();
+      } else {
         _lastPlayError = text;
         recordPlaybackEvent('picture.play_rejected $text');
       }
@@ -274,8 +312,67 @@ final class _BrowserPicture implements Picture {
     }));
   }
 
+  void _cancelResume() {
+    _resumeQueued = false;
+    _resumeTimer?.cancel();
+    _resumeTimer = null;
+  }
+
+  void _scheduleResume() {
+    if (_disposed || !_wantPlaying || _video.ended || _resumeQueued) return;
+    _resumeQueued = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _resumeQueued = false;
+      _checkResume();
+    });
+    WidgetsBinding.instance.scheduleFrame();
+  }
+
+  void _checkResume({int waitTicks = 0}) {
+    if (_disposed || !_wantPlaying || _video.ended) return;
+    if (!_video.paused) {
+      _resumeAttempts = 0;
+      _resumeTimer?.cancel();
+      _resumeTimer = null;
+      return;
+    }
+    if (!_video.isConnected) {
+      // Host not yet slotted into flt-glass-pane (e.g. during route/fullscreen transition).
+      if (waitTicks < 20) {
+        _resumeTimer?.cancel();
+        _resumeTimer = Timer(const Duration(milliseconds: 50), () {
+          _resumeTimer = null;
+          _checkResume(waitTicks: waitTicks + 1);
+        });
+      }
+      return;
+    }
+    if (_resumeAttempts >= _maxResumeAttempts) return;
+    _resumeAttempts++;
+    _startPlay();
+    // Confirm playback stayed running past any queued browser removal/pause task.
+    _resumeTimer?.cancel();
+    _resumeTimer = Timer(const Duration(milliseconds: 120), () {
+      _resumeTimer = null;
+      if (!_disposed && _wantPlaying && _video.paused && !_video.ended) {
+        _checkResume(waitTicks: waitTicks);
+      }
+    });
+  }
+
+  @override
+  Future<void> play() async {
+    if (_disposed) return;
+    _wantPlaying = true;
+    _resumeAttempts = 0;
+    _startPlay();
+    if (!_video.isConnected) _scheduleResume();
+  }
+
   @override
   Future<void> pause() async {
+    _wantPlaying = false;
+    _cancelResume();
     if (!_disposed) _video.pause();
   }
 
@@ -291,25 +388,72 @@ final class _BrowserPicture implements Picture {
     if (!_disposed) _video.playbackRate = speed;
   }
 
-  /// Puts the element where it was last asked for.
+  _Host? _bestHost() {
+    _Host? best;
+    for (final h in _hosts) {
+      if (best == null || h.priority > best.priority || (h.priority == best.priority && h.order > best.order)) {
+        best = h;
+      }
+    }
+    return best;
+  }
+
+  void _addHost(_Host host) {
+    if (_disposed) return;
+    _hosts.removeWhere((h) => h.element == host.element);
+    _hosts.add(host);
+    _place();
+  }
+
+  void _removeHost(web.Element element) {
+    final before = _hosts.length;
+    _hosts.removeWhere((h) => h.element == element);
+    if (_hosts.length != before) _place();
+  }
+
+  void _attachTo(web.Element host) {
+    if (_video.parentElement == host) return;
+    // Atomic move preserves playback without triggering removal-step pause.
+    if (_video.isConnected && host.isConnected) {
+      final obj = host as JSObject;
+      final moveBefore = obj['moveBefore'];
+      if (moveBefore != null && moveBefore.typeofEquals('function')) {
+        try {
+          obj.callMethod<JSAny?>('moveBefore'.toJS, _video, null);
+          return;
+        } catch (_) {}
+      }
+    }
+    host.append(_video);
+  }
+
+  /// Puts the element in the highest-priority active host.
   void _place() {
     if (_disposed) return;
-    final host = _hosts.lastOrNull;
-    if (host == null) return _video.remove();
-    if (_video.parentElement == host) return;
-    // Moved, a playing one stops.
-    final playing = !_video.paused;
-    host.append(_video);
-    if (playing) unawaited(play());
+    final host = _bestHost()?.element;
+    if (host == null) {
+      _cancelResume();
+      _video.remove();
+      return;
+    }
+    final moved = _video.parentElement != host;
+    if (moved) _attachTo(host);
+    if (_wantPlaying && !_video.ended) {
+      if (moved) _resumeAttempts = 0;
+      if (_video.isConnected && _video.paused) _startPlay();
+      if (moved || !_video.isConnected || _video.paused) _scheduleResume();
+    }
   }
 
   @override
-  Widget view() => _View(this);
+  Widget view({int priority = 0, int order = 0, bool active = true}) => _View(this, priority: priority, order: order, active: active);
 
   @override
   Future<void> dispose() async {
     if (_disposed) return;
     _disposed = true;
+    _wantPlaying = false;
+    _cancelResume();
     _cancelFrames?.call();
     _cancelFrames = null;
     final loading = _loading;
@@ -331,8 +475,11 @@ final class _BrowserPicture implements Picture {
 
 /// A place in the page for a picture's element.
 final class _View extends StatefulWidget {
-  const _View(this.picture);
+  const _View(this.picture, {required this.priority, required this.order, required this.active});
   final _BrowserPicture picture;
+  final int priority;
+  final int order;
+  final bool active;
 
   @override
   State<_View> createState() => _ViewState();
@@ -341,22 +488,30 @@ final class _View extends StatefulWidget {
 final class _ViewState extends State<_View> {
   web.Element? _host;
 
+  void _join(_BrowserPicture picture) {
+    if (!widget.active) return;
+    if (_host case final host?) {
+      picture._addHost((element: host, priority: widget.priority, order: widget.order));
+    }
+  }
+
   void _leave(_BrowserPicture picture) {
     if (_host case final host?) {
-      picture._hosts.remove(host);
-      picture._place();
+      picture._removeHost(host);
     }
   }
 
   @override
   void didUpdateWidget(_View old) {
     super.didUpdateWidget(old);
-    if (identical(old.picture, widget.picture)) return;
-    _leave(old.picture);
-    if (_host case final host?) {
-      widget.picture._hosts.add(host);
-      widget.picture._place();
+    if (identical(old.picture, widget.picture) &&
+        old.priority == widget.priority &&
+        old.order == widget.order &&
+        old.active == widget.active) {
+      return;
     }
+    _leave(old.picture);
+    _join(widget.picture);
   }
 
   @override
@@ -368,14 +523,16 @@ final class _ViewState extends State<_View> {
   @override
   Widget build(BuildContext context) => HtmlElementView.fromTagName(
     tagName: 'div',
+    hitTestBehavior: PlatformViewHitTestBehavior.transparent,
     onElementCreated: (element) {
+      if (!mounted) return;
+      _leave(widget.picture);
       final host = _host = element as web.HTMLElement;
       host.style
         ..width = '100%'
         ..height = '100%'
         ..pointerEvents = 'none';
-      widget.picture._hosts.add(host);
-      widget.picture._place();
+      _join(widget.picture);
     },
   );
 }

@@ -55,8 +55,10 @@ abstract class Picture {
   Future<void> seek(Duration position);
   Future<void> setSpeed(double speed);
 
-  /// Draws it, as large as its box lets it.
-  Widget view();
+  /// Draws it, as large as its box lets it. When several views show the same
+  /// picture at once (mini player, Now Playing, full screen), a platform with
+  /// a single element puts it in the active view with the highest ([priority], [order]).
+  Widget view({int priority = 0, int order = 0, bool active = true});
   Future<void> dispose();
 }
 

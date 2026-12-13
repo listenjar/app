@@ -81,10 +81,25 @@ async function stream(event, url) {
   if (!page) return new Response(null, {status: 503});
   const {port1: port, port2} = new MessageChannel();
   let body;
+  let pulling;
+  let closed = false;
+  function settle() {
+    const done = pulling;
+    pulling = null;
+    done?.();
+  }
   const chunks = new ReadableStream({
     start(controller) { body = controller; },
-    pull() { port.postMessage({type: 'pull'}); },
-    cancel() { port.postMessage({type: 'cancel'}); port.close(); },
+    pull() {
+      port.postMessage({type: 'pull'});
+      return new Promise(resolve => { pulling = resolve; });
+    },
+    cancel() {
+      closed = true;
+      settle();
+      port.postMessage({type: 'cancel'});
+      port.close();
+    },
   }, {highWaterMark: 1});
   const head = new Promise(resolve => {
     port.onmessage = ({data}) => {
@@ -93,9 +108,25 @@ async function stream(event, url) {
           resolve(new Response(data.body ? chunks : null, {status: data.status, headers: data.headers}));
           if (!data.body) port.close();
           break;
-        case 'chunk': body.enqueue(new Uint8Array(data.bytes)); break;
-        case 'done': body.close(); port.close(); break;
-        case 'error': body.error(new Error(data.message)); port.close(); break;
+        case 'chunk':
+          if (closed) return;
+          body.enqueue(new Uint8Array(data.bytes));
+          settle();
+          break;
+        case 'done':
+          if (closed) return;
+          closed = true;
+          settle();
+          body.close();
+          port.close();
+          break;
+        case 'error':
+          if (closed) return;
+          closed = true;
+          settle();
+          body.error(new Error(data.message));
+          port.close();
+          break;
       }
     };
   });

@@ -232,7 +232,7 @@ final class MpvPicture implements Picture {
   }
 
   @override
-  Widget view() => mkv.Video(
+  Widget view({int priority = 0, int order = 0, bool active = true}) => mkv.Video(
     key: ValueKey(_controller),
     controller: _controller,
     controls: mkv.NoVideoControls,

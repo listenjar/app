@@ -674,8 +674,8 @@ final class NowPlaying extends StatelessWidget {
     final s = Services.of(context);
     return Keys(
       bindings: [
-        (on: const SingleActivator(LogicalKeyboardKey.escape), run: () => Navigator.of(context).maybePop(), typing: true),
-        (on: const SingleActivator(LogicalKeyboardKey.keyF), run: () => unawaited(showWatchFullscreen(context)), typing: false),
+        (on: const SingleActivator(LogicalKeyboardKey.escape, includeRepeats: false), run: () => Navigator.of(context).maybePop(), typing: true),
+        (on: const SingleActivator(LogicalKeyboardKey.keyF, includeRepeats: false), run: () => unawaited(showWatchFullscreen(context)), typing: false),
         (on: const SingleActivator(LogicalKeyboardKey.keyC), run: () => toggleCaptions(s), typing: false),
         (on: const SingleActivator(LogicalKeyboardKey.arrowLeft), run: () => unawaited(s.player.rewind()), typing: false),
         (on: const SingleActivator(LogicalKeyboardKey.arrowRight), run: () => unawaited(s.player.fastForward()), typing: false),

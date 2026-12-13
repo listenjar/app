@@ -60,7 +60,7 @@ final class SilentPicture extends ChangeNotifier implements Picture {
   @override
   Future<void> setSpeed(double speed) async {}
   @override
-  Widget view() => const SizedBox.expand();
+  Widget view({int priority = 0, int order = 0, bool active = true}) => const SizedBox.expand();
 
   @override
   Future<void> dispose() async {

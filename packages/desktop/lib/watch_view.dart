@@ -6,12 +6,14 @@ import 'dart:async';
 import 'dart:math';
 import 'dart:ui' show lerpDouble;
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:nativeapi_flutter/nativeapi_flutter.dart' show Application, Window, WindowManager;
 
+import 'browser.dart' if (dart.library.js_interop) 'browser_web.dart';
+import 'fullscreen.dart' if (dart.library.js_interop) 'fullscreen_web.dart';
 import 'keys.dart';
 import 'marks.dart';
 import 'menu.dart';
@@ -124,7 +126,14 @@ final class WatchTabs extends StatelessWidget {
 /// The picture where there's one, over [cover]. While it's on screen it's
 /// one of the picture's viewers, as sharp as its largest needs.
 final class WatchPicture extends StatefulWidget {
-  const WatchPicture({super.key, required this.cover, this.opens = true, this.fit = BoxFit.contain, this.hidden = false});
+  const WatchPicture({
+    super.key,
+    required this.cover,
+    this.opens = true,
+    this.fit = BoxFit.contain,
+    this.hidden = false,
+    this.priority = 0,
+  });
   final Widget cover;
 
   /// Watching has begun: the mini player shows the picture from now on.
@@ -134,11 +143,17 @@ final class WatchPicture extends StatefulWidget {
   /// Shown elsewhere for now: [cover] stands in, and it stays a viewer.
   final bool hidden;
 
+  /// Stacking order when several viewers are mounted at once: mini player (0),
+  /// Now Playing (1), full screen (2).
+  final int priority;
+
   @override
   State<WatchPicture> createState() => _WatchPictureState();
 }
 
 final class _WatchPictureState extends State<WatchPicture> {
+  static int _nextOrder = 0;
+  final int _order = ++_nextOrder;
   Watch? _watch;
 
   @override
@@ -178,7 +193,9 @@ final class _WatchPictureState extends State<WatchPicture> {
                   : ColoredBox(
                       key: const ValueKey('picture'),
                       color: const Color(0xFF000000),
-                      child: RepaintBoundary(child: picture.view()),
+                      child: RepaintBoundary(
+                        child: picture.view(priority: widget.priority, order: _order, active: !widget.hidden),
+                      ),
                     ),
               ),
             ),
@@ -229,7 +246,7 @@ final class _WatchFrameState extends State<WatchFrame> {
     final player = Services.of(context).player;
     unawaited(player.toggle());
     final now = DateTime.now();
-    final twice = _clicked != null && now.difference(_clicked!) < const Duration(milliseconds: 320);
+    final twice = _clicked != null && now.difference(_clicked!) < _doubleClick;
     _clicked = twice ? null : now;
     if (twice) unawaited(showWatchFullscreen(context));
   }
@@ -246,12 +263,12 @@ final class _WatchFrameState extends State<WatchFrame> {
         child: Stack(fit: StackFit.expand, children: [
           GestureDetector(
             behavior: HitTestBehavior.opaque,
-            onTapUp: (d) => d.kind == PointerDeviceKind.mouse ? _click() : _peek(),
+            onTapUp: (d) => _mouseTap(d.kind) ? _click() : _peek(),
             child: Semantics(
               label: 'Video',
               child: ValueListenableBuilder(
                 valueListenable: _away,
-                builder: (context, away, _) => WatchPicture(cover: widget.cover, hidden: away),
+                builder: (context, away, _) => WatchPicture(cover: widget.cover, hidden: away, priority: 1),
               ),
             ),
           ),
@@ -488,24 +505,53 @@ final _away = ValueNotifier(false);
 /// Now Playing's frame, where a picture swiped down goes home to.
 _WatchFrameState? _home;
 
-/// A window fills the screen; a phone or tablet is the screen, and turns.
-bool get _computer => Platform.isMacOS || Platform.isWindows || Platform.isLinux;
+/// How close two clicks on the picture must be to toggle full screen.
+const _doubleClick = Duration(milliseconds: 400);
+
+/// A computer's window or browser fills the display; a phone or tablet is the
+/// screen, and turns.
+bool get _computer => Platform.isMacOS || Platform.isWindows || Platform.isLinux || (kIsWeb && browserDevice == null);
+
+/// Whether a tap of [kind] should behave like a mouse click (play/pause, and
+/// twice for full screen) rather than a finger tap. Semantics taps on desktop
+/// web report [PointerDeviceKind.unknown].
+bool _mouseTap(PointerDeviceKind kind) => kind == PointerDeviceKind.mouse || (kind == PointerDeviceKind.unknown && _computer);
 
 /// The picture on the whole screen, until Esc, F, back or, upright on a
 /// touch screen, a swipe down.
 Future<void> showWatchFullscreen(BuildContext context) async {
   if (_full || !Services.of(context).watch.offered) return;
   _full = true;
+  final navigator = Navigator.of(context, rootNavigator: true);
+  var leaving = false;
+  late final VoidCallback leaveDisplay;
+  late final PageRouteBuilder<void> route;
+  void leave() {
+    if (leaving) return;
+    leaving = true;
+    leaveDisplay();
+    if (route.isCurrent) {
+      navigator.maybePop();
+    } else if (route.isActive) {
+      navigator.removeRoute(route);
+    }
+  }
+  // Called synchronously inside the click, double-click or key press so
+  // browsers grant Fullscreen API user activation.
+  leaveDisplay = enterDisplayFullscreen(onExited: leave);
+  route = PageRouteBuilder<void>(
+    // A swipe down shows Now Playing through it.
+    opaque: _computer,
+    transitionDuration: const Duration(milliseconds: 200),
+    reverseTransitionDuration: const Duration(milliseconds: 160),
+    pageBuilder: (_, _, _) => _Fullscreen(onLeave: leave),
+    transitionsBuilder: (_, animation, _, child) => FadeTransition(opacity: animation, child: child),
+  );
   try {
-    await Navigator.of(context, rootNavigator: true).push(PageRouteBuilder<void>(
-      // A swipe down shows Now Playing through it.
-      opaque: _computer,
-      transitionDuration: const Duration(milliseconds: 200),
-      reverseTransitionDuration: const Duration(milliseconds: 160),
-      pageBuilder: (_, _, _) => const _Fullscreen(),
-      transitionsBuilder: (_, animation, _, child) => FadeTransition(opacity: animation, child: child),
-    ));
+    await navigator.push(route);
   } finally {
+    leaving = true;
+    leaveDisplay();
     _full = false;
     _away.value = false;
   }
@@ -544,7 +590,8 @@ Widget _shade(AlignmentGeometry from, AlignmentGeometry to, Widget child) => Dec
 );
 
 final class _Fullscreen extends StatefulWidget {
-  const _Fullscreen();
+  const _Fullscreen({required this.onLeave});
+  final VoidCallback onLeave;
 
   @override
   State<_Fullscreen> createState() => _FullscreenState();
@@ -558,9 +605,6 @@ final class _FullscreenState extends State<_Fullscreen> with WidgetsBindingObser
   _Choosing? _choosing;
   Timer? _hide;
   DateTime? _clicked;
-  Window? _window;
-  Timer? _resized;
-  bool _entered = false;
 
   /// The player and the picture, which say when the screen stays on.
   late final Listenable _playback;
@@ -592,12 +636,8 @@ final class _FullscreenState extends State<_Fullscreen> with WidgetsBindingObser
     _playback = Listenable.merge([s.player, s.watch])..addListener(_keepScreen);
     _keepScreen();
     _wake();
-    // Not from here: the window resizes, and tells Flutter so, before the
-    // call returns, and Flutter is building.
-    unawaited(Future(_enter));
   }
 
-  /// The window left full screen by its own button or menu: so does this.
   /// A device turned under a finger lets the picture go.
   @override
   void didChangeMetrics() {
@@ -606,17 +646,6 @@ final class _FullscreenState extends State<_Fullscreen> with WidgetsBindingObser
         if (mounted) _let(Velocity.zero);
       });
     }
-    final window = _window;
-    if (window == null) return;
-    _resized?.cancel();
-    _resized = Timer(const Duration(seconds: 1), () {
-      if (!mounted) return;
-      if (window.isFullScreen) {
-        _entered = true;
-      } else if (_entered) {
-        _leave();
-      }
-    });
   }
 
   @override
@@ -639,30 +668,13 @@ final class _FullscreenState extends State<_Fullscreen> with WidgetsBindingObser
     unawaited(keepScreenOn(on));
   }
 
-  /// A computer's window fills the screen. A phone or tablet only hides
-  /// its bars: it stays as it's held, and turns as it's turned.
-  Future<void> _enter() async {
-    if (!mounted || Platform.environment.containsKey('FLUTTER_TEST')) return;
-    if (_computer) {
-      final window = Application.instance.getPrimaryWindow() ?? WindowManager.instance.getCurrent();
-      // One that was full already stays so.
-      if (window == null || window.isFullScreen) return;
-      _window = window..isFullScreen = true;
-      return;
-    }
-    await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
-  }
-
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _playback.removeListener(_keepScreen);
     if (_screenOn) unawaited(keepScreenOn(false));
     _hide?.cancel();
-    _resized?.cancel();
     _settle.dispose();
-    if (_window case final window?) Timer.run(() => window.isFullScreen = false);
-    if (!_computer) unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
     super.dispose();
   }
 
@@ -683,10 +695,10 @@ final class _FullscreenState extends State<_Fullscreen> with WidgetsBindingObser
     });
   }
 
-  void _leave() => Navigator.of(context).maybePop();
+  void _leave() => widget.onLeave();
 
   void _click(PointerDeviceKind kind) {
-    if (kind != PointerDeviceKind.mouse) {
+    if (!_mouseTap(kind)) {
       if (_choosing != null) {
         setState(() => _choosing = null);
         _wake();
@@ -700,9 +712,13 @@ final class _FullscreenState extends State<_Fullscreen> with WidgetsBindingObser
     }
     unawaited(Services.of(context).player.toggle());
     final now = DateTime.now();
-    final twice = _clicked != null && now.difference(_clicked!) < const Duration(milliseconds: 320);
+    final twice = _clicked != null && now.difference(_clicked!) < _doubleClick;
     _clicked = twice ? null : now;
-    if (twice) _leave();
+    if (twice) {
+      _leave();
+    } else {
+      _wake();
+    }
   }
 
   // Swiping down, upright on a touch screen.
@@ -804,8 +820,8 @@ final class _FullscreenState extends State<_Fullscreen> with WidgetsBindingObser
     final swipes = !_computer && MediaQuery.orientationOf(context) == Orientation.portrait;
     return Keys(
       bindings: [
-        (on: const SingleActivator(LogicalKeyboardKey.escape), run: _leave, typing: true),
-        (on: const SingleActivator(LogicalKeyboardKey.keyF), run: _leave, typing: false),
+        (on: const SingleActivator(LogicalKeyboardKey.escape, includeRepeats: false), run: _leave, typing: true),
+        (on: const SingleActivator(LogicalKeyboardKey.keyF, includeRepeats: false), run: _leave, typing: false),
         (on: const SingleActivator(LogicalKeyboardKey.keyC), run: () => toggleCaptions(s), typing: false),
         (on: const SingleActivator(LogicalKeyboardKey.arrowLeft), run: () => unawaited(s.player.rewind()), typing: false),
         (on: const SingleActivator(LogicalKeyboardKey.arrowRight), run: () => unawaited(s.player.fastForward()), typing: false),
@@ -823,10 +839,10 @@ final class _FullscreenState extends State<_Fullscreen> with WidgetsBindingObser
                 // Another episode, without a picture; or nothing.
                 if (e == null || !s.watch.offered) {
                   WidgetsBinding.instance.addPostFrameCallback((_) {
-                    if (context.mounted && (ModalRoute.of(context)?.isCurrent ?? false)) Navigator.of(context).pop();
+                    if (context.mounted && (ModalRoute.of(context)?.isCurrent ?? false)) _leave();
                   });
                 }
-                final picture = Semantics(label: 'Video', child: const WatchPicture(cover: SizedBox.expand()));
+                final picture = Semantics(label: 'Video', child: const WatchPicture(cover: SizedBox.expand(), priority: 2));
                 final pose = _pose;
                 final scale = max(pose.scale, 0.01);
                 return MouseRegion(
