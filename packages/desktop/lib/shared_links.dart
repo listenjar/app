@@ -260,6 +260,9 @@ BuildContext _window(BuildContext context) {
   return root.context;
 }
 
+/// Opens [podcastId]'s page, closing Now Playing or an episode sheet first.
+void openShowPage(BuildContext context, int podcastId) => Navigation.of(_window(context)).openShow(podcastId);
+
 /// Opens the page of the channel the YouTube video [episode] is from.
 Future<void> openChannelOf(BuildContext context, PodcastEpisode episode) {
   final podcasts = Services.of(context).podcasts;
@@ -426,7 +429,7 @@ Future<void> followYouTube(
     final show = await s.podcasts.followYouTube(link, token, found: found);
     if (!onPage) navigation.openShow(show.id);
     if (inCloud) await s.feeds.add(show.feedUrl, token);
-    if (context.mounted) tell(context, inCloud ? 'Following “${show.title}”, in your Cloud. Its RSS feed link is on its page.' : 'Following “${show.title}”.');
+    if (context.mounted) tell(context, inCloud ? 'Following “${show.title}”, in your Cloud. Tap Cloud for its RSS feed link.' : 'Following “${show.title}”.');
   });
 }
 
@@ -458,7 +461,7 @@ Future<void> putInCloud(BuildContext context, Podcast show, Feed? feed) async {
     } else {
       await s.feeds.add(show.feedUrl, TimeoutCancellationToken(const Duration(minutes: 1)));
     }
-    if (context.mounted) tell(context, '“${show.title}” is in your Cloud. Its RSS feed link is on its page.');
+    if (context.mounted) tell(context, '“${show.title}” is in your Cloud. Tap Cloud for its RSS feed link.');
   });
 }
 

@@ -273,6 +273,9 @@ abstract final class Glyphs {
   /// A podcast: a microphone's head inside its waves.
   static const podcast = Glyph('M12 13a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM12 13v7.5M8 14.8a5.5 5.5 0 1 1 8 0M5.3 17a9 9 0 1 1 13.4 0');
 
+  /// A YouTube channel: a creator's head and shoulders.
+  static const channel = Glyph('M15.5 8a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0zM5 19.5c0-3.5 3.1-5.5 7-5.5 3.9 0 7 2 7 5.5');
+
   /// A video: a rounded screen with a play mark.
   static const video = Glyph('M5 5.5h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2zM10 9.2v5.6l4.8-2.8z');
 

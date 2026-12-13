@@ -1,13 +1,14 @@
 // Following and the Cloud are apart: a playlist followed in the Cloud uploads
 // its videos and plays Listenjar's copy of them, not YouTube's; taken out of
-// the Cloud, it stays followed. Its page says where its RSS feed link is: copied
-// from there in the Cloud, and out of it, that it takes the Cloud.
+// the Cloud, it stays followed. Its Cloud circle holds its Cloud and RSS feed
+// actions, with no RSS feed row on the header.
 import 'package:cancellation_token/cancellation_token.dart';
 import 'package:desktop/library.dart' show Podcast, PodcastKind;
 import 'package:desktop/links.dart' show parseYouTubeLink, youTubeVideoUrl;
 import 'package:desktop/main.dart' show appNavigation;
 import 'package:desktop/settings_page.dart' show SettingsPane;
 import 'package:desktop/shell.dart' show Section;
+import 'package:desktop/show_page.dart' show ShowPage;
 import 'package:flutter/services.dart' show SystemChannels;
 import 'package:material_ui/material_ui.dart';
 
@@ -54,12 +55,16 @@ void main() => uiTest(
       if (status?.failed case final failed? when failed > 0) fail('The sync failed: ${status!.error}');
       return show() != null && status?.added == 1;
     });
-    final remove = find.byTooltip('In your Cloud · Remove').hitTestable();
-    await ui.until('the Cloud circle filled', () => remove.evaluate().isNotEmpty);
+    final cloudCircle = find.byTooltip('In your Cloud').hitTestable();
+    await ui.until('the Cloud circle filled', () => cloudCircle.evaluate().isNotEmpty);
+    // No inline RSS feed row on the header: Cloud & RSS live under the Cloud circle.
+    expect(find.widgetWithText(TextButton, 'Copy RSS feed link'), findsNothing);
+    expect(find.descendant(of: find.byType(ShowPage), matching: find.textContaining('RSS feed')), findsNothing);
 
-    // Its RSS feed link, copied from its page.
-    final copy = find.widgetWithText(TextButton, 'Copy RSS feed link').hitTestable();
-    await ui.until('the RSS feed link', () => copy.evaluate().isNotEmpty);
+    // Its RSS feed link, copied from the Cloud menu.
+    await ui.click(cloudCircle);
+    final copy = find.widgetWithText(MenuItemButton, 'Copy RSS feed link').hitTestable();
+    await ui.until('the Cloud menu', () => copy.evaluate().isNotEmpty);
     String? copied;
     ui.tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
       if (call.method == 'Clipboard.setData') copied = (call.arguments as Map)['text'] as String?;
@@ -81,16 +86,22 @@ void main() => uiTest(
     expect(SilentSound.loaded.last, stored);
     await player.stop();
 
-    // Out of the Cloud, still followed.
+    // Out of the Cloud via the Cloud menu, still followed.
+    await ui.click(cloudCircle);
+    final remove = find.widgetWithText(MenuItemButton, 'Remove from Cloud').hitTestable();
+    await ui.until('Remove from Cloud', () => remove.evaluate().isNotEmpty);
     await ui.click(remove);
     final sure = find.widgetWithText(TextButton, 'Remove from Cloud');
     await ui.until('the question', () => sure.evaluate().isNotEmpty);
     await ui.click(sure);
     await ui.until('it out of the Cloud', () => feeds.cloud.isEmpty);
     expect(show()?.followed, isTrue);
-    await ui.until('the Cloud circle empty', () => find.byTooltip('Put in your Cloud').hitTestable().evaluate().isNotEmpty);
-    // No RSS feed link out of the Cloud, and the way back in beside saying so.
-    expect(find.widgetWithText(TextButton, 'Copy RSS feed link'), findsNothing);
-    expect(find.widgetWithText(TextButton, 'Put in Cloud').hitTestable(), findsOneWidget);
+    final emptyCloud = find.byTooltip('Listenjar Cloud').hitTestable();
+    await ui.until('the Cloud circle empty', () => emptyCloud.evaluate().isNotEmpty);
+    // No nagging RSS feed row on the header out of the Cloud; Put in Cloud lives in the Cloud menu.
+    expect(find.textContaining('No RSS feed'), findsNothing);
+    expect(find.widgetWithText(TextButton, 'Put in Cloud'), findsNothing);
+    await ui.click(emptyCloud);
+    await ui.until('Put in Cloud in the Cloud menu', () => find.widgetWithText(MenuItemButton, 'Put in Cloud').hitTestable().evaluate().isNotEmpty);
   },
 );

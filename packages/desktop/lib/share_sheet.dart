@@ -1,12 +1,15 @@
-// What Share opens, for an episode or a quote picked from its transcript
-// (transcript_view.dart): the picture a chat will show for the link, as it
-// will show it, then what the link does, then Share and Copy link, and for a
-// YouTube video its own link, from the same moment. What goes in a chat is
-// the link alone: a friend reads the picture, not a block of text above it,
-// so a quote is in the picture (listenjar.com reads its words back from the
-// video's captions, by the seconds the link names). A quote whose words are
-// timed can go as a video of its own instead, made here (quote_video.dart),
-// for stories and posts that play a video in place.
+// What Share opens, for a show (podcast, YouTube channel, playlist, or a
+// podcast of the listener's own) or an episode, chapter, or quote picked from
+// its transcript (transcript_view.dart): the picture a chat will show for the
+// link, as it will show it, then what the link does (start timestamp, Cloud
+// audio, or Public visibility for a podcast of the listener's own), then Share
+// and Copy link, and every source action (Copy YouTube link, Open on YouTube,
+// Copy RSS feed link, Open website / episode page / listenjar.com). What goes
+// in a chat is the link alone: a friend reads the picture, not a block of text
+// above it, so a quote is in the picture (listenjar.com reads its words back
+// from the video's captions, by the seconds the link names). A quote whose
+// words are timed can go as a video of its own instead, made here
+// (quote_video.dart), for stories and posts that play a video in place.
 //
 // A YouTube video plays on its page for anyone once its audio is in
 // someone's Cloud; on a plan with the Cloud, turning Upload to Cloud on puts
@@ -23,14 +26,15 @@ import 'dart:convert';
 import 'package:cancellation_token/cancellation_token.dart';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 
-import 'addresses.dart' show sharedEpisodeAddress;
-import 'backend/api.dart' show Feed;
+import 'addresses.dart' show sharedEpisodeAddress, sharedShowAddress, showAddress;
+import 'backend/api.dart' show Feed, FeedVisibility, SourceKind;
 import 'chapters.dart' show Chapter;
-import 'cloud.dart' show feedStatus;
+import 'cloud.dart' show failure, feedStatus;
 import 'config.dart' show currentConfig;
 import 'library.dart';
-import 'links.dart' show QuoteSpan, cardImageUrl, shareUrl, youTubeVideoUrl;
+import 'links.dart' show ChannelTab, QuoteSpan, cardImageUrl, hostedAddress, shareUrl, youTubeVideoUrl;
 import 'log.dart';
 import 'marks.dart';
 import 'net_image.dart';
@@ -59,8 +63,7 @@ const _startAtFrom = Duration(minutes: 1);
 
 /// Opens the sheet to share [episode], [at] a moment of it, with a [quote]
 /// from it or from the start of a [chapter]. An episode with no page for
-/// others to open (a podcast of the listener's own that isn't public) shares
-/// its own link at once.
+/// others to open shares its own link at once.
 Future<void> showShareSheet(BuildContext context, PodcastEpisode episode, {Duration? at, SharedQuote? quote, Chapter? chapter}) async {
   final s = Services.of(context);
   final show = s.library.podcast(episode.podcastId);
@@ -68,24 +71,63 @@ Future<void> showShareSheet(BuildContext context, PodcastEpisode episode, {Durat
     if (episodeUrl(episode) case final url?) await shareLink(context, url, title: episode.title);
     return;
   }
-  final sheet = _ShareSheet(episode: episode, at: chapter?.start ?? at, quote: quote, chapter: chapter, outer: context);
+  return _presentShareSheet(context, _ShareSheet(episode: episode, at: chapter?.start ?? at, quote: quote, chapter: chapter, outer: context));
+}
+
+/// Whether [show] (or [feed]) has anything to open the Share dialog for: a
+/// shareable listenjar.com page, a podcast of the listener's own whose page
+/// can be made public, or an external link.
+bool canShareShow(BuildContext context, {Podcast? show, Feed? feed, ChannelTab? tab}) {
+  final own = show?.isOwn ?? feed?.source == null;
+  if (own) return feed != null || (show != null && sharedShowAddress(context, show) != null);
+  if (show != null && sharedShowAddress(context, show, tab: tab) != null) return true;
+  if (_showExternalLink(show, feed, tab) != null) return true;
+  if (show != null && show.kind == PodcastKind.rss && feed == null && !show.feedUrl.startsWith('listenjar:public/')) return true;
+  return false;
+}
+
+/// Opens the Share dialog for a show (podcast, YouTube channel or playlist, or
+/// a podcast of the listener's own).
+Future<void> showShowShareSheet(BuildContext context, {Podcast? show, Feed? feed, ChannelTab? tab}) {
+  assert(show != null || feed != null);
+  return _presentShareSheet(context, _ShowShareSheet(show: show, feed: feed, tab: tab, outer: context));
+}
+
+Future<void> _presentShareSheet(BuildContext context, Widget sheet) {
   if (MediaQuery.sizeOf(context).width >= 760) {
     return showDialog<void>(
       context: context,
       builder: (context) => Dialog(
-        backgroundColor: brand.paper,
-        insetPadding: const EdgeInsets.all(40),
+        backgroundColor: brand.white,
+        surfaceTintColor: brand.white,
+        insetPadding: const EdgeInsets.all(24),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(brand.radiusSheet)),
-        // No drag handle above the title here, as the sheet has: the title
-        // sits as far in from the top as from the sides.
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 520),
-          child: SingleChildScrollView(padding: const EdgeInsets.only(top: 16), child: sheet),
+          constraints: const BoxConstraints(maxWidth: 460),
+          child: SingleChildScrollView(padding: const EdgeInsets.only(top: 12), child: sheet),
         ),
       ),
     );
   }
-  return showSheet(context, (context) => SingleChildScrollView(child: sheet), maxWidth: 560);
+  return showSheet(context, (context) => SingleChildScrollView(child: sheet), maxWidth: 520, backgroundColor: brand.white);
+}
+
+bool _isYouTubeUrl(String? url) => switch (Uri.tryParse(url ?? '')?.host) {
+  final host? => host == 'youtu.be' || host == 'youtube.com' || host.endsWith('.youtube.com'),
+  null => false,
+};
+
+/// The show's external link: YouTube (preserving a non-Videos channel tab) or
+/// a classic podcast's website; null when none is valid.
+String? _showExternalLink(Podcast? show, Feed? feed, ChannelTab? tab) {
+  if (show?.source case final source?) {
+    if (source.kind == SourceKind.channel && tab != null && tab != ChannelTab.videos) {
+      return '${source.url}/${tab.slug}';
+    }
+    return source.url;
+  }
+  final link = feed?.source?.url ?? show?.link;
+  return link != null && (Uri.tryParse(link)?.hasScheme ?? false) ? link : null;
 }
 
 /// Where [episode]'s audio is, for the page its link opens.
@@ -316,11 +358,11 @@ final class _ShareSheetState extends State<_ShareSheet> {
     unawaited(copyText(outer, shareUrl(address), 'Link copied.'));
   }
 
-  /// Copies the video's own link: nothing goes in the Cloud for it.
-  void _copyYouTube(String url) {
+  /// Copies [url] without touching Cloud.
+  void _copyExternal(String url, String said) {
     final outer = widget.outer;
     Navigator.of(context).pop();
-    if (outer.mounted) unawaited(copyText(outer, url, 'YouTube link copied.'));
+    if (outer.mounted) unawaited(copyText(outer, url, said));
   }
 
   /// Makes the quote's video, then hands it to the system's share menu from
@@ -362,37 +404,46 @@ final class _ShareSheetState extends State<_ShareSheet> {
     final chapter = widget.chapter;
     final at = widget.at;
     final youTube = _youTube;
-    return SafeArea(
-      top: false,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+    final title = chapter != null
+      ? 'Share chapter'
+      : quote != null
+      ? 'Share quote'
+      : (_show?.isYouTube ?? false)
+      ? 'Share video'
+      : 'Share episode';
+    final secondary = <({Glyph glyph, String label, VoidCallback onTap})>[
+      if (youTube != null)
+        (glyph: Glyphs.link, label: 'Copy YouTube link', onTap: () => _copyExternal(youTube, 'YouTube link copied.')),
+    ];
+    final hasStart = quote == null && chapter == null && at != null && at.inSeconds >= 5;
+    final hasOptions = hasStart || _video != null;
+    return _SheetFrame(
+      title: title,
+      secondary: secondary,
+      children: [
+        const SizedBox(height: 12),
+        // Drawn once listenjar.com can read the quote, as a chat will see it.
+        FutureBuilder<void>(
+          future: _drawable,
+          builder: (context, ready) => _Card(address: ready.connectionState == ConnectionState.done ? _address : null),
+        ),
+        if (chapter != null && _video == null && chapter.start.inSeconds > 0) ...[
+          const SizedBox(height: 10),
           Text(
-            chapter != null ? 'Share chapter' : quote == null ? 'Share episode' : 'Share quote',
-            style: text.titleLarge!.copyWith(color: brand.fg, fontWeight: FontWeight.w700, letterSpacing: -0.3),
+            'Its chapters stay in the app, so the picture shows ${formatClock(chapter.start)}.',
+            style: text.bodySmall!.copyWith(color: brand.fgSoft),
           ),
-          const SizedBox(height: 16),
-          // Drawn once listenjar.com can read the quote, as a chat will see it.
-          FutureBuilder<void>(
-            future: _drawable,
-            builder: (context, ready) => _Card(address: ready.connectionState == ConnectionState.done ? _address : null),
+        ],
+        if (quote != null && quote.span == null && at != null) ...[
+          const SizedBox(height: 10),
+          Text(
+            'This transcript stays in the app, so the picture shows ${formatClock(at)}.',
+            style: text.bodySmall!.copyWith(color: brand.fgSoft),
           ),
-          if (chapter != null && _video == null && chapter.start.inSeconds > 0) ...[
-            const SizedBox(height: 10),
-            Text(
-              'Its chapters stay in the app, so the picture shows ${formatClock(chapter.start)}.',
-              style: text.bodySmall!.copyWith(color: brand.fgSoft),
-            ),
-          ],
-          if (quote != null && quote.span == null && at != null) ...[
-            const SizedBox(height: 10),
-            Text(
-              'This transcript stays in the app, so the picture shows ${formatClock(at)}.',
-              style: text.bodySmall!.copyWith(color: brand.fgSoft),
-            ),
-          ],
-          const SizedBox(height: 12),
-          if (quote == null && chapter == null && at != null && at.inSeconds >= 5)
+        ],
+        if (hasOptions) ...[
+          const SizedBox(height: 10),
+          if (hasStart)
             _Row(
               glyph: Glyphs.clock,
               title: 'Start at ${formatClock(at)}',
@@ -400,46 +451,17 @@ final class _ShareSheetState extends State<_ShareSheet> {
               onTap: () => setState(() => _startAt = !_startAt),
             ),
           if (_video != null) _cloudRow(context),
-          const SizedBox(height: 20),
-          Row(children: [
-            Expanded(
-              child: Builder(
-                builder: (button) => FilledButton.icon(
-                  autofocus: true,
-                  style: brand.button(brand.Tone.accent),
-                  onPressed: () => unawaited(_share(button)),
-                  icon: GlyphIcon(Glyphs.share, size: 18),
-                  label: const Text('Share…'),
-                ),
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: TextButton.icon(
-                style: brand.button(brand.Tone.quiet),
-                onPressed: () => unawaited(_copy()),
-                icon: const GlyphIcon(Glyphs.link, size: 18),
-                label: const Text('Copy link'),
-              ),
-            ),
-          ]),
-          if (youTube != null) ...[
-            const SizedBox(height: 10),
-            Center(
-              child: TextButton.icon(
-                onPressed: () => _copyYouTube(youTube),
-                style: _small(context),
-                icon: const GlyphIcon(Glyphs.video, size: 18),
-                label: const Text('Copy YouTube link'),
-              ),
-            ),
-          ],
-          if (quote != null) ...[
-            SizedBox(height: youTube == null ? 10 : 0),
-            _videoLine(context, quote),
-          ],
-        ]),
-      ),
+        ],
+        const SizedBox(height: 14),
+        _PrimaryButtons(
+          onShare: (button) => unawaited(_share(button)),
+          onCopy: () => unawaited(_copy()),
+        ),
+        if (quote != null) ...[
+          const SizedBox(height: 8),
+          _videoLine(context, quote),
+        ],
+      ],
     );
   }
 
@@ -500,12 +522,7 @@ final class _ShareSheetState extends State<_ShareSheet> {
     textStyle: Theme.of(context).textTheme.labelLarge!.copyWith(fontWeight: FontWeight.w600),
   );
 
-  Widget _toggle(bool value, void Function(bool) onChanged) => Switch.adaptive(
-    value: value,
-    onChanged: onChanged,
-    activeTrackColor: brand.accent,
-    activeThumbColor: brand.white,
-  );
+  Widget _toggle(bool value, ValueChanged<bool>? onChanged) => _switch(value, onChanged);
 
   /// What the link's page does with the episode's audio.
   Widget _cloudRow(BuildContext context) => switch (_plays) {
@@ -547,6 +564,360 @@ final class _ShareSheetState extends State<_ShareSheet> {
       ),
     ),
   };
+}
+
+Widget _switch(bool value, ValueChanged<bool>? onChanged) => Switch.adaptive(
+  value: value,
+  onChanged: onChanged,
+  activeTrackColor: brand.accent,
+  activeThumbColor: brand.white,
+);
+
+/// The Share dialog for a show: podcast, YouTube channel or playlist, or a
+/// podcast of the listener's own (whose Public/Private setting lives here).
+final class _ShowShareSheet extends StatefulWidget {
+  const _ShowShareSheet({required this.show, required this.feed, required this.tab, required this.outer});
+  final Podcast? show;
+  final Feed? feed;
+  final ChannelTab? tab;
+  final BuildContext outer;
+
+  @override
+  State<_ShowShareSheet> createState() => _ShowShareSheetState();
+}
+
+final class _ShowShareSheetState extends State<_ShowShareSheet> {
+  late final Services _s = Services.of(context);
+  bool _changingVisibility = false;
+  String? _visibilityError;
+
+  String? get _feedId => widget.feed?.id ?? widget.show?.cloudFeedId;
+
+  Feed? _liveFeed() {
+    final id = _feedId;
+    if (id == null) return widget.feed;
+    return _s.feeds.feeds.where((f) => f.id == id).firstOrNull ?? widget.feed;
+  }
+
+  Future<void> _setVisibility(Feed feed, bool makePublic) async {
+    if (_changingVisibility) return;
+    setState(() {
+      _changingVisibility = true;
+      _visibilityError = null;
+    });
+    try {
+      await _s.feeds.setVisibility(feed, makePublic ? FeedVisibility.public : FeedVisibility.private);
+    } catch (e) {
+      if (mounted) {
+        setState(() => _visibilityError = failure('Couldn’t change who can see it', e, other: 'Try again.'));
+      }
+    } finally {
+      if (mounted) setState(() => _changingVisibility = false);
+    }
+  }
+
+  Future<void> _share(BuildContext button, String url, String title) async {
+    Navigator.of(context).pop();
+    await shareLink(button.mounted ? button : widget.outer, url, title: title);
+  }
+
+  void _copy(String url, String said) {
+    final outer = widget.outer;
+    Navigator.of(context).pop();
+    if (outer.mounted) unawaited(copyText(outer, url, said));
+  }
+
+  void _open(String url) {
+    Navigator.of(context).pop();
+    unawaited(launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    return ListenableBuilder(
+      listenable: _s.feeds,
+      builder: (context, _) {
+        final show = widget.show;
+        final feed = _liveFeed();
+        final own = show?.isOwn ?? feed?.source == null;
+        final public = feed?.visibility == FeedVisibility.public;
+        final name = show?.title ?? feed?.title ?? '';
+        final sheetTitle = own
+          ? 'Share podcast'
+          : (show?.isChannel ?? false)
+          ? 'Share channel'
+          : show?.source?.kind == SourceKind.playlist
+          ? 'Share playlist'
+          : 'Share podcast';
+
+        final String? cardAddress;
+        final String? pageUrl;
+        if (own) {
+          if (public) {
+            cardAddress = show != null
+              ? showAddress(show)
+              : feed != null
+              ? hostedAddress(feed.id, feed.title)
+              : null;
+            pageUrl = feed?.pageUrl ?? (cardAddress == null ? null : shareUrl(cardAddress));
+          } else {
+            cardAddress = null;
+            pageUrl = null;
+          }
+        } else {
+          cardAddress = show == null ? null : sharedShowAddress(context, show, tab: widget.tab);
+          pageUrl = cardAddress == null ? null : shareUrl(cardAddress);
+        }
+
+        final external = own ? null : _showExternalLink(show, feed, widget.tab);
+        final isYouTube = !own && (_isYouTubeUrl(external) || feed?.source != null || (show?.fromYouTube ?? false));
+        final classicRss = !own && show != null && show.kind == PodcastKind.rss && feed == null && !show.feedUrl.startsWith('listenjar:public/')
+          ? show.feedUrl
+          : null;
+
+        final secondary = <({Glyph glyph, String label, VoidCallback onTap})>[
+          if (isYouTube && external != null) ...[
+            (glyph: Glyphs.link, label: 'Copy YouTube link', onTap: () => _copy(external, 'YouTube link copied.')),
+            (glyph: Glyphs.external, label: 'Open on YouTube', onTap: () => _open(external)),
+          ] else if (!own) ...[
+            if (classicRss != null)
+              (glyph: Glyphs.feed, label: 'Copy RSS feed link', onTap: () => _copy(classicRss, 'RSS feed link copied.')),
+            if (external != null)
+              (glyph: Glyphs.external, label: 'Open website', onTap: () => _open(external)),
+          ] else if (own && public && pageUrl != null)
+            (glyph: Glyphs.external, label: 'Open on listenjar.com', onTap: () => _open(pageUrl!)),
+        ];
+
+        return _SheetFrame(
+          title: sheetTitle,
+          secondary: secondary,
+          children: [
+            AnimatedSize(
+              duration: brand.labelSpeed,
+              curve: brand.easeOutExpo,
+              alignment: Alignment.topCenter,
+              child: cardAddress == null
+                ? const SizedBox(width: double.infinity)
+                : Padding(
+                    padding: const EdgeInsets.only(top: 12),
+                    child: _Card(address: cardAddress),
+                  ),
+            ),
+            if (own && feed != null) ...[
+              SizedBox(height: cardAddress == null ? 12 : 10),
+              _Row(
+                glyph: public ? Glyphs.globe : Glyphs.lock,
+                tint: public ? brand.accent : null,
+                title: 'Public on listenjar.com',
+                body: public ? 'Anyone with the link can listen.' : 'Private. Turn on to share a page on listenjar.com.',
+                trailing: _switch(public, _changingVisibility ? null : (on) => unawaited(_setVisibility(feed, on))),
+                onTap: _changingVisibility ? null : () => unawaited(_setVisibility(feed, !public)),
+              ),
+              if (_visibilityError case final error?) ...[
+                const SizedBox(height: 6),
+                Text(error, style: text.bodySmall!.copyWith(color: brand.danger)),
+              ],
+            ],
+            if (pageUrl != null || own) ...[
+              const SizedBox(height: 14),
+              _PrimaryButtons(
+                onShare: pageUrl == null ? null : (button) => unawaited(_share(button, pageUrl!, name)),
+                onCopy: pageUrl == null ? null : () => _copy(pageUrl!, 'Page link copied.'),
+              ),
+            ],
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// Shared chrome for both episode and show Share dialogs: 24px content inset,
+/// optional hairline divider, and adaptive secondary actions (side by side in
+/// one 44pt row when there is room for two, full-width 48pt rows otherwise).
+final class _SheetFrame extends StatelessWidget {
+  const _SheetFrame({required this.title, required this.children, required this.secondary});
+  final String title;
+  final List<Widget> children;
+  final List<({Glyph glyph, String label, VoidCallback onTap})> secondary;
+
+  @override
+  Widget build(BuildContext context) {
+    final scaled = MediaQuery.textScalerOf(context).scale(14) > 16;
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: EdgeInsets.only(top: 4, bottom: secondary.isEmpty ? 22 : 18),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 24),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+              _SheetHeader(title: title),
+              ...children,
+            ]),
+          ),
+          if (secondary.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            const Divider(height: 1, indent: 24, endIndent: 24, color: brand.line),
+            const SizedBox(height: 10),
+            LayoutBuilder(builder: (context, box) {
+              if (secondary.length == 2 && !scaled && box.maxWidth >= 420) {
+                return Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  child: Row(children: [
+                    Expanded(
+                      child: _ActionRow(
+                        glyph: secondary[0].glyph,
+                        label: secondary[0].label,
+                        onTap: secondary[0].onTap,
+                        centered: true,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: _ActionRow(
+                        glyph: secondary[1].glyph,
+                        label: secondary[1].label,
+                        onTap: secondary[1].onTap,
+                        centered: true,
+                      ),
+                    ),
+                  ]),
+                );
+              }
+              return Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+                  for (final action in secondary)
+                    _ActionRow(glyph: action.glyph, label: action.label, onTap: action.onTap),
+                ]),
+              );
+            }),
+          ],
+        ]),
+      ),
+    );
+  }
+}
+
+/// The sheet's title, with a close button on wide dialogs.
+final class _SheetHeader extends StatelessWidget {
+  const _SheetHeader({required this.title});
+  final String title;
+
+  @override
+  Widget build(BuildContext context) {
+    final wide = MediaQuery.sizeOf(context).width >= 760;
+    final text = Theme.of(context).textTheme;
+    return Row(children: [
+      Expanded(
+        child: Text(
+          title,
+          style: text.titleLarge!.copyWith(color: brand.fg, fontWeight: FontWeight.w700, letterSpacing: -0.3),
+        ),
+      ),
+      if (wide)
+        Transform.translate(
+          offset: const Offset(10, 0),
+          child: IconButton(
+            tooltip: 'Close',
+            constraints: const BoxConstraints.tightFor(width: 44, height: 44),
+            onPressed: () => Navigator.of(context).pop(),
+            icon: const GlyphIcon(Glyphs.close, size: 18, color: brand.fgSoft),
+          ),
+        ),
+    ]);
+  }
+}
+
+/// The two main link actions: Share… (primary accent) and Copy link (quiet).
+final class _PrimaryButtons extends StatelessWidget {
+  const _PrimaryButtons({required this.onShare, required this.onCopy});
+  final void Function(BuildContext button)? onShare;
+  final VoidCallback? onCopy;
+
+  @override
+  Widget build(BuildContext context) => Row(children: [
+    Expanded(
+      child: brand.accentShadow(
+        enabled: onShare != null,
+        child: Builder(
+          builder: (button) => FilledButton.icon(
+            autofocus: onShare != null,
+            style: brand.button(brand.Tone.accent),
+            onPressed: onShare == null ? null : () => onShare!(button),
+            icon: GlyphIcon(Glyphs.share, size: 18),
+            label: const Text('Share…'),
+          ),
+        ),
+      ),
+    ),
+    const SizedBox(width: 10),
+    Expanded(
+      child: TextButton.icon(
+        style: brand.button(brand.Tone.quiet),
+        onPressed: onCopy,
+        icon: const GlyphIcon(Glyphs.link, size: 18),
+        label: const Text('Copy link'),
+      ),
+    ),
+  ]);
+}
+
+/// A secondary action button inside the Share dialog (44pt paired or 48pt full-width).
+final class _ActionRow extends StatelessWidget {
+  const _ActionRow({required this.glyph, required this.label, required this.onTap, this.centered = false});
+  final Glyph glyph;
+  final String label;
+  final VoidCallback onTap;
+  final bool centered;
+
+  @override
+  Widget build(BuildContext context) {
+    final rest = brand.mist.withAlpha(0);
+    return TextButton(
+      onPressed: onTap,
+      style: ButtonStyle(
+        minimumSize: WidgetStatePropertyAll(Size(centered ? 0 : double.infinity, centered ? 44 : 48)),
+        padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 10, vertical: 10)),
+        alignment: centered ? Alignment.center : Alignment.centerLeft,
+        shape: WidgetStateProperty.resolveWith((states) => RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: states.contains(WidgetState.focused) ? brand.focusSide : brand.focusSideOff,
+        )),
+        backgroundColor: WidgetStateProperty.fromMap({
+          WidgetState.pressed: brand.lavender,
+          WidgetState.hovered | WidgetState.focused: brand.mist,
+          WidgetState.any: rest,
+        }),
+        foregroundColor: const WidgetStatePropertyAll(brand.fg),
+        iconColor: WidgetStateProperty.fromMap({
+          WidgetState.hovered | WidgetState.focused: brand.accent,
+          WidgetState.any: brand.fgSoft,
+        }),
+        overlayColor: WidgetStatePropertyAll(rest),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        animationDuration: brand.quick,
+        textStyle: WidgetStatePropertyAll(Theme.of(context).textTheme.bodyMedium!.copyWith(
+          fontSize: centered ? 14 : 15,
+          fontWeight: FontWeight.w500,
+          height: 1.2,
+        )),
+      ),
+      child: Row(
+        mainAxisSize: centered ? MainAxisSize.min : MainAxisSize.max,
+        children: [
+          GlyphIcon(glyph, size: 18),
+          SizedBox(width: centered ? 8 : 12),
+          if (centered)
+            Flexible(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis))
+          else
+            Expanded(child: Text(label)),
+        ],
+      ),
+    );
+  }
 }
 
 /// A row of the sheet: a glyph, what it is, a line under it, its control.

@@ -18,6 +18,7 @@ import 'backend/api.dart' show Plan;
 import 'chapters.dart';
 import 'keys.dart';
 import 'library.dart';
+import 'links.dart' show youTubeVideoUrl;
 import 'marks.dart';
 import 'menu.dart';
 import 'player.dart';
@@ -722,10 +723,11 @@ final class NowPlaying extends StatelessWidget {
   static Widget _mouseGrip(Widget child) => _grip(child, devices: const {PointerDeviceKind.mouse});
 
   // The top bar is the page's handle, for any pointer. Video and Audio sit in
-  // its middle, for an episode with a picture; at its end, what's done to the
-  // episode rather than to its sound: keep it, Up Next, share it, more. As
-  // many of those as the width leaves room for, giving way from the end into
-  // More; the tabs drop their labels only when More itself wouldn't fit.
+  // its middle, for an episode with a picture; at its end sit Up Next (when
+  // there is room), Share, and More. On narrow screens Up Next folds into More
+  // first so Share stays beside More; Share folds only if there isn't room for
+  // it either, and appears once in More. Saving a YouTube video to Library or
+  // a podcast of the listener's own lives in More as a picker sheet.
   Widget _topBar(BuildContext context, Services s, PodcastEpisode e) => _grip(
     Padding(
       padding: const EdgeInsets.fromLTRB(4, 4, 4, 0),
@@ -738,48 +740,21 @@ final class NowPlaying extends StatelessWidget {
 
   Widget _barRow(BuildContext context, Services s, PodcastEpisode e, double width) {
     const close = 48.0;
-    const more = 48.0;
-    const gap = 8.0;
+    const more = _barButtonSize;
+    const gap = 6.0;
     final tabs = s.player.canWatch(e);
     final queued = s.library.queue.length;
-    final actions = <({double width, Widget button, List<Widget> folded})>[
-      if (e.youtubeId != null)
-        (width: _barButtonSize, button: _AddVideoButton(episode: e), folded: _keepEntries(context, e)),
-      (
-        width: _barButtonWidth(context, count: queued == 0 ? null : '$queued'),
-        button: _UpNextButton(library: s.library),
-        folded: [
-          MenuEntry('Up Next', icon: Glyphs.queue, count: queued == 0 ? null : '$queued', onPressed: () => _showUpNext(context, s.library)),
-        ],
-      ),
-      // The sheet: the picture, where it starts, the Cloud (share_sheet.dart).
-      if (sharedEpisodeAddress(context, e, s.library.podcast(e.podcastId)) != null || episodeUrl(e) != null)
-        (
-          width: _barButtonSize,
-          button: Builder(
-            builder: (context) => _barButton(
-              context,
-              icon: Glyphs.share,
-              iconSize: 22,
-              tip: 'Share',
-              onTap: () => unawaited(showShareSheet(context, e, at: s.player.position)),
-            ),
-          ),
-          folded: [
-            MenuEntry('Share…', icon: Glyphs.share, onPressed: () => unawaited(showShareSheet(context, e, at: s.player.position))),
-          ],
-        ),
-    ];
+    final show = s.library.podcast(e.podcastId);
+    final canShare = sharedEpisodeAddress(context, e, show) != null || episodeUrl(e) != null;
+    final upNextWidth = _barButtonWidth(context, count: queued == 0 ? null : '$queued');
     // The room at the end: past the tabs, which stay in the middle.
     double room(double tabsWidth) => tabs ? width / 2 - tabsWidth / 2 - gap : width - close - gap;
     final labels = !tabs || room(WatchTabs.width(context)) >= more;
     var left = room(tabs ? WatchTabs.width(context, labels: labels) : 0) - more;
-    var shown = 0;
-    for (final action in actions) {
-      if (action.width > left) break;
-      left -= action.width;
-      shown++;
-    }
+    final showShare = canShare && _barButtonSize <= left;
+    if (showShare) left -= _barButtonSize;
+    final showUpNext = upNextWidth <= left;
+    final kept = show?.followed ?? false;
     return SizedBox(
       height: 48,
       child: Stack(alignment: Alignment.center, children: [
@@ -791,12 +766,36 @@ final class NowPlaying extends StatelessWidget {
             icon: const GlyphIcon(Glyphs.chevronDown, size: 30),
           ),
           const Spacer(),
-          for (final action in actions.take(shown)) action.button,
+          if (showUpNext) _UpNextButton(library: s.library),
+          if (showShare)
+            Builder(
+              builder: (context) => _barButton(
+                context,
+                icon: Glyphs.share,
+                iconSize: 22,
+                tip: 'Share',
+                onTap: () => unawaited(showShareSheet(context, e, at: s.player.position)),
+              ),
+            ),
           EpisodeMenu(
             episode: e,
             showLink: true,
+            inPlayer: true,
+            includeShare: !showShare,
             tone: MenuTone.ink,
-            leading: [for (final action in actions.skip(shown)) ...action.folded],
+            buttonSize: _barButtonSize,
+            playbackLeading: [
+              if (!showUpNext)
+                MenuEntry('Up Next', icon: Glyphs.queue, count: queued == 0 ? null : '$queued', onPressed: () => _showUpNext(context, s.library)),
+            ],
+            curate: [
+              if (e.videoId != null)
+                MenuEntry(
+                  kept ? 'Add to a podcast…' : 'Add to Library or podcast…',
+                  icon: Glyphs.save,
+                  onPressed: () => unawaited(_showSaveVideoSheet(context, e)),
+                ),
+            ],
           ),
         ]),
         if (tabs)
@@ -2057,11 +2056,9 @@ Widget _sideControl(BuildContext context, {required Widget child, String? captio
 }
 
 /// A button in Now Playing's top bar: an icon, with a [count] after it when
-/// there is one, or a spinner while [busy].
-Widget _barButton(BuildContext context, {required Glyph icon, required String tip, String? count, bool busy = false, double iconSize = 24, required VoidCallback onTap}) {
-  final glyph = busy
-    ? const SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2, color: brand.snow))
-    : GlyphIcon(icon, size: iconSize);
+/// there is one.
+Widget _barButton(BuildContext context, {required Glyph icon, required String tip, String? count, double iconSize = 24, required VoidCallback onTap}) {
+  final glyph = GlyphIcon(icon, size: iconSize);
   return Tooltip(
     message: tip,
     child: Semantics(
@@ -2417,34 +2414,180 @@ void _showUpNext(BuildContext context, Library library) => unawaited(showSheet(
   ),
 ));
 
-/// Where a YouTube video that's playing can stay: in the library, free and
-/// on this device; or as an episode of one of the listener's own podcasts,
-/// on this device or in Listenjar Cloud. In the bar, or in More when the bar
-/// has no room for it.
-final class _AddVideoButton extends StatelessWidget {
-  const _AddVideoButton({required this.episode});
+/// A video being saved or added to a podcast: one at a time.
+final _keeping = ValueNotifier(false);
+
+void _runKeep(BuildContext context, Future<void> Function(BuildContext context) action) {
+  if (_keeping.value) return;
+  _keeping.value = true;
+  unawaited(action(context).whenComplete(() => _keeping.value = false));
+}
+
+/// Opens the paper picker sheet for saving a playing YouTube video to Library
+/// or adding it to one of the listener's own podcasts.
+Future<void> _showSaveVideoSheet(BuildContext context, PodcastEpisode episode) {
+  final sheet = _SaveVideoSheet(episode: episode, outer: context);
+  if (MediaQuery.sizeOf(context).width >= 760) {
+    return showDialog<void>(
+      context: context,
+      builder: (context) => Dialog(
+        backgroundColor: brand.white,
+        surfaceTintColor: brand.white,
+        insetPadding: const EdgeInsets.all(40),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(brand.radiusSheet)),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 440),
+          child: SingleChildScrollView(padding: const EdgeInsets.only(top: 16), child: sheet),
+        ),
+      ),
+    );
+  }
+  return showSheet(context, (context) => SingleChildScrollView(child: sheet), maxWidth: 520, backgroundColor: brand.white);
+}
+
+final class _SaveVideoSheet extends StatelessWidget {
+  const _SaveVideoSheet({required this.episode, required this.outer});
   final PodcastEpisode episode;
+  final BuildContext outer;
 
   @override
   Widget build(BuildContext context) {
     final s = Services.of(context);
+    final text = Theme.of(context).textTheme;
+    final wide = MediaQuery.sizeOf(context).width >= 760;
+    final videoId = episode.videoId;
+    if (videoId == null) return const SizedBox.shrink();
+    final url = youTubeVideoUrl(videoId);
     return ListenableBuilder(
       listenable: Listenable.merge([_keeping, s.library, s.account, s.feeds]),
       builder: (context, _) {
-        final kept = s.library.podcast(episode.podcastId)?.followed ?? false;
+        final show = s.library.podcast(episode.podcastId);
+        final kept = show?.followed ?? false;
+        final ofFeed = show?.kind == PodcastKind.youtubeFeed;
+        final user = s.account.user;
+        final planned = user != null && user.plan != Plan.free;
+        final ownList = ownPodcasts(context);
         final busy = _keeping.value;
-        return Dropdown(
-          tone: MenuTone.ink,
-          items: _keepEntries(context, episode),
-          builder: (context, menu) => _barButton(
-            context,
-            icon: kept ? Glyphs.saved : Glyphs.save,
-            tip: busy ? 'Adding…' : 'Keep this video',
-            busy: busy,
-            onTap: () {
-              if (busy) return;
-              menu.isOpen ? menu.close() : menu.open();
-            },
+
+        void closeAnd(Future<void> Function(BuildContext context) action) {
+          Navigator.of(context).pop();
+          if (outer.mounted) _runKeep(outer, action);
+        }
+
+        Widget iconTile(Glyph glyph, Color fg, Color bg) => Container(
+          width: 36,
+          height: 36,
+          decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(8)),
+          alignment: Alignment.center,
+          child: GlyphIcon(glyph, size: 18, color: fg),
+        );
+
+        return SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.only(top: 8, bottom: 16),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 24),
+                child: Row(children: [
+                  Expanded(
+                    child: Text(
+                      'Save video',
+                      style: text.titleLarge!.copyWith(color: brand.fg, fontWeight: FontWeight.w700, letterSpacing: -0.3),
+                    ),
+                  ),
+                  if (wide)
+                    Transform.translate(
+                      offset: const Offset(10, 0),
+                      child: IconButton(
+                        tooltip: 'Close',
+                        constraints: const BoxConstraints.tightFor(width: 44, height: 44),
+                        onPressed: () => Navigator.of(context).pop(),
+                        icon: const GlyphIcon(Glyphs.close, size: 18, color: brand.fgSoft),
+                      ),
+                    ),
+                ]),
+              ),
+              const SizedBox(height: 12),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                child: kept
+                  ? _SaveSheetRow(
+                      leading: iconTile(Glyphs.check, brand.ok, brand.ok.withValues(alpha: 0.12)),
+                      title: 'In your Library',
+                      subtitle: show != null && !show.isYouTube ? 'From “${show.title}”' : null,
+                      onTap: null,
+                    )
+                  : show == null
+                  ? const SizedBox.shrink()
+                  : ofFeed
+                  ? _SaveSheetRow(
+                      leading: iconTile(Glyphs.plus, brand.accent, brand.mist),
+                      title: 'Follow “${show.title}”',
+                      subtitle: 'Keep new episodes in your Library',
+                      onTap: busy ? null : () => closeAnd((c) => followShow(c, show)),
+                    )
+                  : _SaveSheetRow(
+                      leading: iconTile(Glyphs.save, brand.accent, brand.mist),
+                      title: 'Add to Library',
+                      subtitle: 'Keep this video on this device',
+                      onTap: busy
+                        ? null
+                        : () {
+                            Navigator.of(context).pop();
+                            s.podcasts.followShow(show);
+                            if (outer.mounted) tell(outer, 'Added “${episode.title}” to your library.');
+                          },
+                    ),
+              ),
+              const SizedBox(height: 8),
+              const Divider(height: 1, indent: 24, endIndent: 24, color: brand.line),
+              const SizedBox(height: 14),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 24),
+                child: Text(
+                  'Add to a podcast of yours',
+                  style: text.labelMedium!.copyWith(color: brand.fgSoft, fontWeight: FontWeight.w600, fontSize: 13),
+                ),
+              ),
+              const SizedBox(height: 6),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+                  if (planned || ownList.isNotEmpty) ...[
+                    for (final own in ownList) ...[
+                      Builder(builder: (context) {
+                        final alreadyIn = own.show != null && s.library.episodes(own.show!.id).any((x) => x.videoId == videoId);
+                        return _SaveSheetRow(
+                          leading: Artwork(url: own.feed?.imageUrl ?? own.show?.artworkUrl, title: own.title, size: 36, radius: 8),
+                          title: own.title,
+                          trailing: alreadyIn
+                            ? Row(mainAxisSize: MainAxisSize.min, children: [
+                                const GlyphIcon(Glyphs.check, size: 16, color: brand.ok),
+                                const SizedBox(width: 4),
+                                Text('Added', style: text.labelMedium!.copyWith(color: brand.ok, fontWeight: FontWeight.w600)),
+                              ])
+                            : const GlyphIcon(Glyphs.plus, size: 18, color: brand.fgFaint),
+                          onTap: busy || alreadyIn ? null : () => closeAnd((c) => addVideoToOwnPodcast(c, url, own, title: episode.title)),
+                        );
+                      }),
+                    ],
+                    _SaveSheetRow(
+                      leading: iconTile(Glyphs.plus, brand.accent, brand.mist),
+                      title: 'New podcast…',
+                      titleColor: brand.accent,
+                      onTap: busy ? null : () => closeAnd((c) => addVideoToOwnPodcast(c, url, null, title: episode.title)),
+                    ),
+                  ] else
+                    _SaveSheetRow(
+                      leading: iconTile(Glyphs.plus, brand.accent, brand.mist),
+                      title: 'New podcast…',
+                      subtitle: 'Gather YouTube videos under your own name and artwork.',
+                      onTap: busy ? null : () => closeAnd((c) => addVideoToOwnPodcast(c, url, null, title: episode.title)),
+                    ),
+                ]),
+              ),
+            ]),
           ),
         );
       },
@@ -2452,47 +2595,74 @@ final class _AddVideoButton extends StatelessWidget {
   }
 }
 
-/// A video being kept, from the bar or from More: one at a time.
-final _keeping = ValueNotifier(false);
+final class _SaveSheetRow extends StatelessWidget {
+  const _SaveSheetRow({required this.leading, required this.title, this.subtitle, this.trailing, this.titleColor, required this.onTap});
+  final Widget leading;
+  final String title;
+  final String? subtitle;
+  final Widget? trailing;
+  final Color? titleColor;
+  final VoidCallback? onTap;
 
-/// The ways [e], a YouTube video, can stay.
-List<Widget> _keepEntries(BuildContext context, PodcastEpisode e) {
-  final s = Services.of(context);
-  final url = 'https://www.youtube.com/watch?v=${e.youtubeId}';
-  final show = s.library.podcast(e.podcastId);
-  final kept = show?.followed ?? false;
-  final ofFeed = show?.kind == PodcastKind.youtubeFeed;
-  final user = s.account.user;
-  final planned = user != null && user.plan != Plan.free;
-  void run(Future<void> Function(BuildContext context) action) {
-    if (_keeping.value) return;
-    _keeping.value = true;
-    unawaited(action(context).whenComplete(() => _keeping.value = false));
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final rest = brand.mist.withAlpha(0);
+    final body = Row(children: [
+      SizedBox(width: 36, child: Center(child: leading)),
+      const SizedBox(width: 12),
+      Expanded(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+          Text(
+            title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: text.bodyLarge!.copyWith(color: titleColor ?? brand.fg, fontWeight: FontWeight.w600, fontSize: 15),
+          ),
+          if (subtitle case final subtitle?) ...[
+            const SizedBox(height: 2),
+            Text(
+              subtitle,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: text.bodySmall!.copyWith(color: brand.fgSoft, fontSize: 13),
+            ),
+          ],
+        ]),
+      ),
+      if (trailing case final trailing?) ...[
+        const SizedBox(width: 12),
+        trailing,
+      ],
+    ]);
+    if (onTap == null) {
+      return ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 52),
+        child: Padding(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8), child: body),
+      );
+    }
+    return TextButton(
+      onPressed: onTap,
+      style: ButtonStyle(
+        minimumSize: const WidgetStatePropertyAll(Size(double.infinity, 52)),
+        padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 10, vertical: 8)),
+        alignment: Alignment.centerLeft,
+        shape: WidgetStateProperty.resolveWith((states) => RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: states.contains(WidgetState.focused) ? brand.focusSide : brand.focusSideOff,
+        )),
+        backgroundColor: WidgetStateProperty.fromMap({
+          WidgetState.pressed: brand.lavender,
+          WidgetState.hovered | WidgetState.focused: brand.mist,
+          WidgetState.any: rest,
+        }),
+        overlayColor: WidgetStatePropertyAll(rest),
+        elevation: const WidgetStatePropertyAll(0),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      ),
+      child: body,
+    );
   }
-
-  return [
-    MenuEntry(
-      kept ? 'In your Library' : ofFeed ? 'Follow “${show!.title}”' : 'Add to Library',
-      icon: Glyphs.save,
-      checked: kept ? true : null,
-      onPressed: kept || show == null
-        ? null
-        : ofFeed
-        ? () => run((c) => followShow(c, show))
-        : () {
-            s.podcasts.followShow(show);
-            tell(context, 'Added “${e.title}” to your library.');
-          },
-    ),
-    const MenuDivider(),
-    if (planned) ...[
-      const MenuHeader('Add to a podcast of yours'),
-      for (final own in ownPodcasts(context))
-        MenuEntry(own.title, icon: Glyphs.podcast, onPressed: () => run((c) => addVideoToOwnPodcast(c, url, own, title: e.title))),
-      MenuEntry('New podcast…', icon: Glyphs.plus, onPressed: () => run((c) => addVideoToOwnPodcast(c, url, null, title: e.title))),
-    ] else
-      MenuEntry('Add to a podcast of yours…', icon: Glyphs.queueAdd, onPressed: () => run((c) => addVideoToOwnPodcast(c, url, null))),
-  ];
 }
 
 /// Up Next as a reorderable list: drag to reorder, swipe or ✕ to remove.

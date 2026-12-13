@@ -13,8 +13,8 @@
 // (own_search.dart). Every show opens here,
 // whatever the plan. On a plan with the Cloud, a YouTube playlist, channel
 // or podcast of the listener's own goes in their Cloud or not, and is the
-// same show either way: a Cloud circle beside its follow tick says which and
-// changes it, and in the Cloud its page also says how its uploads go
+// same show either way: a Cloud circle beside its follow tick opens its Cloud
+// and RSS feed menu, and in the Cloud its page also says how its uploads go
 // (hosted_feed.dart). A feed made on another device that isn't a show here
 // yet opens by its feed.
 import 'dart:async';
@@ -24,11 +24,9 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:url_launcher/url_launcher.dart';
 
-import 'addresses.dart' show sharedShowAddress;
 import 'artwork.dart' show UnreadablePicture, artworkExtensions;
-import 'backend/api.dart' show Feed, FeedVisibility, SourceKind;
+import 'backend/api.dart' show Feed, SourceKind;
 import 'channel_tabs.dart';
 import 'cloud.dart' show StorageFullNotice, addOlderEpisodes, confirm, failure, listenIn, podcastApps, startsLate, takeOutOfCloud;
 import 'cloud_shows.dart' show feedOf, removeOwnVideo, showOf;
@@ -46,6 +44,7 @@ import 'own_search.dart';
 import 'podcast_apps.dart' show PodcastApp;
 import 'plans.dart' show hasCloud, showPlans;
 import 'settings_page.dart' show SettingsPane;
+import 'share_sheet.dart' show canShareShow, showShowShareSheet;
 import 'shared_links.dart' show OwnPodcast, followChoices, followShow, openChannelOfShow, putInCloud;
 import 'sync.dart' show PlanLimit;
 import 'shell.dart';
@@ -127,9 +126,6 @@ final class _ShowPageState extends State<ShowPage> {
   final _youtubeField = TextEditingController();
   final _youtubeFocus = FocusNode();
   late final _youtube = YouTubeSearch(Services.of(context).youtube);
-
-  /// While a podcast of the listener's own is going public or private.
-  bool _changingVisibility = false;
 
   @override
   void initState() {
@@ -296,23 +292,23 @@ final class _ShowPageState extends State<ShowPage> {
         _askStored(show, episodes);
         final query = _query.text.trim();
         const p = brand.Palette.ink;
+        final shareTab = channel != null && tab != ChannelTab.videos ? tab : null;
+        final menu = _menu(context, show, feed, own);
         final page = SleevePage(
           artwork: feed?.imageUrl ?? show?.artworkUrl,
           title: show?.title ?? feed!.title,
           info: _info(context, show, feed, own, listed: listing == null ? null : episodes),
           actions: [
-            // Share the canonical listenjar.com podcast page (private custom
-            // podcasts stay unshareable until made public).
-            if ((own ? feed?.pageUrl : (show == null ? null : sharedShowAddress(context, show, tab: channel != null && tab != ChannelTab.videos ? tab : null)) == null ? null : shareUrl(sharedShowAddress(context, show!, tab: channel != null && tab != ChannelTab.videos ? tab : null)!)) case final link?)
+            if (canShareShow(context, show: show, feed: feed, tab: shareTab))
               Builder(
                 builder: (context) => GlassIcon(
                   icon: Glyphs.share,
-                  tooltip: own ? 'Share its page' : 'Share',
+                  tooltip: 'Share',
                   size: 21,
-                  onPressed: () => unawaited(shareLink(context, link, title: show?.title ?? feed!.title)),
+                  onPressed: () => unawaited(showShowShareSheet(context, show: show, feed: feed, tab: shareTab)),
                 ),
               ),
-            glassMore(_menu(context, show, feed, own, channel != null && tab != ChannelTab.videos ? tab : null)),
+            if (menu.isNotEmpty) glassMore(menu),
           ],
           rows: switch (tab) {
             ChannelTab.videos => _rows(context, show, own, episodes, listing),
@@ -670,12 +666,17 @@ final class _ShowPageState extends State<ShowPage> {
             tooltip: 'Follow',
             onPressed: () => unawaited(followShow(context, show)),
           ),
-        // In the Cloud or not, beside following: filled while it is.
+        // In the Cloud or not, beside following: filled while it is, opening
+        // the show's Cloud & RSS feed menu.
         if (show != null && show.followed && (show.isOwn ? feed != null : show.kind == PodcastKind.youtubeFeed) && (inCloud || cloud))
-          SleeveCircle(
-            icon: inCloud ? Glyphs.cloudFilled : Glyphs.cloud,
-            tooltip: inCloud ? 'In your Cloud · Remove' : 'Put in your Cloud',
-            onPressed: inCloud ? () => unawaited(takeOutOfCloud(context, feed!)) : () => unawaited(putInCloud(context, show, feed)),
+          Dropdown(
+            tone: MenuTone.ink,
+            items: _cloudMenu(context, show, feed),
+            builder: (context, menu) => SleeveCircle(
+              icon: inCloud ? Glyphs.cloudFilled : Glyphs.cloud,
+              tooltip: inCloud ? 'In your Cloud' : 'Listenjar Cloud',
+              onPressed: menu.toggle,
+            ),
           ),
         if (listed == null && (show?.refreshes ?? false))
           SleeveCircle(
@@ -694,14 +695,6 @@ final class _ShowPageState extends State<ShowPage> {
       ] else if (show != null && show.followed && show.kind == PodcastKind.youtubeFeed && show.refreshedAt != null) ...[
         const SizedBox(height: 16),
         _CheckedLine(show: show),
-      ],
-      if (!s.podcasts.offline && show != null && show.followed && (show.isOwn ? feed != null : show.kind == PodcastKind.youtubeFeed) && (inCloud || cloud)) ...[
-        const SizedBox(height: 10),
-        _feedLine(context, show, feed),
-      ],
-      if (own && feed != null) ...[
-        const SizedBox(height: 10),
-        _visibilityLine(context, feed),
       ],
       if (note != null) ...[
         const SizedBox(height: 16),
@@ -736,177 +729,72 @@ final class _ShowPageState extends State<ShowPage> {
     ]);
   }
 
-  /// The show's more menu, in the glass cluster at the top right.
-  List<Widget> _menu(BuildContext context, Podcast? show, Feed? feed, bool own, [ChannelTab? tab]) {
+  /// The show's Cloud & RSS feed menu, on the Cloud circle beside Following.
+  List<Widget> _cloudMenu(BuildContext context, Podcast show, Feed? feed) {
     final s = Services.of(context);
-    final link = feed?.source?.url ?? show?.link;
-    final youtube = switch (Uri.tryParse(link ?? '')?.host) {
-      final host? => host == 'youtu.be' || host == 'youtube.com' || host.endsWith('.youtube.com'),
-      null => false,
-    };
-    final address = show == null ? null : sharedShowAddress(context, show, tab: tab);
-    return [
-      if (show != null && show.followed && show.kind == PodcastKind.rss) ...[
-        MenuEntry(
-          'Download new episodes',
-          checked: show.autoDownload,
-          onPressed: () => s.library.setAutoDownload(show.id, !show.autoDownload),
-        ),
-        const MenuDivider(),
-      ],
-      if (own) ...[
-        MenuEntry('Change artwork', icon: Glyphs.image, onPressed: () {
-          unawaited(feed != null ? _uploadArtwork(context, feed) : _pickArtwork(context, show!));
-        }),
-        const MenuDivider(),
-      ],
-      if (own && feed != null) ...[
-        const MenuHeader('Page on listenjar.com'),
-        MenuEntry(
-          'Public',
-          checked: feed.visibility == FeedVisibility.public,
-          onPressed: _changingVisibility ? null : () => unawaited(_setVisibility(
-            context,
-            feed,
-            feed.visibility == FeedVisibility.public ? FeedVisibility.private : FeedVisibility.public,
-          )),
-        ),
-        if (feed.pageUrl case final url?) ...[
-          MenuEntry('Copy page link', icon: Glyphs.link, onPressed: () => unawaited(copyText(context, url, 'Page link copied.'))),
-          MenuEntry('Open page', icon: Glyphs.external, onPressed: () {
-            unawaited(launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication));
-          }),
+    if (feed != null && feed.inCloud) {
+      return menuGroups([
+        [
+          const MenuHeader('Listenjar Cloud'),
+          ...listenIn(context, feed, _apps),
+          MenuEntry('Sync now', icon: Glyphs.sync, onPressed: s.feeds.loading ? null : s.feeds.syncNow),
+          if (startsLate(feed))
+            MenuEntry('Add older episodes', icon: Glyphs.clock, onPressed: () => unawaited(addOlderEpisodes(context, feed))),
         ],
-        const MenuDivider(),
-      ],
-      if (show != null && _listing == null) ...[
-        MenuEntry('Mark all as played', icon: Glyphs.checkDouble, onPressed: () => s.library.setAllPlayed(show.id, true)),
-        MenuEntry('Mark all as unplayed', icon: Glyphs.rewind, onPressed: () => s.library.setAllPlayed(show.id, false)),
-        MenuEntry('Add unplayed to Up Next', icon: Glyphs.queueAdd, onPressed: () {
-          unawaited(queueEpisodes(context, s.library.episodes(show.id, filter: EpisodeFilter.unplayed, oldestFirst: true)));
-        }),
-        if (show.kind == PodcastKind.rss && feed == null && !show.feedUrl.startsWith('listenjar:public/'))
-          MenuEntry('Copy RSS feed link', icon: Glyphs.link, onPressed: () => unawaited(copyText(context, show.feedUrl, 'RSS feed link copied.'))),
-      ],
-      // The canonical listenjar.com link.
-      if (address != null)
-        MenuEntry(own ? 'Copy link' : 'Copy page link', icon: Glyphs.link, onPressed: () => unawaited(copyText(context, shareUrl(address), 'Page link copied.'))),
-      if (link case final link? when !own && (Uri.tryParse(link)?.hasScheme ?? false)) ...[
-        if (youtube || feed?.source != null || (show?.fromYouTube ?? false))
-          MenuEntry('Copy YouTube link', icon: Glyphs.link, onPressed: () => unawaited(copyText(context, link, 'YouTube link copied.'))),
-        MenuEntry(youtube || feed?.source != null || (show?.fromYouTube ?? false) ? 'Open on YouTube' : 'Open website', icon: Glyphs.external, onPressed: () {
-          unawaited(launchUrl(Uri.parse(link), mode: LaunchMode.externalApplication));
-        }),
-      ],
-      if (feed != null && feed.inCloud) ...[
-        MenuEntry('Sync now', icon: Glyphs.sync, onPressed: s.feeds.loading ? null : s.feeds.syncNow),
-        const MenuDivider(),
-        ...listenIn(context, feed, _apps),
-      ] else if (show != null && show.followed && hasCloud(s.account.user) && (show.isOwn ? feed != null : show.kind == PodcastKind.youtubeFeed)) ...[
-        // Out of the Cloud it has no feed: the same group says how to get one.
-        const MenuDivider(),
-        const MenuHeader('RSS feed link'),
-        MenuEntry('Put in Cloud to get one', icon: Glyphs.cloud, onPressed: () => unawaited(putInCloud(context, show, feed))),
-      ],
-      if (show != null && show.followed) ...[
-        const MenuDivider(),
-        if (feed != null && startsLate(feed))
-          MenuEntry('Add older episodes', icon: Glyphs.clock, onPressed: () => unawaited(addOlderEpisodes(context, feed))),
-        if (feed != null && feed.inCloud)
-          MenuEntry('Remove from Cloud', icon: Glyphs.cloudOff, onPressed: () => unawaited(takeOutOfCloud(context, feed))),
-        MenuEntry(
-          show.isOwn ? 'Delete podcast' : show.isYouTube ? 'Remove' : 'Unfollow',
-          icon: Glyphs.minusCircle,
-          danger: true,
-          onPressed: () => unawaited(removeShow(context, show, feed)),
-        ),
-      ],
+        [
+          MenuEntry('Remove from Cloud', icon: Glyphs.cloudOff, danger: true, onPressed: () => unawaited(takeOutOfCloud(context, feed))),
+        ],
+      ]);
+    }
+    return [
+      const MenuHeader('Listenjar Cloud'),
+      MenuEntry(
+        'Put in Cloud',
+        icon: Glyphs.cloud,
+        detail: 'An audio RSS feed for any podcast app',
+        onPressed: () => unawaited(putInCloud(context, show, feed)),
+      ),
     ];
   }
 
-  /// The show's RSS feed link, for another podcast app, and the one step from
-  /// here: copy it, or, out of the Cloud, put the show in, since only a show
-  /// in the Cloud has one. In the Cloud, it waits for its first episode.
-  Widget _feedLine(BuildContext context, Podcast show, Feed? feed) {
-    final text = Theme.of(context).textTheme;
-    final inCloud = feed?.inCloud ?? false;
-    final rss = inCloud ? feed?.rssUrl : null;
-    return Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 8, runSpacing: 4, children: [
-      Row(mainAxisSize: MainAxisSize.min, children: [
-        GlyphIcon(Glyphs.link, size: 15, color: rss != null ? brand.accentLight : brand.snowSoft),
-        const SizedBox(width: 8),
-        Flexible(
-          child: Text(
-            !inCloud
-              ? 'No RSS feed link until it’s in your Cloud'
-              : rss == null
-                ? 'Its RSS feed link is ready once the first episode is uploaded'
-                : 'Has an audio RSS feed for any podcast app',
-            style: text.bodySmall!.copyWith(color: brand.snowSoft),
+  /// The show's more menu, in the glass cluster at the top right: listening
+  /// and library management only. Sharing lives in Share; Cloud & RSS live
+  /// under the Cloud circle.
+  List<Widget> _menu(BuildContext context, Podcast? show, Feed? feed, bool own) {
+    final s = Services.of(context);
+    return menuGroups([
+      if (show != null && show.followed && show.kind == PodcastKind.rss)
+        [
+          MenuEntry(
+            'Download new episodes',
+            checked: show.autoDownload,
+            onPressed: () => s.library.setAutoDownload(show.id, !show.autoDownload),
           ),
-        ),
-      ]),
-      if (!inCloud)
-        TextButton(
-          style: brand.button(brand.Tone.quietOnInk, brand.ButtonSize.sm),
-          onPressed: () => unawaited(putInCloud(context, show, feed)),
-          child: const Text('Put in Cloud'),
-        )
-      else if (rss != null)
-        TextButton(
-          style: brand.button(brand.Tone.quietOnInk, brand.ButtonSize.sm),
-          onPressed: () => unawaited(copyText(context, rss, 'RSS feed link copied. Add it to your podcast app as a podcast by URL.')),
-          child: const Text('Copy RSS feed link'),
-        ),
+        ],
+      if (own)
+        [
+          MenuEntry('Change artwork', icon: Glyphs.image, onPressed: () {
+            unawaited(feed != null ? _uploadArtwork(context, feed) : _pickArtwork(context, show!));
+          }),
+        ],
+      if (show != null && _listing == null)
+        [
+          MenuEntry('Mark all as played', icon: Glyphs.checkDouble, onPressed: () => s.library.setAllPlayed(show.id, true)),
+          MenuEntry('Mark all as unplayed', icon: Glyphs.rewind, onPressed: () => s.library.setAllPlayed(show.id, false)),
+          MenuEntry('Add unplayed to Up Next', icon: Glyphs.queueAdd, onPressed: () {
+            unawaited(queueEpisodes(context, s.library.episodes(show.id, filter: EpisodeFilter.unplayed, oldestFirst: true)));
+          }),
+        ],
+      if (show != null && show.followed)
+        [
+          MenuEntry(
+            show.isOwn ? 'Delete podcast' : show.isYouTube ? 'Remove' : 'Unfollow',
+            icon: Glyphs.minusCircle,
+            danger: true,
+            onPressed: () => unawaited(removeShow(context, show, feed)),
+          ),
+        ],
     ]);
-  }
-
-  /// Whether a podcast of the listener's own has a page on listenjar.com,
-  /// and the one step from here: make it public, or copy its link.
-  Widget _visibilityLine(BuildContext context, Feed feed) {
-    final text = Theme.of(context).textTheme;
-    final public = feed.visibility == FeedVisibility.public;
-    final url = feed.pageUrl;
-    return Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 8, runSpacing: 4, children: [
-      Row(mainAxisSize: MainAxisSize.min, children: [
-        GlyphIcon(public ? Glyphs.globe : Glyphs.lock, size: 15, color: public ? brand.accentLight : brand.snowSoft),
-        const SizedBox(width: 8),
-        Text(
-          public ? 'Public: anyone with the link can listen on listenjar.com' : 'Private: no page on listenjar.com',
-          style: text.bodySmall!.copyWith(color: brand.snowSoft),
-        ),
-      ]),
-      TextButton(
-        style: brand.button(brand.Tone.quietOnInk, brand.ButtonSize.sm),
-        onPressed: _changingVisibility
-          ? null
-          : switch (url) {
-              final url? when public => () => unawaited(copyText(context, url, 'Page link copied.')),
-              _ => () => unawaited(_setVisibility(context, feed, FeedVisibility.public)),
-            },
-        child: Text(public ? 'Copy link' : 'Make public'),
-      ),
-    ]);
-  }
-
-  /// Makes [feed] public, copying its page's link, or private again.
-  Future<void> _setVisibility(BuildContext context, Feed feed, FeedVisibility visibility) async {
-    final feeds = Services.of(context).feeds;
-    setState(() => _changingVisibility = true);
-    try {
-      final updated = await feeds.setVisibility(feed, visibility);
-      if (!context.mounted) return;
-      if (updated.pageUrl case final url? when visibility == FeedVisibility.public) {
-        await Clipboard.setData(ClipboardData(text: url));
-        if (context.mounted) tell(context, 'Public. Its page link is copied.');
-      } else {
-        tell(context, 'Private. Its page on listenjar.com is gone.');
-      }
-    } catch (e) {
-      if (context.mounted) tell(context, failure('Couldn’t change who can see it', e, other: 'Try again.'));
-    } finally {
-      if (mounted) setState(() => _changingVisibility = false);
-    }
   }
 
   Widget _toolbar(BuildContext context, Podcast show, List<PodcastEpisode> episodes) {

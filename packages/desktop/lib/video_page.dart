@@ -16,6 +16,7 @@ import 'log.dart';
 import 'marks.dart';
 import 'menu.dart';
 import 'shared_links.dart' show addVideoToOwnPodcast, openChannelOfShow;
+import 'share_sheet.dart' show showShareSheet;
 import 'shell.dart' show wideWidth;
 import 'show_page.dart' show removeShow;
 import 'sleeve.dart';
@@ -139,16 +140,21 @@ final class _VideoSleeveState extends State<VideoSleeve> {
             icon: Glyphs.share,
             tooltip: 'Share',
             size: 21,
-            onPressed: () => unawaited(shareLink(context, shareUrl(youtubeAddress(link)), title: show.title)),
+            onPressed: () => unawaited(showShareSheet(context, e, at: episodePosition(s, e))),
           ),
         ),
-        glassMore([
-          ...episodeActions(context, e),
-          if (show.followed) ...[
-            const MenuDivider(),
-            MenuEntry('Remove from Library', icon: Glyphs.minusCircle, danger: true, onPressed: () => unawaited(removeShow(context, show))),
+        ...switch (episodeActions(
+          context,
+          e,
+          includeShare: false,
+          danger: [
+            if (show.followed)
+              MenuEntry('Remove from Library', icon: Glyphs.minusCircle, danger: true, onPressed: () => unawaited(removeShow(context, show))),
           ],
-        ]),
+        )) {
+          final items when items.isNotEmpty => [glassMore(items)],
+          _ => const <Widget>[],
+        },
       ],
       children: [
         if (kIsWeb) const WebAppInstallNudge(),

@@ -112,10 +112,9 @@ Future<void> addOlderEpisodes(BuildContext context, Feed feed) async {
 /// The podcast apps this device can open feeds in, asked once.
 final podcastApps = installedPodcastApps();
 
-/// "Listen in", a group in a show's More menu: the podcast apps on this
-/// device in [apps], then copying the link. Without [listenInOtherApps] it is
-/// "RSS feed link", and only copies it. Until the feed's first episode is
-/// uploaded it has no RSS, so the group says it waits.
+/// RSS feed actions inside a show's Cloud menu: copying its RSS feed link (and
+/// opening in installed podcast apps when [listenInOtherApps] is on). Until the
+/// feed's first episode is uploaded it has no RSS feed yet.
 List<Widget> listenIn(BuildContext context, Feed feed, List<PodcastApp> apps) {
   Widget icon(String asset) => ClipRRect(
     borderRadius: BorderRadius.circular(5),
@@ -123,13 +122,12 @@ List<Widget> listenIn(BuildContext context, Feed feed, List<PodcastApp> apps) {
   );
   final rss = feed.rssUrl;
   return [
-    const MenuHeader(listenInOtherApps ? 'Listen in' : 'RSS feed link'),
     if (rss == null)
-      const MenuEntry('Ready once the first episode is uploaded')
+      const MenuEntry('RSS feed link ready after first upload', icon: Glyphs.feed)
     else ...[
       if (listenInOtherApps) for (final app in apps)
         MenuEntry(app.web ? '${app.title} (web)' : app.title, leading: icon(app.icon), onPressed: () => openInPodcastApp(app, rss)),
-      MenuEntry('Copy RSS feed link', leading: icon(podcastAppIcon('rss')), onPressed: () async {
+      MenuEntry('Copy RSS feed link', icon: Glyphs.feed, onPressed: () async {
         await Clipboard.setData(ClipboardData(text: rss));
         if (context.mounted) tell(context, 'RSS feed link copied. Add it to your podcast app as a podcast by URL.');
       }),

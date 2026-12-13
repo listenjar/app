@@ -121,9 +121,43 @@ void main() => uiTest(
     await ui.until('the note gone', () => find.byType(SnackBar).evaluate().isEmpty);
     await player.play();
 
-    await ui.click(find.descendant(of: find.byType(NowPlaying), matching: find.byTooltip('More')).hitTestable());
+    // Top bar keeps Share & Up Next on wide; Save/Add to podcast lives in More.
+    expect(find.descendant(of: find.byType(NowPlaying), matching: find.byTooltip('Share')).hitTestable(), findsOneWidget);
+    expect(find.descendant(of: find.byType(NowPlaying), matching: find.byTooltip('Keep this video')), findsNothing);
+
+    final more = find.descendant(of: find.byType(NowPlaying), matching: find.byTooltip('More')).hitTestable();
+    await ui.click(more);
     final download = find.widgetWithText(MenuItemButton, 'Download video');
     await ui.until('the menu', () => download.evaluate().isNotEmpty);
+    expect(find.widgetWithText(MenuItemButton, 'Download audio'), findsOneWidget);
+    expect(find.widgetWithText(MenuItemButton, 'Add to a podcast…'), findsOneWidget);
+    expect(find.widgetWithText(MenuItemButton, 'Open on YouTube'), findsOneWidget);
+    expect(find.widgetWithText(MenuItemButton, 'Share…'), findsNothing);
+    expect(find.widgetWithText(MenuItemButton, 'Copy link'), findsNothing);
+    expect(find.widgetWithText(MenuItemButton, 'Copy YouTube link'), findsNothing);
+    expect(find.widgetWithText(MenuItemButton, 'Go to video'), findsNothing);
+
+    // Curating opens the Save video picker sheet instead of dumping podcasts into More.
+    library.createOwn('Curated Mix');
+    await ui.click(find.widgetWithText(MenuItemButton, 'Add to a podcast…'));
+    await ui.until('the Save video sheet', () => find.text('Save video').hitTestable().evaluate().isNotEmpty);
+    expect(find.text('In your Library').hitTestable(), findsOneWidget);
+    expect(find.text('Curated Mix').hitTestable(), findsOneWidget);
+    expect(find.text('New podcast…').hitTestable(), findsOneWidget);
+    await ui.click(find.text('Curated Mix').hitTestable());
+    await ui.until('added to own podcast', () => library.episodes(library.podcasts.where((p) => p.title == 'Curated Mix').single.id).isNotEmpty);
+    await ui.until('the note gone', () => find.byType(SnackBar).evaluate().isEmpty);
+
+    // Reopening the Save video sheet shows the video is already in Curated Mix.
+    await ui.click(more);
+    await ui.until('the menu for Save check', () => find.widgetWithText(MenuItemButton, 'Add to a podcast…').evaluate().isNotEmpty);
+    await ui.click(find.widgetWithText(MenuItemButton, 'Add to a podcast…'));
+    await ui.until('Added badge in sheet', () => find.text('Added').hitTestable().evaluate().isNotEmpty);
+    await ui.press(LogicalKeyboardKey.escape);
+    await ui.until('the Save video sheet closed', () => find.text('Save video').evaluate().isEmpty);
+
+    await ui.click(more);
+    await ui.until('the menu again', () => download.evaluate().isNotEmpty);
     await ui.click(download);
     await ui.until('the download', () {
       final episode = library.episode(id)!;
@@ -145,7 +179,8 @@ void main() => uiTest(
 
     final feeds = ui.services.feeds;
     await ui.until('the sync to end', () {
-      final status = feeds.feeds.isEmpty ? null : feeds.statusOf(feeds.feeds.single);
+      final feed = feeds.feeds.where((f) => f.id == _feed.id).firstOrNull;
+      final status = feed == null ? null : feeds.statusOf(feed);
       if (status?.failed case final failed? when failed > 0) fail('The sync failed: ${status!.error}');
       return status?.added == 1;
     });
@@ -156,6 +191,18 @@ void main() => uiTest(
     expect(picture.existsSync() || sound.existsSync(), isFalse);
     expect(library.episode(id)!.videoPath, isNull);
     expect(Directory('${library.directory.path}/episodes').listSync(), isEmpty);
+
+    // Go to the named show from Now Playing closes the player and opens the show.
+    final curated = library.podcasts.where((p) => p.title == 'Curated Mix').single;
+    await player.playEpisode(library.episodes(curated.id).first);
+    await ui.until('curated episode playing', () => player.playing && !player.loading);
+    if (find.byType(NowPlaying).evaluate().isEmpty) await ui.nowPlaying();
+    await ui.click(more);
+    final goShow = find.widgetWithText(MenuItemButton, 'Go to “Curated Mix”');
+    await ui.until('named show row', () => goShow.evaluate().isNotEmpty);
+    await ui.click(goShow);
+    await ui.until('Now Playing closed for the show', () => find.byType(NowPlaying).evaluate().isEmpty);
+    await ui.until('the show page', () => find.text('Curated Mix').hitTestable().evaluate().isNotEmpty);
   },
 );
 

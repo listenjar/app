@@ -1,12 +1,11 @@
 // A channel followed in the Cloud goes in from its latest episodes on, not
 // years back: the sync uploads those and leaves the older ones, until the
-// listener asks for them from the show's More menu.
+// listener asks for them from the show's Cloud menu.
 import 'package:desktop/links.dart' show parseYouTubeLink;
 import 'package:desktop/main.dart' show appNavigation;
 import 'package:desktop/settings_page.dart' show SettingsPane;
 import 'package:desktop/shell.dart' show Section;
 import 'package:desktop/sync.dart' show cloudLatest;
-import 'package:desktop/sleeve.dart' show GlassIcon;
 import 'package:material_ui/material_ui.dart';
 
 import 'harness/harness.dart';
@@ -72,8 +71,8 @@ void main() => uiTest(
     });
     expect(feeds.cloud.single.waitingCount, 0);
 
-    // The older ones, asked for from More.
-    await ui.click(find.descendant(of: find.byType(GlassIcon), matching: find.byTooltip('More')).hitTestable());
+    // The older ones, asked for from the Cloud circle menu.
+    await ui.click(find.byTooltip('In your Cloud').hitTestable());
     final older = find.widgetWithText(MenuItemButton, 'Add older episodes');
     await ui.until('the menu', () => older.evaluate().isNotEmpty);
     await ui.click(older);

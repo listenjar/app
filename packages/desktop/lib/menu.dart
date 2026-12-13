@@ -178,7 +178,7 @@ ButtonStyle _row(_Palette p, Color rest, {bool danger = false}) {
 
 /// The "…" that opens a trailing menu, held down while the menu is open.
 final class MoreButton extends StatelessWidget {
-  const MoreButton({super.key, required this.menu, this.tooltip = 'More', this.tone = MenuTone.paper, this.compact = false});
+  const MoreButton({super.key, required this.menu, this.tooltip = 'More', this.tone = MenuTone.paper, this.compact = false, this.size});
   final MenuController menu;
   final String tooltip;
   final MenuTone tone;
@@ -187,10 +187,14 @@ final class MoreButton extends StatelessWidget {
   /// in the pill's own icon colour.
   final bool compact;
 
+  /// Fixed square size when matching sibling bar controls (e.g. 44px).
+  final double? size;
+
   @override
   Widget build(BuildContext context) {
     final ink = tone == MenuTone.ink;
     final held = ink ? brand.inkTile : brand.paperDeep;
+    final box = compact ? const BoxConstraints.tightFor(width: 42, height: 44) : size == null ? null : BoxConstraints.tightFor(width: size, height: size);
     return IconButton(
       tooltip: tooltip,
       style: IconButton.styleFrom(
@@ -198,9 +202,10 @@ final class MoreButton extends StatelessWidget {
         backgroundColor: menu.isOpen ? held : held.withAlpha(0),
         hoverColor: held,
         highlightColor: held.withAlpha(0),
+        tapTargetSize: size == null ? null : MaterialTapTargetSize.shrinkWrap,
       ),
-      constraints: compact ? const BoxConstraints.tightFor(width: 42, height: 44) : null,
-      padding: compact ? EdgeInsets.zero : null,
+      constraints: box,
+      padding: box != null ? EdgeInsets.zero : null,
       onPressed: menu.toggle,
       icon: GlyphIcon(Glyphs.more, color: ink ? brand.snow : (compact ? brand.fg : brand.fgSoft)),
     );
@@ -300,6 +305,17 @@ final class MenuDivider extends StatelessWidget {
   @override
   Widget build(BuildContext context) =>
     Divider(height: 13, thickness: 1, indent: 10, endIndent: 10, color: _palette(_Tone.of(context)).line);
+}
+
+/// Joins non-empty groups of menu rows with [MenuDivider]s.
+List<Widget> menuGroups(List<List<Widget>> groups) {
+  final nonEmpty = [for (final g in groups) if (g.isNotEmpty) g];
+  return [
+    for (final (i, group) in nonEmpty.indexed) ...[
+      if (i > 0) const MenuDivider(),
+      ...group,
+    ],
+  ];
 }
 
 /// The colour of secondary text inside a menu of the current tone, for

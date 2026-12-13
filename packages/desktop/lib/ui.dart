@@ -37,7 +37,7 @@ import 'net_image.dart';
 import 'player.dart';
 import 'settings_page.dart' show SettingsPane;
 import 'share_sheet.dart' show showShareSheet;
-import 'shared_links.dart' show openChannelOf, openWebLink;
+import 'shared_links.dart' show openChannelOf, openShowPage, openWebLink;
 import 'podcasts.dart';
 import 'stored_audio.dart';
 import 'theme.dart' as brand;
@@ -506,63 +506,106 @@ final class DownloadButton extends StatelessWidget {
   }
 }
 
-/// What else can be done with an episode.
-List<Widget> episodeActions(BuildContext context, PodcastEpisode e, {bool showLink = false}) {
+/// What else can be done with an episode, grouped by job.
+List<Widget> episodeActions(
+  BuildContext context,
+  PodcastEpisode e, {
+  bool showLink = false,
+  bool inPlayer = false,
+  bool includeShare = true,
+  List<Widget> playbackLeading = const [],
+  List<Widget> curate = const [],
+  List<Widget> danger = const [],
+}) {
   final s = Services.of(context);
   final queued = s.library.queued(e.id);
   final current = s.player.holds(e);
   final show = s.library.podcast(e.podcastId);
   final playable = e.live == null;
-  return [
-    if (playable && !current) ...[
-      MenuEntry('Play next', icon: Glyphs.queue, onPressed: () => unawaited(queueEpisodes(context, [e], first: true))),
-      if (queued)
-        MenuEntry('Remove from Up Next', icon: Glyphs.queueRemove, onPressed: () => s.library.dequeue(e.id))
+  final offline = playable || e.downloaded ? _downloadActions(context, e) : (actions: const <Widget>[], delete: const <Widget>[]);
+  final showDest = showLink && !(inPlayer && (show?.isYouTube ?? false));
+  final showName = (show?.title ?? e.podcastTitle).trim();
+  final channelName = _channelLabel(e, show);
+  final externalUrl = switch (e.videoId) {
+    final video? => youTubeVideoUrl(video),
+    null => switch (e.link) {
+      final link? when Uri.tryParse(link)?.hasScheme ?? false => link,
+      _ => null,
+    },
+  };
+  return menuGroups([
+    [
+      ...playbackLeading,
+      if (playable && !current) ...[
+        MenuEntry('Play next', icon: Glyphs.queue, onPressed: () => unawaited(queueEpisodes(context, [e], first: true))),
+        if (queued)
+          MenuEntry('Remove from Up Next', icon: Glyphs.queueRemove, onPressed: () => s.library.dequeue(e.id))
+        else
+          MenuEntry('Play last', icon: Glyphs.queueAdd, onPressed: () => unawaited(queueEpisodes(context, [e]))),
+      ],
+      if (!playable)
+        ...[]
+      else if (e.played)
+        MenuEntry('Mark as unplayed', icon: Glyphs.rewind, onPressed: () => s.library.setPlayed([e.id], false))
       else
-        MenuEntry('Play last', icon: Glyphs.queueAdd, onPressed: () => unawaited(queueEpisodes(context, [e]))),
+        MenuEntry('Mark as played', icon: Glyphs.checkDouble, onPressed: () {
+          if (current) {
+            unawaited(s.player.markPlayedAndNext());
+          } else {
+            s.library.setPlayed([e.id], true);
+          }
+        }),
     ],
-    if (!playable)
-      ...[]
-    else if (e.played)
-      MenuEntry('Mark as unplayed', icon: Glyphs.rewind, onPressed: () => s.library.setPlayed([e.id], false))
-    else
-      MenuEntry('Mark as played', icon: Glyphs.checkDouble, onPressed: () {
-        if (current) {
-          unawaited(s.player.markPlayedAndNext());
-        } else {
-          s.library.setPlayed([e.id], true);
-        }
-      }),
-    if (playable || e.downloaded) ..._downloadActions(context, e),
-    if (showLink)
-      MenuEntry(
-        show?.isYouTube ?? false ? 'Go to video' : 'Go to show',
-        icon: show?.isYouTube ?? false ? Glyphs.video : Glyphs.podcast,
-        onPressed: () => Navigation.of(context).openShow(e.podcastId),
-      ),
-    if (hasChannel(e, show)) MenuEntry('Go to channel', icon: Glyphs.podcast, onPressed: () => unawaited(openChannelOf(context, e))),
-    if (sharedEpisodeAddress(context, e, show) case final address?) ...[
-      // The sheet: the picture, where it starts, the Cloud (share_sheet.dart).
-      MenuEntry('Share…', icon: Glyphs.share, onPressed: () => unawaited(showShareSheet(context, e, at: _episodePosition(s, e)))),
-      MenuEntry('Copy link', icon: Glyphs.link, onPressed: () => unawaited(copyText(context, shareUrl(address), 'Link copied.'))),
-    ] else if (episodeUrl(e) case final url?)
-      MenuEntry('Share…', icon: Glyphs.share, onPressed: () => unawaited(shareLink(context, url, title: e.title))),
-    if (e.videoId case final video?)
-      MenuEntry('Copy YouTube link', icon: Glyphs.link, onPressed: () => unawaited(copyText(context, youTubeVideoUrl(video), 'YouTube link copied.'))),
-    if (e.link case final link? when Uri.tryParse(link)?.hasScheme ?? false)
-      MenuEntry(
-        e.videoId == null ? 'Open episode page' : 'Open on YouTube',
-        icon: e.videoId == null ? Glyphs.external : Glyphs.video,
-        onPressed: () => unawaited(launchUrl(Uri.parse(link), mode: LaunchMode.externalApplication)),
-      ),
-  ];
+    offline.actions,
+    curate,
+    [
+      if (includeShare && (sharedEpisodeAddress(context, e, show) != null || episodeUrl(e) != null))
+        MenuEntry('Share…', icon: Glyphs.share, onPressed: () => unawaited(showShareSheet(context, e, at: episodePosition(s, e)))),
+    ],
+    [
+      if (showDest)
+        MenuEntry(
+          show?.isYouTube ?? false
+            ? 'Go to video'
+            : showName.isNotEmpty
+            ? 'Go to “$showName”'
+            : (show?.isChannel ?? false ? 'Go to channel' : 'Go to show'),
+          icon: show?.isYouTube ?? false
+            ? Glyphs.video
+            : (show?.isChannel ?? false ? Glyphs.channel : Glyphs.podcast),
+          onPressed: () => openShowPage(context, e.podcastId),
+        ),
+      if (hasChannel(e, show))
+        MenuEntry(
+          channelName != null && (!showDest || channelName != showName) ? 'Go to “$channelName”' : 'Go to channel',
+          icon: Glyphs.channel,
+          onPressed: () => unawaited(openChannelOf(context, e)),
+        ),
+      if (externalUrl != null)
+        MenuEntry(
+          e.videoId == null ? 'Open episode page' : 'Open on YouTube',
+          icon: Glyphs.external,
+          onPressed: () => unawaited(launchUrl(Uri.parse(externalUrl), mode: LaunchMode.externalApplication)),
+        ),
+    ],
+    [
+      ...offline.delete,
+      ...danger,
+    ],
+  ]);
+}
+
+String? _channelLabel(PodcastEpisode e, Podcast? show) {
+  final raw = (e.channel ?? (show?.isYouTube ?? false ? e.podcastAuthor : null))?.trim();
+  if (raw == null || raw.isEmpty || raw == 'YouTube') return null;
+  return raw;
 }
 
 /// Whether [e], of [show], is a YouTube video whose channel's page isn't its
 /// show's own.
 bool hasChannel(PodcastEpisode e, Podcast? show) => e.videoId != null && !(show?.isChannel ?? false) && show?.tabOf == null;
 
-List<Widget> _downloadActions(BuildContext context, PodcastEpisode e) {
+({List<Widget> actions, List<Widget> delete}) _downloadActions(BuildContext context, PodcastEpisode e) {
   final downloads = Services.of(context).downloads;
   MenuEntry download(String label, {bool? video}) => MenuEntry(
     label,
@@ -571,25 +614,30 @@ List<Widget> _downloadActions(BuildContext context, PodcastEpisode e) {
   );
   final video = e.videoDownloads && e.videoPath == null;
   return switch (e.downloadState) {
-    DownloadState.queued || DownloadState.downloading => [
-      MenuEntry('Cancel download', icon: Glyphs.close, onPressed: () => unawaited(downloads.cancel(e))),
-    ],
-    DownloadState.none || DownloadState.failed || DownloadState.done => [
-      if (!e.downloaded)
-        if (!video)
-          download('Download')
-        else if (downloads.withVideo(e)) ...[
+    DownloadState.queued || DownloadState.downloading => (
+      actions: [MenuEntry('Cancel download', icon: Glyphs.close, onPressed: () => unawaited(downloads.cancel(e)))],
+      delete: const [],
+    ),
+    DownloadState.none || DownloadState.failed || DownloadState.done => (
+      actions: [
+        if (!e.downloaded)
+          if (!video)
+            download('Download')
+          else if (downloads.withVideo(e)) ...[
+            download('Download video', video: true),
+            download('Download audio', video: false),
+          ] else ...[
+            download('Download audio', video: false),
+            download('Download video', video: true),
+          ]
+        else if (video)
           download('Download video', video: true),
-          download('Download audio', video: false),
-        ] else ...[
-          download('Download', video: false),
-          download('Download video', video: true),
-        ]
-      else if (video)
-        download('Download video', video: true),
-      if (e.downloaded || e.videoPath != null)
-        MenuEntry('Delete download', icon: Glyphs.trash, danger: true, onPressed: () => unawaited(downloads.delete(e))),
-    ],
+      ],
+      delete: [
+        if (e.downloaded || e.videoPath != null)
+          MenuEntry('Delete download', icon: Glyphs.trash, danger: true, onPressed: () => unawaited(downloads.delete(e))),
+      ],
+    ),
   };
 }
 
@@ -602,7 +650,7 @@ String formatClock(Duration d) {
   return h > 0 ? '$h:${m.toString().padLeft(2, '0')}:$s' : '$m:$s';
 }
 
-Duration? _episodePosition(Services s, PodcastEpisode e) {
+Duration? episodePosition(Services s, PodcastEpisode e) {
   final pos = s.player.holds(e) ? s.player.position : e.position;
   return pos > Duration.zero ? pos : null;
 }
@@ -673,28 +721,56 @@ Future<void> shareLink(BuildContext context, String url, {String? title}) async 
 }
 
 final class EpisodeMenu extends StatelessWidget {
-  const EpisodeMenu({super.key, required this.episode, this.showLink = false, this.tone, this.leading = const []});
+  const EpisodeMenu({
+    super.key,
+    required this.episode,
+    this.showLink = false,
+    this.inPlayer = false,
+    this.includeShare = true,
+    this.tone,
+    this.playbackLeading = const [],
+    this.curate = const [],
+    this.danger = const [],
+    this.buttonSize,
+  });
   final PodcastEpisode episode;
   final bool showLink;
+  final bool inPlayer;
+  final bool includeShare;
 
   /// The surface's own when not given.
   final MenuTone? tone;
 
-  /// Rows before the episode's own: what a bar had no room to show.
-  final List<Widget> leading;
+  /// Rows at the start of the playback/queue group (e.g. folded Up Next).
+  final List<Widget> playbackLeading;
+
+  /// Rows in the library / podcast curation group.
+  final List<Widget> curate;
+
+  /// Additional destructive rows in the bottom danger group.
+  final List<Widget> danger;
+
+  /// Fixed square size for the More button when matching sibling bar controls.
+  final double? buttonSize;
 
   @override
   Widget build(BuildContext context) {
     final tone = this.tone ?? brand.Surface.of(context).menu;
+    final items = episodeActions(
+      context,
+      episode,
+      showLink: showLink,
+      inPlayer: inPlayer,
+      includeShare: includeShare,
+      playbackLeading: playbackLeading,
+      curate: curate,
+      danger: danger,
+    );
     return Dropdown(
       tone: tone,
       align: MenuAlign.end,
-      items: [
-        ...leading,
-        if (leading.isNotEmpty) const MenuDivider(),
-        ...episodeActions(context, episode, showLink: showLink),
-      ],
-      builder: (context, menu) => MoreButton(menu: menu, tone: tone),
+      items: items,
+      builder: (context, menu) => MoreButton(menu: menu, tone: tone, size: buttonSize),
     );
   }
 }
@@ -1105,11 +1181,12 @@ Future<void> _showEpisode(BuildContext context, PodcastEpisode episode) {
 
 /// A sheet of paper from the bottom of the window, to its very end: what's
 /// in it pads itself by the bottom inset.
-Future<void> showSheet(BuildContext context, WidgetBuilder builder, {double maxWidth = double.infinity}) => showModalBottomSheet<void>(
+Future<void> showSheet(BuildContext context, WidgetBuilder builder, {double maxWidth = double.infinity, Color backgroundColor = brand.paper}) => showModalBottomSheet<void>(
   context: context,
+  useRootNavigator: true,
   isScrollControlled: true,
   useSafeArea: true,
-  backgroundColor: brand.paper,
+  backgroundColor: backgroundColor,
   showDragHandle: true,
   constraints: BoxConstraints(maxWidth: maxWidth),
   shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(brand.radiusSheet))),
