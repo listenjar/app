@@ -52,7 +52,8 @@ Future<void> migrate(Database db, String name, Directory support) async {
     }
     for (final row in db.select('delete from temp.trash returning path')) {
       try {
-        File('${support.path}/${row['path']}').deleteSync();
+        // Not deleteSync: a browser's large files have none (web/big_files.dart).
+        await File('${support.path}/${row['path']}').delete();
       } on FileSystemException {
         // Gone already.
       }

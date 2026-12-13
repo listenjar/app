@@ -1,8 +1,9 @@
 // dart:io's files in a browser, for the large ones: a download, and what's
 // on its way to an upload. They're in the browser's own file system for the
 // page's origin (OPFS), never in memory: `File` under [bigFolders] is one of
-// these (web/files.dart hands them out), so downloads.dart, transfer.dart,
-// faststart.dart and uploads.dart write and read them as they do installed.
+// these, and `Directory` at one of them lists and deletes them (web/files.dart
+// hands both out), so downloads.dart, transfer.dart, faststart.dart and
+// uploads.dart write, read and tidy them as they do installed.
 //
 // What a page may do to such a file is less than dart:io's, and this is as
 // much of it as the app uses; the rest throws NoSuchMethodError:
@@ -32,6 +33,9 @@ import 'package:web/web.dart' as web;
 const bigFolders = ['/support/episodes/', '/support/offline/downloads/', '/support/downloads/'];
 
 bool isBig(String path) => bigFolders.any(path.startsWith);
+
+/// Whether the folder at [path] is one of [bigFolders].
+bool isBigFolder(String path) => bigFolders.contains('$path/');
 
 /// Under this in the origin's file system, by their paths.
 const _top = 'files';
@@ -123,6 +127,9 @@ final class BigFiles {
 
   File file(String path) => _BigFile(this, path);
 
+  /// The folder of large files that [made], in memory, says is there.
+  Directory folder(Directory made) => _BigFolder(this, made);
+
   Future<web.FileSystemDirectoryHandle> _folder(String path) {
     final root = _root;
     if (root == null) throw FileSystemException('This browser gives the app no room for files', path);
@@ -190,6 +197,22 @@ final class _BigFile implements File {
   @override
   Future<int> length() async => lengthSync();
 
+  Future<web.File> _file() async => _js(path, (await _files._handle(path)).getFile().toDart);
+
+  /// When it was last swapped in.
+  @override
+  Future<DateTime> lastModified() async => DateTime.fromMillisecondsSinceEpoch((await _file()).lastModified);
+
+  @override
+  Future<FileStat> stat() async {
+    try {
+      final file = await _file();
+      return _BigStat(FileSystemEntityType.file, DateTime.fromMillisecondsSinceEpoch(file.lastModified), file.size);
+    } on PathNotFoundException {
+      return _BigStat(FileSystemEntityType.notFound, DateTime.fromMillisecondsSinceEpoch(0), -1);
+    }
+  }
+
   @override
   Future<File> create({bool recursive = false, bool exclusive = false}) async {
     await _files._handle(path, create: true);
@@ -250,6 +273,84 @@ final class _BigFile implements File {
 
   @override
   String toString() => "File: '$path'";
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// What a browser says of a file: its length, and when it last changed.
+final class _BigStat implements FileStat {
+  _BigStat(this.type, this.modified, this.size);
+
+  @override
+  final FileSystemEntityType type;
+  @override
+  final DateTime modified;
+  @override
+  final int size;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// One of [bigFolders]: it has large files in it, and no folders.
+final class _BigFolder implements Directory {
+  _BigFolder(this._files, this._made);
+
+  final BigFiles _files;
+
+  /// The folder in memory, beside the small files: only that it was made.
+  final Directory _made;
+
+  List<File> get _inside => [
+    for (final file in _files._sizes.keys)
+      if (file.startsWith('$path/')) _files.file(file),
+  ];
+
+  @override
+  String get path => _made.path;
+  @override
+  Directory get absolute => this;
+  @override
+  bool get isAbsolute => true;
+  @override
+  Uri get uri => Uri.directory(path, windows: false);
+  @override
+  Directory get parent => Directory(path.substring(0, path.lastIndexOf('/')));
+
+  @override
+  bool existsSync() => _made.existsSync() || _inside.isNotEmpty;
+  @override
+  Future<bool> exists() async => existsSync();
+
+  @override
+  Future<Directory> create({bool recursive = false}) async {
+    await _made.create(recursive: recursive);
+    return this;
+  }
+
+  @override
+  Stream<FileSystemEntity> list({bool recursive = false, bool followLinks = true}) async* {
+    if (!existsSync()) throw PathNotFoundException(path, const OSError('No such directory', 2));
+    // As it was when asked: what's listed may be deleted on the way.
+    for (final file in _inside) {
+      yield file;
+    }
+  }
+
+  @override
+  Future<FileSystemEntity> delete({bool recursive = false}) async {
+    final inside = _inside;
+    if (inside.isNotEmpty && !recursive) throw FileSystemException('Directory not empty', path);
+    for (final file in inside) {
+      await file.delete();
+    }
+    if (inside.isEmpty || await _made.exists()) await _made.delete(recursive: recursive);
+    return this;
+  }
+
+  @override
+  String toString() => "Directory: '$path'";
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);

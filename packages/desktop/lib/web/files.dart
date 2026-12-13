@@ -107,7 +107,7 @@ final class BrowserFiles extends IOOverrides {
   @override
   File createFile(String path) => isBig(path) ? _big.file(path) : _fs.file(path);
   @override
-  Directory createDirectory(String path) => _fs.directory(path);
+  Directory createDirectory(String path) => isBigFolder(path) ? _big.folder(_fs.directory(path)) : _fs.directory(path);
   @override
   Link createLink(String path) => _fs.link(path);
   @override
