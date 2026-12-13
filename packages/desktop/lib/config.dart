@@ -5,9 +5,9 @@ import 'package:flutter/foundation.dart';
 /// the podcasts Listenjar hosts have their feeds (links.dart's addresses).
 /// Besides these the app reaches only podcast hosts, Apple's podcast
 /// directory, YouTube, to count its use [currentAnalytics], and for its own
-/// patches Shorebird (patches.dart; README.md). What goes wrong it tells the
-/// API, from a release (diagnostics.dart): no other tracing or crash
-/// reports.
+/// patches Shorebird (patches.dart; README.md). What goes wrong it tells
+/// [currentErrors], from a release (diagnostics.dart): no other tracing or
+/// crash reports.
 typedef Config = ({Uri api, Uri web, Uri rss});
 
 /// Release and profile builds.
@@ -40,6 +40,17 @@ Config currentConfig() {
     web: web.isEmpty ? config.web : Uri.parse(web),
     rss: rss.isEmpty ? config.rss : Uri.parse(rss),
   );
+}
+
+/// Where the app tells what went wrong in it (diagnostics.dart): Listenjar's
+/// own error tracker, for a release; a build from source reports nothing
+/// (main.dart). Another tracker: `--dart-define=LISTENJAR_ERRORS=http://localhost:8791`. No release is
+/// given this define: Shorebird refuses a patch whose defines differ from its
+/// release's (tool/build.ts).
+Uri? currentErrors() {
+  const given = String.fromEnvironment('LISTENJAR_ERRORS');
+  if (given.isNotEmpty) return Uri.parse(given);
+  return kReleaseMode ? Uri.parse('https://oops.listenjar.com') : null;
 }
 
 /// The duckfunnel (duckfunnel.yaml) that counts the app's use

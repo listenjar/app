@@ -82,7 +82,7 @@ Future<void> main([List<String> arguments = const []]) async {
     unawaited(startPatches());
     // The process's, as the tray is: UI tests, which start the rest, report nothing.
     // A release's alone, as counting is: a build from source reports nothing.
-    Diagnostics(currentConfig().api, http.Client(), allowed: () => s.analytics.available).start();
+    if (currentErrors() case final errors?) Diagnostics(errors, http.Client(), allowed: () => s.analytics.available).start();
     services = s;
     runApp(App(links: links, services: s));
   } catch (error, stack) {

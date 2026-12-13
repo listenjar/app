@@ -156,7 +156,7 @@ moon run app:check     # flutter analyze, then the UI tests
 moon run app:ui-test   # the UI tests alone
 ```
 
-`app:codegen` (public.yaml → `lib/backend`, duckfunnel.yaml → `lib/duckfunnel`, diagnostics.yaml → `lib/diagnostics`, [pricing](pricing) → `lib/pricing`), `app:scripts` (packages/youtubejs →
+`app:codegen` (public.yaml → `lib/backend`, duckfunnel.yaml → `lib/duckfunnel`, [pricing](pricing) → `lib/pricing`), `app:scripts` (packages/youtubejs →
 `packages/youtubei/native/youtubejs.js` → `native/scripts.g.c`) and the platform's `app:engine-*`
 run before each of those, and moon caches them on their inputs. For other platforms run `moon run app:codegen
 app:scripts`, then `flutter run -d windows|linux|ios|<android device>` in `packages/desktop`.
@@ -597,8 +597,11 @@ switch. To try it, give a build a duckfunnel of your own:
 the website's privacy page does. A release also asks Shorebird for its [patches](#patches)
 (`api.shorebird.dev`, `cdn.shorebird.cloud`) as it starts and every hour, sending its version, platform
 and patch and a random ID of the install, and tells it whether a patch it downloaded works. It also reports,
-whatever the listener said of counting, the errors it logs to the API ([diagnostics.yaml](diagnostics.yaml),
+whatever the listener said of counting, the errors it logs to `oops.listenjar.com`, the error tracker
+Listenjar runs itself ([oops](https://github.com/meoyawn/oops);
 [diagnostics.dart](packages/desktop/lib/diagnostics.dart)): their kind, where, and the stack, scrubbed of
-what could name a show or a person, with no install ID; the backend puts them on its traces as
-`app error` spans. Nothing else: no other tracing or crash reports; the log stays on the device. The [README](README.md#privacy) says
+what could name a show or a person, with no install ID. The tracker files them under issues, and reads a
+build's stacks with what its release told it ([tool/oops.ts](tool/oops.ts): the commit, and a web build's
+source maps, which the site doesn't serve). A build from source reports nothing.
+Nothing else: no other tracing or crash reports; the log stays on the device. The [README](README.md#privacy) says
 the same for listeners.
