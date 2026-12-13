@@ -12,7 +12,7 @@ import 'package:youtubei/youtubei.dart' show InnertubeError;
 /// requests too. Nothing is wrong with what was asked for; it works again once
 /// the network is back.
 bool unreachable(Object? error) => switch (error) {
-  SocketException() || HttpException() || TimeoutException() || http.ClientException() => true,
+  SocketException() || TlsException() || HttpException() || TimeoutException() || http.ClientException() => true,
   InnertubeError(:final cause?) => unreachable(cause),
   _ => false,
 };

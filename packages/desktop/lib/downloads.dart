@@ -401,12 +401,19 @@ final class Downloads {
   Future<void> _youtubeSound(PodcastEpisode episode, transfer.Journal journal, CancellationToken token) async {
     final id = episode.youtubeId!;
     final session = await _youtube.session(token);
-    // With its chapters, unless kept already, so the download has them
-    // offline.
-    final (media, reason) = await session.media(id, channel: false, chapters: _library.youtubeChapters(id) == null, token: token);
+    final (media, reason) = await session.media(id, channel: false, token: token);
     if (media == null) throw StateError(reason ?? 'YouTube won’t give this video’s audio');
     _library.fillVideoDetails(episode.id, title: media.title, description: media.description, publishedAt: media.publishedAt);
-    if (media.chapters case final found?) _library.keepYouTubeChapters(id, found);
+    // Chapters are best-effort so a refusal never stops an offline download.
+    if (_library.youtubeChapters(id) == null) {
+      try {
+        if (await session.chapters(id, token) case final found?) _library.keepYouTubeChapters(id, found);
+      } on CancelledException {
+        rethrow;
+      } catch (e) {
+        _log.fine('No chapters for downloaded video $id', e);
+      }
+    }
     _library.setDownload(episode.id, DownloadState.downloading);
     final key = _youtubeKey(episode.id, video: false);
     File part;
@@ -443,7 +450,7 @@ final class Downloads {
     final key = _youtubeKey(episode.id, video: true);
     PictureFormat? format;
     for (var attempt = 0; ; attempt++) {
-      final (playback, reason) = await session.playback(id, token, fresh: attempt > 0);
+      final (playback, reason) = await session.playback(id, token, fresh: attempt > 0, fallback: attempt >= 2);
       if (playback == null) throw StateError(reason ?? 'YouTube won’t give this video');
       final chosen = format = switch (format) {
         null => _pictureFor(playback.pictures),

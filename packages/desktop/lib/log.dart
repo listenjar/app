@@ -352,8 +352,9 @@ Future<T> traced<T>(
   } on CancelledException {
     log.fine('$what cancelled after ${_took(watch)}');
     rethrow;
-  } catch (e, stack) {
-    log.warning('$what failed after ${_took(watch)}', e, stack);
+  } catch (e) {
+    // Owning boundaries log unrecovered failures as warnings (diagnostics.dart).
+    log.info('$what failed after ${_took(watch)}: $e');
     rethrow;
   } finally {
     slow.cancel();

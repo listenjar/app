@@ -81,7 +81,7 @@ final class StreamServer {
     RemoteStream stream,
     CancellationToken token, {
     required Duration from,
-    required Future<RemoteStream> Function() renew,
+    required Future<RemoteStream> Function({required bool fallback}) renew,
   }) async {
     final length = await transfer.mediaLength(_http, stream, token);
     final contentType = stream.format.mime_type.split(';').first;
@@ -206,8 +206,13 @@ final class StreamServer {
             return bytes;
           }).handleError((Object e, StackTrace stack) {
             if (e is! CancelledException) {
+              final repeated = served.failure != null && served.failure.runtimeType == e.runtimeType;
               served.failure = e;
-              _log.warning('Fetching a stream failed', e, stack);
+              if (repeated) {
+                _log.fine('Fetching a stream failed again', e, stack);
+              } else {
+                _log.warning('Fetching a stream failed', e, stack);
+              }
             }
             Error.throwWithStackTrace(e, stack);
           }),
@@ -258,7 +263,7 @@ final class _Stream extends _Served {
 
   final HttpClient _http;
   RemoteStream _stream;
-  final Future<RemoteStream> Function() _renewed;
+  final Future<RemoteStream> Function({required bool fallback}) _renewed;
   @override
   final int length;
   @override
@@ -278,8 +283,10 @@ final class _Stream extends _Served {
   static const _renewEvery = Duration(minutes: 1);
 
   /// Nothing came since the last one. A device that moves from network to
-  /// network needs one at each; a stream that's refused for good, none.
+  /// network needs one at each; a stream that's refused on the primary client
+  /// tries the fallback client once before cooling down.
   bool _refused = false;
+  bool _fellBack = false;
 
   /// How long to wait for libmpv to seek before fetching what follows the
   /// file's first bytes.
@@ -371,6 +378,7 @@ final class _Stream extends _Served {
           at += chunk.length;
           tries.got();
           _refused = false;
+          _fellBack = false;
           cached.add(chunk);
           if (cached.length >= transfer.rangeBytes) {
             _block(chunkStart, at, Future.value(cached.takeBytes()));
@@ -394,15 +402,27 @@ final class _Stream extends _Served {
   }
 
   /// Goes on with the same rendition, looked up afresh, after the media
-  /// server [refused] its stream; not again soon after.
+  /// server [refused] its stream: first from the primary client (a stale link
+  /// or network switch), then once from the fallback client, then cooling down.
   Future<void> _renew(RemoteStream refused) {
     if (!identical(_stream, refused)) return Future.value();
     return _renewing ??= () async {
       final last = _lastRenewed;
-      if (_refused && last != null && DateTime.now().difference(last) < _renewEvery) throw const MediaUnavailable();
-      final stream = await traced(_log, 'renew stream', _renewed);
+      if (_refused && _fellBack && last != null && DateTime.now().difference(last) < _renewEvery) throw const MediaUnavailable();
+      net.closeIdle(_http);
+      final fallback = _refused && !_fellBack;
+      final RemoteStream stream;
+      try {
+        stream = await traced(_log, fallback ? 'renew stream with fallback' : 'renew stream', () => _renewed(fallback: fallback));
+      } on SignInRequired {
+        if (!fallback) rethrow;
+        _lastRenewed = DateTime.now();
+        _fellBack = true;
+        throw const MediaUnavailable();
+      }
       _lastRenewed = DateTime.now();
       _refused = true;
+      if (fallback) _fellBack = true;
       if (stream.identity != refused.identity) throw const MediaUnavailable();
       _stream = stream;
     }().whenComplete(() => _renewing = null);

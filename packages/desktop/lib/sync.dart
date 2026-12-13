@@ -620,7 +620,8 @@ final class SyncEngine {
       return;
     } on RateLimited {
       rethrow;
-    } catch (e) {
+    } catch (e, stack) {
+      _log.warning('Syncing feed ${feed.id} failed', e, stack);
       status
         ..phase = FeedPhase.failed
         ..error = e;
@@ -770,7 +771,8 @@ final class SyncEngine {
           stopped = e;
         } on CancelledException {
           rethrow;
-        } catch (e) {
+        } catch (e, stack) {
+          _log.warning('Syncing video for feed ${feed.id} failed', e, stack);
           status.failed++;
           status.error = e;
         }
@@ -953,9 +955,9 @@ final class SyncEngine {
       return await youtube.chapters(id, token) ?? const [];
     } on CancelledException {
       rethrow;
-    } catch (e) {
-      if (_retryable(e)) rethrow;
-      _log.warning('Uploading $id without chapters', e);
+    } catch (e, stack) {
+      if (unreachable(e)) rethrow;
+      _log.warning('Uploading $id without chapters', e, stack);
       return const [];
     }
   }

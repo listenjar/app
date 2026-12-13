@@ -8,18 +8,15 @@
 // keyboard next/previous skip within the episode by default, like most
 // podcast players. No widgets here.
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io' hide Platform;
 
 import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
 import 'package:cancellation_token/cancellation_token.dart';
 import 'package:flutter/foundation.dart';
-import 'package:http/http.dart' as http;
 
 import 'android_calls.dart' if (dart.library.js_interop) 'android_calls_web.dart';
 import 'chapters.dart';
-import 'config.dart' show currentConfig;
 import 'downloads.dart';
 import 'library.dart';
 import 'links.dart' show youTubeVideoUrl;
@@ -451,7 +448,8 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
       final playing = _sound.playing;
       _resumeAt = _at;
       _library.savePosition(_current!.id, _at, notify: true);
-      _failed(e);
+      // StreamServer already logged its own failure with the fetch stack.
+      _failed(e, logged: !identical(e, said));
       if (playing) _tryLater();
       return;
     }
@@ -667,12 +665,13 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
     final resume = _resumeAt;
     _resumeAt = null;
     try {
+      var fallback = false;
       for (var attempt = 1;; attempt++) {
         try {
           final from = resume ?? _startOf(episode);
           final source =
             (attempt == 1 ? await ahead?.then<Source?>((source) => source, onError: (_) => null) : null) ??
-            await traced<Source>(_log, 'source for “${episode.title}”', () => _find(episode, token, from: from));
+            await traced<Source>(_log, 'source for “${episode.title}”', () => _find(episode, token, from: from, fallback: fallback));
           // Checked right before the sound's player takes it, so only the
           // newest load ever reaches it.
           token.throwIfCancelled();
@@ -686,19 +685,27 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
           _prepared = true;
           unawaited(_findChapters(episode));
           return true;
-        } catch (said) {
+        } catch (said, stack) {
           // A replaced load ends quietly: the sound's player interrupts
           // it when the next one's arrives.
           if (token.isCancelled) return false;
           final e = _cause(said, _source);
+          if (e is MediaUnavailable && !fallback && episode.youtubeId != null) {
+            fallback = true;
+            _log.info('Loading episode ${episode.id} refused by YouTube; trying fallback client', e);
+            continue;
+          }
+          // If the fallback client itself required sign-in after the primary
+          // stream was refused, keep the original media refusal.
+          final reported = fallback && e is SignInRequired ? const MediaUnavailable() : e;
           // The stream server has tried again already.
           final tried = !identical(e, said);
-          if (tried || attempt >= _attempts || !_transient(e)) {
+          if (tried || attempt >= _attempts || !_transient(reported)) {
             _resumeAt = resume;
-            _failed(e);
+            _failed(reported, stack: stack, logged: tried && identical(reported, e));
             return false;
           }
-          _log.info('Loading episode ${episode.id} failed (try $attempt); trying again', e);
+          _log.info('Loading episode ${episode.id} failed (try $attempt); trying again', reported);
           await Future<void>.delayed(_backoff(attempt)).asCancellable(token);
         }
       }
@@ -755,7 +762,7 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
   /// YouTube's stream, looked up now since YouTube's links expire; and its
   /// picture. [token] is the load's, so a replaced load stops fetching the
   /// stream too.
-  Future<Source> _find(PodcastEpisode episode, CancellationToken token, {Duration? from}) async {
+  Future<Source> _find(PodcastEpisode episode, CancellationToken token, {Duration? from, bool fallback = false}) async {
     for (final path in _library.downloadPaths(episode)) {
       if (await _library.stored(path).exists()) continue;
       // On an SD card taken out since the app last looked, it stays.
@@ -766,7 +773,7 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
       } else {
         _library.forgetVideo(episode.downloadId);
       }
-      return _find(_library.episode(episode.id)!, token, from: from);
+      return _find(_library.episode(episode.id)!, token, from: from, fallback: fallback);
     }
     final id = _sourceId(episode);
     if (id == null) throw StateError('This episode has no audio');
@@ -790,7 +797,7 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
         _log.info('“${episode.title}” plays from Listenjar');
         return Source(id, url, pictures: pictures);
       }
-      final playback = await _look(id, token);
+      final playback = await _look(id, token, fallback: fallback);
       if (playback.publishedAt case final at?) {
         _library.fillVideoDetails(episode.id, title: null, description: playback.description, publishedAt: at);
       }
@@ -798,7 +805,7 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
         playback.audio,
         token,
         from: from ?? _startOf(episode),
-        renew: () async => (await _look(id, token, fresh: true)).audio,
+        renew: ({required bool fallback}) async => (await _look(id, token, fresh: true, fallback: fallback)).audio,
       );
       return Source(id, url, pictures: pictures);
     }
@@ -857,10 +864,10 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
   Future<Uri> soundOf(PodcastEpisode episode, CancellationToken token, {Duration? from}) async =>
     (await _find(episode, token, from: from)).sound;
 
-  Future<Playback> _look(String id, CancellationToken token, {bool fresh = false}) async {
+  Future<Playback> _look(String id, CancellationToken token, {bool fresh = false, bool fallback = false}) async {
     final lookup = token.merge(TimeoutCancellationToken(const Duration(seconds: 60)));
     final session = await _youtube.session(lookup);
-    final (playback, reason) = await session.playback(id, lookup, fresh: fresh);
+    final (playback, reason) = await session.playback(id, lookup, fresh: fresh, fallback: fallback);
     if (playback == null) throw StateError(reason ?? 'YouTube won’t play this video');
     return playback;
   }
@@ -885,8 +892,8 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
               await stream(await _look(id, both), p),
               both,
               from: from,
-              renew: () async {
-                final fresh = await _look(id, both, fresh: true);
+              renew: ({required bool fallback}) async {
+                final fresh = await _look(id, both, fresh: true, fallback: fallback);
                 final same = YouTube.samePicture(fresh, p);
                 if (same == null) throw const MediaUnavailable();
                 return stream(fresh, same);
@@ -941,13 +948,13 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
   /// YouTube and kept, once it answers, for good. Its description comes with
   /// them, for an episode that has none yet. Where YouTube turns this device
   /// away, and always in a browser, whose requests leave from Listenjar's
-  /// server, listenjar.com reads them ([_siteChapters]).
+  /// server, listenjar.com reads them ([siteChapters]).
   Future<List<Chapter>> _youtubeChapters(PodcastEpisode episode, String id, CancellationToken token) async {
     final kept = _library.youtubeChapters(id);
     final complete = _library.description(episode.id).isNotEmpty && episode.publishedAt != null && episode.publishedWithin == null;
     if (kept != null && (kIsWeb || complete)) return kept;
     Future<List<Chapter>> fromSite() async {
-      final found = await traced(_log, 'chapters of $id from listenjar.com', () => _siteChapters(id), describe: (c) => '${c.length} chapters');
+      final found = await traced(_log, 'chapters of $id from listenjar.com', () => siteChapters(id, token), describe: (c) => '${c.length} chapters');
       _library.keepYouTubeChapters(id, found);
       return found;
     }
@@ -972,28 +979,16 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
     return kept ?? found.chapters;
   }
 
-  /// What listenjar.com reads of the YouTube video [id]'s chapters, as its
-  /// page shows them (apps/web's chapters.json): YouTube answers it.
-  static Future<List<Chapter>> _siteChapters(String id) async {
-    final response = await http
-      .get(currentConfig().web.resolve('/podcasts/youtube/video/${Uri.encodeComponent(id)}/chapters.json'))
-      .timeout(const Duration(seconds: 15));
-    if (response.statusCode != 200) throw HttpException('listenjar.com answered ${response.statusCode} for the chapters of $id');
-    return switch (jsonDecode(response.body)) {
-      {'chapters': final List<Object?> list} => [
-        for (final c in list)
-          if (c case {'start': final num start, 'title': final String title}) (start: Duration(milliseconds: (start * 1000).round()), title: title),
-      ],
-      _ => throw FormatException('listenjar.com sent no chapters for $id'),
-    };
-  }
-
   /// The episode doesn't play: the next play loads it again.
-  void _failed(Object e) {
+  void _failed(Object e, {StackTrace? stack, bool logged = false}) {
     _error = e;
     _loading = false;
     _prepared = false;
-    _log.warning('Playback failed', e);
+    if (logged) {
+      _log.info('Playback failed: $e');
+    } else {
+      _log.warning('Playback failed', e, stack);
+    }
     unawaited(_sound.pause());
     notifyListeners();
     _broadcast();

@@ -69,7 +69,7 @@ final class YouTubei {
   final ReceivePort _events;
   late final SendPort _commands;
   final _exited = Completer<void>();
-  final _calls = <int, CancellableCompleter<Object?>>{};
+  final _calls = <int, ({CancellableCompleter<Object?> completer, StackTrace stack})>{};
   final _asks = <int, ({int call, CancellationToken token})>{};
   final _hostErrors = <int, ({int call, Object error})>{};
   var _nextCall = 0;
@@ -136,7 +136,7 @@ Future<Object?> callYouTubei(YouTubei yt, String expression, Object? args, {Canc
   token?.throwIfCancelled();
   final id = ++yt._nextCall;
   final completer = CancellableCompleter<Object?>(token, onCancel: () => _cancelCall(yt, id));
-  yt._calls[id] = completer;
+  yt._calls[id] = (completer: completer, stack: StackTrace.current);
   yt._commands.send(_Invoke(id, expression, jsonEncode(args)));
   return completer.future;
 }
@@ -190,8 +190,9 @@ void _onEvent(YouTubei yt, Object? message, CancellableCompleter<void> ready) {
 }
 
 void _complete(YouTubei yt, int id, Map<String, Object?> result) {
-  final completer = yt._calls.remove(id);
-  if (completer == null) return;
+  final call = yt._calls.remove(id);
+  if (call == null) return;
+  final (:completer, :stack) = call;
   final error = (result['error'] as Map?)?.cast<String, Object?>();
   final cause = switch (error?['host_error']) {
     final int key when key > 0 => yt._hostErrors.remove(key)?.error,
@@ -202,13 +203,16 @@ void _complete(YouTubei yt, int id, Map<String, Object?> result) {
     completer.complete(result['value']);
     return;
   }
-  completer.completeError(InnertubeError(
-    error['message'] as String? ?? 'YouTube.js failed',
-    error['info'],
-    name: error['name'] as String? ?? 'Error',
-    stack: error['stack'] as String?,
-    cause: cause,
-  ));
+  completer.completeError(
+    InnertubeError(
+      error['message'] as String? ?? 'YouTube.js failed',
+      error['info'],
+      name: error['name'] as String? ?? 'Error',
+      stack: error['stack'] as String?,
+      cause: cause,
+    ),
+    stack,
+  );
 }
 
 /// Answers what JavaScript asked of the owner: a fetch through the caller's

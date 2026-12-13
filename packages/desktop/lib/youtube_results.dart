@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'backend/api.dart' show SourceKind;
 import 'library.dart' show PodcastEpisode;
 import 'links.dart';
+import 'log.dart';
 import 'marks.dart';
 import 'menu.dart';
 import 'net_image.dart';
@@ -17,6 +18,8 @@ import 'shared_links.dart' show OwnPodcast, ownPodcasts;
 import 'theme.dart' as brand;
 import 'ui.dart';
 import 'youtube.dart';
+
+final _log = Logger('youtube.search');
 
 /// How long typing rests before it's searched.
 const searchDelay = Duration(milliseconds: 350);
@@ -79,8 +82,9 @@ final class YouTubeSearch extends ChangeNotifier {
     } on CancelledException {
       if (asking.isCancelled || _life.isCancelled) return;
       _failed[key] = 'YouTube took too long to answer';
-    } catch (e) {
+    } catch (e, stack) {
       if (asking.isCancelled || _life.isCancelled) return;
+      _log.warning('Search failed', e, stack);
       _failed[key] = e;
     }
     if (_asking != asking) return;

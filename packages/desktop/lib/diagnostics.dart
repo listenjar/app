@@ -18,6 +18,7 @@ import 'dart:async';
 import 'dart:io' show IOException;
 
 import 'package:cancellation_token/cancellation_token.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:http/http.dart' as http;
 import 'package:logging/logging.dart';
 import 'package:oops/oops.dart';
@@ -74,7 +75,7 @@ final class Diagnostics {
     final error = r.error;
     // Its own failures would report themselves.
     if (error == null || r.level < Level.WARNING || r.loggerName == _log.name) return;
-    if (error is CancelledException || passing(error) || _missingYouTube(error)) return;
+    if (error is CancelledException || passing(error) || _missingYouTube(error) || _external(error)) return;
     final kind = kindOf(error);
     _oops
       ..version = _version
@@ -117,12 +118,27 @@ final _system = switch (Platform.operatingSystem) {
 StackTrace _loggedFrom(StackTrace here) {
   final lines = here.toString().trimRight().split('\n');
   final from = lines.take(_loggingFrames).toList().lastIndexWhere(_logging.hasMatch);
-  return StackTrace.fromString(lines.skip(from + 1).join('\n'));
+  if (from >= 0) return StackTrace.fromString(lines.skip(from + 1).join('\n'));
+  // Minified dart2js stacks don't match [_logging]; drop StackTrace.current
+  // and Diagnostics._logged so oops walks past dart:async / package:logging
+  // library frames to the real caller after resolving the source map.
+  final start = lines.isNotEmpty && !lines.first.contains('@') && !lines.first.trimLeft().startsWith('at ') ? 1 : 0;
+  return StackTrace.fromString(lines.skip(start + 2).join('\n'));
 }
 
 /// More than the logging's own frames ever are.
 const _loggingFrames = 16;
 final _logging = RegExp(r'package:logging/|\bLogger\.(log|warning|severe|shout)\b|diagnostics\.dart|Diagnostics\._logged');
+
+/// External refusals and expected user/publisher boundaries that say nothing
+/// of a bug in the app. On web, YouTube bot-checks and rate limits still
+/// report so we see when Listenjar's own tunnel/WARP address is flagged.
+bool _external(Object error) => switch (error) {
+  SignInRequired(:final botCheck) => !kIsWeb || !botCheck,
+  RateLimited() || CaptionsRefused() => !kIsWeb,
+  PlanLimit() || SignInRefused() || FeedStatus() || NotAFeed() => true,
+  _ => false,
+};
 
 /// YouTube saying a channel or playlist doesn't exist: gone from YouTube, not
 /// a fault of the app.

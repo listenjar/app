@@ -18,6 +18,7 @@ import 'directory.dart';
 import 'free_plan.dart' show startEpisode;
 import 'library.dart' show PodcastEpisode;
 import 'links.dart';
+import 'log.dart';
 import 'marks.dart';
 import 'menu.dart';
 import 'settings_page.dart' show SettingsPane;
@@ -31,6 +32,8 @@ import 'theme.dart' as brand;
 import 'ui.dart';
 import 'youtube.dart';
 import 'youtube_results.dart';
+
+final _log = Logger('search');
 
 enum _Mode { podcasts, youtube }
 
@@ -129,7 +132,8 @@ final class _SearchPageState extends State<SearchPage> {
     try {
       final charts = await Services.of(context).directory.charts(_life);
       if (mounted) setState(() => _charts = charts);
-    } catch (e) {
+    } catch (e, stack) {
+      if (e is! CancelledException) _log.warning('Loading charts failed', e, stack);
       if (mounted) setState(() => _chartsError = e);
     }
   }
@@ -191,8 +195,11 @@ final class _SearchPageState extends State<SearchPage> {
       }
     } on CancelledException {
       if (!token.isCancelled) _failed[asked] = 'It took too long.';
-    } catch (e) {
-      if (!token.isCancelled) _failed[asked] = e;
+    } catch (e, stack) {
+      if (!token.isCancelled) {
+        _log.warning('Directory search failed', e, stack);
+        _failed[asked] = e;
+      }
     }
     if (_searching == token && mounted) setState(() => _searching = null);
   }

@@ -7,11 +7,13 @@
 // client fallbacks, the same request budget, but audio only, since a
 // Listenjar feed is a podcast.
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:cancellation_token/cancellation_token.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:youtubei/misc.dart' as Misc; // ignore: library_prefixes
 import 'package:youtubei/youtubei.dart';
@@ -19,10 +21,12 @@ import 'package:youtubei/yt.dart' as YT; // ignore: library_prefixes
 import 'package:youtubei/yt_nodes.dart' as YTNodes; // ignore: library_prefixes
 
 import 'chapters.dart';
+import 'config.dart' show currentConfig;
 import 'human_check.dart';
 import 'links.dart' show ChannelTab, tabOfList;
 import 'log.dart';
-import 'net.dart' show closeIdle, silence;
+import 'net.dart' show closeIdle, silence, unreachable;
+import 'transfer.dart' show TransferStatusException;
 import 'youtubejs_updates.dart';
 
 final _log = Logger('youtube');
@@ -309,7 +313,6 @@ final class Media {
     required this.durationSeconds,
     required this.contentType,
     required this.audio,
-    required this.chapters,
     required this._playback,
     required this._client,
     required this._fallback,
@@ -324,9 +327,6 @@ final class Media {
   /// `audio/mp4` (AAC, preferred) or `audio/webm` (Opus).
   final String contentType;
   MediaStream audio;
-
-  /// The video's chapters, when [YouTube.media] was asked for them.
-  final List<Chapter>? chapters;
   YT.VideoInfo _playback;
   InnerTubeClient _client;
   final List<InnerTubeClient> _fallback;
@@ -421,10 +421,17 @@ final class MediaUnavailable extends YouTubeRefusal {
   String toString() => YouTubeRefusal._mediaUnavailable;
 }
 
+final _botCheck = RegExp(r'\bbot\b', caseSensitive: false);
+
 /// The video needs a signed-in YouTube account.
 final class SignInRequired extends YouTubeRefusal {
   const SignInRequired(this.reason);
   final String reason;
+
+  /// Whether YouTube asked to confirm the session isn't a bot (as opposed to
+  /// a video that requires a signed-in account, such as age-restricted).
+  bool get botCheck => _botCheck.hasMatch(reason);
+
   @override
   String toString() => '${YouTubeRefusal._signInRequired}: $reason';
 }
@@ -1151,10 +1158,8 @@ final class YouTube {
 
   /// The video's metadata and audio stream, or the reason it can't be had
   /// (private, removed, live). Throws [RateLimited] once YouTube throttles.
-  /// With [chapters], the metadata comes with the video's next response, in
-  /// parallel, for its [Media.chapters].
-  Future<(Media?, String?)> media(String id, {required bool channel, bool chapters = false, required CancellationToken token}) async {
-    final (info, reason) = await _playerInfo(id, InnerTubeClient.WEB, token, next: chapters);
+  Future<(Media?, String?)> media(String id, {required bool channel, required CancellationToken token}) async {
+    final (info, reason) = await _playerInfo(id, InnerTubeClient.WEB, token);
     if (reason != null) return (null, reason);
     final metadata = info!;
     if (_liveOf(metadata) != null) return (null, _liveReason);
@@ -1181,7 +1186,6 @@ final class YouTube {
         durationSeconds: _seconds(metadata.basic_info.duration),
         contentType: contentType,
         audio: await _stream(audio, playback.cpn, client, token),
-        chapters: chapters ? _chapters(metadata) : null,
         playback: playback,
         client: client,
         fallback: [if (client == InnerTubeClient.VISIONOS) InnerTubeClient.TV],
@@ -1194,12 +1198,14 @@ final class YouTube {
   /// had, as [media] gives it. One player response when all is well: what
   /// the website says of the video ([details]) can wait until it plays. None
   /// for a video played within [_playbackFor], unless its stream has to be
-  /// [fresh], as the media server refused that one.
-  Future<(Playback?, String?)> playback(String id, CancellationToken token, {bool fresh = false}) async {
+  /// [fresh], as the media server refused that one, or [fallback] asks for
+  /// the alternative client directly after the primary client's media was
+  /// refused.
+  Future<(Playback?, String?)> playback(String id, CancellationToken token, {bool fresh = false, bool fallback = false}) async {
     _playbacks.removeWhere((_, kept) => DateTime.now().difference(kept.at) > _playbackFor);
-    if (fresh) _playbacks.remove(id);
+    if (fresh || fallback) _playbacks.remove(id);
     if (_playbacks[id] case final kept?) return (kept.playback, null);
-    final (playback, reason) = await _findPlayback(id, token);
+    final (playback, reason) = await _findPlayback(id, token, fallback: fallback);
     // Without a length, the first request is one nothing renews.
     if (playback?.audio.format.content_length != null) _playbacks[id] = (at: DateTime.now(), playback: playback!);
     return (playback, reason);
@@ -1210,8 +1216,8 @@ final class YouTube {
   /// YouTube's links last six hours, and from one address.
   static const _playbackFor = Duration(hours: 1);
 
-  Future<(Playback?, String?)> _findPlayback(String id, CancellationToken token) async {
-    var client = _playbackClient;
+  Future<(Playback?, String?)> _findPlayback(String id, CancellationToken token, {bool fallback = false}) async {
+    var client = fallback ? (_unplayableAlternative[_playbackClient] ?? _playbackClient) : _playbackClient;
     var (info, reason) = await _playerInfo(id, client, token);
     if (reason == _liveReason || _liveOf(info) != null) return (null, _liveReason);
     if (reason != null) {
@@ -1334,10 +1340,32 @@ final class YouTube {
     return got.text;
   }, describe: (t) => '${t.length} characters');
 
-  /// The video's chapters, for one that streams from elsewhere (a
-  /// Listenjar Cloud episode) or played from its download; empty when it
-  /// has none, null when YouTube won't say (the video is unavailable).
-  Future<List<Chapter>?> chapters(String id, CancellationToken token) async => (await details(id, token))?.chapters;
+  /// The video's chapters, for Cloud uploads or offline downloads: from
+  /// listenjar.com in a browser (whose requests to YouTube leave from
+  /// Listenjar's server and are turned away), else from YouTube with
+  /// listenjar.com as fallback when YouTube refuses. Empty when it has none,
+  /// null when YouTube says the video is unavailable.
+  Future<List<Chapter>?> chapters(String id, CancellationToken token) async {
+    Future<List<Chapter>> fromSite() =>
+      traced(_log, 'chapters of $id from listenjar.com', () => siteChapters(id, token), describe: (c) => '${c.length} chapters');
+    if (kIsWeb) return fromSite();
+    try {
+      return (await details(id, token))?.chapters;
+    } on CancelledException {
+      rethrow;
+    } catch (e, stack) {
+      if (unreachable(e)) rethrow;
+      _log.fine('Chapters for $id: YouTube said nothing', e);
+      try {
+        return await fromSite();
+      } on CancelledException {
+        rethrow;
+      } catch (fallbackError) {
+        _log.fine('Chapters for $id from listenjar.com also failed', fallbackError);
+        Error.throwWithStackTrace(e, stack);
+      }
+    }
+  }
 
   /// The chapters on the player bar: the creator's, from the description,
   /// else the ones YouTube made.
@@ -1373,7 +1401,7 @@ final class YouTube {
       return await _playerInfoOnce(id, client, token, next: next, anyway: anyway);
     } on SignInRequired catch (e) {
       // One for the signed in says nothing of the session.
-      if (!_botCheck.hasMatch(e.reason)) rethrow;
+      if (!e.botCheck) rethrow;
       final bool renewed;
       try {
         renewed = await _renew(token);
@@ -1432,8 +1460,6 @@ final class YouTube {
     return (info, null);
   }
 
-  static final _botCheck = RegExp(r'\bbot\b', caseSensitive: false);
-
   /// A skip reason, except a rate limit, which says nothing about the video
   /// and stops the whole session.
   String _unavailable(YT.IPlayabilityStatus status) {
@@ -1469,6 +1495,32 @@ final class YouTube {
       ?url.queryParameters['xtags'],
     ].join(':');
     return (url: url, userAgent: agent, identity: identity);
+  }
+}
+
+/// What listenjar.com reads of the YouTube video [id]'s chapters, as its
+/// page shows them (apps/web's chapters.json): YouTube answers it on the edge.
+Future<List<Chapter>> siteChapters(String id, CancellationToken token) async {
+  token.throwIfCancelled();
+  final client = http.Client();
+  final cancel = CancellableCompleter<void>(token, onCancel: client.close);
+  cancel.future.ignore();
+  try {
+    final response = await client
+      .get(currentConfig().web.resolve('/podcasts/youtube/video/${Uri.encodeComponent(id)}/chapters.json'))
+      .timeout(const Duration(seconds: 15))
+      .asCancellable(token);
+    if (response.statusCode != 200) throw TransferStatusException('listenjar.com chapters for $id', response.statusCode);
+    return switch (jsonDecode(response.body)) {
+      {'chapters': final List<Object?> list} => [
+        for (final c in list)
+          if (c case {'start': final num start, 'title': final String title}) (start: Duration(milliseconds: (start * 1000).round()), title: title),
+      ],
+      _ => throw FormatException('listenjar.com sent no chapters for $id'),
+    };
+  } finally {
+    if (!cancel.isCompleted) cancel.complete();
+    client.close();
   }
 }
 

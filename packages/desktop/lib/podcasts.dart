@@ -337,9 +337,10 @@ final class Podcasts extends ChangeNotifier {
       if (!_life.isCancelled) {
         library.refreshFailed(podcast.id, podcast.kind == PodcastKind.rss ? 'The RSS feed took too long to answer' : 'YouTube took too long to answer');
       }
-    } catch (e) {
+    } catch (e, stack) {
       // Unreachable says nothing about the show itself: it tries again on
       // its own, and the network may be what's gone.
+      _log.warning('Refreshing show ${podcast.id} failed', e, stack);
       final youtube = answered || podcast.kind == PodcastKind.youtubeFeed;
       library.refreshFailed(podcast.id, unreachable(e) ? (youtube ? 'YouTube didn’t answer' : 'its server didn’t answer') : e);
       _reached(podcast.id, answered || !unreachable(e));

@@ -266,9 +266,9 @@ final class Transcripts extends ChangeNotifier {
         final t = await fetch(episode, chosen, work);
         if (work.isCancelled || _chosen?.key != chosen.key) return;
         _transcript = t;
-      } catch (e) {
+      } catch (e, stack) {
         if (work.isCancelled || _chosen?.key != chosen.key) return;
-        _log.info('Transcript ${chosen.key} of episode ${episode.id} failed', e);
+        _log.warning('Transcript ${chosen.key} of episode ${episode.id} failed', e, stack);
         _aligningToken?.cancel();
         _aligning = false;
         _stretches = null;

@@ -37,7 +37,7 @@ final class TransferStatusException implements Exception {
 /// the next try may not meet: some networks reset connections now and then,
 /// in the TLS handshake mostly.
 bool passing(Object e) => switch (e) {
-  SocketException() || TlsException() || HttpException() || TimeoutException() => true,
+  _ when net.unreachable(e) => true,
   TransferStatusException(:final statusCode) => statusCode >= 500,
   InnertubeError(:final cause?) => passing(cause),
   _ => false,
