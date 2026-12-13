@@ -24,7 +24,6 @@ import 'ui.dart';
 import 'wakelock.dart' if (dart.library.js_interop) 'wakelock_web.dart';
 import 'watch.dart';
 import 'human_check.dart';
-import 'youtube.dart' show wantsApp;
 
 /// Video or Audio, for the show of the episode playing: each an icon and a
 /// label, or the icon alone where the bar it's in has no room for labels.
@@ -348,27 +347,47 @@ final class WatchNotice extends StatelessWidget {
           );
         }
         final text = Theme.of(context).textTheme;
+        final action = notAPerson(s.watch.failure)
+          ? signInInstead(context, onInk: true)
+          : s.watch.failureWantsApp
+            ? getTheApp(context)
+            : null;
         return Align(
           alignment: Alignment.bottomCenter,
           child: Padding(
             padding: EdgeInsets.all(compact ? 10 : 24),
-            child: DecoratedBox(
-              decoration: BoxDecoration(color: brand.glassDark, borderRadius: BorderRadius.circular(14)),
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(14, 8, 8, 8),
-                child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  Flexible(child: Text(problem, style: text.bodySmall!.copyWith(color: brand.snow))),
-                  const SizedBox(width: 8),
-                  TextButton(
-                    onPressed: s.watch.retry,
-                    style: TextButton.styleFrom(foregroundColor: brand.accentLight),
-                    child: const Text('Try again'),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 520),
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: brand.glassDark,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: brand.inkLine),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
+                  child: Wrap(
+                    spacing: 10,
+                    runSpacing: 10,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    alignment: WrapAlignment.center,
+                    children: [
+                      Text(problem, style: text.bodySmall!.copyWith(color: brand.snow)),
+                      Row(mainAxisSize: MainAxisSize.min, children: [
+                        TextButton(
+                          onPressed: s.watch.retry,
+                          style: TextButton.styleFrom(
+                            foregroundColor: brand.accentLight,
+                            minimumSize: const Size(0, 44),
+                            visualDensity: VisualDensity.standard,
+                          ),
+                          child: const Text('Try again'),
+                        ),
+                        if (action != null) ...[const SizedBox(width: 6), action],
+                      ]),
+                    ],
                   ),
-                  if (notAPerson(s.watch.failure))
-                    signInInstead(context, onInk: true)
-                  else if (wantsApp(s.watch.failure))
-                    getTheApp(context, onInk: true),
-                ]),
+                ),
               ),
             ),
           ),

@@ -204,8 +204,10 @@ final class Playlist {
   /// `new YT.Playlist(actions, data, already_parsed)`: a playlist from a
   /// browse response, such as one [Actions.execute] got with parameters of
   /// its own.
-  static Future<Playlist> create(Actions actions, ApiResponse data, {bool already_parsed = false, CancellationToken? token}) async =>
-    Playlist._(actions.yt, map(await callYouTubei(actions.yt, '__bridge.newPlaylist', {'data': data.handle, 'already_parsed': already_parsed}, token: token)));
+  static Future<Playlist> create(Actions actions, ApiResponse data, {bool already_parsed = false, CancellationToken? token}) async {
+    if (!identical(actions.yt, data.yt)) throw StateError('ApiResponse belongs to another YouTube runtime');
+    return Playlist._(actions.yt, map(await callYouTubei(actions.yt, '__bridge.newPlaylist', {'data': data.handle, 'already_parsed': already_parsed}, token: token)));
+  }
 
   final YouTubei _yt;
   final int _handle;

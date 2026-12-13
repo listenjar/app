@@ -496,6 +496,25 @@ final class YouTube {
         ],
         if (videos == null) 'status': HttpStatus.internalServerError,
       });
+
+  /// Holds or releases mock YouTube responses for [context] (`<playlist>:<page>`,
+  /// `<videoId>`, `<channelId>`, `<channelId>:<tab>`).
+  Future<void> gate(String context, {required bool enabled}) =>
+      _control(env.Address.youtube.url.resolve('/__mock__/gate'), {'context': context, 'enabled': enabled});
+
+  /// Requests the mock has recorded for [context] so far.
+  Future<List<Map<String, Object?>>> requests(String context) async {
+    final client = HttpClient();
+    try {
+      final url = env.Address.youtube.url.resolve('/__mock__/requests').replace(queryParameters: {'context': context});
+      final response = await (await client.getUrl(url)).close();
+      final said = await utf8.decodeStream(response);
+      if (response.statusCode != HttpStatus.ok) throw StateError('$url ${response.statusCode}: $said');
+      return ((jsonDecode(said) as Map)['requests'] as List? ?? const []).cast<Map<String, Object?>>();
+    } finally {
+      client.close(force: true);
+    }
+  }
 }
 
 Future<void> _control(Uri url, Object? body) async {

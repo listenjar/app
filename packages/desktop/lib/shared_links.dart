@@ -288,7 +288,9 @@ Future<void> _openChannel(BuildContext context, String? id, Future<YouTubeLink> 
     navigation.openYouTube(link);
   } catch (e, stack) {
     _log.warning('Couldn’t open a channel', e, stack);
-    if (here.mounted) tell(here, e is CancelledException ? 'YouTube took too long to answer' : 'Couldn’t open the channel: $e');
+    if (here.mounted) {
+      tell(here, e is CancelledException ? 'YouTube took too long to answer' : 'Couldn’t open the channel: $e', error: e, youtube: true);
+    }
   }
 }
 
@@ -430,7 +432,7 @@ Future<void> followYouTube(
     if (!onPage) navigation.openShow(show.id);
     if (inCloud) await s.feeds.add(show.feedUrl, token);
     if (context.mounted) tell(context, inCloud ? 'Following “${show.title}”, in your Cloud. Tap Cloud for its RSS feed link.' : 'Following “${show.title}”.');
-  });
+  }, youtube: true);
 }
 
 /// Follows [show], looked at so far: any podcast, or with a plan a YouTube
@@ -602,18 +604,18 @@ Future<OwnPodcast?> addVideoToOwnPodcast(BuildContext context, String url, OwnPo
       tell(context, episode == null ? 'It’s already in “${target.title}”.' : 'Added to “${target.title}”.');
     }
     added = true;
-  });
+  }, youtube: true);
   return added ? target : null;
 }
 
-Future<void> _guard(BuildContext context, Future<void> Function() action) async {
+Future<void> _guard(BuildContext context, Future<void> Function() action, {bool youtube = false}) async {
   try {
     await action();
   } on PlanLimit {
     if (context.mounted) await showPlans(context, title: 'Your storage is full', cloud: true);
   } catch (e, stack) {
     _log.warning('Couldn’t add a shared link', e, stack);
-    if (context.mounted) tell(context, 'Couldn’t add that: $e', e);
+    if (context.mounted) tell(context, 'Couldn’t add that: $e', error: e, youtube: youtube);
   }
 }
 

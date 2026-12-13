@@ -656,7 +656,7 @@ Duration? episodePosition(Services s, PodcastEpisode e) {
 }
 
 
-/// Subtle, dismissible banner shown only in the browser app (`app.listenjar.com`)
+/// Dismissible banner shown only in the browser app (`app.listenjar.com`)
 /// to nudge shared-link visitors toward the native app for background play and
 /// offline downloads.
 final class WebAppInstallNudge extends StatefulWidget {
@@ -672,35 +672,48 @@ final class _WebAppInstallNudgeState extends State<WebAppInstallNudge> {
   Widget build(BuildContext context) {
     if (!kIsWeb || WebAppInstallNudge._dismissed) return const SizedBox.shrink();
     final text = Theme.of(context).textTheme;
-    return Container(
-      margin: const EdgeInsets.only(bottom: 16),
-      padding: const EdgeInsets.fromLTRB(14, 8, 6, 8),
-      decoration: BoxDecoration(color: brand.inkTile, borderRadius: BorderRadius.circular(12)),
-      child: Row(children: [
-        const GlyphIcon(Glyphs.download, size: 17, color: brand.accentLight),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Text(
-            'Get the Listenjar app for screen-off playback and offline downloads.',
-            style: text.bodySmall!.copyWith(color: brand.snow),
-          ),
-        ),
-        const SizedBox(width: 8),
-        TextButton(
-          style: brand.button(brand.Tone.quietOnInk, brand.ButtonSize.sm),
-          onPressed: () => unawaited(launchUrl(
-            Uri.parse('${currentConfig().web.origin}/download'),
-            mode: LaunchMode.externalApplication,
-          )),
-          child: const Text('Get the app'),
-        ),
-        IconButton(
-          tooltip: 'Dismiss',
-          onPressed: () => setState(() => WebAppInstallNudge._dismissed = true),
-          icon: const GlyphIcon(Glyphs.close, size: 16, color: brand.snowSoft),
-        ),
-      ]),
+    final dismiss = IconButton(
+      tooltip: 'Dismiss',
+      constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+      onPressed: () => setState(() => WebAppInstallNudge._dismissed = true),
+      icon: const GlyphIcon(Glyphs.close, size: 16, color: brand.snowSoft),
     );
+    final message = Text(
+      'Get the Listenjar app for screen-off playback and offline downloads.',
+      style: text.bodySmall!.copyWith(color: brand.snow),
+    );
+    return LayoutBuilder(builder: (context, box) {
+      final narrow = box.maxWidth < 520;
+      return Container(
+        margin: const EdgeInsets.only(bottom: 16),
+        padding: EdgeInsets.fromLTRB(16, narrow ? 12 : 10, 6, narrow ? 12 : 10),
+        decoration: BoxDecoration(
+          color: brand.inkFloat,
+          borderRadius: BorderRadius.circular(brand.radiusTile),
+          border: Border.all(color: brand.inkLine),
+        ),
+        child: narrow
+          ? Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+              Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+                logoTile(size: 26),
+                const SizedBox(width: 10),
+                Expanded(child: message),
+                dismiss,
+              ]),
+              const SizedBox(height: 10),
+              getTheApp(context),
+            ])
+          : Row(children: [
+              logoTile(size: 28),
+              const SizedBox(width: 12),
+              Expanded(child: message),
+              const SizedBox(width: 12),
+              getTheApp(context),
+              const SizedBox(width: 2),
+              dismiss,
+            ]),
+      );
+    });
   }
 }
 
@@ -1018,33 +1031,64 @@ final class EmptyState extends StatelessWidget {
 /// A quiet notice of something that went wrong, with what it said; in the
 /// colors of the surface it lands on, paper or ink. One the installed app
 /// wouldn't have ([wantsApp]), or Cloudflare not taking the browser for a
-/// person ([notAPerson]), says so instead, with the way past it.
-Widget problem(BuildContext context, String message, [Object? error]) => Tooltip(
+/// person ([notAPerson]), says so instead, with the way past it. When [retry]
+/// is given, Try again sits inside the banner alongside any recovery button so
+/// narrow layouts stack cleanly instead of squeezing the card.
+Widget problem(BuildContext context, String message, {Object? error, bool youtube = false, VoidCallback? retry}) => Tooltip(
   message: error == null ? '' : '$error',
   child: Builder(builder: (context) {
     final p = brand.Surface.of(context);
     final (said, way) = switch (error) {
       final e when notAPerson(e) => (notConfirmed, signInInstead(context, onInk: p.onInk)),
-      final e when wantsApp(e) => (refusedInBrowser, getTheApp(context, onInk: p.onInk)),
+      final e when wantsApp(e, youtube: youtube) => (browserYouTubeNote(e), getTheApp(context)),
       _ => (message, null),
     };
-    return Container(
-      padding: EdgeInsets.fromLTRB(14, way != null ? 6 : 10, way != null ? 6 : 14, way != null ? 6 : 10),
-      decoration: BoxDecoration(color: p.danger.withValues(alpha: p.onInk ? 0.12 : 0.08), borderRadius: BorderRadius.circular(12)),
-      child: Row(children: [
-        GlyphIcon(Glyphs.alert, size: 18, color: p.danger),
-        const SizedBox(width: 10),
-        Expanded(child: Text(said, style: Theme.of(context).textTheme.bodySmall!.copyWith(color: p.fg))),
-        if (way != null) ...[const SizedBox(width: 10), way],
-      ]),
-    );
+    final actions = <Widget>[
+      ?way,
+      if (retry != null)
+        TextButton(
+          style: brand.button(p.onInk ? brand.Tone.quietOnInk : brand.Tone.quiet, brand.ButtonSize.md),
+          onPressed: retry,
+          child: const Text('Try again'),
+        ),
+    ];
+    return LayoutBuilder(builder: (context, box) {
+      final stack = actions.isNotEmpty && box.maxWidth < (actions.length > 1 ? 560 : 460);
+      return Container(
+        padding: EdgeInsets.fromLTRB(14, 10, actions.isNotEmpty && !stack ? 10 : 14, 10),
+        decoration: BoxDecoration(
+          color: p.danger.withValues(alpha: p.onInk ? 0.14 : 0.08),
+          borderRadius: BorderRadius.circular(14),
+          border: p.onInk ? Border.all(color: p.danger.withValues(alpha: 0.22)) : null,
+        ),
+        child: stack
+          ? Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+              Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Padding(padding: const EdgeInsets.only(top: 1), child: GlyphIcon(Glyphs.alert, size: 18, color: p.danger)),
+                const SizedBox(width: 10),
+                Expanded(child: Text(said, style: Theme.of(context).textTheme.bodySmall!.copyWith(color: p.fg))),
+              ]),
+              const SizedBox(height: 12),
+              Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: actions),
+            ])
+          : Row(children: [
+              GlyphIcon(Glyphs.alert, size: 18, color: p.danger),
+              const SizedBox(width: 10),
+              Expanded(child: Text(said, style: Theme.of(context).textTheme.bodySmall!.copyWith(color: p.fg))),
+              if (actions.isNotEmpty) ...[
+                const SizedBox(width: 12),
+                for (var i = 0; i < actions.length; i++) ...[if (i > 0) const SizedBox(width: 8), actions[i]],
+              ],
+            ]),
+      );
+    });
   }),
 );
 
 /// Settings' account page, which signs in: a session needs no word from
 /// Cloudflare that a person is here, so it's the way past [notAPerson].
 Widget signInInstead(BuildContext context, {bool onInk = false}) => TextButton(
-  style: brand.button(onInk ? brand.Tone.quietOnInk : brand.Tone.accent, brand.ButtonSize.sm),
+  style: brand.button(onInk ? brand.Tone.quietOnInk : brand.Tone.accent, brand.ButtonSize.md),
   onPressed: _toSignIn(context),
   child: const Text('Sign in'),
 );
@@ -1064,12 +1108,67 @@ VoidCallback _toSignIn(BuildContext context) {
 void openDownload() => unawaited(launchUrl(currentConfig().web.resolve('/download'), mode: LaunchMode.externalApplication));
 
 /// Where the installed app is: what the web app offers beside an error that
-/// [wantsApp].
-Widget getTheApp(BuildContext context, {bool onInk = false}) => TextButton(
-  style: brand.button(onInk ? brand.Tone.quietOnInk : brand.Tone.accent, brand.ButtonSize.sm),
-  onPressed: openDownload,
-  child: const Text('Get the app'),
+/// [wantsApp], and in [WebAppInstallNudge]. Solid periwinkle with the
+/// download glyph and accent shadow, 44pt tall so it reads clearly on both
+/// ink and paper.
+Widget getTheApp(BuildContext context, {String label = 'Get the app'}) => brand.accentShadow(
+  enabled: true,
+  child: TextButton(
+    style: brand.button(brand.Tone.accent, brand.ButtonSize.md),
+    onPressed: openDownload,
+    child: Row(mainAxisSize: MainAxisSize.min, children: [
+      const GlyphIcon(Glyphs.download, size: 17, color: brand.white),
+      const SizedBox(width: 8),
+      Text(label),
+    ]),
+  ),
 );
+
+/// Soft raised card on ink explaining a browser YouTube failure and offering
+/// the installed app as the primary 44pt periwinkle action.
+Widget browserAppCard(BuildContext context, Object? error) {
+  final text = Theme.of(context).textTheme;
+  final (:headline, :detail) = browserYouTubeCopy(error);
+  return Center(
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 460),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 18),
+        decoration: BoxDecoration(
+          color: brand.inkFloat,
+          borderRadius: BorderRadius.circular(brand.radiusTile),
+          border: Border.all(color: brand.inkLine),
+        ),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Text.rich(
+            textAlign: TextAlign.center,
+            TextSpan(
+              style: text.bodySmall!.copyWith(color: brand.snow, fontWeight: FontWeight.w600),
+              children: [
+                const WidgetSpan(
+                  alignment: PlaceholderAlignment.middle,
+                  child: Padding(
+                    padding: EdgeInsets.only(right: 6),
+                    child: GlyphIcon(Glyphs.alert, size: 16, color: brand.dangerOnInk),
+                  ),
+                ),
+                TextSpan(text: headline),
+              ],
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            detail,
+            textAlign: TextAlign.center,
+            style: text.bodySmall!.copyWith(color: brand.snowSoft),
+          ),
+          const SizedBox(height: 14),
+          getTheApp(context, label: 'Get the Listenjar app'),
+        ]),
+      ),
+    ),
+  );
+}
 
 /// The network is gone: said once, calmly, with what still works.
 final class OfflineLine extends StatelessWidget {
@@ -1135,15 +1234,22 @@ final class _EveryMinuteState extends State<EveryMinute> {
 /// Says what happened, at the bottom of the window; what went wrong, when
 /// given an [error] the installed app wouldn't have ([wantsApp]) or one of
 /// Cloudflare's ([notAPerson]), as [problem] does.
-void tell(BuildContext context, String message, [Object? error]) {
+void tell(BuildContext context, String message, {Object? error, bool youtube = false}) {
   final (said, action) = switch (error) {
     final e when notAPerson(e) => (notConfirmed, SnackBarAction(label: 'Sign in', onPressed: _toSignIn(context))),
-    final e when wantsApp(e) => (refusedInBrowser, SnackBarAction(label: 'Get the app', onPressed: openDownload)),
+    final e when wantsApp(e, youtube: youtube) => (
+      browserYouTubeNote(e),
+      SnackBarAction(label: 'Get the app', textColor: brand.accentLight, onPressed: openDownload),
+    ),
     _ => (message, null),
   };
   ScaffoldMessenger.maybeOf(context)
     ?..hideCurrentSnackBar()
-    ..showSnackBar(SnackBar(content: Text(said), action: action));
+    ..showSnackBar(SnackBar(
+      content: Text(said),
+      action: action,
+      duration: action != null ? const Duration(seconds: 8) : const Duration(seconds: 4),
+    ));
 }
 
 // The episode sheet.

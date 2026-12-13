@@ -32,6 +32,12 @@ final class SilentPicture extends ChangeNotifier implements Picture {
   double? get fetching => null;
   @override
   int get dropped => 0;
+  @override
+  int get frames => 0;
+  @override
+  Object? get failure => null;
+  @override
+  Map<String, Object?>? get diagnostics => null;
 
   bool _gone = false;
 

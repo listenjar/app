@@ -206,7 +206,7 @@ final class _SearchPageState extends State<SearchPage> {
 
   // Acting on results.
 
-  Future<void> _run(String key, Future<void> Function() action, String failed) async {
+  Future<void> _run(String key, Future<void> Function() action, String failed, {bool youtube = false}) async {
     if (!_busy.add(key)) return;
     setState(() {});
     try {
@@ -220,7 +220,7 @@ final class _SearchPageState extends State<SearchPage> {
         );
       }
     } catch (e) {
-      if (mounted) tell(context, '$failed: $e');
+      if (mounted) tell(context, '$failed: $e', error: e, youtube: youtube);
     } finally {
       _busy.remove(key);
       if (mounted) setState(() {});
@@ -278,14 +278,14 @@ final class _SearchPageState extends State<SearchPage> {
     } else {
       await s.player.playEpisode(episode);
     }
-  }, 'Couldn’t play that video');
+  }, 'Couldn’t play that video', youtube: true);
 
   /// Playlists and channels take a plan; they stream here at once, and
   /// [inCloud] they upload too.
   Future<void> _follow(String url, String title, {SearchResult? found, bool inCloud = false}) async {
     final link = parseYouTubeLink(url);
     if (link == null) return;
-    await _run(url, () => followYouTube(context, link, '“$title”', found: found, inCloud: inCloud), 'Couldn’t follow that');
+    await _run(url, () => followYouTube(context, link, '“$title”', found: found, inCloud: inCloud), 'Couldn’t follow that', youtube: true);
   }
 
   /// Opens a video, playlist or channel to look at, at once with what search
@@ -298,7 +298,7 @@ final class _SearchPageState extends State<SearchPage> {
   /// Adds the video to [own], a podcast of the listener's own, or to a new
   /// one they make. Signed out or on Free, says what that takes instead.
   Future<void> _addToPodcast(YouTubeLink link, OwnPodcast? own, {String? title}) async {
-    await _run(link.url, () => addVideoToOwnPodcast(context, link.url, own, title: title), 'Couldn’t add that video');
+    await _run(link.url, () => addVideoToOwnPodcast(context, link.url, own, title: title), 'Couldn’t add that video', youtube: true);
   }
 
   // Building.
@@ -400,7 +400,15 @@ final class _SearchPageState extends State<SearchPage> {
   List<Widget> _results(BuildContext context) {
     if (_youtubeLink case final link?) {
       // Should YouTube not say, the link still plays or follows as it is.
-      if (_youtube.error != null) return [_linkCard(context, link)];
+      if (_youtube.error case final error?) {
+        return [
+          if (wantsApp(error, youtube: true)) ...[
+            problem(context, '', error: error, youtube: true),
+            const SizedBox(height: 12),
+          ],
+          _linkCard(context, link),
+        ];
+      }
       return switch (_youtube.results) {
         final found? => [rowsPanel([for (final r in found) _youtubeRow(context, r)])],
         null => const [ResultsSkeleton(rows: 1)],
@@ -409,7 +417,7 @@ final class _SearchPageState extends State<SearchPage> {
     if (_feed case final url?) return [_feedCard(context, url)];
     if (_query.isEmpty) return _mode == _Mode.podcasts ? _chartsList(context) : [_youtubeIntro(context)];
     if (_mode == _Mode.youtube) {
-      if (_youtube.error case final error?) return [_couldNot('Couldn’t search YouTube.', error)];
+      if (_youtube.error case final error?) return [_couldNot('Couldn’t search YouTube.', error, youtube: true)];
       return switch (_youtube.results) {
         null => const [ResultsSkeleton()],
         [] when _kind == null => [_nothing('Nothing found on YouTube for “$_query”.')],
@@ -446,11 +454,8 @@ final class _SearchPageState extends State<SearchPage> {
     ],
   );
 
-  Widget _couldNot(String what, Object error) => Row(children: [
-    Expanded(child: problem(context, what, error)),
-    const SizedBox(width: 8),
-    TextButton(style: _plainButton, onPressed: () => unawaited(_search(now: true)), child: const Text('Try again')),
-  ]);
+  Widget _couldNot(String what, Object error, {bool youtube = false}) =>
+    problem(context, what, error: error, youtube: youtube, retry: () => unawaited(_search(now: true)));
 
   List<Widget> _chartsList(BuildContext context) {
     final charts = _charts;
@@ -459,11 +464,7 @@ final class _SearchPageState extends State<SearchPage> {
       if (charts == null && _chartsError == null)
         const ResultsSkeleton()
       else if (_chartsError != null)
-        Row(children: [
-          Expanded(child: problem(context, 'Couldn’t load the charts. Search still works.', _chartsError)),
-          const SizedBox(width: 8),
-          TextButton(style: _plainButton, onPressed: () => unawaited(_loadCharts()), child: const Text('Try again')),
-        ])
+        problem(context, 'Couldn’t load the charts. Search still works.', error: _chartsError, retry: () => unawaited(_loadCharts()))
       else if (charts!.isNotEmpty)
         rowsPanel([for (final p in charts.take(30)) _podcastRow(context, p)]),
     ];

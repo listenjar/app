@@ -29,7 +29,7 @@ import 'sync.dart';
 import 'theme.dart' as brand;
 import 'ui.dart' show Navigation, Services, rowsPanel, syncStamps, tell;
 import 'human_check.dart';
-import 'youtube.dart' show RateLimited, refusedInBrowser, wantsApp;
+import 'youtube.dart' show RateLimited, browserYouTubeNote, wantsApp;
 
 /// Makes a podcast of the listener's own, named by them, and opens it to
 /// fill from Search. Asks them to sign in or pick a plan first if they need
@@ -149,8 +149,8 @@ DateTime? _time(String? date) => date == null ? null : DateTime.tryParse(date);
       return ('Offline · syncs when you’re back online', false);
     case FeedSync(phase: FeedPhase.failed, :final error) when notAPerson(error):
       return (notConfirmed, true);
-    case FeedSync(phase: FeedPhase.failed, :final error) when wantsApp(error):
-      return (refusedInBrowser, true);
+    case FeedSync(phase: FeedPhase.failed, :final error) when wantsApp(error, youtube: true):
+      return (browserYouTubeNote(error), true);
     case FeedSync(phase: FeedPhase.failed, error: RateLimited()):
       return ('YouTube is limiting this computer for now. Trying again in an hour.', true);
     case FeedSync(phase: FeedPhase.upToDate, episodes: 0) when feed.source == null:

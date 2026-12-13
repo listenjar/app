@@ -50,7 +50,7 @@ Config currentConfig() {
 Uri? currentErrors() {
   const given = String.fromEnvironment('LISTENJAR_ERRORS');
   if (given.isNotEmpty) return Uri.parse(given);
-  return kReleaseMode ? Uri.parse('https://oops.listenjar.com') : null;
+  return kReleaseMode ? Uri.parse('https://kaput.listenjar.com') : null;
 }
 
 /// The duckfunnel (duckfunnel.yaml) that counts the app's use

@@ -335,7 +335,7 @@ final class _ShareSheetState extends State<_ShareSheet> {
       if (e is PlanLimit) {
         tell(outer, e.storageFull ? 'Your Cloud is full, so the link opens the web app.' : e.message);
       } else {
-        tell(outer, 'It didn’t go in your Cloud, so the link opens the web app.', e);
+        tell(outer, 'It didn’t go in your Cloud, so the link opens the web app.', error: e);
       }
     }
   }

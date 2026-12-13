@@ -31,7 +31,6 @@ import 'transcripts.dart';
 import 'ui.dart';
 import 'watch_view.dart';
 import 'human_check.dart';
-import 'youtube.dart' show wantsApp;
 
 /// Opens Now Playing over the window, rising from the mini player.
 Future<void> showNowPlaying(BuildContext context) => Navigator.of(context, rootNavigator: true).push(_NowPlayingRoute());
@@ -277,8 +276,26 @@ final class MiniPlayer extends StatelessWidget {
       ),
     ]);
     final play = InkPlay(player: player, size: wide ? 44 : 40);
-    final content = wide
-      ? Row(children: [
+    final content = switch ((wide, player.errorWantsApp)) {
+      (true, true) => Row(children: [
+          _art(s, e, 48, 10),
+          const SizedBox(width: 14),
+          Expanded(child: title),
+          const SizedBox(width: 14),
+          getTheApp(context),
+          const SizedBox(width: 10),
+          play,
+          const SizedBox(width: 4),
+          inkIcon(Glyphs.chevronUp, 'Now Playing', () async => open()),
+        ]),
+      (false, true) => Row(children: [
+          _art(s, e, 44, 9),
+          const SizedBox(width: 10),
+          Expanded(child: title),
+          const SizedBox(width: 8),
+          getTheApp(context),
+        ]),
+      (true, false) => Row(children: [
           _art(s, e, 48, 10),
           const SizedBox(width: 14),
           Expanded(child: title),
@@ -293,14 +310,15 @@ final class MiniPlayer extends StatelessWidget {
           SpeedButton(player: player),
           _SleepButton(player: player),
           inkIcon(Glyphs.chevronUp, 'Now Playing', () async => open()),
-        ])
-      : Row(children: [
+        ]),
+      (false, false) => Row(children: [
           _art(s, e, 44, 9),
           const SizedBox(width: 12),
           Expanded(child: title),
           inkIcon(skipIcon(settings.skipBack, forward: false), 'Back ${settings.skipBack.inSeconds} seconds', player.rewind),
           play,
-        ]);
+        ]),
+    };
     return Padding(
       padding: wide ? const EdgeInsets.fromLTRB(16, 0, 16, 14) : const EdgeInsets.fromLTRB(8, 0, 8, 8),
       child: _Lift(child: DecoratedBox(
@@ -863,14 +881,15 @@ final class NowPlaying extends StatelessWidget {
       ]),
 
       if (player.problem case final problem?) ...[
-        const SizedBox(height: 12),
-        Text(problem, textAlign: TextAlign.center, style: Theme.of(context).textTheme.bodySmall!.copyWith(color: brand.dangerOnInk)),
-        if (notAPerson(player.error)) ...[
-          const SizedBox(height: 10),
-          Center(child: signInInstead(context, onInk: true)),
-        ] else if (wantsApp(player.error)) ...[
-          const SizedBox(height: 10),
-          Center(child: getTheApp(context, onInk: true)),
+        const SizedBox(height: 16),
+        if (player.errorWantsApp)
+          browserAppCard(context, player.error)
+        else ...[
+          Text(problem, textAlign: TextAlign.center, style: Theme.of(context).textTheme.bodySmall!.copyWith(color: brand.dangerOnInk)),
+          if (notAPerson(player.error)) ...[
+            const SizedBox(height: 10),
+            Center(child: signInInstead(context, onInk: true)),
+          ],
         ],
       ],
     ]);
@@ -958,7 +977,8 @@ final class NowPlaying extends StatelessWidget {
                   child: LayoutBuilder(builder: (context, column) {
                     // The cover takes what the title and every control
                     // leave, so all of them fit without scrolling.
-                    final cover = (column.maxHeight - _underCover - 24).clamp(140.0, video ? 900.0 : 480.0).toDouble();
+                    final under = _underCover + (s.player.errorWantsApp ? 136 : 0);
+                    final cover = (column.maxHeight - under - 24).clamp(140.0, video ? 900.0 : 480.0).toDouble();
                     return SingleChildScrollView(
                       physics: _physics(context),
                       child: _mouseGrip(ConstrainedBox(

@@ -54,9 +54,9 @@ final class FeedSyncLine extends StatelessWidget {
           ),
         ),
       ]),
-      if (phase == FeedPhase.failed && wantsApp(sync?.error)) ...[
-        const SizedBox(height: 8),
-        Padding(padding: const EdgeInsets.only(left: 15), child: getTheApp(context, onInk: p.onInk)),
+      if (phase == FeedPhase.failed && failed && sync?.error is! PlanLimit && wantsApp(sync?.error, youtube: true)) ...[
+        const SizedBox(height: 10),
+        Padding(padding: const EdgeInsets.only(left: 15), child: getTheApp(context)),
       ],
       if (phase == FeedPhase.syncing && sync?.fraction != null) ...[
         const SizedBox(height: 8),

@@ -1,4 +1,5 @@
 // The browser the app runs in: none here (browser_web.dart is the web's).
+import 'package:http/http.dart' as http;
 import 'package:package_info_plus/package_info_plus.dart';
 
 /// The browser's User-Agent, for analytics to read the system from.
@@ -9,6 +10,12 @@ String? get browserDevice => null;
 
 /// A browser cuts a stack at its first ten frames unless told (browser_web.dart).
 void keepDeepStacks() {}
+
+/// Calls [flush] when a browser tab hides or unloads; no-op outside web.
+void onPageLeave(void Function() flush) {}
+
+/// HTTP client for kaput diagnostics reports.
+http.Client diagnosticsClient() => http.Client();
 
 /// What this build is: its version and build number. An iPhone's and iPad's
 /// says X.Y.0 of itself for every release of X.Y, as TestFlight reviews a

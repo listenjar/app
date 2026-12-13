@@ -10,6 +10,12 @@ import 'dart:typed_data';
 
 import 'package:web/web.dart' as web;
 
+import '../log.dart';
+import '../playback_diagnostics.dart';
+import 'tunnel.dart';
+
+final _log = Logger('stream');
+
 typedef StreamAnswer = ({int status, Map<String, String> headers, Stream<List<int>>? body});
 
 typedef _Handler = Future<StreamAnswer> Function(String method, String? range);
@@ -24,11 +30,43 @@ extension type _Ask._(JSObject _) implements JSObject {
 final _handlers = <int, _Handler>{};
 int _next = 0;
 Future<void>? _ready;
+int _swChanges = 0;
+int _requests = 0;
+int _notFound = 0;
+int _serverErrors = 0;
+int _chunkErrors = 0;
+int _activePulls = 0;
+int? _lastPullMs;
+DateTime? _pullStartedAt;
+DateTime? _lastChunkAt;
+String? _lastStreamError;
 
 final _path = RegExp(r'^/stream/(\d+)/');
 
 /// Registers the service worker, if it isn't yet.
 Future<void> readyStreams() => _ready ??= _listen();
+
+/// Service worker, stream bridge, and tunnel telemetry for kaput diagnostics.
+Map<String, Object?> streamHostDiagnostics() {
+  final controller = web.window.navigator.serviceWorker.controller;
+  final now = DateTime.now();
+  final inflightMs = _pullStartedAt == null ? null : now.difference(_pullStartedAt!).inMilliseconds;
+  return {
+    'swController': controller?.state ?? 'none',
+    'swChanges': _swChanges,
+    'activeStreams': _handlers.length,
+    'activePulls': _activePulls,
+    'requests': _requests,
+    'notFound': _notFound,
+    'serverErrors': _serverErrors,
+    'chunkErrors': _chunkErrors,
+    'inflightPullMs': ?inflightMs,
+    if (_lastPullMs != null) 'lastPullMs': _lastPullMs,
+    if (_lastChunkAt != null) 'sinceLastChunkMs': now.difference(_lastChunkAt!).inMilliseconds,
+    if (_lastStreamError != null) 'lastStreamError': _lastStreamError,
+    ...tunnelDiagnostics(),
+  };
+}
 
 /// The stream [url] names, when it's one of this page's.
 int? streamKey(Uri url) => switch (_path.firstMatch(url.path)) {
@@ -49,11 +87,20 @@ void closeStream(int key) => _handlers.remove(key);
 /// Registers the service worker and waits until it has this page: its first
 /// visit starts without one.
 Future<void> _listen() async {
+  playbackStreamSnapshot = streamHostDiagnostics;
   final workers = web.window.navigator.serviceWorker;
   workers.onmessage = ((web.MessageEvent event) {
     final ask = event.data as _Ask;
     if (ask.type == 'stream') unawaited(_serve(ask, event.ports.toDart.first));
   }).toJS;
+  workers.addEventListener('controllerchange', ((web.Event _) {
+    _swChanges++;
+    final state = workers.controller?.state ?? 'none';
+    recordPlaybackEvent('sw.controllerchange state=$state active=${_handlers.length}');
+    if (_handlers.isNotEmpty && workers.controller == null) {
+      _log.warning('Service worker controller lost while streaming', StateError('service worker controller lost'));
+    }
+  }).toJS);
   // The site's, whatever address the page opened at (addresses.dart).
   await workers.register('/sw.js'.toJS).toDart;
   await workers.ready.toDart;
@@ -67,11 +114,18 @@ Future<void> _listen() async {
 
 Future<void> _serve(_Ask ask, web.MessagePort port) async {
   void send(Map<String, Object?> message) => port.postMessage(message.jsify());
-  final handler = _handlers[streamKey(Uri.base.resolve(ask.path))];
-  if (handler == null) return send({'type': 'head', 'status': 404, 'headers': <String, String>{}});
+  _requests++;
+  final key = streamKey(Uri.base.resolve(ask.path));
+  final handler = _handlers[key];
+  if (handler == null) {
+    _notFound++;
+    recordPlaybackEvent('sw.404 #${key ?? '?'} ${ask.method}');
+    return send({'type': 'head', 'status': 404, 'headers': <String, String>{}});
+  }
   StreamIterator<List<int>>? chunks;
   try {
     final answer = await handler(ask.method, ask.range);
+    recordPlaybackEvent('sw.req #$key ${ask.method} range=${ask.range ?? 'all'} status=${answer.status}');
     send({'type': 'head', 'status': answer.status, 'headers': answer.headers, 'body': answer.body != null});
     final body = answer.body;
     if (body == null) return;
@@ -88,24 +142,43 @@ Future<void> _serve(_Ask ask, web.MessagePort port) async {
       }
       if (type != 'pull' || busy) return;
       busy = true;
+      _activePulls++;
+      final started = _pullStartedAt = DateTime.now();
       unawaited(() async {
         try {
           if (await reading.moveNext()) {
+            final elapsed = DateTime.now().difference(started).inMilliseconds;
+            _lastPullMs = elapsed;
+            _lastChunkAt = DateTime.now();
+            if (elapsed >= 5000) recordPlaybackEvent('sw.slow_pull #$key ${elapsed}ms');
             final bytes = Uint8List.fromList(reading.current);
             port.postMessage({'type': 'chunk'}.jsify()! as JSObject..bytes = bytes.buffer.toJS);
           } else {
+            _lastPullMs = DateTime.now().difference(started).inMilliseconds;
             send({'type': 'done'});
             port.close();
           }
         } catch (e) {
+          _chunkErrors++;
+          _lastStreamError = '$e';
+          recordPlaybackEvent('sw.chunk_error #$key $e');
           send({'type': 'error', 'message': '$e'});
           port.close();
         } finally {
+          _activePulls--;
+          if (_activePulls <= 0) {
+            _activePulls = 0;
+            _pullStartedAt = null;
+          }
           busy = false;
         }
       }());
     }).toJS;
-  } catch (e) {
+  } catch (e, stack) {
+    _serverErrors++;
+    _lastStreamError = '$e';
+    recordPlaybackEvent('sw.502 #$key $e');
+    _log.warning('Stream host failed to answer request', e, stack);
     await chunks?.cancel();
     send({'type': 'head', 'status': 502, 'headers': <String, String>{}});
   }

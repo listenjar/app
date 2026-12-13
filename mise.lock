@@ -27,6 +27,7 @@ url = "https://dl.google.com/android/repository/commandlinetools-mac_x86_64-1611
 version = "2.6.5"
 backend = "aqua:moonrepo/moon"
 specifiers = ["2.6.5"]
+unsupported_platforms = ["macos-x64"]
 
 [tools."aqua:moonrepo/moon"."platforms.linux-arm64"]
 checksum = "sha256:dda511d98cf46496b5231b04604e27fe969168a6755e745834a07014c4f7c984"
@@ -46,6 +47,12 @@ checksum_source = "mise-versions"
 url = "https://github.com/moonrepo/moon/releases/download/v2.6.5/moon_cli-aarch64-apple-darwin.tar.xz"
 url_api = "https://api.github.com/repos/moonrepo/moon/releases/assets/689680379"
 
+[tools."aqua:moonrepo/moon"."platforms.windows-arm64"]
+checksum = "sha256:9994fb457b5c1c85bb80134cfdff287b1d20ae2b0443a31190c9866926341761"
+checksum_source = "mise-versions"
+url = "https://github.com/moonrepo/moon/releases/download/v2.6.5/moon_cli-x86_64-pc-windows-msvc.zip"
+url_api = "https://api.github.com/repos/moonrepo/moon/releases/assets/689680441"
+
 [tools."aqua:moonrepo/moon"."platforms.windows-x64"]
 checksum = "sha256:9994fb457b5c1c85bb80134cfdff287b1d20ae2b0443a31190c9866926341761"
 checksum_source = "mise-versions"
@@ -56,6 +63,7 @@ url_api = "https://api.github.com/repos/moonrepo/moon/releases/assets/689680441"
 version = "2.10.1"
 backend = "packslip:github.com/aubepkg/aube"
 specifiers = ["2.10.1"]
+unsupported_platforms = ["macos-x64"]
 
 [tools.aube."platforms.linux-arm64"]
 checksum = "sha256:c64f55a43ee7ca4a19fbbf3be0eed161c24c9858bdcdaea024b69eafbc71ad15"
@@ -75,6 +83,12 @@ url = "https://github.com/aubepkg/aube/releases/download/v2.10.1/aube-v2.10.1-aa
 signer = "sigstore-oidc:https://github.com/aubepkg/aube/.github/workflows/release.yml"
 repository_ids = { repository = "1214542327" }
 
+[tools.aube."platforms.windows-arm64"]
+checksum = "sha256:c160f51569525da8c51336fe5bf5f224a2e5468c012790f359248c5ee492a57b"
+url = "https://github.com/aubepkg/aube/releases/download/v2.10.1/aube-v2.10.1-aarch64-pc-windows-msvc.zip"
+signer = "sigstore-oidc:https://github.com/aubepkg/aube/.github/workflows/release.yml"
+repository_ids = { repository = "1214542327" }
+
 [tools.aube."platforms.windows-x64"]
 checksum = "sha256:5b903b6db4ba81cf288e2248426368f31de579e1986e1e0c31f22c3a4c9cd416"
 url = "https://github.com/aubepkg/aube/releases/download/v2.10.1/aube-v2.10.1-x86_64-pc-windows-msvc.zip"
@@ -85,6 +99,10 @@ repository_ids = { repository = "1214542327" }
 version = "3.50.1"
 backend = "http:flutter"
 specifiers = ["3.50.1"]
+unsupported_platforms = [
+    "linux-arm64",
+    "windows-arm64",
+]
 
 [tools.flutter."platforms.linux-x64"]
 checksum = "sha256:4ad17fc8462fbcef2ba19ff4a78c0a16b7147fde1add8578e267ea62cdb92678"
@@ -129,6 +147,12 @@ provenance = "github-attestations"
 checksum = "sha256:4fdee7d7520eade85618526850c8705e5b5abfd07a7102e4aa65d9584bab7148"
 url = "https://github.com/responsibleapi/oasmith/releases/download/v0.1.0/oasmith-darwin-amd64"
 url_api = "https://api.github.com/repos/responsibleapi/oasmith/releases/assets/782711984"
+provenance = "github-attestations"
+
+[tools."github:responsibleapi/oasmith"."platforms.windows-arm64"]
+checksum = "sha256:fe84c1415ca02eabf3aabe4e6d0537270b0d5cf1c74906a0cdd52b0cbf8c1e42"
+url = "https://github.com/responsibleapi/oasmith/releases/download/v0.1.0/oasmith-windows-arm64.exe"
+url_api = "https://api.github.com/repos/responsibleapi/oasmith/releases/assets/782712047"
 provenance = "github-attestations"
 
 [tools."github:responsibleapi/oasmith"."platforms.windows-x64"]

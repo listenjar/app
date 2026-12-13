@@ -1,6 +1,6 @@
 // What went wrong, told to Listenjar so it can be fixed: the errors the app
-// logs (log.dart), uncaught ones among them, go to oops.listenjar.com, the error
-// tracker Listenjar runs itself (github.com/meoyawn/oops), which files each
+// logs (log.dart), uncaught ones among them, go to kaput.listenjar.com, the error
+// tracker Listenjar runs itself (github.com/meoyawn/kaput), which files each
 // under its issue.
 //
 // A release sends them whatever the listener said of counting its use
@@ -21,7 +21,7 @@ import 'package:cancellation_token/cancellation_token.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:http/http.dart' as http;
 import 'package:logging/logging.dart';
-import 'package:oops/oops.dart';
+import 'package:kaput/kaput.dart';
 
 import 'browser.dart' if (dart.library.js_interop) 'browser_web.dart';
 import 'log.dart' show uncaughtLogger;
@@ -33,13 +33,14 @@ import 'artwork.dart' show UnreadablePicture;
 import 'backend/api.dart' show ApiStatusException;
 import 'faststart.dart' show NotRewritable;
 import 'human_check.dart' show HumanCheckFailed;
+import 'playback_diagnostics.dart' show PlaybackHang, capturePlaybackContext;
 import 'rss.dart' show FeedStatus, NotAFeed;
 import 'signin.dart' show SignInRefused;
 import 'sound.dart' show SoundException;
 import 'sync.dart' show PlanLimit;
 import 'transfer.dart' show TransferStatusException, passing;
 import 'uploads.dart' show NotAudio;
-import 'youtube.dart' show CaptionsRefused, MediaUnavailable, RateLimited, SignInRequired;
+import 'youtube.dart' show CaptionsRefused, MediaUnavailable, RateLimited, SignInRequired, VideoUnavailable;
 
 final _log = Logger('diagnostics');
 
@@ -50,7 +51,7 @@ const _commit = String.fromEnvironment('LISTENJAR_BUILD');
 final class Diagnostics {
   /// [allowed] says whether this build reports at all: a release does.
   Diagnostics(Uri server, http.Client client, {required bool Function() allowed})
-    : _oops = Oops(
+    : _kaput = Kaput(
         server,
         platform: Platform.operatingSystem,
         system: _system,
@@ -60,14 +61,17 @@ final class Diagnostics {
         scrub: (text) => text,
       );
 
-  final Oops _oops;
+  final Kaput _kaput;
   StreamSubscription<LogRecord>? _records;
   String? _version;
 
   /// Reports what's logged from now on.
   void start() {
     keepDeepStacks();
-    _records ??= Logger.root.onRecord.listen(_logged);
+    if (_records == null) {
+      _records = Logger.root.onRecord.listen(_logged);
+      onPageLeave(() => unawaited(_kaput.flush()));
+    }
     unawaited(packageInfo().then<void>((info) => _version = info.version, onError: (_) {}));
   }
 
@@ -75,9 +79,13 @@ final class Diagnostics {
     final error = r.error;
     // Its own failures would report themselves.
     if (error == null || r.level < Level.WARNING || r.loggerName == _log.name) return;
-    if (error is CancelledException || passing(error) || _missingYouTube(error) || _external(error)) return;
-    final kind = kindOf(error);
-    _oops
+    final hang = error is PlaybackHang ? error : null;
+    if (hang == null && (error is CancelledException || passing(error) || _missingYouTube(error) || _external(error))) return;
+    final errorType = kindOf(error);
+    final rawContext = hang != null
+      ? (hang.context ?? capturePlaybackContext(reason: hang.reason))
+      : (_playbackLoggers.contains(r.loggerName) ? capturePlaybackContext() : null);
+    _kaput
       ..version = _version
       ..build = _build(_version)
       ..report(
@@ -88,11 +96,13 @@ final class Diagnostics {
           final stack? when '$stack'.trim().isNotEmpty => stack,
           _ => _loggedFrom(StackTrace.current),
         },
-        type: kind,
+        kind: hang != null ? Kind.hang : null,
+        type: errorType,
         // A kind alone is the whole message of most of the app's own errors.
         message: _runtimes(error) ? scrubCode('$error') : scrub('$error'),
         place: '${r.loggerName}: ${scrub(r.message)}',
         handled: r.loggerName != uncaughtLogger,
+        context: rawContext == null ? null : scrubContext(rawContext),
       );
   }
 
@@ -120,11 +130,13 @@ StackTrace _loggedFrom(StackTrace here) {
   final from = lines.take(_loggingFrames).toList().lastIndexWhere(_logging.hasMatch);
   if (from >= 0) return StackTrace.fromString(lines.skip(from + 1).join('\n'));
   // Minified dart2js stacks don't match [_logging]; drop StackTrace.current
-  // and Diagnostics._logged so oops walks past dart:async / package:logging
+  // and Diagnostics._logged so kaput walks past dart:async / package:logging
   // library frames to the real caller after resolving the source map.
   final start = lines.isNotEmpty && !lines.first.contains('@') && !lines.first.trimLeft().startsWith('at ') ? 1 : 0;
   return StackTrace.fromString(lines.skip(start + 2).join('\n'));
 }
+
+const _playbackLoggers = {'player', 'watch', 'sound', 'picture', 'stream'};
 
 /// More than the logging's own frames ever are.
 const _loggingFrames = 16;
@@ -136,7 +148,7 @@ final _logging = RegExp(r'package:logging/|\bLogger\.(log|warning|severe|shout)\
 bool _external(Object error) => switch (error) {
   SignInRequired(:final botCheck) => !kIsWeb || !botCheck,
   RateLimited() || CaptionsRefused() => !kIsWeb,
-  PlanLimit() || SignInRefused() || FeedStatus() || NotAFeed() => true,
+  VideoUnavailable() || PlanLimit() || SignInRefused() || FeedStatus() || NotAFeed() => true,
   _ => false,
 };
 
@@ -161,6 +173,7 @@ String scrubCode(String text) => text.split('\n').first.replaceAll(_link, '‹li
 /// with what the build calls it, which still tells one kind from another
 /// within a build.
 String kindOf(Object error) {
+  if (error is PlaybackHang) return error.type;
   final named = '${error.runtimeType}';
   if (!named.startsWith('minified:')) return named;
   final known = switch (error) {
@@ -168,6 +181,7 @@ String kindOf(Object error) {
     SignInRequired() => 'SignInRequired',
     MediaUnavailable() => 'MediaUnavailable',
     CaptionsRefused() => 'CaptionsRefused',
+    VideoUnavailable() => 'VideoUnavailable',
     HumanCheckFailed() => 'HumanCheckFailed',
     InnertubeError() => 'InnertubeError',
     SoundException() => 'SoundException',
@@ -217,6 +231,20 @@ String scrub(String text) => text
   .replaceAll(_path, '‹path›')
   .replaceAllMapped(_token, (m) => _word.hasMatch(m[0]!) ? m[0]! : '‹id›')
   .trim();
+
+/// Recursively scrubs every string inside a diagnostic context map so links,
+/// paths, quoted titles, and IDs can never reach kaput.
+Map<String, Object?> scrubContext(Map<String, Object?> context) => {
+  for (final entry in context.entries) entry.key: _scrubContextValue(entry.value),
+};
+
+Object? _scrubContextValue(Object? value) => switch (value) {
+  String() => scrub(value),
+  Map<String, Object?>() => scrubContext(value),
+  Map() => {for (final entry in value.entries) '${entry.key}': _scrubContextValue(entry.value)},
+  List() => [for (final item in value) _scrubContextValue(item)],
+  _ => value,
+};
 
 final _link = RegExp(r'''\b[a-z][a-z0-9+.-]*://(?:[^\s/@]*@)?([^\s/:?#"'<>]*)[^\s"'<>)]*''', caseSensitive: false);
 final _known = RegExp(r'(^|\.)(youtube\.com|youtu\.be|googlevideo\.com|googleapis\.com|listenjar\.com|apple\.com|shorebird\.dev)$');

@@ -438,7 +438,7 @@ final class Podcasts extends ChangeNotifier {
   Future<PodcastEpisode> youtubeVideo(YouTubeLink link, CancellationToken token, {SearchResult? found, bool follow = false}) async {
     if (found != null) return youtubeVideoNow(link, found, follow: follow);
     final page = await videoPage(link.id, token);
-    if (page.unavailable case final reason?) throw StateError(reason);
+    if (page.unavailable case final reason?) throw VideoUnavailable(reason);
     return keepVideo(link, page, follow: follow);
   }
 
@@ -525,7 +525,7 @@ final class Podcasts extends ChangeNotifier {
     LiveState? live;
     if (name == null) {
       final page = await videoPage(link.id, token);
-      if (page.unavailable case final reason?) throw StateError(reason);
+      if (page.unavailable case final reason?) throw VideoUnavailable(reason);
       name = page.title ?? 'YouTube video ${link.id}';
       live = page.live;
     }

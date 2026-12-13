@@ -335,6 +335,7 @@ ButtonStyle button(Tone tone, [ButtonSize size = ButtonSize.md]) {
   return ButtonStyle(
     minimumSize: WidgetStatePropertyAll(Size(0, height)),
     padding: WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: side)),
+    visualDensity: VisualDensity.standard,
     textStyle: WidgetStatePropertyAll(_face().labelLarge!.copyWith(
       fontSize: font,
       fontWeight: FontWeight.w600,

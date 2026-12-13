@@ -8,6 +8,7 @@ import 'dart:js_interop';
 import 'package:web/web.dart' as web;
 
 import '../config.dart';
+import '../playback_diagnostics.dart';
 import 'assets.dart';
 
 extension type Tunnel._(JSObject _) implements JSObject {
@@ -41,19 +42,39 @@ const passSpare = Duration(hours: 1);
 
 Future<Tunnel>? _opening;
 DateTime? _opened;
+int _opens = 0;
+int _failures = 0;
+String? _lastError;
+DateTime? _lastErrorAt;
 
 /// A request through the tunnel failed. When the tunnel has been open a
 /// while its pass may be the reason (it ran out): the next request opens it
 /// again, with another if it did.
-void tunnelFailed() {
+void tunnelFailed([String? error]) {
+  _failures++;
+  if (error != null && error.isNotEmpty) {
+    _lastError = error;
+    _lastErrorAt = DateTime.now();
+  }
+  recordPlaybackEvent('tunnel.fail${error == null ? '' : ' $error'}');
   final opened = _opened;
   if (opened != null && DateTime.now().difference(opened) > const Duration(minutes: 1)) _opening = null;
 }
+
+/// Privacy-safe tunnel health snapshot for kaput diagnostics.
+Map<String, Object?> tunnelDiagnostics() => {
+  'tunnelOpen': _libcurl != null && _opening != null,
+  'tunnelOpens': _opens,
+  'tunnelFailures': _failures,
+  if (_lastError != null) 'lastTunnelError': _lastError,
+  if (_lastErrorAt != null) 'sinceTunnelErrorMs': DateTime.now().difference(_lastErrorAt!).inMilliseconds,
+};
 
 /// libcurl.js, loaded and pointed at the tunnel; loading starts with the
 /// first call, and a failed load is tried again by the next.
 Future<Tunnel> tunnel() => _opening ??= _open().onError((Object e, StackTrace stack) {
   _opening = null;
+  tunnelFailed(describe(e));
   Error.throwWithStackTrace(e, stack);
 });
 
@@ -67,6 +88,8 @@ Future<Tunnel> _open() async {
   final pass = await tunnelPass();
   curl.set_websocket('${api.replace(scheme: api.isScheme('https') ? 'wss' : 'ws', path: '/wisp/${pass == null ? '' : '${pass.pass}/'}')}'.toJS);
   _opened = DateTime.now();
+  _opens++;
+  recordPlaybackEvent('tunnel.open #$_opens');
   // Its next connections carry another pass before this one runs out.
   if (pass != null) Timer(pass.expiresAt.difference(DateTime.now()) - passSpare, () => _opening = null);
   return _libcurl = curl;

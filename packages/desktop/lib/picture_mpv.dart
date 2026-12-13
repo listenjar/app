@@ -62,6 +62,12 @@ final class MpvPicture implements Picture {
   @override
   int dropped = 0;
   @override
+  int get frames => 0;
+  @override
+  Object? get failure => null;
+  @override
+  Map<String, Object?>? get diagnostics => null;
+  @override
   double? get fetching => _idle ? null : _speedSeen;
   bool _idle = true;
   double? _speedSeen;

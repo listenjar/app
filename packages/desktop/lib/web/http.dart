@@ -183,10 +183,11 @@ final class _Request implements HttpClientRequest {
     } catch (e, stack) {
       if (_done.isCompleted) return;
       if (e is HumanCheckFailed) return _done.completeError(_aborted ?? e, stack);
-      if (!_direct(uri)) tunnelFailed();
+      final detail = describe(e);
+      if (!_direct(uri)) tunnelFailed(detail);
       // fetch says no more than "failed": no network, a refused connection
       // and a server that doesn't allow this origin all look alike.
-      _done.completeError(_aborted ?? SocketException('The browser couldn’t reach ${uri.host} (${describe(e)})'), stack);
+      _done.completeError(_aborted ?? SocketException('The browser couldn’t reach ${uri.host} ($detail)'), stack);
     }
   }
 
@@ -320,7 +321,10 @@ final class _Response extends Stream<List<int>> implements HttpClientResponse {
           if (read.value case final JSUint8Array chunk?) chunks.add(chunk.toDart);
         }
       } catch (e, stack) {
-        if (!cancelled) chunks.addError(HttpException('The connection to ${_asked.host} broke ($e)', uri: _asked), stack);
+        if (!cancelled) {
+          if (!_direct(_asked)) tunnelFailed(describe(e));
+          chunks.addError(HttpException('The connection to ${_asked.host} broke ($e)', uri: _asked), stack);
+        }
       }
       if (!cancelled) await chunks.close();
     }

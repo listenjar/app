@@ -26,6 +26,7 @@ import 'media_chapters.dart';
 import 'net.dart' show closeIdle;
 import 'os.dart';
 import 'picture.dart' show playsCodec;
+import 'playback_diagnostics.dart';
 import 'rss.dart' show Enclosure;
 import 'sound.dart';
 import 'stream_server.dart';
@@ -140,7 +141,29 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
       ..add(session.becomingNoisyEventStream.listen((_) => player._notLater()))
       ..add(session.interruptionEventStream.where((e) => e.begin).listen((_) => player._notLater()));
     player._restore();
+    if (kIsWeb) playbackPlayerSnapshot = player._diagnostics;
     return player;
+  }
+
+  Map<String, Object?> _diagnostics() {
+    final soundFailure = switch (_source?.sound) {
+      final url? => _streams.failure(url),
+      null => null,
+    };
+    return {
+      'playing': playing,
+      'loading': _loading,
+      'waiting': waiting,
+      'advancing': advancing,
+      'prepared': _prepared,
+      'fromYouTube': _fromYouTube,
+      'appMuted': muted,
+      'appVolume': roundSeconds(_volume),
+      'speed': roundSeconds(speed),
+      'failures': _failures,
+      if (_error != null) 'error': '$_error',
+      if (soundFailure != null) 'soundStreamFailure': '$soundFailure',
+    };
   }
 
   /// The episode loaded, playing or not.
@@ -188,12 +211,16 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
   Object? get error => _error;
   Object? _error;
 
+  /// Whether [error] is a browser YouTube failure that the installed app avoids.
+  bool get errorWantsApp => wantsApp(_error, youtube: _fromYouTube);
+
   /// [error] as the listener reads it.
   String? get problem => switch (_error) {
     null => null,
-    StateError(:final message) => message,
+    VideoUnavailable(:final reason) => reason,
     final e when notAPerson(e) => notConfirmed,
-    final e when wantsApp(e) => refusedInBrowser,
+    final e when wantsApp(e, youtube: _fromYouTube) => browserYouTubeNote(e),
+    StateError(:final message) => message,
     SignInRequired() => 'YouTube wants to confirm you’re not a bot before it plays this. Try again later.',
     RateLimited() => 'YouTube is limiting this device for now. Try again in a few minutes.',
     MediaUnavailable() => 'YouTube refused to stream this video. Try again in a few minutes.',
@@ -868,7 +895,7 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
     final lookup = token.merge(TimeoutCancellationToken(const Duration(seconds: 60)));
     final session = await _youtube.session(lookup);
     final (playback, reason) = await session.playback(id, lookup, fresh: fresh, fallback: fallback);
-    if (playback == null) throw StateError(reason ?? 'YouTube won’t play this video');
+    if (playback == null) throw reason != null ? VideoUnavailable(reason) : StateError('YouTube won’t play this video');
     return playback;
   }
 
@@ -888,8 +915,11 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
           metered: true,
           open: (own, from) async {
             final both = token.merge(own);
+            final current = await _look(id, both);
+            final same = YouTube.samePicture(current, p);
+            if (same == null) throw const MediaUnavailable();
             return _streams.serve(
-              await stream(await _look(id, both), p),
+              await stream(current, same),
               both,
               from: from,
               renew: ({required bool fallback}) async {
@@ -1287,6 +1317,7 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
 
   @override
   Future<void> dispose() async {
+    if (identical(playbackPlayerSnapshot, _diagnostics)) playbackPlayerSnapshot = null;
     _savePosition();
     _life.cancel();
     _saving?.cancel();

@@ -12,7 +12,7 @@
 import 'dart:async';
 import 'dart:math' show max, min;
 
-import 'package:flutter/foundation.dart' show ValueListenable, defaultTargetPlatform, kIsWeb;
+import 'package:flutter/foundation.dart' show ValueListenable, defaultTargetPlatform;
 import 'package:flutter/gestures.dart' show PointerDeviceKind, kPrimaryButton, kTouchSlop;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart' show Ticker;
@@ -31,8 +31,9 @@ import 'sleeve.dart' show Glass;
 import 'theme.dart' as brand;
 import 'transcript.dart';
 import 'transcripts.dart';
+import 'human_check.dart';
 import 'ui.dart';
-import 'youtube.dart' show CaptionsRefused, refusedInBrowser;
+import 'youtube.dart' show CaptionsRefused, browserYouTubeNote, wantsApp;
 
 /// The transcript of [episode], the one playing, following what plays.
 final class TranscriptView extends StatefulWidget {
@@ -822,15 +823,23 @@ final class _TranscriptViewState extends State<TranscriptView> with SingleTicker
               style: text.bodyMedium!.copyWith(color: brand.snowSoft),
             ),
             if (failed) ...[
-              const SizedBox(height: 12),
+              const SizedBox(height: 14),
               Wrap(spacing: 10, runSpacing: 10, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                if (notAPerson(_transcripts.error))
+                  signInInstead(context, onInk: true)
+                else if (wantsApp(_transcripts.error, youtube: _isYouTube))
+                  getTheApp(context),
                 OutlinedButton(
                   onPressed: _transcripts.retry,
-                  style: OutlinedButton.styleFrom(foregroundColor: brand.snow, side: const BorderSide(color: brand.inkLine)),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: brand.snow,
+                    side: const BorderSide(color: brand.inkLine),
+                    minimumSize: const Size(0, 44),
+                    visualDensity: VisualDensity.standard,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  ),
                   child: const Text('Try again'),
                 ),
-                // The installed app asks YouTube from the listener's own address.
-                if (_refusedInBrowser(_transcripts.error)) getTheApp(context, onInk: true),
               ]),
             ],
           ]),
@@ -1065,14 +1074,12 @@ final class _TranscriptViewState extends State<TranscriptView> with SingleTicker
     );
   }
 
-  /// YouTube refusing captions to a browser, whose address is Listenjar's
-  /// server's and no network of the listener's, with no copy of them on
-  /// listenjar.com either (transcripts.dart).
-  static bool _refusedInBrowser(Object? error) => kIsWeb && error is CaptionsRefused;
+  bool get _isYouTube => _transcripts.chosen?.source == TranscriptSource.youtube;
 
   /// What went wrong, as the listener can act on it.
-  static String _why(Object? error) => switch (error) {
-    final e when _refusedInBrowser(e) => refusedInBrowser,
+  String _why(Object? error) => switch (error) {
+    final e when notAPerson(e) => notConfirmed,
+    final e when wantsApp(e, youtube: _isYouTube) => browserYouTubeNote(e),
     CaptionsRefused() => 'YouTube is turning away caption requests from this network for now. Try again later, or on another network.',
     FormatException() => 'Listenjar can’t read this transcript.',
     _ => 'The transcript didn’t load. Check your connection and try again.',

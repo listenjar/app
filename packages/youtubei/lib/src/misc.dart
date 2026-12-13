@@ -157,6 +157,8 @@ final class Format {
 
   /// The playable URL, deciphered with [player]; without one, the URL as it
   /// came or an empty string.
-  Future<String> decipher(Player? player, {CancellationToken? token}) async =>
-    await callYouTubei(_yt, '__bridge.decipher', {'format': _handle, 'player': player?.handle}, token: token) as String;
+  Future<String> decipher(Player? player, {CancellationToken? token}) async {
+    if (player != null && !identical(_yt, player.yt)) throw StateError('Player belongs to another YouTube runtime');
+    return await callYouTubei(_yt, '__bridge.decipher', {'format': _handle, 'player': player?.handle}, token: token) as String;
+  }
 }

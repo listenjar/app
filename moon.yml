@@ -439,7 +439,7 @@ tasks:
       (tool/web.ts). Counted as LISTENJAR_ANALYTICS says, as the releases are (tool/build.ts). Its
       functions keep their names (--no-strip-wasm, 0.4 MB more to download), and it knows its
       commit (LISTENJAR_BUILD), which the errors it reports name (diagnostics.dart). Its source
-      maps stay in packages/desktop/build/web for tool/oops.ts, which gives them to the error
+      maps stay in packages/desktop/build/web for tool/kaput.ts, which gives them to the error
       tracker: the site has none.
     deps: [~:pub, ~:codegen, ~:sqlite-wasm, ~:tunnel-client, ~:scripts-web]
     script: |-

@@ -591,6 +591,15 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "4.12.0"
+  kaput:
+    dependency: transitive
+    description:
+      path: "sdk/dart"
+      ref: "v0.3.0"
+      resolved-ref: "435193ae4ed964d0008608e6dec0e5f8d54d0e41"
+      url: "https://github.com/meoyawn/kaput.git"
+    source: git
+    version: "0.3.0"
   leak_tracker:
     dependency: transitive
     description:
@@ -799,15 +808,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.3.0"
-  oops:
-    dependency: transitive
-    description:
-      path: "sdk/dart"
-      ref: "v0.1.1"
-      resolved-ref: "67bb563a577a158f40cc001743a295a4fb551ca0"
-      url: "https://github.com/meoyawn/oops.git"
-    source: git
-    version: "0.1.0"
   package_config:
     dependency: transitive
     description:

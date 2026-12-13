@@ -338,7 +338,7 @@ final class _ShowPageState extends State<ShowPage> {
               _paused(context),
               const SizedBox(height: 16),
             ] else if (show?.refreshError case final error? when !s.podcasts.offline) ...[
-              problem(context, 'Couldn’t refresh this show: $error', error),
+              problem(context, 'Couldn’t refresh this show: $error', error: error, youtube: show?.fromYouTube ?? false),
               const SizedBox(height: 16),
             ],
             // One tab is the page itself.
@@ -513,11 +513,8 @@ final class _ShowPageState extends State<ShowPage> {
   /// waits for the listener to scroll.
   static const _ahead = 40;
 
-  Widget _listFailed(BuildContext context, Object error, String message, VoidCallback retry) => Row(children: [
-    Expanded(child: problem(context, unreachable(error) ? '$message: YouTube didn’t answer.' : '$message.', error)),
-    const SizedBox(width: 8),
-    TextButton(style: brand.button(brand.Tone.quietOnInk, brand.ButtonSize.sm), onPressed: retry, child: const Text('Try again')),
-  ]);
+  Widget _listFailed(BuildContext context, Object error, String message, VoidCallback retry) =>
+    problem(context, unreachable(error) ? '$message: YouTube didn’t answer.' : '$message.', error: error, youtube: true, retry: retry);
 
   /// A video, or a channel by its @handle, while YouTube says which it is.
   Widget _opening(BuildContext context, YouTubeLink link) {

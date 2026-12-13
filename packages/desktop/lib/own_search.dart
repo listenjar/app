@@ -176,7 +176,7 @@ final class _OwnSearchResultsState extends State<OwnSearchResults> {
     try {
       await s.player.playEpisode(known ?? s.podcasts.youtubeVideoNow(link, found));
     } catch (e) {
-      if (mounted) tell(context, 'Couldn’t play that video: $e', e);
+      if (mounted) tell(context, 'Couldn’t play that video: $e', error: e, youtube: true);
     } finally {
       _opening.remove(link.url);
     }
@@ -213,15 +213,13 @@ final class _OwnSearchResultsState extends State<OwnSearchResults> {
           style: text.bodyMedium!.copyWith(color: p.fgSoft),
         ),
         (final found?, _) => rowsPanel([for (final r in found) _row(context, r)]),
-        (_, final error?) => Row(children: [
-          Expanded(child: problem(context, search.link == null ? 'Couldn’t search YouTube.' : 'YouTube didn’t say what that link is.', error)),
-          const SizedBox(width: 8),
-          TextButton(
-            style: brand.button(brand.Tone.quietOnInk, brand.ButtonSize.sm),
-            onPressed: () => unawaited(search.ask(search.query, now: true)),
-            child: const Text('Try again'),
-          ),
-        ]),
+        (_, final error?) => problem(
+          context,
+          search.link == null ? 'Couldn’t search YouTube.' : 'YouTube didn’t say what that link is.',
+          error: error,
+          youtube: true,
+          retry: () => unawaited(search.ask(search.query, now: true)),
+        ),
         _ => ResultsSkeleton(rows: search.link == null ? 5 : 1, shape: ResultShape.frame),
       },
     ]);

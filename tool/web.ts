@@ -52,7 +52,7 @@ const ENTRYPOINT = /^main\.dart\.[0-9a-f]+\.(wasm|mjs|js)$/
 const DROPPED = [
   /^flutter_service_worker\.js$/,
   /^flutter(_bootstrap)?\.js(\.map)?$/,
-  // The app's own go to the error tracker instead (tool/oops.ts).
+  // The app's own go to the error tracker instead (tool/kaput.ts).
   /\.map$/,
   /^precache_manifest\.json$/,
   /\.symbols$/,

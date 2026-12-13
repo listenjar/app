@@ -3,6 +3,7 @@ import 'dart:js_interop';
 import 'dart:js_interop_unsafe';
 import 'dart:math';
 
+import 'package:http/http.dart' as http;
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:web/web.dart' as web;
 
@@ -40,6 +41,38 @@ String? get browserDevice {
 /// (diagnostics.dart reads them).
 void keepDeepStacks() {
   if (globalContext['Error'] case final JSObject error) error['stackTraceLimit'] = 64.toJS;
+}
+
+/// Calls [flush] when the page hides or unloads so queued kaput reports still go
+/// out if the listener refreshes or closes the tab right after a playback stall.
+void onPageLeave(void Function() flush) {
+  web.window.addEventListener('pagehide', ((web.Event _) => flush()).toJS);
+  web.document.addEventListener('visibilitychange', ((web.Event _) {
+    if (web.document.visibilityState == 'hidden') flush();
+  }).toJS);
+}
+
+/// Sends kaput reports with `keepalive: true` (when within the 64 KiB browser
+/// limit) so a flush on tab close or reload survives navigation.
+http.Client diagnosticsClient() => _KeepaliveClient();
+
+final class _KeepaliveClient extends http.BaseClient {
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final bytes = await request.finalize().toBytes();
+    final headers = web.Headers();
+    request.headers.forEach((name, value) => headers.set(name, value));
+    final init = web.RequestInit(
+      method: request.method,
+      headers: headers,
+      body: bytes.isEmpty ? null : bytes.toJS,
+      keepalive: bytes.length <= 60 * 1024,
+      credentials: 'omit',
+      referrerPolicy: 'no-referrer',
+    );
+    final response = await web.window.fetch('${request.url}'.toJS, init).toDart;
+    return http.StreamedResponse(const Stream.empty(), response.status, request: request);
+  }
 }
 
 Future<PackageInfo> packageInfo() => PackageInfo.fromPlatform(baseUrl: web.document.baseURI);

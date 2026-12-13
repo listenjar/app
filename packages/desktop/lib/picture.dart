@@ -39,6 +39,15 @@ abstract class Picture {
   /// Frames it couldn't show in time, since it loaded.
   int get dropped;
 
+  /// Cumulative frames decoded or presented since it loaded (0 where unknown).
+  int get frames => 0;
+
+  /// Why this picture broke after opening, if it reported an error itself.
+  Object? get failure => null;
+
+  /// Platform-specific playback diagnostics for kaput reports, when available.
+  Map<String, Object?>? get diagnostics => null;
+
   /// Loads [url], paused at [from].
   Future<void> load(Uri url, {required Duration from});
   Future<void> play();

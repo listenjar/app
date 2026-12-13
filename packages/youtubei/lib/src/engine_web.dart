@@ -67,6 +67,8 @@ final class YouTubei {
   var _nextCall = 0;
   var _nextHostError = 0;
   var _closing = false;
+  var _terminated = false;
+  final _exited = Completer<void>();
   final _released = <int>[];
 }
 
@@ -109,6 +111,7 @@ Future<YouTubei> startYouTubei(Fetch fetch, {Uint8List? bundle, CancellationToke
     for (final id in yt._calls.keys.toList()) {
       _complete(yt, id, {'error': {'message': message}});
     }
+    if (yt._closing) _terminate(yt);
   }).toJS;
   try {
     await ready.future;
@@ -119,21 +122,31 @@ Future<YouTubei> startYouTubei(Fetch fetch, {Uint8List? bundle, CancellationToke
   return yt;
 }
 
-/// Stops accepting calls and ends the worker. Cancel the calls' tokens first:
-/// the ones still running are answered as stopped.
+/// Stops accepting calls, waits for accepted ones to finish, then ends the
+/// worker. Cancel the calls' tokens to stop them sooner.
 @internal
 Future<void> closeYouTubei(YouTubei yt) async {
-  if (yt._closing) return;
-  yt._closing = true;
+  if (!yt._closing) {
+    yt._closing = true;
+    if (yt._calls.isEmpty) _terminate(yt);
+  }
+  await yt._exited.future;
+}
+
+void _terminate(YouTubei yt) {
+  if (yt._terminated) return;
+  yt._terminated = true;
   for (final id in yt._calls.keys.toList()) {
     _complete(yt, id, {'error': {'message': 'YouTube runtime stopped before completing the operation'}});
   }
   for (final ask in yt._asks.values) {
     ask.token.cancel();
   }
+  yt._asks.clear();
   yt._worker
     ..postMessage({'type': 'close'}.jsify())
     ..terminate();
+  if (!yt._exited.isCompleted) yt._exited.complete();
 }
 
 /// Calls `expression(args)` in YouTube.js and returns its JSON value.
@@ -153,6 +166,7 @@ void _cancelCall(YouTubei yt, int id) {
   for (final ask in yt._asks.values) {
     if (ask.call == id) ask.token.cancel();
   }
+  if (yt._closing && yt._calls.isEmpty) _terminate(yt);
 }
 
 void _onMessage(YouTubei yt, _Message message, CancellableCompleter<void> ready) {
@@ -177,22 +191,23 @@ void _complete(YouTubei yt, int id, Map<String, Object?> result) {
   final error = (result['error'] as Map?)?.cast<String, Object?>();
   if (error == null) {
     completer.complete(result['value']);
-    return;
+  } else {
+    final cause = switch (error['host_error']) {
+      final num key when key > 0 => yt._hostErrors.remove(key.toInt()),
+      _ => null,
+    };
+    completer.completeError(
+      InnertubeError(
+        error['message'] as String? ?? 'YouTube.js failed',
+        error['info'],
+        name: error['name'] as String? ?? 'Error',
+        stack: error['stack'] as String?,
+        cause: cause,
+      ),
+      stack,
+    );
   }
-  final cause = switch (error['host_error']) {
-    final num key when key > 0 => yt._hostErrors.remove(key.toInt()),
-    _ => null,
-  };
-  completer.completeError(
-    InnertubeError(
-      error['message'] as String? ?? 'YouTube.js failed',
-      error['info'],
-      name: error['name'] as String? ?? 'Error',
-      stack: error['stack'] as String?,
-      cause: cause,
-    ),
-    stack,
-  );
+  if (yt._closing && yt._calls.isEmpty) _terminate(yt);
 }
 
 /// Answers what JavaScript asked of the page: a fetch through the caller's
@@ -202,7 +217,7 @@ Future<void> _runAsk(YouTubei yt, int id, String kind, Map<String, Object?> fiel
   final token = CancellationToken();
   yt._asks[id] = (call: 0, token: token);
   void answer(Map<String, Object?> json, Uint8List? bytes) {
-    if (yt._closing) return;
+    if (yt._terminated) return;
     yt._worker.postMessage({'type': 'answer', 'json': jsonEncode(json)}.jsify()! as JSObject
       ..setBytes(bytes));
   }

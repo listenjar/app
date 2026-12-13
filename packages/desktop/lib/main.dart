@@ -13,7 +13,6 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_web_plugins/url_strategy.dart';
-import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:nativeapi/nativeapi.dart' as native show Size;
 import 'package:nativeapi_flutter/nativeapi_flutter.dart' show Application, WindowManager;
@@ -24,6 +23,7 @@ import 'apple_transcripts.dart';
 import 'analytics.dart';
 import 'backend/api.dart' show FeedVisibility, Plan;
 import 'backend_sync.dart';
+import 'browser.dart' if (dart.library.js_interop) 'browser_web.dart' show diagnosticsClient;
 import 'cloud_shows.dart';
 import 'config.dart';
 import 'count_prompt.dart';
@@ -82,7 +82,7 @@ Future<void> main([List<String> arguments = const []]) async {
     unawaited(startPatches());
     // The process's, as the tray is: UI tests, which start the rest, report nothing.
     // A release's alone, as counting is: a build from source reports nothing.
-    if (currentErrors() case final errors?) Diagnostics(errors, http.Client(), allowed: () => s.analytics.available).start();
+    if (currentErrors() case final errors?) Diagnostics(errors, diagnosticsClient(), allowed: () => s.analytics.available).start();
     services = s;
     runApp(App(links: links, services: s));
   } catch (error, stack) {

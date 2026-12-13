@@ -72,16 +72,17 @@ abstract final class Constants {
 
 /// The JavaScript player, live in YouTube.js until this object is collected.
 final class Player {
-  Player._(this._yt, Json m)
+  Player._(this.yt, Json m)
     : handle = m[r'$handle']! as int,
       player_id = string(m['player_id']) ?? '',
       signature_timestamp = integer(m['signature_timestamp']) ?? 0,
       po_token = string(m['po_token']),
       url = string(m['url']) ?? '' {
-    retainHandle(_yt, this, handle);
+    retainHandle(yt, this, handle);
   }
 
-  final YouTubei _yt;
+  @internal
+  final YouTubei yt;
   @internal
   final int handle;
 
@@ -112,13 +113,15 @@ final class Session {
 /// A raw InnerTube response, live in YouTube.js until this object is
 /// collected.
 final class ApiResponse {
-  ApiResponse._(YouTubei yt, Json m)
+  ApiResponse._(this.yt, Json m)
     : handle = m[r'$handle']! as int,
       success = boolean(m['success']) ?? false,
       status_code = integer(m['status_code']) ?? 0 {
     retainHandle(yt, this, handle);
   }
 
+  @internal
+  final YouTubei yt;
   @internal
   final int handle;
   final bool success;

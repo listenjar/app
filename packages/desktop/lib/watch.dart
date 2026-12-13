@@ -7,12 +7,14 @@ import 'dart:async';
 import 'dart:math';
 
 import 'package:cancellation_token/cancellation_token.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/widgets.dart';
 
 import 'library.dart';
 import 'log.dart';
 import 'os.dart';
 import 'picture.dart';
+import 'playback_diagnostics.dart';
 import 'player.dart';
 import 'transfer.dart' show network;
 import 'video.dart';
@@ -79,6 +81,7 @@ final class Watch extends ChangeNotifier with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _player.addListener(_update);
     _library.addListener(_update);
+    if (kIsWeb) playbackVideoSnapshot = _videoDiagnostics;
   }
 
   final Player _player;
@@ -106,6 +109,52 @@ final class Watch extends ChangeNotifier with WidgetsBindingObserver {
   Object? _failure;
   int _failures = 0;
   DateTime? _retryAt;
+
+  /// Web video freeze watchdog state.
+  _Shown? _watchedShown;
+  int? _lastVideoFrames;
+  DateTime? _videoFreezeSince;
+  double _videoFreezeAudioStart = 0;
+  String? _videoStuckReason;
+  DateTime? _videoStuckSince;
+  double _videoStuckAudioStart = 0;
+  bool _reportedVideoFreeze = false;
+
+  void _resetVideoWatch({bool clearReported = false}) {
+    _lastVideoFrames = null;
+    _videoFreezeSince = null;
+    _videoFreezeAudioStart = 0;
+    _videoStuckReason = null;
+    _videoStuckSince = null;
+    _videoStuckAudioStart = 0;
+    if (clearReported) {
+      _watchedShown = null;
+      _reportedVideoFreeze = false;
+    }
+  }
+
+  Map<String, Object?> _videoDiagnostics() {
+    final s = _current;
+    final p = s?.picture;
+    return {
+      'offered': offered,
+      'opened': opened,
+      'on': _on,
+      'visible': _visible,
+      'viewers': _viewers.length,
+      'failures': _failures,
+      if (s != null) ...{
+        'running': s.running,
+        'seeks': s.seeks,
+        'quality': s.rendition.name,
+        if (s.rendition.codec != null) 'codec': s.rendition.codec!.name,
+        if (s.rendition.bitrate > 0) 'bitrate': s.rendition.bitrate,
+        'behindMs': (_player.position - p!.position).inMilliseconds,
+        ...?p.diagnostics,
+      },
+      if (_incoming != null) 'hasIncoming': true,
+    };
+  }
 
   /// The lines asked for in the quality menu, until the app closes; null for
   /// as many as fit.
@@ -149,6 +198,11 @@ final class Watch extends ChangeNotifier with WidgetsBindingObserver {
   /// Why the picture failed, while it did.
   Object? get failure => _failure;
 
+  bool get _fromYouTube => _player.current?.pictureVideoId != null;
+
+  /// Whether [failure] is a browser YouTube failure that the installed app avoids.
+  bool get failureWantsApp => wantsApp(_failure, youtube: _fromYouTube);
+
   /// The picture's shape.
   double get aspect {
     final size = _current?.picture.size;
@@ -159,8 +213,9 @@ final class Watch extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Why there's no picture, as the listener reads it.
   String? get problem => _failure == null || !offered ? null : switch (_failure) {
+    VideoUnavailable(:final reason) => '$reason. The sound plays on.',
     final failure when notAPerson(failure) => notConfirmed,
-    final failure when wantsApp(failure) => refusedInBrowser,
+    final failure when wantsApp(failure, youtube: _fromYouTube) => browserYouTubeNote(failure),
     SignInRequired() => 'YouTube wants to confirm you’re not a bot before it shows this. The sound plays on.',
     StateError(:final message) => '$message. The sound plays on.',
     _ => 'Couldn’t load the video. The sound plays on.',
@@ -361,6 +416,7 @@ final class Watch extends ChangeNotifier with WidgetsBindingObserver {
 
   void _failed(Object e, StackTrace stack) {
     _failures++;
+    recordPlaybackEvent('watch.failed try=$_failures ${e.runtimeType}');
     _log.info('No picture (try $_failures)', e, stack);
     if (_failures >= 4) {
       _failure = e;
@@ -485,6 +541,9 @@ final class Watch extends ChangeNotifier with WidgetsBindingObserver {
     if (current != null) {
       if (_cutShort(current)) return;
       _follow(current);
+      if (kIsWeb) _watchVideoHealth(current);
+    } else if (kIsWeb) {
+      _resetVideoWatch(clearReported: true);
     }
     if (incoming != null) {
       _follow(incoming);
@@ -493,11 +552,114 @@ final class Watch extends ChangeNotifier with WidgetsBindingObserver {
     if (current != null && incoming == null) _adapt(current);
   }
 
+  /// Catches a frozen or stuck `<video>` on web while sound/timer advances.
+  void _watchVideoHealth(_Shown s) {
+    if (!identical(_watchedShown, s)) {
+      _resetVideoWatch(clearReported: true);
+      _watchedShown = s;
+    }
+    if (!isPageVisible || !_on || !_player.advancing || _viewers.isEmpty) {
+      _resetVideoWatch();
+      return;
+    }
+    final p = s.picture;
+    if (!p.loaded) return;
+    final now = DateTime.now();
+    final audioSec = _player.position.inMicroseconds / Duration.microsecondsPerSecond;
+    final duration = _player.duration;
+    final nearEnd = duration != null && duration > Duration.zero && audioSec >= duration.inMicroseconds / Duration.microsecondsPerSecond - 2.0;
+
+    // 1) Frozen on one frame while audio ticks.
+    if (p.ready) {
+      final frames = p.frames;
+      if (_lastVideoFrames != null && frames > _lastVideoFrames!) {
+        _lastVideoFrames = frames;
+        _videoFreezeSince = null;
+        _reportedVideoFreeze = false;
+      } else if (_videoFreezeSince == null) {
+        _lastVideoFrames = frames;
+        _videoFreezeSince = now;
+        _videoFreezeAudioStart = audioSec;
+      } else {
+        final wall = now.difference(_videoFreezeSince!);
+        final audioDelta = audioSec - _videoFreezeAudioStart;
+        if (!_reportedVideoFreeze &&
+            !nearEnd &&
+            wall >= const Duration(seconds: 8) &&
+            audioDelta >= 4.0) {
+          _reportedVideoFreeze = true;
+          recordPlaybackEvent('watchdog.video_frozen dt=${audioDelta.toStringAsFixed(1)}s wall=${wall.inSeconds}s frames=$frames');
+          _log.warning(
+            'Video frozen on one frame while playback advances',
+            PlaybackHang(
+              'VideoFrozen',
+              'Video frame frozen while playback advances',
+              reason: 'video_frames_frozen',
+              context: capturePlaybackContext(
+                reason: 'video_frames_frozen',
+                videoExtra: {
+                  'audioDelta': roundSeconds(audioDelta),
+                  'framesDelta': 0,
+                  'frozenForMs': wall.inMilliseconds,
+                },
+              ),
+            ),
+          );
+          return;
+        }
+      }
+    }
+
+    // 2) Seeking, desynced, detached, or paused while Watch expects video running.
+    final diag = p.diagnostics;
+    final behind = (_player.position - p.position).inMicroseconds / Duration.microsecondsPerSecond;
+    final (String?, Duration, double) anomaly = switch (null) {
+      _ when p.seeking => ('video_seeking_stuck', const Duration(seconds: 10), 4.0),
+      _ when p.ready && diag?['connected'] == false => ('video_detached', const Duration(seconds: 6), 3.0),
+      _ when s.running && diag?['paused'] == true => ('video_paused_while_running', const Duration(seconds: 6), 3.0),
+      _ when behind.abs() > 3.5 => ('video_desync_stuck', const Duration(seconds: 10), 4.0),
+      _ => (null, Duration.zero, 0.0),
+    };
+    final (reason, minWall, minAudio) = anomaly;
+    if (reason == null) {
+      _videoStuckReason = null;
+      _videoStuckSince = null;
+      return;
+    }
+    if (_videoStuckReason != reason || _videoStuckSince == null) {
+      _videoStuckReason = reason;
+      _videoStuckSince = now;
+      _videoStuckAudioStart = audioSec;
+      return;
+    }
+    final wall = now.difference(_videoStuckSince!);
+    final audioDelta = audioSec - _videoStuckAudioStart;
+    if (!_reportedVideoFreeze && !nearEnd && wall >= minWall && audioDelta >= minAudio) {
+      _reportedVideoFreeze = true;
+      recordPlaybackEvent('watchdog.$reason dt=${audioDelta.toStringAsFixed(1)}s wall=${wall.inSeconds}s');
+      _log.warning(
+        'Video stuck while playback advances',
+        PlaybackHang(
+          'VideoFrozen',
+          'Video stuck while playback advances',
+          reason: reason,
+          context: capturePlaybackContext(
+            reason: reason,
+            videoExtra: {
+              'audioDelta': roundSeconds(audioDelta),
+              'stuckForMs': wall.inMilliseconds,
+            },
+          ),
+        ),
+      );
+    }
+  }
+
   /// Drops [s] when it ended because the network brought no more of it: libmpv
   /// takes that for its end, and would show its last frame from then on.
   bool _cutShort(_Shown s) {
     if (!s.picture.loaded || !s.picture.ended) return false;
-    final failure = switch (s.url) {
+    final failure = s.picture.failure ?? switch (s.url) {
       final url? => _player.streams.failure(url),
       null => null,
     };
@@ -542,6 +704,12 @@ final class Watch extends ChangeNotifier with WidgetsBindingObserver {
       // so slow hosts never deadlock in an endless seek loop.
       final secs = max(s.seekTime * 1.2 + 0.35, 0.5 + s.seeks * 0.7).clamp(0.5, 10.0);
       final target = _clampTarget(at + Duration(milliseconds: (secs * _player.speed * 1000).round()));
+      if (s.seeks == 1 || s.seeks % 3 == 0) {
+        recordPlaybackEvent(
+          'watch.seekAhead to=${(target.inMilliseconds / 1000).toStringAsFixed(1)}s '
+          'behind=${behind.toStringAsFixed(1)}s seeks=${s.seeks}',
+        );
+      }
       seek(target, lead: (target - at).inMicroseconds / Duration.microsecondsPerSecond);
     }
 
@@ -669,10 +837,12 @@ final class Watch extends ChangeNotifier with WidgetsBindingObserver {
       unawaited(s?.dispose());
     }
     _current = _incoming = null;
+    _resetVideoWatch(clearReported: true);
   }
 
   @override
   void dispose() {
+    if (identical(playbackVideoSnapshot, _videoDiagnostics)) playbackVideoSnapshot = null;
     WidgetsBinding.instance.removeObserver(this);
     _player.removeListener(_update);
     _library.removeListener(_update);

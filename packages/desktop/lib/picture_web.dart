@@ -14,6 +14,8 @@ import 'package:web/web.dart' as web;
 
 import 'log.dart';
 import 'picture.dart';
+import 'playback_diagnostics.dart';
+import 'playback_diagnostics_web.dart' as web_diag;
 import 'sound.dart' show SoundException;
 import 'web/media.dart';
 import 'youtube.dart' show PictureCodec;
@@ -48,9 +50,19 @@ final class _BrowserPicture implements Picture {
     on('loadeddata', _framed);
     on('resize', _sized);
     on('error', _failed);
-    for (final event in const ['seeking', 'seeked', 'ended', 'waiting', 'playing', 'progress', 'suspend', 'stalled']) {
+    for (final event in const ['waiting', 'stalled', 'suspend', 'abort', 'ended']) {
+      on(event, () {
+        _recordVideo(event);
+        _changed();
+      });
+    }
+    for (final event in const ['seeking', 'seeked', 'playing', 'progress']) {
       on(event, _changed);
     }
+    _cancelFrames = web_diag.watchVideoFrames(_video, (mediaTime) {
+      _presentedFrames++;
+      _lastPresentedMediaTime = mediaTime;
+    });
   }
 
   final _video = web.HTMLVideoElement();
@@ -68,6 +80,23 @@ final class _BrowserPicture implements Picture {
   /// It broke after it opened: [Watch] takes that as libmpv's end of a file
   /// the network brought no more of, and loads it again.
   bool _broken = false;
+  Object? _failure;
+  String? _sourceKind;
+  int? _lastErrorCode;
+  String? _lastErrorMessage;
+  String? _lastPlayError;
+  int _presentedFrames = 0;
+  double? _lastPresentedMediaTime;
+  void Function()? _cancelFrames;
+
+  void _recordVideo(String event) {
+    final at = _video.currentTime;
+    final aheadSec = web_diag.bufferedAheadSeconds(_video);
+    recordPlaybackEvent(
+      'picture.$event at=${at.isFinite ? at.toStringAsFixed(1) : '?'}s '
+      'rs=${_video.readyState} ns=${_video.networkState} ahead=${aheadSec.toStringAsFixed(1)}s',
+    );
+  }
 
   @override
   Listenable get changes => _changes;
@@ -104,7 +133,56 @@ final class _BrowserPicture implements Picture {
   double? get fetching => _video.networkState == web.HTMLMediaElement.NETWORK_LOADING ? 0 : null;
 
   @override
-  int get dropped => _video.getVideoPlaybackQuality().droppedVideoFrames;
+  int get dropped => web_diag.videoPlaybackQuality(_video).dropped ?? 0;
+
+  @override
+  int get frames {
+    if (_cancelFrames != null) return _presentedFrames;
+    final q = web_diag.videoPlaybackQuality(_video);
+    final total = q.total ?? 0;
+    final drop = q.dropped ?? 0;
+    return total > drop ? total - drop : total;
+  }
+
+  @override
+  Object? get failure => _failure;
+
+  @override
+  Map<String, Object?> get diagnostics {
+    final q = web_diag.videoPlaybackQuality(_video);
+    final error = _video.error;
+    final decoded = web_diag.decodedVideoBytes(_video);
+    return {
+      'loaded': loaded,
+      'ready': ready,
+      'broken': _broken,
+      'connected': _video.isConnected,
+      'paused': _video.paused,
+      'ended': _video.ended,
+      'seeking': _video.seeking,
+      'readyState': _video.readyState,
+      'networkState': _video.networkState,
+      'currentTime': roundSeconds(_video.currentTime),
+      if (_video.duration.isFinite && _video.duration > 0) 'duration': roundSeconds(_video.duration),
+      'buffered': web_diag.bufferedRanges(_video),
+      'bufferedAhead': roundSeconds(web_diag.bufferedAheadSeconds(_video)),
+      'playbackRate': roundSeconds(_video.playbackRate),
+      if (size != null) 'size': '${size!.width.round()}×${size!.height.round()}',
+      if (q.total != null) 'totalFrames': q.total,
+      if (q.dropped != null) 'droppedFrames': q.dropped,
+      if (q.corrupted != null && q.corrupted! > 0) 'corruptedFrames': q.corrupted,
+      if (_cancelFrames != null) 'presentedFrames': _presentedFrames,
+      if (_lastPresentedMediaTime != null) 'lastPresentedMediaTime': roundSeconds(_lastPresentedMediaTime),
+      'decodedBytes': ?decoded,
+      if (_sourceKind != null) 'sourceKind': _sourceKind,
+      if (error != null) 'errorCode': error.code else if (_lastErrorCode != null) 'errorCode': _lastErrorCode,
+      if (error != null && error.message.isNotEmpty)
+        'errorMessage': error.message
+      else if (_lastErrorMessage != null && _lastErrorMessage!.isNotEmpty)
+        'errorMessage': _lastErrorMessage,
+      if (_lastPlayError != null) 'lastPlayError': _lastPlayError,
+    };
+  }
 
   void _changed() {
     if (!_disposed) _changes.changed();
@@ -117,12 +195,14 @@ final class _BrowserPicture implements Picture {
     if (_from > Duration.zero) _video.currentTime = _from.inMicroseconds / Duration.microsecondsPerSecond;
     loaded = true;
     _sized();
+    _recordVideo('loadedmetadata');
     loading.complete();
   }
 
   void _framed() {
     if (!loaded || ready) return;
     ready = true;
+    _recordVideo('loadeddata');
     _changed();
   }
 
@@ -137,15 +217,20 @@ final class _BrowserPicture implements Picture {
     final said = _video.error;
     // An emptied element says so too.
     if (said == null) return;
-    _log.warning('The browser gave up on the picture: code ${said.code}, ${said.message}');
+    _lastErrorCode = said.code;
+    _lastErrorMessage = said.message;
+    recordPlaybackEvent('picture.error code=${said.code} ${said.message}');
+    final failure = SoundException(
+      said.message.isEmpty ? 'The browser couldn’t play this video' : said.message,
+      transient: said.code == web.MediaError.MEDIA_ERR_NETWORK,
+    );
+    _log.info('The browser gave up on the picture: code ${said.code}, ${said.message}');
     final loading = _loading;
     _loading = null;
     if (loading != null && !loading.isCompleted) {
-      loading.completeError(SoundException(
-        said.message.isEmpty ? 'The browser couldn’t play this video' : said.message,
-        transient: said.code == web.MediaError.MEDIA_ERR_NETWORK,
-      ));
+      loading.completeError(failure);
     } else {
+      _failure = failure;
       _broken = true;
       _changed();
     }
@@ -156,7 +241,15 @@ final class _BrowserPicture implements Picture {
     if (_disposed) return Future.value();
     final loading = _loading = Completer();
     loaded = ready = _broken = false;
+    _failure = null;
+    _lastErrorCode = null;
+    _lastErrorMessage = null;
+    _lastPlayError = null;
+    _presentedFrames = 0;
+    _lastPresentedMediaTime = null;
+    _sourceKind = sourceKindOf(url);
     _from = from;
+    recordPlaybackEvent('picture.load ${_sourceKind ?? 'other'} from=${(from.inMilliseconds / 1000).toStringAsFixed(1)}s');
     _video
       ..crossOrigin = crossOriginOf(url)
       ..src = '$url'
@@ -169,7 +262,16 @@ final class _BrowserPicture implements Picture {
     if (_disposed) return;
     // Muted, it needs no press first; one that's paused again meanwhile says
     // so here, and nobody minds.
-    unawaited(_video.play().toDart.then<void>((_) {}, onError: (Object e) => _log.fine('The picture didn’t start: $e')));
+    unawaited(_video.play().toDart.then<void>((_) {
+      _lastPlayError = null;
+    }, onError: (Object e) {
+      final text = '$e';
+      if (!text.contains('AbortError')) {
+        _lastPlayError = text;
+        recordPlaybackEvent('picture.play_rejected $text');
+      }
+      _log.fine('The picture didn’t start: $e');
+    }));
   }
 
   @override
@@ -208,6 +310,8 @@ final class _BrowserPicture implements Picture {
   Future<void> dispose() async {
     if (_disposed) return;
     _disposed = true;
+    _cancelFrames?.call();
+    _cancelFrames = null;
     final loading = _loading;
     _loading = null;
     if (loading != null && !loading.isCompleted) {

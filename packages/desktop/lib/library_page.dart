@@ -68,7 +68,7 @@ final class LibraryPage extends StatelessWidget {
           if (s.account.user != null && s.feeds.storageFull) ...[const SizedBox(height: 8), const StorageFullNotice(), const SizedBox(height: 16)],
           if (s.feeds.feedsError case final error? when s.account.user != null) ...[
             const SizedBox(height: 8),
-            problem(context, failure('Couldn’t load your Listenjar podcasts', error, other: 'Sync again in Settings.'), error),
+            problem(context, failure('Couldn’t load your Listenjar podcasts', error, other: 'Sync again in Settings.'), error: error),
             const SizedBox(height: 16),
           ],
           if (count == 0) ...[
