@@ -32,6 +32,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'apk_installer.g.dart';
 import 'log.dart';
+import 'transfer.dart' show TransferStatusException;
 
 /// listenjar/app's releases. A test build can point elsewhere with
 /// `--dart-define=LISTENJAR_RELEASES=http://10.0.2.2:8000` (the emulator's
@@ -55,6 +56,22 @@ typedef ApkRelease = ({String version, int build, String tag, String asset, int 
 
 /// Where an update stands, for the settings row.
 typedef ApkUpdateState = ({String version, bool available, bool automatic, bool busy, String? status});
+
+/// ApkInstaller refused a downloaded APK (signature, package, version or Android floor).
+final class ApkUpdateRefused implements Exception {
+  const ApkUpdateRefused(this.message);
+  final String message;
+  @override
+  String toString() => message;
+}
+
+/// ApkInstaller or Android's PackageInstaller failed to install an update.
+final class ApkUpdateFailed implements Exception {
+  const ApkUpdateFailed(this.message);
+  final String message;
+  @override
+  String toString() => message;
+}
 
 /// This app and its update, once [startApkUpdates] has looked.
 final apkUpdates = ValueNotifier<ApkUpdateState?>(null);
@@ -140,7 +157,7 @@ Future<void> checkApkUpdate({bool manual = true}) async {
   if (manual) _set(busy: true, status: 'Checking…');
   try {
     final response = await http.get(Uri.parse(_feed)).asCancellable(token);
-    if (response.statusCode != 200) throw HttpException('GitHub answered ${response.statusCode}');
+    if (response.statusCode != 200) throw TransferStatusException('GitHub', response.statusCode);
     final release = _release(jsonDecode(response.body));
     if (release == null) throw const FormatException('The release manifest is not for Android');
     _prefs['checkedAt'] = DateTime.now().toUtc().toIso8601String();
@@ -152,8 +169,8 @@ Future<void> checkApkUpdate({bool manual = true}) async {
       _set(busy: false, status: null);
       if (manual || _prefs['skipped'] != release.build) apkOffer.value = release;
     }
-  } on Object catch (e) {
-    _log.warning('check failed: $e');
+  } on Object catch (e, stack) {
+    _log.warning('Checking for updates failed', e, stack);
     _set(busy: false, status: manual ? 'Couldn’t check: ${_why(e)}' : null);
   } finally {
     _working = null;
@@ -183,7 +200,7 @@ Future<void> installApkUpdate(ApkRelease release) async {
         return;
       }
     }
-    _set(status: 'Installing ${release.version}…');
+    _set(busy: true, status: 'Installing ${release.version}…');
     _installing = release;
     _listener = ApkInstaller$Listener.implement($ApkInstaller$Listener(onStatus: _installed, onStatus$async: true));
     final path = apk.path.toJString();
@@ -191,8 +208,8 @@ Future<void> installApkUpdate(ApkRelease release) async {
     path.release();
   } on CancelledException {
     _set(busy: false, status: 'Update stopped.');
-  } on Object catch (e) {
-    _log.warning('update failed: $e');
+  } on Object catch (e, stack) {
+    _log.warning('Installing update failed', e, stack);
     _set(busy: false, status: 'Couldn’t update: ${_why(e)}');
   } finally {
     _working = null;
@@ -205,21 +222,38 @@ Future<void> installApkUpdate(ApkRelease release) async {
 void _installed(JString? status, JString? message) {
   final s = status?.toDartString(releaseOriginal: true);
   final why = message?.toDartString(releaseOriginal: true);
-  _log.warning('install: $s ${why ?? ''}');
   switch (s) {
     case 'refused':
-      _set(busy: false, status: 'Couldn’t update: ${why ?? 'the download isn’t a Listenjar update.'}');
-      if (_installing case final release?) _prefs['skipped'] = release.build;
-      unawaited(_forget());
+      final reason = why ?? 'the download isn’t a Listenjar update.';
+      _log.warning('Android update refused', ApkUpdateRefused(reason));
+      _set(busy: false, status: 'Couldn’t update: $reason');
+      final skipped = _installing;
+      _installing = null;
+      unawaited(_refuse(skipped));
     case 'confirming':
+      _log.info('Android update confirming');
       _set(busy: false, status: 'Android asks you to confirm the update.');
     case 'cancelled':
+      _log.info('Android update cancelled');
+      _installing = null;
       _set(busy: false, status: 'Update cancelled. Check for updates to install it.');
     case 'installed':
+      _log.info('Android update installed');
+      _installing = null;
       _set(busy: false, status: null);
     default:
-      _set(busy: false, status: 'Couldn’t update: ${why ?? 'Android refused it.'}');
+      final reason = why ?? 'Android refused it.';
+      _log.warning('Android update failed', ApkUpdateFailed(s == null || s == 'failed' ? reason : '$s: $reason'));
+      _installing = null;
+      _set(busy: false, status: 'Couldn’t update: $reason');
   }
+}
+
+Future<void> _refuse(ApkRelease? release) async {
+  if (release != null) _prefs['skipped'] = release.build;
+  _prefs.remove('downloaded');
+  await _save();
+  if (await _cache.exists()) await _cache.delete(recursive: true);
 }
 
 /// The APK of [release] in the cache, downloaded now if it isn't already,
@@ -234,7 +268,7 @@ Future<File> _downloaded(ApkRelease release, CancellationToken token) async {
   try {
     _set(busy: true, status: 'Downloading ${release.version}…');
     final response = await client.send(http.Request('GET', Uri.parse('$_download/${release.tag}/${release.asset}'))).asCancellable(token);
-    if (response.statusCode != 200) throw HttpException('GitHub answered ${response.statusCode}');
+    if (response.statusCode != 200) throw TransferStatusException('GitHub', response.statusCode);
     var received = 0;
     var shown = -1;
     await for (final chunk in response.stream) {
@@ -303,9 +337,25 @@ Map<String, Object> _json(ApkRelease r) =>
 String _why(Object e) => switch (e) {
   SocketException() || http.ClientException() => 'no connection to GitHub.',
   CancelledException() => 'it took too long.',
+  TransferStatusException(:final statusCode) => 'GitHub answered $statusCode.',
   HttpException(:final message) || FormatException(:final message) => '$message.',
   JThrowable(:final message) => message,
   _ => '$e',
+};
+
+/// Privacy-safe update context for kaput reports (diagnostics.dart).
+Map<String, Object?> apkUpdatesContext() => {
+  'abi': switch (Abi.current()) {
+    Abi.androidArm => 'armeabi',
+    Abi.androidX64 => 'x86_64',
+    _ => 'arm64',
+  },
+  if (apkUpdates.value?.version case final version? when version.isNotEmpty) 'currentVersion': version,
+  if (_build > 0) 'currentBuild': _build,
+  if (_installing case final release?) ...{
+    'targetVersion': release.version,
+    'targetBuild': release.build,
+  },
 };
 
 /// For `ext.listenjar.state`.

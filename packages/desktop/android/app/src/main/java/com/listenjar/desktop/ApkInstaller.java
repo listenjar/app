@@ -123,7 +123,12 @@ public final class ApkInstaller {
     /** Refuses an APK Android would refuse, or one not from Listenjar's key. */
     @SuppressWarnings("deprecation")
     private static void check(Context context, File apk) throws PackageManager.NameNotFoundException {
-        int signing = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P ? PackageManager.GET_SIGNING_CERTIFICATES : PackageManager.GET_SIGNATURES;
+        // Android 9, 10 and early 13 (b/243324820) only collect an archive's
+        // certificates when GET_SIGNATURES is set alongside GET_SIGNING_CERTIFICATES;
+        // without it, PackageInfo.signingInfo comes back null.
+        int signing = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+            ? PackageManager.GET_SIGNING_CERTIFICATES | PackageManager.GET_SIGNATURES
+            : PackageManager.GET_SIGNATURES;
         PackageInfo info = context.getPackageManager().getPackageArchiveInfo(apk.getPath(), signing);
         if (info == null) throw new IllegalArgumentException("The download isn’t an app Android can read.");
         PackageInfo own = own(context, signing);
@@ -132,17 +137,20 @@ public final class ApkInstaller {
         int minimum = info.applicationInfo == null ? 0 : info.applicationInfo.minSdkVersion;
         if (minimum > Build.VERSION.SDK_INT) throw new IllegalArgumentException("This version needs a newer Android.");
         Set<String> theirs = signers(info);
-        if (theirs.isEmpty() || !theirs.equals(signers(own))) throw new IllegalArgumentException("The download isn’t signed with Listenjar’s key.");
+        Set<String> ours = signers(own);
+        if (theirs.isEmpty()) throw new IllegalArgumentException("Android couldn’t read the download’s signature.");
+        if (ours.isEmpty()) throw new IllegalArgumentException("Android couldn’t read this app’s signature.");
+        if (!theirs.equals(ours)) throw new IllegalArgumentException("The download isn’t signed with Listenjar’s key.");
     }
 
     @SuppressWarnings("deprecation")
     private static Set<String> signers(PackageInfo info) {
         Set<String> set = new HashSet<>();
-        Signature[] signers;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            if (info.signingInfo == null) return set;
+        Signature[] signers = null;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && info.signingInfo != null) {
             signers = info.signingInfo.getApkContentsSigners();
-        } else {
+        }
+        if (signers == null || signers.length == 0) {
             signers = info.signatures;
         }
         if (signers != null) for (Signature s : signers) set.add(s.toCharsString());
@@ -164,10 +172,10 @@ public final class ApkInstaller {
                 for (int n; (n = in.read(buffer)) > 0; ) out.write(buffer, 0, n);
                 session.fsync(out);
             }
-            // Mutable: PackageInstaller adds the status and its intent.
-            PendingIntent status = PendingIntent.getBroadcast(
-                context, id, new Intent(context, Status.class),
-                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE);
+            // Mutable: PackageInstaller adds the status and its intent (Android 12+ requires saying so).
+            int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) flags |= PendingIntent.FLAG_MUTABLE;
+            PendingIntent status = PendingIntent.getBroadcast(context, id, new Intent(context, Status.class), flags);
             session.commit(status.getIntentSender());
         } catch (Exception e) {
             installer.abandonSession(id);
@@ -204,7 +212,7 @@ public final class ApkInstaller {
                     try {
                         context.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                     } catch (RuntimeException e) {
-                        report("failed", "Android couldn’t ask to confirm.");
+                        report("failed", "Android couldn’t ask to confirm (" + e.getClass().getSimpleName() + ").");
                         return;
                     }
                     report("confirming", null);

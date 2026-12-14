@@ -20,4 +20,6 @@ Future<void> skipApkUpdate(ApkRelease release) async {}
 
 Future<void> installApkUpdate(ApkRelease release) async {}
 
+Map<String, Object?> apkUpdatesContext() => const {};
+
 Map<String, Object?> apkUpdatesState() => const {};

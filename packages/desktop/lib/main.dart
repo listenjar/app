@@ -77,12 +77,12 @@ Future<void> main([List<String> arguments = const []]) async {
     final s = await startServices(youtube);
     Tray.start(s.account, s.feeds);
     s.watch.windowOpen = windowOpen;
-    unawaited(SyncSchedule().start(s.feeds, s.podcasts));
-    unawaited(startUpdates());
-    unawaited(startPatches());
     // The process's, as the tray is: UI tests, which start the rest, report nothing.
     // A release's alone, as counting is: a build from source reports nothing.
     if (currentErrors() case final errors?) Diagnostics(errors, diagnosticsClient(), allowed: () => s.analytics.available).start();
+    unawaited(SyncSchedule().start(s.feeds, s.podcasts));
+    unawaited(startUpdates());
+    unawaited(startPatches());
     services = s;
     runApp(App(links: links, services: s));
   } catch (error, stack) {

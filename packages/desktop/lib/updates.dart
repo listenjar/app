@@ -33,6 +33,20 @@ typedef UpdateState = ({String version, bool available, bool canCheck, bool auto
 /// Whether this platform updates from inside the app at all.
 final bool updatesSupported = Platform.isMacOS || Platform.isWindows || Platform.isAndroid;
 
+/// A native updater (Sparkle on macOS) aborted with an error.
+final class UpdateException implements Exception {
+  const UpdateException(this.message, {this.domain, this.code});
+  final String message;
+  final String? domain;
+  final int? code;
+  @override
+  String toString() {
+    if (domain == null) return message;
+    final label = domain == 'SUSparkleErrorDomain' ? 'Sparkle' : domain!;
+    return '$label error $code: $message';
+  }
+}
+
 /// Null until the native side answers, and on platforms without updates.
 final updates = ValueNotifier<UpdateState?>(null);
 
@@ -65,7 +79,18 @@ Future<void> startUpdates() async {
   }
   if (!updatesSupported) return;
   _channel.setMethodCallHandler((call) async {
-    if (call.method == 'changed') updates.value = _parse(call.arguments);
+    switch (call.method) {
+      case 'changed':
+        updates.value = _parse(call.arguments);
+      case 'failed':
+        final map = call.arguments is Map ? call.arguments as Map : const {};
+        final error = UpdateException(
+          map['message'] as String? ?? 'Unknown update error',
+          domain: map['domain'] as String?,
+          code: map['code'] as int?,
+        );
+        _log.warning('Update failed', error);
+    }
   });
   updates.value = _parse(await _channel.invokeMethod<Object?>('state'));
   _log.info('${updates.value}');

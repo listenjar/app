@@ -1,7 +1,9 @@
 // Stub: the Sparkle 2 API the macOS runner's Updates uses, as Swift imports
 // it (Sparkle.framework/Headers: SPUStandardUpdaterController.h, SPUUpdater.h,
-// SPUUpdaterDelegate.h, SUAppcastItem.h).
+// SPUUpdaterDelegate.h, SUAppcastItem.h, SUErrors.h).
 import Cocoa
+
+public let SUSparkleErrorDomain = "SUSparkleErrorDomain"
 
 open class SUAppcastItem: NSObject {
   open var displayVersionString: String { "" }

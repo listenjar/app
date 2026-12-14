@@ -246,6 +246,29 @@ final class Updates: NSObject, SPUUpdaterDelegate {
     return true
   }
 
+  /// Reports Sparkle failures (signature, validation, unarchiving, install…) to
+  /// Dart so they reach kaput; ignores up-to-date, user-cancelled, disk-image
+  /// and transient network aborts.
+  func updater(_ updater: SPUUpdater, didAbortWithError error: Error) {
+    let ns = error as NSError
+    if ns.domain == "NSURLErrorDomain" { return }
+    if ns.domain == SUSparkleErrorDomain {
+      // 1001 no update, 1003/1005 disk image/translocated, 4007/4008 cancelled/later.
+      if [1001, 1003, 1005, 4007, 4008].contains(ns.code) { return }
+      // 1002 appcast / 2001 download backed by a transient network error.
+      if (ns.code == 1002 || ns.code == 2001),
+         let cause = ns.userInfo[NSUnderlyingErrorKey] as? NSError,
+         cause.domain == "NSURLErrorDomain" { return }
+    }
+    DispatchQueue.main.async { [weak self] in
+      self?.channel.invokeMethod("failed", arguments: [
+        "domain": ns.domain,
+        "code": ns.code,
+        "message": ns.localizedDescription,
+      ])
+    }
+  }
+
   /// Installs the version that waits and opens the app again; with none, opens
   /// a new instance of the app and quits this one.
   private func restart() {

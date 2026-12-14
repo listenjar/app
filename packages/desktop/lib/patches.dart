@@ -76,8 +76,8 @@ Future<void> _read({required bool look}) async {
       final now = await Isolate.run(() => _ask(look: look));
       if (now != patches.value) _log.info('Runs ${now?.running ?? 'the release'}, next ${now?.next ?? 'the release'}');
       patches.value = now;
-    } catch (e) {
-      _log.warning('Not read', e);
+    } catch (e, stack) {
+      _log.warning('Not read', e, stack);
     }
   }();
   _reading = run;

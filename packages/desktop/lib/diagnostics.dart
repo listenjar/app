@@ -23,6 +23,8 @@ import 'package:http/http.dart' as http;
 import 'package:logging/logging.dart';
 import 'package:kaput/kaput.dart';
 
+import 'android_calls.dart' if (dart.library.js_interop) 'android_calls_web.dart';
+import 'apk_updates.dart' if (dart.library.js_interop) 'apk_updates_web.dart' show apkUpdatesContext;
 import 'browser.dart' if (dart.library.js_interop) 'browser_web.dart';
 import 'log.dart' show uncaughtLogger;
 import 'os.dart';
@@ -54,7 +56,7 @@ final class Diagnostics {
     : _kaput = Kaput(
         server,
         platform: Platform.operatingSystem,
-        system: _system,
+        system: _system(),
         client: client,
         allowed: allowed,
         // Scrubbed here, each error by its kind's rule.
@@ -84,7 +86,9 @@ final class Diagnostics {
     final errorType = kindOf(error);
     final rawContext = hang != null
       ? (hang.context ?? capturePlaybackContext(reason: hang.reason))
-      : (_playbackLoggers.contains(r.loggerName) ? capturePlaybackContext() : null);
+      : _playbackLoggers.contains(r.loggerName)
+      ? capturePlaybackContext()
+      : (r.loggerName == 'updates' && Platform.isAndroid ? apkUpdatesContext() : null);
     _kaput
       ..version = _version
       ..build = _build(_version)
@@ -117,9 +121,12 @@ final class Diagnostics {
   }
 }
 
-/// `iOS 19.2`, of "Version 19.2 (Build 23C55)". A browser says its own.
-final _system = switch (Platform.operatingSystem) {
+/// `iOS 19.2`, of "Version 19.2 (Build 23C55)"; on Android, `Android 9 (API 28)`
+/// from `Build.VERSION`, since `Platform.operatingSystemVersion` is the build ID.
+/// A browser says its own.
+String? _system() => switch (Platform.operatingSystem) {
   'web' => null,
+  'android' => androidSystem() ?? 'Android',
   final os => '${const {'ios': 'iOS', 'macos': 'macOS', 'android': 'Android', 'windows': 'Windows', 'linux': 'Linux'}[os] ?? os} ${RegExp(r'\d+(\.\d+)*').firstMatch(Platform.operatingSystemVersion)?.group(0) ?? ''}'.trim(),
 };
 

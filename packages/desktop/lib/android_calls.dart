@@ -19,5 +19,25 @@ String? androidId() {
   return id?.toDartString(releaseOriginal: true);
 }
 
+/// Android's release and API level, such as `Android 9 (API 28)`, for kaput
+/// (diagnostics.dart): Dart's `Platform.operatingSystemVersion` is the vendor's
+/// build ID (`PPR1.180610.011…`), not the Android release.
+String? androidSystem() {
+  JClass? version;
+  try {
+    version = JClass.forName(r'android/os/Build$VERSION');
+    final release = version
+      .staticFieldId('RELEASE', 'Ljava/lang/String;')
+      .getNullable(version, JString.type)
+      ?.toDartString(releaseOriginal: true);
+    final sdk = version.staticFieldId('SDK_INT', 'I').get(version, jint.type);
+    return release == null || release.isEmpty ? 'Android (API $sdk)' : 'Android $release (API $sdk)';
+  } on Object {
+    return null;
+  } finally {
+    version?.release();
+  }
+}
+
 /// Tells the app's Android side the player is starting (player.dart).
 void androidPlayerStarts() => android.App.playerStarts();
