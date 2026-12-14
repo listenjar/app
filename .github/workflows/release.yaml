@@ -510,9 +510,11 @@ jobs:
   publish:
     if: >-
       always() && github.ref_type == 'tag' && needs.generate.outputs.patch != 'true'
-      && !contains(needs.*.result, 'failure')
-      && !contains(needs.*.result, 'cancelled')
-      && !contains(needs.*.result, 'skipped')
+      && needs.generate.result == 'success'
+      && needs.macos.result == 'success'
+      && needs.windows.result == 'success'
+      && needs.linux.result == 'success'
+      && needs.android.result == 'success'
     needs: [generate, macos, windows, linux, android]
     runs-on: ubuntu-24.04
     environment: desktop-release
@@ -545,7 +547,18 @@ jobs:
         run: node tool/release.ts verify artifacts
       # Anyone can check that a download came from this workflow at this
       # commit: `gh attestation verify <file> --repo listenjar/app`.
+      # Sigstore's transparency log occasionally answers 500; retry once before failing.
       - name: Attest each package's build provenance
+        id: attest
+        continue-on-error: true
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: artifacts/Listenjar-*
+      - name: Wait before retrying build provenance attestation
+        if: steps.attest.outcome == 'failure'
+        run: sleep 30
+      - name: Retry build provenance attestation
+        if: steps.attest.outcome == 'failure'
         uses: actions/attest-build-provenance@v4
         with:
           subject-path: artifacts/Listenjar-*
@@ -562,9 +575,12 @@ jobs:
   promote:
     if: >-
       always() && needs.generate.outputs.patch == 'true'
-      && !contains(needs.*.result, 'failure')
-      && !contains(needs.*.result, 'cancelled')
-      && !contains(needs.*.result, 'skipped')
+      && needs.generate.result == 'success'
+      && needs.macos.result == 'success'
+      && needs.windows.result == 'success'
+      && needs.linux.result == 'success'
+      && needs.android.result == 'success'
+      && needs.ios.result == 'success'
     needs: [generate, macos, windows, linux, android, ios]
     runs-on: ubuntu-24.04
     environment: desktop-release
@@ -596,10 +612,13 @@ jobs:
           node tool/kaput.ts android ${{ needs.android.outputs.patch }}
           node tool/kaput.ts ios ${{ needs.ios.outputs.patch }}
 
-  # A change no patch can carry after all: the next version takes it, from
-  # master as it is by now.
+  # A change no patch can carry after all, or a runner never picked a patch job
+  # up: the next version takes it, from master as it is by now.
   release-instead:
-    if: failure() && github.ref_type == 'tag' && contains(github.ref_name, '-patch.')
+    if: >-
+      always() && !cancelled()
+      && github.ref_type == 'tag' && contains(github.ref_name, '-patch.')
+      && needs.promote.result != 'success'
     needs: [generate, macos, windows, linux, android, ios, promote]
     runs-on: ubuntu-24.04
     permissions:
@@ -607,4 +626,9 @@ jobs:
     steps:
       - env:
           GH_TOKEN: ${{ github.token }}
-        run: gh workflow run version.yaml --repo "$GITHUB_REPOSITORY" --ref master
+        run: |
+          for wait in 0 30 120 300; do
+            sleep "$wait"
+            gh workflow run version.yaml --repo "$GITHUB_REPOSITORY" --ref master && exit
+          done
+          exit 1

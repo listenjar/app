@@ -348,17 +348,20 @@ Each package here was built by this repository's release workflow at the commit 
 Source: ${release.commit}.
 `
   let existing = await api(`releases/tags/${release.tag}`, "GET", undefined, true)
+  existing ??= ((await api("releases?per_page=30")) as { tag_name: string; draft: boolean }[])
+    .find(each => each.draft && each.tag_name === release.tag) ?? null
+  // The tag already exists at release.commit (checked above); passing target_commitish
+  // makes GitHub reject POST with 403 whenever master's workflows changed while this built.
   existing ??= await api("releases", "POST", {
     tag_name: release.tag,
-    target_commitish: release.commit,
     name: `Listenjar ${release.version}`,
     body: notes,
     draft: true,
     prerelease: false,
     make_latest: "false",
   })
-  if (existing.target_commitish !== release.commit || existing.prerelease || existing.body !== notes) {
-    throw new Error("The existing release has another commit or notes")
+  if (existing.prerelease || existing.body !== notes) {
+    throw new Error("The existing release has other notes")
   }
   const staging = await mkdtemp(path.join(tmpdir(), "listenjar-release-"))
   try {
@@ -382,6 +385,9 @@ Source: ${release.commit}.
     const names = (existing.assets as { name: string }[]).map(asset => asset.name)
     if (names.length !== files.length || names.some(name => !files.includes(name))) throw new Error("The release's assets are incomplete")
     if (existing.draft) await api(`releases/${existing.id}`, "PATCH", { draft: false, make_latest: "false" })
+    if ((await api(`commits/${release.tag}`)).sha !== release.commit) {
+      throw new Error("The remote tag no longer points at the built commit")
+    }
     await anonymousVerify(release, files, directory)
     await assertForward(release)
     await api(`releases/${existing.id}`, "PATCH", { make_latest: "true" })
