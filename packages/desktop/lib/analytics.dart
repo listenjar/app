@@ -73,6 +73,9 @@ final class Analytics extends ChangeNotifier {
   late final PublicApiClient _api = _apiClient(_client!, _http);
   Timer? _clock;
   String? _version;
+  String? _osVersion;
+  String? _browser;
+  Future<void>? _preparing;
 
   /// Null until the listener, or the place, has answered; [_known] once it's
   /// been read.
@@ -112,7 +115,7 @@ final class Analytics extends ChangeNotifier {
   /// Reads what a previous run kept, and counts from then on if it may.
   Future<void> start() async {
     if (!available) return;
-    _version = await _appVersion();
+    await _prepare();
     _clock = Timer.periodic(_every, (_) {
       _sayOnline();
       unawaited(_catchUp());
@@ -120,10 +123,19 @@ final class Analytics extends ChangeNotifier {
     await _know();
   }
 
+  Future<void> _prepare() => _preparing ??= () async {
+    final (version, hints, osVersion) = await (_appVersion(), browserClientHints(), _resolveOsVersion()).wait;
+    _version = version;
+    _osVersion = osVersion ?? hints.osVersion;
+    _browser = hints.browser;
+  }();
+
   /// Reads the answer. A store that won't say, as an iPhone's while locked, is
   /// asked again when the app comes to the front.
   Future<void> _know() async {
     if (!available || _known) return;
+    await _prepare();
+    if (_known || _life.isCancelled) return;
     try {
       final kept = await readKept(_answerKey, secret: false);
       if (_known || _life.isCancelled) return;
@@ -229,6 +241,8 @@ final class Analytics extends ChangeNotifier {
       time: DateTime.now().toUtc().toIso8601String(),
       install: install,
       os: _os,
+      osVersion: _osVersion,
+      browser: _browser,
       device: _device(),
       userAgent: browserUserAgent,
       appVersion: _version,
@@ -246,7 +260,10 @@ final class Analytics extends ChangeNotifier {
     if (_saidOnline case final said? when now.difference(said).abs() < _soon) return;
     _saidOnline = now;
     unawaited(
-      _api.sayOnline(body: Online(install: install, os: _os, device: _device(), userAgent: browserUserAgent))
+      _api.sayOnline(body: Online(
+        install: install, os: _os, osVersion: _osVersion, browser: _browser,
+        device: _device(), userAgent: browserUserAgent,
+      ))
         .asCancellable(_timeout())
         .then((_) {}, onError: (Object e) => _log.fine('Couldn’t say the app is in use', e)),
     );
@@ -368,6 +385,66 @@ Future<String?> _appVersion() async {
     _log.info('Couldn’t read the app’s version', e);
     return null;
   }
+}
+
+Future<String?> _resolveOsVersion() async {
+  if (kIsWeb) return null;
+  if (Platform.isAndroid) return androidVersion();
+  if (Platform.isIOS || Platform.isMacOS) return _coarseVersion(Platform.operatingSystemVersion);
+  if (Platform.isWindows) return _windowsVersion(Platform.operatingSystemVersion);
+  if (Platform.isLinux) return _linuxVersion();
+  return null;
+}
+
+String? _coarseVersion(String raw) {
+  final match = RegExp(r'(\d{1,3})(?:\.(\d{1,2}))?').firstMatch(raw);
+  if (match == null) return null;
+  final major = match.group(1)!;
+  final minor = match.group(2);
+  return minor == null || minor == '0' ? major : '$major.$minor';
+}
+
+String? _windowsVersion(String raw) {
+  if (RegExp(r'\(Build\s+(\d+)').firstMatch(raw) case final match?) {
+    final build = int.tryParse(match.group(1)!) ?? 0;
+    if (build >= 22000) return '11';
+  }
+  return switch (RegExp(r'\b(10\.0|6\.[123])\b').firstMatch(raw)?.group(1)) {
+    '10.0' => '10',
+    '6.3' => '8.1',
+    '6.2' => '8',
+    '6.1' => '7',
+    _ => null,
+  };
+}
+
+Future<String?> _linuxVersion() async {
+  try {
+    final file = File('/etc/os-release');
+    if (await file.exists()) {
+      String? id;
+      String? versionId;
+      for (final line in await file.readAsLines()) {
+        if (line.startsWith('ID=')) id = _unquote(line.substring(3)).toLowerCase();
+        if (line.startsWith('VERSION_ID=')) versionId = _unquote(line.substring(11));
+      }
+      if (id != null && RegExp(r'^[a-z0-9_-]{1,20}$').hasMatch(id)) {
+        if (versionId != null && RegExp(r'^\d{1,3}(?:\.\d{1,2})?$').hasMatch(versionId)) return '$id $versionId';
+        return id;
+      }
+    }
+  } on Object {
+    // Fall back to kernel release below.
+  }
+  return _coarseVersion(Platform.operatingSystemVersion);
+}
+
+String _unquote(String value) {
+  final trimmed = value.trim();
+  if (trimmed.length >= 2 && ((trimmed.startsWith('"') && trimmed.endsWith('"')) || (trimmed.startsWith("'") && trimmed.endsWith("'")))) {
+    return trimmed.substring(1, trimmed.length - 1);
+  }
+  return trimmed;
 }
 
 /// An ID for this install: random, except on Android, which erases what an app

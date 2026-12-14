@@ -8,6 +8,10 @@ String? get browserUserAgent => null;
 /// What the browser is on, where it knows better than its User-Agent.
 String? get browserDevice => null;
 
+/// Coarse OS version and browser name from Chromium Client Hints, when running
+/// in a browser that exposes them.
+Future<({String? osVersion, String? browser})> browserClientHints() async => (osVersion: null, browser: null);
+
 /// A browser cuts a stack at its first ten frames unless told (browser_web.dart).
 void keepDeepStacks() {}
 

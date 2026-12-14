@@ -14,8 +14,12 @@ void main() => uiTest(
   (ui) async {
     final opened = await ui.heard('it opened', () => told(_client), (t) => t.events.isNotEmpty && t.online.isNotEmpty);
     final install = ui.services.analytics.install;
-    expect([for (final e in opened.events) (e.name, e.install, e.device)], [('app_opened', install, duckfunnel.Device.desktop)]);
-    expect({for (final o in opened.online) o.device}, {duckfunnel.Device.desktop});
+    expect([for (final e in opened.events) (e.name, e.install, e.os, e.device)], [
+      ('app_opened', install, duckfunnel.System.macos, duckfunnel.Device.desktop),
+    ]);
+    expect(opened.events.first.osVersion, isNotNull);
+    expect(opened.events.first.osVersion, isNotEmpty);
+    expect({for (final o in opened.online) (o.device, o.osVersion)}, {(duckfunnel.Device.desktop, opened.events.first.osVersion)});
     expect(find.text('Help make Listenjar better'), findsNothing);
 
     await ui.services.account.signInWithPassword(_email, 'correct horse');

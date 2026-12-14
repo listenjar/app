@@ -31,6 +31,70 @@ String? get browserDevice {
   return null;
 }
 
+/// Coarse OS version and browser name from Chromium Client Hints when the
+/// declared platform agrees with [web.window.navigator.userAgent].
+Future<({String? osVersion, String? browser})> browserClientHints() async {
+  try {
+    final nav = web.window.navigator as JSObject;
+    final rawData = nav['userAgentData'];
+    if (rawData == null || !rawData.typeofEquals('object')) return (osVersion: null, browser: null);
+    final data = rawData as JSObject;
+    final browser = _hintBrowser(data);
+    final rawPlatform = data['platform'];
+    final platform = rawPlatform != null && rawPlatform.typeofEquals('string') ? (rawPlatform as JSString).toDart : '';
+    final agent = web.window.navigator.userAgent;
+    if (!_platformMatchesAgent(platform, agent)) return (osVersion: null, browser: browser);
+    final fn = data['getHighEntropyValues'];
+    if (fn == null || !fn.typeofEquals('function')) return (osVersion: null, browser: browser);
+    final raw = await data.callMethod<JSPromise<JSObject>>('getHighEntropyValues'.toJS, ['platformVersion'.toJS].toJS).toDart;
+    final pv = raw['platformVersion'];
+    final platformVersion = pv != null && pv.typeofEquals('string') ? (pv as JSString).toDart : '';
+    return (osVersion: _coarseHintVersion(platform, platformVersion), browser: browser);
+  } on Object {
+    return (osVersion: null, browser: null);
+  }
+}
+
+String? _hintBrowser(JSObject data) {
+  final brands = data['brands'];
+  if (brands == null || !brands.typeofEquals('object')) return null;
+  final obj = brands as JSObject;
+  final length = switch (obj['length']) {
+    final JSNumber n => n.toDartDouble.toInt(),
+    _ => 0,
+  };
+  for (var i = 0; i < length; i++) {
+    final item = obj.getProperty(i.toJS);
+    if (item == null || !item.typeofEquals('object')) continue;
+    final brand = (item as JSObject)['brand'];
+    if (brand != null && brand.typeofEquals('string') && (brand as JSString).toDart == 'Brave') return 'brave';
+  }
+  return null;
+}
+
+bool _platformMatchesAgent(String platform, String agent) => switch (platform) {
+  'Windows' => agent.contains('Windows'),
+  'macOS' => agent.contains('Macintosh') || agent.contains('Mac OS X'),
+  'Android' => agent.contains('Android'),
+  'Chrome OS' => agent.contains('CrOS'),
+  _ => false,
+};
+
+String? _coarseHintVersion(String platform, String raw) {
+  final match = RegExp(r'^(\d+)(?:\.(\d+))?').firstMatch(raw.trim());
+  if (match == null) return null;
+  final majorText = match.group(1)!;
+  final major = int.tryParse(majorText) ?? 0;
+  if (platform == 'Windows') {
+    if (major >= 13) return '11';
+    if (major >= 1) return '10';
+    return null;
+  }
+  if (platform == 'Chrome OS') return major > 0 ? majorText : null;
+  final minor = match.group(2);
+  return minor == null || minor == '0' ? majorText : '$majorText.$minor';
+}
+
 /// What this build is, from the version.json at the page's base (index.html's
 /// `<base href>`, the site’s root, where tool/web.ts keeps it). Told so, as
 /// package_info_plus 10.2.2 otherwise looks first in Flutter's asset folder,

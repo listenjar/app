@@ -3,4 +3,6 @@ String? androidId() => null;
 
 String? androidSystem() => null;
 
+String? androidVersion() => null;
+
 void androidPlayerStarts() {}

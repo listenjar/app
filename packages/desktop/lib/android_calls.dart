@@ -19,10 +19,7 @@ String? androidId() {
   return id?.toDartString(releaseOriginal: true);
 }
 
-/// Android's release and API level, such as `Android 9 (API 28)`, for kaput
-/// (diagnostics.dart): Dart's `Platform.operatingSystemVersion` is the vendor's
-/// build ID (`PPR1.180610.011…`), not the Android release.
-String? androidSystem() {
+({String? release, int sdk})? _androidBuildVersion() {
   JClass? version;
   try {
     version = JClass.forName(r'android/os/Build$VERSION');
@@ -31,13 +28,60 @@ String? androidSystem() {
       .getNullable(version, JString.type)
       ?.toDartString(releaseOriginal: true);
     final sdk = version.staticFieldId('SDK_INT', 'I').get(version, jint.type);
-    return release == null || release.isEmpty ? 'Android (API $sdk)' : 'Android $release (API $sdk)';
+    return (release: release, sdk: sdk);
   } on Object {
     return null;
   } finally {
     version?.release();
   }
 }
+
+/// Android's release and API level, such as `Android 9 (API 28)`, for kaput
+/// (diagnostics.dart): Dart's `Platform.operatingSystemVersion` is the vendor's
+/// build ID (`PPR1.180610.011…`), not the Android release.
+String? androidSystem() {
+  final build = _androidBuildVersion();
+  if (build == null) return null;
+  final release = build.release;
+  return release == null || release.isEmpty ? 'Android (API ${build.sdk})' : 'Android $release (API ${build.sdk})';
+}
+
+/// Coarse Android release version (`9`, `14`, `8.1`) for analytics
+/// (analytics.dart), never a vendor build fingerprint.
+String? androidVersion() {
+  final build = _androidBuildVersion();
+  if (build == null) return null;
+  if (build.release case final release?) {
+    final match = _androidReleaseNumber.firstMatch(release.trim());
+    if (match != null) {
+      final major = match.group(1)!;
+      final minor = match.group(2);
+      return minor == null || minor == '0' ? major : '$major.$minor';
+    }
+  }
+  return _androidVersionsBySdk[build.sdk];
+}
+
+final _androidReleaseNumber = RegExp(r'^(\d{1,3})(?:\.(\d{1,2}))?');
+
+const _androidVersionsBySdk = {
+  21: '5',
+  22: '5.1',
+  23: '6',
+  24: '7',
+  25: '7.1',
+  26: '8',
+  27: '8.1',
+  28: '9',
+  29: '10',
+  30: '11',
+  31: '12',
+  32: '12',
+  33: '13',
+  34: '14',
+  35: '15',
+  36: '16',
+};
 
 /// Tells the app's Android side the player is starting (player.dart).
 void androidPlayerStarts() => android.App.playerStarts();
