@@ -24,11 +24,11 @@ const built = path.join(root, "packages/desktop/build/web")
 const server = process.env.KAPUT_URL ?? "https://kaput.listenjar.com"
 const repository = "https://github.com/listenjar/app"
 
-const RELEASE = "v0.2.0"
+const RELEASE = "v0.4.0"
 const BINARIES: Record<string, string> = {
-  "darwin-arm64": "1d71ea365e9862ba362a3a3af5926a993ba2c052d3407ce5a9a4a8ff7fac4dcc",
-  "linux-amd64": "748951666cd30d23753df0c745147eda6162a925e045bb6e2ca6f68ec987a9a5",
-  "linux-arm64": "d55cd61edc2af67534f5650e4f2cb07d9f621ef5251e0f85e0af7f1856da9f52",
+  "darwin-arm64": "5051dec746ed630c31586f4a4f0f60daece7453d13b6d3e8e817fc74b994595d",
+  "linux-amd64": "1553abbddf0dcd2a601a20b70e4dfff4e653e65c87b0b66e297c0cf165c968b3",
+  "linux-arm64": "f46e7ab748fc97b3eda363a4e7ea8986ca197aa83a7fe88a8918bd29bc0aaaca",
 }
 
 /**
