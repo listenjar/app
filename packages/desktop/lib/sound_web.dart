@@ -582,6 +582,7 @@ final class _BrowserSound implements Sound {
   Future<void> stop() async {
     _interrupt();
     _stopHealthWatch();
+    if (_wanted) _want(false);
     _loadStartedAt = null;
     _to(SoundState.idle);
     _audio

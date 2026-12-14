@@ -684,8 +684,20 @@ final class SyncEngine {
     }
 
     // Of a channel, no Shorts; the ones its feed has from before stay.
+    final start = DateTime.tryParse(feed.startsAfter ?? '');
+    final afterStart = start == null
+      ? null
+      : {
+          for (final v in snapshot.videos)
+            if (v.published == null || v.published!.at.add(v.published!.within).isAfter(start)) v.id,
+        };
     final shorts = source.kind == SourceRefKind.channel
-      ? await youtube.shortsAmong(source.id, snapshot.videos, known: (id) => !wanted(id), token: token)
+      ? await youtube.shortsAmong(
+          source.id,
+          snapshot.videos,
+          known: (id) => !wanted(id) || (afterStart != null && !afterStart.contains(id)),
+          token: token,
+        )
       : const <String>{};
     final listed = [
       for (final video in snapshot.videos)

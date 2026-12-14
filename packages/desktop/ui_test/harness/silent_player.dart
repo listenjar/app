@@ -14,7 +14,12 @@ import 'harness.dart' show Backend;
 int localPort(int port) => port == devConfig.api.port ? Backend.current!.port : port;
 
 final class SilentSound implements Sound {
+  SilentSound() {
+    _current = this;
+  }
+
   static const _length = Duration(minutes: 10);
+  static SilentSound? _current;
 
   /// What was loaded, in order.
   static final loaded = <Uri>[];
@@ -57,6 +62,16 @@ final class SilentSound implements Sound {
 
   /// What libmpv says when its connection is gone.
   static void fail() => _errors.add(const SoundException('loading failed', transient: true));
+
+  /// Reaches the end of the loaded episode, as libmpv does at EOF.
+  static Future<void> complete() async {
+    final sound = _current;
+    if (sound == null) return;
+    await sound.seek(_length);
+    await Future<void>.delayed(Duration.zero);
+    sound._play(false);
+    sound._to(SoundState.completed);
+  }
 
   void _to(SoundState to) {
     state = to;

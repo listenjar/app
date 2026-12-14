@@ -532,7 +532,10 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
   void _restore() {
     final id = _library.nowPlaying;
     final episode = id == null ? null : _library.episode(id);
-    if (episode == null) return;
+    if (episode == null || episode.played) {
+      if (id != null) _library.nowPlaying = null;
+      return;
+    }
     _current = episode;
     _prepared = false;
     mediaItem.add(_item(episode));
@@ -1065,7 +1068,7 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
 
   void _savePosition({bool notify = false}) {
     final current = _current;
-    if (current == null || !_prepared) return;
+    if (current == null || !_prepared || current.played) return;
     final position = _sound.position;
     if (position <= Duration.zero) return;
     _library.savePosition(current.id, position, notify: notify);
@@ -1073,7 +1076,7 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
 
   /// The episode ended: it's played, its download may go, and Up Next (or
   /// its show's next) plays on unless the sleep timer was waiting for the
-  /// end.
+  /// end. With nothing next (or at the sleep timer's end), Now Playing clears.
   Future<void> _finished() async {
     final done = _current;
     // Else another is on its way, and what it replaces ran dry.
@@ -1096,16 +1099,13 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
     _library.setPlayed([done.id], true);
     // Settings, Storage: a played download may go now.
     await tidyDownloads(_library, _downloads);
+    if (_current?.id != done.id) return;
     if (_sleep is SleepAtEnd) {
       setSleep(null);
-      await _sound.pause();
-      await _sound.seek(Duration.zero);
+      await stop();
       return;
     }
-    if (!await _playOn()) {
-      await _sound.pause();
-      await _sound.seek(Duration.zero);
-    }
+    if (!await _playOn()) await stop();
   }
 
   @override
@@ -1176,8 +1176,9 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
   /// Leaves the episode for the first one in Up Next, else its show's next.
   Future<void> playNext() async {
     final current = _current;
-    if (current != null && duration != null && duration! - position < _nearEnd) _library.setPlayed([current.id], true);
-    await _playOn();
+    final ended = current != null && duration != null && duration! - position < _nearEnd;
+    if (ended) _library.setPlayed([current.id], true);
+    if (!await _playOn() && ended) await stop();
   }
 
   @override
@@ -1215,6 +1216,8 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
     final current = _current;
     if (current == null) return;
     _library.setPlayed([current.id], true);
+    await tidyDownloads(_library, _downloads);
+    if (_current?.id != current.id) return;
     if (!await _playOn()) await stop();
   }
 
