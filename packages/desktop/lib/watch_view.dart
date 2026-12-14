@@ -521,6 +521,7 @@ bool _mouseTap(PointerDeviceKind kind) => kind == PointerDeviceKind.mouse || (ki
 /// touch screen, a swipe down.
 Future<void> showWatchFullscreen(BuildContext context) async {
   if (_full || !Services.of(context).watch.offered) return;
+  doneTyping();
   _full = true;
   final navigator = Navigator.of(context, rootNavigator: true);
   var leaving = false;

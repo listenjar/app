@@ -54,6 +54,7 @@ void uiTest(
   Future<void> Function(Ui ui) body, {
   Future<void> Function(Backend backend)? before,
   ({String client, bool asks})? counted,
+  Size size = const Size(1200, 800),
 }) {
   // Live: its servers, files and SQLite are real, so its time is too.
   final binding = LiveTestWidgetsFlutterBinding.ensureInitialized()
@@ -64,7 +65,7 @@ void uiTest(
     (tester) async {
       tester.view
         ..devicePixelRatio = 1
-        ..physicalSize = const Size(1200, 800);
+        ..physicalSize = size;
       tester.platformDispatcher.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(disableAnimations: true);
       final home = await env.home.createTemp();
       PathProviderPlatform.instance = _Paths(home.path);

@@ -33,7 +33,10 @@ import 'watch_view.dart';
 import 'human_check.dart';
 
 /// Opens Now Playing over the window, rising from the mini player.
-Future<void> showNowPlaying(BuildContext context) => Navigator.of(context, rootNavigator: true).push(_NowPlayingRoute());
+Future<void> showNowPlaying(BuildContext context) {
+  doneTyping();
+  return Navigator.of(context, rootNavigator: true).push(_NowPlayingRoute());
+}
 
 /// Now Playing's page: it rises from the mini player, and a swipe down
 /// carries it under the finger, back down to the mini player when let go
@@ -374,6 +377,7 @@ final class _LiftState extends State<_Lift> with SingleTickerProviderStateMixin 
       final nav = Navigator.of(context, rootNavigator: true);
       final height = nav.context.size?.height ?? 0;
       if (d.delta.dy >= 0 || height <= 0 || nav.userGestureInProgress) return;
+      doneTyping();
       _height = height;
       _position.value = 0;
       _page = OverlayEntry(

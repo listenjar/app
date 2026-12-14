@@ -227,17 +227,20 @@ final class _SearchPageState extends State<SearchPage> {
     }
   }
 
-  Future<void> _openFeed(String url, {bool follow = false}) => _run(url, () async {
-    if (parseApplePodcastsLink(url) case final apple?) return openApplePodcasts(context, apple, Uri.parse(url), follow: follow);
-    final s = Services.of(context);
-    final navigator = Navigator.of(context);
-    final show = await s.podcasts.open(Uri.parse(url), _life, follow: follow);
-    if (!follow && mounted) {
-      await navigator.push(pageRoute(ShowPage(podcastId: show.id)));
-    } else if (mounted) {
-      tell(context, 'Following “${show.title}”.');
-    }
-  }, 'Couldn’t open that podcast');
+  Future<void> _openFeed(String url, {bool follow = false}) {
+    if (!follow) doneTyping();
+    return _run(url, () async {
+      if (parseApplePodcastsLink(url) case final apple?) return openApplePodcasts(context, apple, Uri.parse(url), follow: follow);
+      final s = Services.of(context);
+      final navigator = Navigator.of(context);
+      final show = await s.podcasts.open(Uri.parse(url), _life, follow: follow);
+      if (!follow && mounted) {
+        await navigator.push(pageRoute(ShowPage(podcastId: show.id)));
+      } else if (mounted) {
+        tell(context, 'Following “${show.title}”.');
+      }
+    }, 'Couldn’t open that podcast');
+  }
 
   /// Opens [found]'s show with the episode over it, or only plays it
   /// ([play]). Either takes the show's feed, which may no longer list it;
@@ -355,7 +358,6 @@ final class _SearchPageState extends State<SearchPage> {
             child: TextField(
               controller: _field,
               focusNode: _focus,
-              autofocus: MediaQuery.sizeOf(context).width >= wideWidth,
               textInputAction: TextInputAction.search,
               onSubmitted: (_) => unawaited(_search(now: true)),
               style: text.bodyLarge!.copyWith(height: 1.2),
