@@ -19,6 +19,8 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'addresses.dart';
+import 'backend/api.dart' show User;
+import 'backend_sync.dart' show BackendSync;
 import 'card.dart' show settleDownloads;
 import 'cloud.dart';
 import 'downloads_page.dart';
@@ -184,6 +186,7 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
 
   Navigation? _navigation;
   Library? _library;
+  BackendSync? _sync;
 
   /// The browser's address bar, in one.
   AddressRouter? _router;
@@ -220,10 +223,24 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
     }
     _lifecycle;
     final s = Services.of(context);
+    if (s.sync != _sync) {
+      if (_sync?.onCheckoutPlan == _checkoutPlanArrived) _sync?.onCheckoutPlan = null;
+      _sync = s.sync..onCheckoutPlan = _checkoutPlanArrived;
+    }
     final state = WidgetsBinding.instance.lifecycleState;
     _lifecycleState ??= state;
     if (state != AppLifecycleState.hidden) s.sync.cameToFront();
     if (state case null || AppLifecycleState.inactive || AppLifecycleState.resumed) s.analytics.cameToFront();
+  }
+
+  /// Confirms a plan that just arrived from Stripe Checkout and points Cloud
+  /// subscribers to Follow in Cloud so they can find their RSS feed right away.
+  void _checkoutPlanArrived(User user) {
+    if (!mounted) return;
+    final message = hasCloud(user)
+      ? '${planName(user)} is active. Follow any YouTube channel in Cloud for its audio-only RSS feed.'
+      : '${planName(user)} is active. Follow any YouTube channel or playlist to keep it in sync.';
+    tell(context, message);
   }
 
   /// A sidebar show unfollowed leaves for the Library, where it was.
@@ -407,6 +424,7 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
     _navigation?.episode.removeListener(_frontChanged);
     _router?.onBrowse = null;
     _library?.removeListener(_libraryChanged);
+    if (_sync?.onCheckoutPlan == _checkoutPlanArrived) _sync?.onCheckoutPlan = null;
     _lifecycle.dispose();
     search.dispose();
     _showing.dispose();

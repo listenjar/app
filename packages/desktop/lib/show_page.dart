@@ -748,7 +748,7 @@ final class _ShowPageState extends State<ShowPage> {
       MenuEntry(
         'Put in Cloud',
         icon: Glyphs.cloud,
-        detail: 'An audio RSS feed for any podcast app',
+        detail: 'An audio-only RSS feed for any podcast app',
         onPressed: () => unawaited(putInCloud(context, show, feed)),
       ),
     ];

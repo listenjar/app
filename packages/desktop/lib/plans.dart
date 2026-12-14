@@ -32,9 +32,9 @@ import 'ui.dart' show Artwork, Services;
 
 /// What every plan adds to Free, as the pricing page puts it.
 const _planPerks = [
-  'YouTube playlists and channels, kept in sync',
-  'Podcasts of your own: any videos, one show',
-  'What you follow and where you are, on every device',
+  'YouTube channels and playlists, in sync',
+  'Custom podcasts from any videos',
+  'Library synced across all devices',
 ];
 
 /// Whether the listener's plan unlocks the paid features on this device:
@@ -281,7 +281,7 @@ Future<void> showPlans(BuildContext context, {String title = 'Whole channels, wi
 
 /// What Listenjar Cloud adds to every plan's perks, as the pricing page puts it.
 const _cloudPerks = [
-  'Shows you put in your Cloud keep their audio, with an RSS feed for any podcast app',
+  'Audio-only RSS feeds for podcast apps',
   'Podcasts of your own on every device',
   'Storage counts YouTube audio only, never classic podcasts',
 ];
@@ -445,13 +445,29 @@ final class _PlansSheetState extends State<_PlansSheet> {
             _closeOnInk(context),
           ]),
           const SizedBox(height: 16),
-          for (final perk in [..._planPerks, if (widget.cloud) ..._cloudPerks])
+          for (final perk in [
+            for (final text in _planPerks) (icon: Glyphs.check, text: text, muted: false),
+            if (widget.cloud)
+              for (final text in _cloudPerks) (icon: Glyphs.check, text: text, muted: false)
+            else if (_plan.cloud)
+              (icon: Glyphs.check, text: _cloudPerks.first, muted: false)
+            else
+              (icon: Glyphs.close, text: 'No RSS feeds for other podcast apps', muted: true),
+          ])
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
               child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                const Padding(padding: EdgeInsets.only(top: 2), child: GlyphIcon(Glyphs.check, size: 17, color: brand.accentLight)),
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: GlyphIcon(perk.icon, size: 17, color: perk.muted ? brand.snowSoft : brand.accentLight),
+                ),
                 const SizedBox(width: 10),
-                Expanded(child: Text(perk, style: text.bodySmall!.copyWith(fontSize: 15, color: brand.snow))),
+                Expanded(
+                  child: Text(
+                    perk.text,
+                    style: text.bodySmall!.copyWith(fontSize: 15, color: perk.muted ? brand.snowSoft : brand.snow),
+                  ),
+                ),
               ]),
             ),
           const SizedBox(height: 16),
@@ -491,7 +507,7 @@ final class _PlansSheetState extends State<_PlansSheet> {
                     text: '30-day money-back guarantee.',
                     style: TextStyle(color: brand.snow, fontWeight: FontWeight.w600),
                   ),
-                  const TextSpan(text: ' Not for you? Email '),
+                  const TextSpan(text: ' Full refund if it’s not for you — email '),
                   TextSpan(
                     text: supportEmail,
                     style: const TextStyle(
@@ -502,7 +518,7 @@ final class _PlansSheetState extends State<_PlansSheet> {
                     recognizer: _writeToSupport,
                     mouseCursor: SystemMouseCursors.click,
                   ),
-                  const TextSpan(text: ' within 30 days of your first payment for a plan, and we refund it in full. No questions asked.'),
+                  const TextSpan(text: '.'),
                 ]),
                 style: soft,
               ),
@@ -649,9 +665,9 @@ final class _PlanTileState extends State<_PlanTile> {
       pricing.PlanInterval.yearly => '/ year',
     };
     final what = switch (_hours(plan)) {
-      _ when !plan.cloud => 'On your device, nothing uploaded',
-      final hours? => '$hours in the Cloud',
-      null => 'In the Cloud',
+      _ when !plan.cloud => 'Listenjar app only',
+      final hours? => 'Audio RSS · ${hours.replaceFirst('about ', '~')}',
+      null => 'Audio RSS feeds',
     };
     final name = text.titleMedium!.copyWith(fontSize: 17, color: brand.snow);
     final soft = text.bodySmall!.copyWith(color: brand.snowSoft);
@@ -838,7 +854,7 @@ final class _NewPodcastSheetState extends State<_NewPodcastSheet> {
               Text(
                 widget.cloud
                   ? 'Any videos you pick, as one podcast. Its page searches YouTube for them. '
-                    'In your Cloud, their audio is kept, with an RSS feed for any podcast app.'
+                    'In your Cloud, their audio is kept, with an audio-only RSS feed for any podcast app.'
                   : 'Any videos you pick, as one podcast. Its page searches YouTube for them.',
                 style: text.bodySmall!.copyWith(color: brand.fgSoft),
               ),

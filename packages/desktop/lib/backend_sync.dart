@@ -73,7 +73,7 @@ const _most = 200;
 /// The plan a checkout opened this recently may still be on its way: it's
 /// asked about on coming back from it, and again after each of these.
 const _checkout = Duration(hours: 1);
-const _planChecks = [Duration(seconds: 5), Duration(seconds: 15), Duration(seconds: 45)];
+const _planChecks = [Duration(seconds: 2), Duration(seconds: 5), Duration(seconds: 15), Duration(seconds: 45)];
 
 /// What changed here and is in a call, or [all] there is of it.
 typedef _Changes = ({List<Follow> follows, List<({int id, EpisodeState state})> episodes, Set<String> unsent, bool all});
@@ -112,6 +112,9 @@ final class BackendSync {
   final Feeds _feeds;
   final Podcasts _podcasts;
   final Player _player;
+
+  /// Called once when returning from Stripe Checkout updates the account to a paid plan.
+  void Function(User user)? onCheckoutPlan;
   Library get _library => _podcasts.library;
   Database get _db => _library.database;
   final _life = CancellationToken();
@@ -197,7 +200,12 @@ final class BackendSync {
         await Future<void>.delayed(wait).asCancellable(_life);
         await sync();
       }
-      if (_as != before) _account.stripeOpenedAt = null;
+      if (_as != before) {
+        _account.stripeOpenedAt = null;
+        if (_account.user case final user? when user.plan == Plan.paid) {
+          onCheckoutPlan?.call(user);
+        }
+      }
     } on CancelledException {
       // Closed.
     } finally {

@@ -26,5 +26,14 @@ void main() => uiTest(
     final name = find.byWidgetPredicate((w) => w is Text && w.data == 'sign-in@example.com');
     await ui.until('the account', () => name.evaluate().isNotEmpty);
     expect(find.widgetWithText(TextButton, 'Sign in'), findsNothing);
+
+    // Plans sheet reflects the selected plan's RSS feed status (Local YouTube vs Cloud).
+    final seePlans = find.widgetWithText(TextButton, 'See plans').hitTestable();
+    await ui.until('See plans button', () => seePlans.evaluate().isNotEmpty);
+    await ui.click(seePlans);
+    await ui.until('Local YouTube perks', () => find.text('No RSS feeds for other podcast apps').evaluate().isNotEmpty);
+    await ui.click(find.text('Cloud 10 GB').hitTestable());
+    await ui.until('Cloud audio-only RSS perk', () => find.text('Audio-only RSS feeds for podcast apps').evaluate().isNotEmpty);
+    expect(find.text('No RSS feeds for other podcast apps'), findsNothing);
   },
 );

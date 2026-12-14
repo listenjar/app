@@ -444,11 +444,12 @@ Future<void> followShow(BuildContext context, Podcast show, {bool inCloud = fals
 }
 
 /// What following a YouTube playlist or channel offers on a plan with the
-/// Cloud: following it, or following it in the Cloud. Each says what it
-/// gives: only the Cloud makes a feed for another podcast app.
+/// Cloud: following it in the Cloud first, or following it in Listenjar only.
+/// Each says what it gives: only the Cloud makes an audio-only RSS feed for
+/// another podcast app.
 List<Widget> followChoices(void Function({required bool inCloud}) follow) => [
-  MenuEntry('Follow', icon: Glyphs.plus, detail: 'Plays in Listenjar, on all your devices', onPressed: () => follow(inCloud: false)),
-  MenuEntry('Follow in Cloud', icon: Glyphs.cloud, detail: 'Also an audio RSS feed for any podcast app', onPressed: () => follow(inCloud: true)),
+  MenuEntry('Follow in Cloud', icon: Glyphs.cloud, detail: 'Also an audio-only RSS feed for podcast apps', onPressed: () => follow(inCloud: true)),
+  MenuEntry('Follow', icon: Glyphs.plus, detail: 'Plays in Listenjar only, on all your devices', onPressed: () => follow(inCloud: false)),
 ];
 
 /// Puts [show], followed, in the listener's Cloud: a YouTube playlist's or
@@ -489,7 +490,7 @@ Future<bool> mayFollowInCloud(BuildContext context, String what) async {
       title: 'Follow $what',
       body: 'You can play its episodes for free, one at a time. Following a playlist or a channel takes a plan: '
         'with Local YouTube, its new videos stream from YouTube on all your devices; with Cloud, '
-        'you can also keep their audio, with an RSS feed for any podcast app. Sign in to pick a plan.',
+        'you can also keep their audio, with an audio-only RSS feed for any podcast app. Sign in to pick a plan.',
     );
     return false;
   }
@@ -509,7 +510,7 @@ Future<bool> mayMakePodcast(BuildContext context) async {
       context,
       title: 'Make a podcast of your own',
       body: 'Gather any YouTube videos into a podcast with your own name and artwork: '
-        'on this device with Local YouTube, or as an RSS feed for any podcast app with Cloud. '
+        'on this device with Local YouTube, or as an audio-only RSS feed for any podcast app with Cloud. '
         'That takes an account and a plan.',
     );
     return false;

@@ -212,7 +212,7 @@ The core's corners, plus the shapes glass takes. Every glass control is a full c
 ### Floating controls (glass)
 Small, round and out of the picture's way.
 - **Back:** a 44px clear-glass circle at the top-left, a chevron in snow. On pages that open from a root it isn't there; the edge-swipe back gesture (iOS) and predictive back (Android) keep working alongside it.
-- **Action cluster:** one 44px clear-glass pill at the top-right holding up to two icons (share, more). Share opens the paper Share dialog (preview card, Share…, Copy link, source copy/open actions, and Public/Private for a podcast of your own). More holds only listening and library management actions, and hides when a page has none. Further Cloud and RSS feed actions live on the sleeve's Cloud circle.
+- **Action cluster:** one 44px clear-glass pill at the top-right holding up to two icons (share, more). Share opens the paper Share dialog (local artwork/title header, Share…, Copy link, Cloud RSS feed or Put in Cloud for RSS feed when applicable, source copy/open actions, and Public/Private for a podcast of your own). More holds only listening and library management actions, and hides when a page has none. Full Cloud controls and sync status live on the sleeve's Cloud circle.
 - **Over light artwork:** if the artwork's top 20% has an average luminance over 0.6, these controls use dark glass instead of clear, so the icons keep 3:1.
 - **Press:** the core's press, plus the glass brightening one step (ink-tile over it) for 150ms.
 

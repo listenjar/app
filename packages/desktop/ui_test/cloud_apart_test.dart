@@ -9,6 +9,7 @@ import 'package:desktop/main.dart' show appNavigation;
 import 'package:desktop/settings_page.dart' show SettingsPane;
 import 'package:desktop/shell.dart' show Section;
 import 'package:desktop/show_page.dart' show ShowPage;
+import 'package:desktop/sleeve.dart' show GlassIcon;
 import 'package:flutter/services.dart' show SystemChannels;
 import 'package:material_ui/material_ui.dart';
 
@@ -44,9 +45,11 @@ void main() => uiTest(
     await ui.until('the playlist', () => follow.evaluate().isNotEmpty);
     await ui.click(follow);
     final inCloud = find.widgetWithText(MenuItemButton, 'Follow in Cloud');
+    final localFollow = find.widgetWithText(MenuItemButton, 'Follow');
     await ui.until('the choices', () => inCloud.evaluate().isNotEmpty);
-    // Each choice says what it gives: only the Cloud's has a RSS feed link.
-    expect(find.text('Also an audio RSS feed for any podcast app'), findsOneWidget);
+    // Cloud subscribers see Follow in Cloud first, with audio-only RSS wording.
+    expect(ui.tester.getTopLeft(inCloud).dy, lessThan(ui.tester.getTopLeft(localFollow).dy));
+    expect(find.text('Also an audio-only RSS feed for podcast apps'), findsOneWidget);
     await ui.click(inCloud);
     Podcast? show() => library.podcasts.where((p) => p.kind == PodcastKind.youtubeFeed).firstOrNull;
     await ui.until('the upload', () {
@@ -72,6 +75,21 @@ void main() => uiTest(
     });
     await ui.click(copy);
     await ui.until('the RSS feed link copied', () => copied != null);
+    expect(copied, feeds.cloud.single.rssUrl);
+    ui.tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null);
+
+    // Its RSS feed link is also directly in Share.
+    final showShare = find.byWidgetPredicate((w) => w is GlassIcon && w.tooltip == 'Share').hitTestable();
+    await ui.click(showShare);
+    final shareCopy = find.text('Copy RSS feed link').hitTestable();
+    await ui.until('Copy RSS feed link in Share', () => shareCopy.evaluate().isNotEmpty);
+    copied = null;
+    ui.tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') copied = (call.arguments as Map)['text'] as String?;
+      return null;
+    });
+    await ui.click(shareCopy);
+    await ui.until('the RSS feed link copied from Share', () => copied != null);
     expect(copied, feeds.cloud.single.rssUrl);
     ui.tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null);
 
@@ -103,5 +121,13 @@ void main() => uiTest(
     expect(find.widgetWithText(TextButton, 'Put in Cloud'), findsNothing);
     await ui.click(emptyCloud);
     await ui.until('Put in Cloud in the Cloud menu', () => find.widgetWithText(MenuItemButton, 'Put in Cloud').hitTestable().evaluate().isNotEmpty);
+    await ui.press(LogicalKeyboardKey.escape);
+
+    // Out of the Cloud, Share also lets a Cloud subscriber put the show back in Cloud for an RSS feed.
+    await ui.click(showShare);
+    final sharePut = find.text('Put in Cloud for RSS feed').hitTestable();
+    await ui.until('Put in Cloud for RSS feed in Share', () => sharePut.evaluate().isNotEmpty);
+    await ui.click(sharePut);
+    await ui.until('back in the Cloud from Share', () => feeds.cloud.isNotEmpty);
   },
 );

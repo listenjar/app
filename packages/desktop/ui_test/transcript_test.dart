@@ -131,7 +131,7 @@ void main() => uiTest('a feed’s transcript reads along, plays from a tapped li
   await ui.click(inPlayer(find.text('Share quote')));
   final sheet = find.text('Share quote').hitTestable();
   await ui.until('the sheet', () => sheet.evaluate().isNotEmpty && find.text('Share…').hitTestable().evaluate().isNotEmpty);
-  expect(find.textContaining('the picture shows 5:00'), findsOneWidget, reason: 'a feed’s transcript stays in the app');
+  expect(find.textContaining('the link opens at 5:00'), findsOneWidget, reason: 'a feed’s transcript stays in the app');
   await ui.press(LogicalKeyboardKey.escape);
   await ui.until('the sheet closed', () => sheet.evaluate().isEmpty);
   // Past the note that they were copied, which covers the foot of a phone.

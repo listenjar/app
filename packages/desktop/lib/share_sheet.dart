@@ -1,15 +1,12 @@
 // What Share opens, for a show (podcast, YouTube channel, playlist, or a
 // podcast of the listener's own) or an episode, chapter, or quote picked from
-// its transcript (transcript_view.dart): the picture a chat will show for the
-// link, as it will show it, then what the link does (start timestamp, Cloud
-// audio, or Public visibility for a podcast of the listener's own), then Share
-// and Copy link, and every source action (Copy YouTube link, Open on YouTube,
-// Copy RSS feed link, Open website / episode page / listenjar.com). What goes
-// in a chat is the link alone: a friend reads the picture, not a block of text
-// above it, so a quote is in the picture (listenjar.com reads its words back
-// from the video's captions, by the seconds the link names). A quote whose
-// words are timed can go as a video of its own instead, made here
-// (quote_video.dart), for stories and posts that play a video in place.
+// its transcript (transcript_view.dart): a compact local header for what's
+// being shared, then what the link does (start timestamp, Cloud audio, or
+// Public visibility for a podcast of the listener's own), then Share and Copy
+// link, and every source/Cloud action (Copy RSS feed link, Put in Cloud for
+// RSS feed, Copy YouTube link, Open on YouTube, Open website / listenjar.com).
+// A quote whose words are timed can go as a video of its own instead, made
+// here (quote_video.dart), for stories and posts that play a video in place.
 //
 // A YouTube video plays on its page for anyone once its audio is in
 // someone's Cloud; on a plan with the Cloud, turning Upload to Cloud on puts
@@ -32,14 +29,15 @@ import 'addresses.dart' show sharedEpisodeAddress, sharedShowAddress, showAddres
 import 'backend/api.dart' show Feed, FeedVisibility, SourceKind;
 import 'chapters.dart' show Chapter;
 import 'cloud.dart' show failure, feedStatus;
+import 'cloud_shows.dart' show feedOf;
 import 'config.dart' show currentConfig;
 import 'library.dart';
-import 'links.dart' show ChannelTab, QuoteSpan, cardImageUrl, hostedAddress, shareUrl, youTubeVideoUrl;
+import 'links.dart' show ChannelTab, QuoteSpan, hostedAddress, shareUrl, youTubeVideoUrl;
 import 'log.dart';
 import 'marks.dart';
-import 'net_image.dart';
 import 'plans.dart' show hasCloud, showPlans;
 import 'quote_video.dart';
+import 'shared_links.dart' show putInCloud;
 import 'sync.dart' show FeedPhase, FeedSync, PlanLimit;
 import 'theme.dart' as brand;
 import 'ui.dart';
@@ -82,6 +80,7 @@ bool canShareShow(BuildContext context, {Podcast? show, Feed? feed, ChannelTab? 
   if (own) return feed != null || (show != null && sharedShowAddress(context, show) != null);
   if (show != null && sharedShowAddress(context, show, tab: tab) != null) return true;
   if (_showExternalLink(show, feed, tab) != null) return true;
+  if (feed != null && feed.inCloud && feed.rssUrl != null) return true;
   if (show != null && show.kind == PodcastKind.rss && feed == null && !show.feedUrl.startsWith('listenjar:public/')) return true;
   return false;
 }
@@ -222,16 +221,12 @@ final class _ShareSheetState extends State<_ShareSheet> {
   /// when there's nothing to hand over.
   Future<void>? _captions;
 
-  /// [_ready], once: what the card waits for.
-  late final Future<void> _drawable;
-
   @override
   void initState() {
     super.initState();
     _s.feeds.addListener(_synced);
     unawaited(_ask());
     _captions = _handOver();
-    _drawable = _ready();
   }
 
   /// Hands listenjar.com the signed address of the caption track [quote]
@@ -417,27 +412,39 @@ final class _ShareSheetState extends State<_ShareSheet> {
     ];
     final hasStart = quote == null && chapter == null && at != null && at.inSeconds >= 5;
     final hasOptions = hasStart || _video != null;
+    final showLabel = switch (_show) {
+      final show? when show.title.isNotEmpty && show.title != widget.episode.title => show.title,
+      final show? when show.author.isNotEmpty && show.author != widget.episode.title => show.author,
+      _ => null,
+    };
     return _SheetFrame(
       title: title,
       secondary: secondary,
       children: [
         const SizedBox(height: 12),
-        // Drawn once listenjar.com can read the quote, as a chat will see it.
-        FutureBuilder<void>(
-          future: _drawable,
-          builder: (context, ready) => _Card(address: ready.connectionState == ConnectionState.done ? _address : null),
-        ),
+        if (quote != null)
+          _QuotePreview(
+            text: quote.text,
+            source: [widget.episode.title, ?showLabel].join(' · '),
+          )
+        else
+          _Preview(
+            artworkUrl: widget.episode.artworkUrl ?? _show?.artworkUrl,
+            fallbackUrl: _show?.artworkUrl,
+            title: chapter?.title ?? widget.episode.title,
+            subtitle: chapter != null ? widget.episode.title : showLabel,
+          ),
         if (chapter != null && _video == null && chapter.start.inSeconds > 0) ...[
           const SizedBox(height: 10),
           Text(
-            'Its chapters stay in the app, so the picture shows ${formatClock(chapter.start)}.',
+            'Its chapters stay in the app, so the link opens at ${formatClock(chapter.start)}.',
             style: text.bodySmall!.copyWith(color: brand.fgSoft),
           ),
         ],
         if (quote != null && quote.span == null && at != null) ...[
           const SizedBox(height: 10),
           Text(
-            'This transcript stays in the app, so the picture shows ${formatClock(at)}.',
+            'This transcript stays in the app, so the link opens at ${formatClock(at)}.',
             style: text.bodySmall!.copyWith(color: brand.fgSoft),
           ),
         ],
@@ -594,6 +601,9 @@ final class _ShowShareSheetState extends State<_ShowShareSheet> {
   String? get _feedId => widget.feed?.id ?? widget.show?.cloudFeedId;
 
   Feed? _liveFeed() {
+    if (widget.show case final show?) {
+      if (feedOf(_s.feeds, show) case final live?) return live;
+    }
     final id = _feedId;
     if (id == null) return widget.feed;
     return _s.feeds.feeds.where((f) => f.id == id).firstOrNull ?? widget.feed;
@@ -632,11 +642,17 @@ final class _ShowShareSheetState extends State<_ShowShareSheet> {
     unawaited(launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication));
   }
 
+  void _putInCloud(Podcast show, Feed? feed) {
+    final outer = widget.outer;
+    Navigator.of(context).pop();
+    if (outer.mounted) unawaited(putInCloud(outer, show, feed));
+  }
+
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
     return ListenableBuilder(
-      listenable: _s.feeds,
+      listenable: Listenable.merge([_s.feeds, _s.account]),
       builder: (context, _) {
         final show = widget.show;
         final feed = _liveFeed();
@@ -651,32 +667,57 @@ final class _ShowShareSheetState extends State<_ShowShareSheet> {
           ? 'Share playlist'
           : 'Share podcast';
 
-        final String? cardAddress;
         final String? pageUrl;
         if (own) {
           if (public) {
-            cardAddress = show != null
+            final address = show != null
               ? showAddress(show)
               : feed != null
               ? hostedAddress(feed.id, feed.title)
               : null;
-            pageUrl = feed?.pageUrl ?? (cardAddress == null ? null : shareUrl(cardAddress));
+            pageUrl = feed?.pageUrl ?? (address == null ? null : shareUrl(address));
           } else {
-            cardAddress = null;
             pageUrl = null;
           }
         } else {
-          cardAddress = show == null ? null : sharedShowAddress(context, show, tab: widget.tab);
-          pageUrl = cardAddress == null ? null : shareUrl(cardAddress);
+          final address = show == null ? null : sharedShowAddress(context, show, tab: widget.tab);
+          pageUrl = address == null ? null : shareUrl(address);
         }
+        final subtitle = own && !public
+          ? 'Private podcast'
+          : (show?.isChannel ?? false)
+          ? 'YouTube channel'
+          : (show?.author.isNotEmpty ?? false) && show!.author != name
+          ? show.author
+          : show?.source?.kind == SourceKind.playlist
+          ? 'YouTube playlist'
+          : 'Podcast';
 
         final external = own ? null : _showExternalLink(show, feed, widget.tab);
         final isYouTube = !own && (_isYouTubeUrl(external) || feed?.source != null || (show?.fromYouTube ?? false));
         final classicRss = !own && show != null && show.kind == PodcastKind.rss && feed == null && !show.feedUrl.startsWith('listenjar:public/')
           ? show.feedUrl
           : null;
+        final inCloud = feed != null && feed.inCloud;
+        final cloudRss = inCloud ? feed.rssUrl : null;
+        final canPutInCloud =
+          !inCloud &&
+          show != null &&
+          show.followed &&
+          (own ? feed != null : show.kind == PodcastKind.youtubeFeed) &&
+          hasCloud(_s.account.user);
 
-        final secondary = <({Glyph glyph, String label, VoidCallback onTap})>[
+        final secondary = <({Glyph glyph, String label, VoidCallback? onTap})>[
+          if (cloudRss != null)
+            (
+              glyph: Glyphs.feed,
+              label: 'Copy RSS feed link',
+              onTap: () => _copy(cloudRss, 'RSS feed link copied. Add it to your podcast app as a podcast by URL.'),
+            )
+          else if (inCloud)
+            (glyph: Glyphs.feed, label: 'RSS feed link ready after first upload', onTap: null)
+          else if (canPutInCloud)
+            (glyph: Glyphs.cloud, label: 'Put in Cloud for RSS feed', onTap: () => _putInCloud(show, feed)),
           if (isYouTube && external != null) ...[
             (glyph: Glyphs.link, label: 'Copy YouTube link', onTap: () => _copy(external, 'YouTube link copied.')),
             (glyph: Glyphs.external, label: 'Open on YouTube', onTap: () => _open(external)),
@@ -693,19 +734,16 @@ final class _ShowShareSheetState extends State<_ShowShareSheet> {
           title: sheetTitle,
           secondary: secondary,
           children: [
-            AnimatedSize(
-              duration: brand.labelSpeed,
-              curve: brand.easeOutExpo,
-              alignment: Alignment.topCenter,
-              child: cardAddress == null
-                ? const SizedBox(width: double.infinity)
-                : Padding(
-                    padding: const EdgeInsets.only(top: 12),
-                    child: _Card(address: cardAddress),
-                  ),
-            ),
+            if (name.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              _Preview(
+                artworkUrl: show?.artworkUrl ?? feed?.imageUrl,
+                title: name,
+                subtitle: subtitle,
+              ),
+            ],
             if (own && feed != null) ...[
-              SizedBox(height: cardAddress == null ? 12 : 10),
+              const SizedBox(height: 12),
               _Row(
                 glyph: public ? Glyphs.globe : Glyphs.lock,
                 tint: public ? brand.accent : null,
@@ -740,7 +778,7 @@ final class _SheetFrame extends StatelessWidget {
   const _SheetFrame({required this.title, required this.children, required this.secondary});
   final String title;
   final List<Widget> children;
-  final List<({Glyph glyph, String label, VoidCallback onTap})> secondary;
+  final List<({Glyph glyph, String label, VoidCallback? onTap})> secondary;
 
   @override
   Widget build(BuildContext context) {
@@ -870,7 +908,7 @@ final class _ActionRow extends StatelessWidget {
   const _ActionRow({required this.glyph, required this.label, required this.onTap, this.centered = false});
   final Glyph glyph;
   final String label;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
   final bool centered;
 
   @override
@@ -887,12 +925,17 @@ final class _ActionRow extends StatelessWidget {
           side: states.contains(WidgetState.focused) ? brand.focusSide : brand.focusSideOff,
         )),
         backgroundColor: WidgetStateProperty.fromMap({
+          WidgetState.disabled: rest,
           WidgetState.pressed: brand.lavender,
           WidgetState.hovered | WidgetState.focused: brand.mist,
           WidgetState.any: rest,
         }),
-        foregroundColor: const WidgetStatePropertyAll(brand.fg),
+        foregroundColor: const WidgetStateProperty.fromMap({
+          WidgetState.disabled: brand.fgSoft,
+          WidgetState.any: brand.fg,
+        }),
         iconColor: WidgetStateProperty.fromMap({
+          WidgetState.disabled: brand.fgSoft,
           WidgetState.hovered | WidgetState.focused: brand.accent,
           WidgetState.any: brand.fgSoft,
         }),
@@ -960,47 +1003,78 @@ final class _Row extends StatelessWidget {
   }
 }
 
-/// The link's picture, as a chat shows it: 1200 by 630, rounded. The last one
-/// stays while the next loads, so turning Start at on and off doesn't
-/// flash.
-final class _Card extends StatelessWidget {
-  const _Card({required this.address});
-
-  /// Null until listenjar.com can draw it.
-  final String? address;
+/// Compact local summary of the show, episode, or chapter being shared:
+/// uses already-loaded local artwork with instant monogram fallback instead
+/// of fetching an OG image over the network.
+final class _Preview extends StatelessWidget {
+  const _Preview({required this.artworkUrl, this.fallbackUrl, required this.title, this.subtitle});
+  final String? artworkUrl;
+  final String? fallbackUrl;
+  final String title;
+  final String? subtitle;
 
   @override
   Widget build(BuildContext context) {
-    final address = this.address;
-    final url = address == null ? null : cardImageUrl(address, format: 'og');
-    return AspectRatio(
-      aspectRatio: 1200 / 630,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: brand.ink,
-          borderRadius: BorderRadius.circular(14),
-          boxShadow: const [brand.shadowFloat],
-        ),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(14),
-          child: url == null
-            ? const SizedBox.expand()
-            : Image(
-                image: netImage(url.toString(), cacheWidth: 1200),
-                fit: BoxFit.cover,
-                gaplessPlayback: true,
-                semanticLabel: 'The picture the link shows',
-                frameBuilder: (context, child, frame, sync) => AnimatedOpacity(
-                  opacity: frame == null ? 0 : 1,
-                  duration: sync ? Duration.zero : brand.quick,
-                  child: child,
-                ),
-                errorBuilder: (context, error, stack) => Center(
-                  child: Text('The picture didn’t load.', style: Theme.of(context).textTheme.bodySmall!.copyWith(color: brand.snowSoft)),
-                ),
-              ),
-        ),
+    final text = Theme.of(context).textTheme;
+    return Row(children: [
+      Artwork(url: artworkUrl, fallbackUrl: fallbackUrl, title: title, size: 48, radius: 12),
+      const SizedBox(width: 12),
+      Expanded(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+          Text(
+            title,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: text.titleMedium!.copyWith(color: brand.fg, fontSize: 15, fontWeight: FontWeight.w600, height: 1.25),
+          ),
+          if (subtitle case final subtitle? when subtitle.isNotEmpty) ...[
+            const SizedBox(height: 2),
+            Text(
+              subtitle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: text.bodySmall!.copyWith(color: brand.fgSoft, fontSize: 13),
+            ),
+          ],
+        ]),
       ),
+    ]);
+  }
+}
+
+/// Compact local preview for a shared transcript quote.
+final class _QuotePreview extends StatelessWidget {
+  const _QuotePreview({required this.text, required this.source});
+  final String text;
+  final String source;
+
+  @override
+  Widget build(BuildContext context) {
+    final type = Theme.of(context).textTheme;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      decoration: BoxDecoration(
+        color: brand.paper,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: brand.line),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+        Text(
+          '“$text”',
+          maxLines: 4,
+          overflow: TextOverflow.ellipsis,
+          style: type.bodyMedium!.copyWith(color: brand.fg, fontSize: 14.5, height: 1.4),
+        ),
+        if (source.isNotEmpty) ...[
+          const SizedBox(height: 6),
+          Text(
+            source,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: type.bodySmall!.copyWith(color: brand.fgSoft, fontSize: 12.5),
+          ),
+        ],
+      ]),
     );
   }
 }
