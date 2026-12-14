@@ -30,6 +30,7 @@ import 'library_page.dart';
 import 'links.dart' show PodcastAddress, SectionAddress, YouTubeLink, channelLink, parseAppAddress;
 import 'marks.dart';
 import 'now_playing.dart';
+import 'patches.dart' show checkPatches;
 import 'plans.dart';
 import 'queue_page.dart';
 import 'search_page.dart';
@@ -152,6 +153,7 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
       s.feeds.cameToFront();
       s.sync.cameToFront();
       s.analytics.cameToFront();
+      checkPatches();
       // An SD card may have gone in or out meanwhile.
       unawaited(settleDownloads(s.library));
     },

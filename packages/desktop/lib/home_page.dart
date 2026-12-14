@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'free_plan.dart';
 import 'library.dart';
 import 'marks.dart';
+import 'patch_notice.dart';
 import 'shell.dart';
 import 'theme.dart' as brand;
 import 'ui.dart';
@@ -33,6 +34,7 @@ final class HomePage extends StatelessWidget {
             pageTitle(context, 'Listen Now', actions: [
               if (following) _RefreshButton(refreshing: s.podcasts.refreshingAll, onPressed: () => s.podcasts.refreshAll(force: true)),
             ]),
+            const UpdateNotice(padding: EdgeInsets.only(top: 12)),
             if (!following) ...[
               const SizedBox(height: 16),
               const _Welcome(),

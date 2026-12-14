@@ -1,6 +1,6 @@
-// An update that waits for the next start says so on Library and Settings,
-// and restarts the app from there: a patch, or a version Sparkle downloaded.
-// None waiting, neither page says anything.
+// An update that waits for the next start says so on Listen Now, Library and
+// Settings, and restarts the app from there: a patch, or a version Sparkle
+// downloaded. None waiting, none of those pages says anything.
 import 'package:desktop/patch_notice.dart' show restartApp;
 import 'package:desktop/patches.dart' show patches;
 import 'package:desktop/updates.dart' show updates;
@@ -40,10 +40,15 @@ void main() => uiTest('a waiting update offers to restart', (ui) async {
   await ui.click(restart);
   expect(restarted, 1);
 
+  await ui.sidebar('Listen Now');
+  await ui.until('the notice on Listen Now', () => restart.evaluate().isNotEmpty);
+  await ui.click(restart);
+  expect(restarted, 2);
+
   await ui.sidebar('Settings');
   await ui.until('the notice on Settings', () => restart.evaluate().isNotEmpty);
   await ui.click(restart);
-  expect(restarted, 2);
+  expect(restarted, 3);
 
   // A version Sparkle downloaded, which installs as the app quits: by name.
   patches.value = (running: 5, next: 5);
@@ -52,5 +57,5 @@ void main() => uiTest('a waiting update offers to restart', (ui) async {
   updates.value = (version: state.version, available: true, canCheck: true, automatic: true, automaticDownloads: true, status: null, ready: '1.2.4', restarts: true);
   await ui.until('the version that waits', () => find.text('Listenjar 1.2.4 is ready').evaluate().isNotEmpty);
   await ui.click(restart);
-  expect(restarted, 3);
+  expect(restarted, 4);
 });

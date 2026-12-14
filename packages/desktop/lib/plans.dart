@@ -200,8 +200,10 @@ final class Notice extends StatelessWidget {
               Text(body, style: text.bodySmall!.copyWith(color: brand.fgSoft)),
             ]),
           ),
-          const SizedBox(width: 20),
-          Wrap(spacing: 8, runSpacing: 8, children: actions),
+          if (actions.isNotEmpty) ...[
+            const SizedBox(width: 20),
+            Wrap(spacing: 8, runSpacing: 8, children: actions),
+          ],
         ]),
       ),
     );

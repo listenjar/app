@@ -20,14 +20,41 @@ typedef Patches = ({int? running, int? next});
 final patches = ValueNotifier<Patches?>(null);
 
 const _every = Duration(hours: 1);
+const _resumeEvery = Duration(minutes: 5);
 final _log = Logger('patches');
+
+Future<void>? _reading;
+DateTime? _lookedAt;
 
 Future<void> startPatches() async {
   // A browser has no patches: the page is whatever the server has.
   if (!kReleaseMode || kIsWeb) return;
   await _read(look: false);
-  if (patches.value != null) Timer.periodic(_every, (_) => unawaited(_read(look: true)));
+  if (patches.value == null) return;
+  // Shorebird's engine checks for a patch asynchronously on launch: re-read
+  // shortly after to catch a finished download, then look again if nothing
+  // landed yet (e.g. slow connection or offline at start).
+  Timer(const Duration(seconds: 5), () {
+    if (!_waits) unawaited(_read(look: false));
+  });
+  Timer(const Duration(seconds: 20), () {
+    if (!_waits) unawaited(_read(look: true));
+  });
+  Timer.periodic(_every, (_) => unawaited(_read(look: true)));
 }
+
+/// Called when the app returns to the foreground: picks up a patch downloaded
+/// while away, and checks Shorebird again once [_resumeEvery] has passed.
+void checkPatches() {
+  if (!kReleaseMode || kIsWeb || patches.value == null) return;
+  final due = _lookedAt == null || DateTime.now().difference(_lookedAt!) >= _resumeEvery;
+  unawaited(_read(look: due));
+}
+
+bool get _waits => switch (patches.value) {
+  final p? => p.next != p.running,
+  null => false,
+};
 
 /// After the version, to listeners: ` (patch 3)`.
 String get patchLabel => switch (patches.value?.running) {
@@ -42,12 +69,22 @@ Map<String, Object?>? patchesState() => switch (patches.value) {
 };
 
 Future<void> _read({required bool look}) async {
+  if (_reading != null) return;
+  final run = () async {
+    try {
+      if (look) _lookedAt = DateTime.now();
+      final now = await Isolate.run(() => _ask(look: look));
+      if (now != patches.value) _log.info('Runs ${now?.running ?? 'the release'}, next ${now?.next ?? 'the release'}');
+      patches.value = now;
+    } catch (e) {
+      _log.warning('Not read', e);
+    }
+  }();
+  _reading = run;
   try {
-    final now = await Isolate.run(() => _ask(look: look));
-    if (now != patches.value) _log.info('Runs ${now?.running ?? 'the release'}, next ${now?.next ?? 'the release'}');
-    patches.value = now;
-  } catch (e) {
-    _log.warning('Not read', e);
+    await run;
+  } finally {
+    if (identical(_reading, run)) _reading = null;
   }
 }
 
