@@ -3,7 +3,7 @@ description: "The Listenjar app for desktop and Android"
 publish_to: 'none'
 # A new X.Y is a new version to TestFlight, which Apple reviews in full: raise
 # it only when the owner asks (AGENTS.md). Releases count up from it.
-version: 0.3.0+1
+version: 0.3.16+164
 resolution: workspace
 
 environment:
