@@ -9,10 +9,12 @@ import 'package:youtubei/youtubei.dart' show InnertubeError;
 
 /// Whether [error] says the server couldn't be reached at all: no network,
 /// a lookup that failed, a connection dropped or timed out, YouTube.js's
-/// requests too. Nothing is wrong with what was asked for; it works again once
-/// the network is back.
+/// requests too. Dart's `_NativeSocket.startConnect` also surfaces a bare
+/// [OSError] (e.g. `EBADF` on iOS after suspend/resume) instead of wrapping it
+/// in [SocketException]. Nothing is wrong with what was asked for; it works
+/// again once the network is back.
 bool unreachable(Object? error) => switch (error) {
-  SocketException() || TlsException() || HttpException() || TimeoutException() || http.ClientException() => true,
+  SocketException() || OSError() || TlsException() || HttpException() || TimeoutException() || http.ClientException() => true,
   InnertubeError(:final cause?) => unreachable(cause),
   _ => false,
 };

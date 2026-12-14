@@ -491,9 +491,9 @@ final class SyncEngine {
   Future<void> _round(Map<String, DateTime> checked) async {
     final running = <String>{};
     final again = <String>{};
-    // Stops them all when YouTube limits this computer.
+    // Stops them all when YouTube limits or bot-checks this session.
     final round = CancellationToken();
-    RateLimited? limited;
+    YouTubeRefusal? limited;
     var woken = Completer<void>();
     void wake() {
       if (!woken.isCompleted) woken.complete();
@@ -502,8 +502,12 @@ final class SyncEngine {
     Future<void> one(Feed feed) async {
       try {
         await _syncFeed(feed, checked, round);
-      } on RateLimited catch (e) {
-        limited ??= e;
+      } on YouTubeRefusal catch (e, stack) {
+        if (!_stopsRound(e)) rethrow;
+        if (limited == null) {
+          limited = e;
+          _log.warning('Sync stopped by YouTube', e, stack);
+        }
         round.cancel();
       } finally {
         running.remove(feed.id);
@@ -548,7 +552,9 @@ final class SyncEngine {
         }
       }
       _changed();
-      await _youtube.restart();
+      // Bot checks already renewed the session (youtube.dart's _renewEvery
+      // cooldown); only a rate limit needs a fresh runtime next pass.
+      if (e is RateLimited) await _youtube.restart();
     }
   }
 
@@ -618,9 +624,8 @@ final class SyncEngine {
       await _transfer(feed, channel, additions, await _youtube.session(token), journal, status, token);
     } on CancelledException {
       return;
-    } on RateLimited {
-      rethrow;
     } catch (e, stack) {
+      if (_stopsRound(e)) rethrow;
       _log.warning('Syncing feed ${feed.id} failed', e, stack);
       status
         ..phase = FeedPhase.failed
@@ -750,7 +755,9 @@ final class SyncEngine {
     _changed();
 
     var next = 0;
-    Object? limited;
+    final batch = CancellationToken();
+    final work = token.merge(batch);
+    ({YouTubeRefusal error, StackTrace stack})? limited;
     PlanLimit? stopped;
     // The rest are older than one from before the show's start.
     var past = false;
@@ -760,21 +767,25 @@ final class SyncEngine {
     Future<void> worker() async {
       while (next < additions.length && limited == null && stopped == null && !past && !gone) {
         try {
-          await _transferVideo(feed, channel, additions[next++], youtube, journal, status, token);
+          await _transferVideo(feed, channel, additions[next++], youtube, journal, status, work);
         } on _BeforeStart {
           past = true;
         } on _FeedGone {
           gone = true;
-        } on RateLimited catch (e) {
-          limited = e;
         } on PlanLimit catch (e) {
           stopped = e;
         } on CancelledException {
+          if (limited != null && !token.isCancelled) return;
           rethrow;
         } catch (e, stack) {
-          _log.warning('Syncing video for feed ${feed.id} failed', e, stack);
-          status.failed++;
-          status.error = e;
+          if (_stopsRound(e)) {
+            limited ??= (error: e as YouTubeRefusal, stack: stack);
+            batch.cancel();
+          } else {
+            _log.warning('Syncing video for feed ${feed.id} failed', e, stack);
+            status.failed++;
+            status.error = e;
+          }
         }
         status.queued--;
         _changed();
@@ -782,7 +793,7 @@ final class SyncEngine {
     }
 
     await Future.wait([for (var i = 0; i < _videoWorkers; i++) worker()]);
-    if (limited case final RateLimited e) throw e;
+    if (limited case (:final error, :final stack)) Error.throwWithStackTrace(error, stack);
     if (gone) {
       // Not a failure, so nothing tries it again; the list this device has
       // is out of date, and the one asked for now drops the feed
@@ -1039,6 +1050,8 @@ String _key(Feed feed, String sourceUrl) => '${feed.id}/$sourceUrl';
 String _feedOf(String key) => key.split('/').first;
 
 String _clip(String text, int max) => text.length <= max ? text : text.substring(0, max);
+
+bool _stopsRound(Object e) => e is RateLimited || (e is SignInRequired && e.botCheck);
 
 bool _retryable(Object e) => switch (e) {
   _ when unreachable(e) => true,
