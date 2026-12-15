@@ -36,6 +36,9 @@ String? androidId() {
   }
 }
 
+/// Android's API level, 0 if it can't be read.
+int androidSdk() => _androidBuildVersion()?.sdk ?? 0;
+
 /// Android's release and API level, such as `Android 9 (API 28)`, for kaput
 /// (diagnostics.dart): Dart's `Platform.operatingSystemVersion` is the vendor's
 /// build ID (`PPR1.180610.011…`), not the Android release.

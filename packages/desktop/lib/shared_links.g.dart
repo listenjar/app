@@ -44,9 +44,15 @@ const _$jniVersionCheck = jni$_.JniVersionCheck(1, 2);
 /// Links shared to Listenjar, for lib/shared_links.dart, which calls this
 /// through the JNIgen bindings in lib/shared_links.g.dart (tool/jnigen.dart
 /// regenerates them): text from the share sheet, a YouTube link opened with
-/// the app, or a {@code <scheme>://open?url=\u2026} link. MainActivity hands over
+/// the app, a {@code <scheme>://open?url=\u2026} link, or one of the app's addresses
+/// ({@code <scheme>://podcasts/\u2026}, lib/links.dart). MainActivity hands over
 /// each intent; the links wait here, even from before Dart runs, until Dart
 /// takes them, which a ping tells it to do.
+///
+/// Whether a YouTube link tapped in another app comes here at all is the
+/// listener's to say, in Android's settings: the YouTube app has those links
+/// first. Settings' YouTube links (lib/settings_page.dart) asks here whether
+/// they do, and opens Android's screens for them.
 extension type SharedLinks._(jni$_.JObject _$this) implements jni$_.JObject {
   static final _class = jni$_.JClass.forName(
     r'com/listenjar/desktop/SharedLinks',
@@ -121,6 +127,135 @@ extension type SharedLinks._(jni$_.JObject _$this) implements jni$_.JObject {
       _$$classRef.pointer,
       _id_take.pointer,
     ).object<jni$_.JArray<jni$_.JString?>?>();
+  }
+
+  static final _id_opensYouTube = _class.staticMethodId(
+    r'opensYouTube',
+    r'(Landroid/content/Context;)Z',
+  );
+
+  static final _opensYouTube =
+      jni$_.ProtectedJniExtensions.lookup<
+            jni$_.NativeFunction<
+              jni$_.JniResult Function(
+                jni$_.Pointer<jni$_.Void>,
+                jni$_.JMethodIDPtr,
+                jni$_.VarArgs<(jni$_.Pointer<jni$_.Void>,)>,
+              )
+            >
+          >('globalEnv_CallStaticBooleanMethod')
+          .asFunction<
+            jni$_.JniResult Function(
+              jni$_.Pointer<jni$_.Void>,
+              jni$_.JMethodIDPtr,
+              jni$_.Pointer<jni$_.Void>,
+            )
+          >();
+
+  /// from: `static public boolean opensYouTube(android.content.Context context)`
+  ///
+  /// Whether a YouTube link tapped in any app opens here: Android sends a
+  /// link of each of YouTube's hosts straight to this app.
+  static core$_.bool opensYouTube(Context? context) {
+    final _$$classRef = _class.reference;
+    final _$context = context?.reference ?? jni$_.jNullReference;
+    return _opensYouTube(
+      _$$classRef.pointer,
+      _id_opensYouTube.pointer,
+      _$context.pointer,
+    ).boolean;
+  }
+
+  static final _id_youTubeHasLinks = _class.staticMethodId(
+    r'youTubeHasLinks',
+    r'(Landroid/content/Context;)Z',
+  );
+
+  static final _youTubeHasLinks =
+      jni$_.ProtectedJniExtensions.lookup<
+            jni$_.NativeFunction<
+              jni$_.JniResult Function(
+                jni$_.Pointer<jni$_.Void>,
+                jni$_.JMethodIDPtr,
+                jni$_.VarArgs<(jni$_.Pointer<jni$_.Void>,)>,
+              )
+            >
+          >('globalEnv_CallStaticBooleanMethod')
+          .asFunction<
+            jni$_.JniResult Function(
+              jni$_.Pointer<jni$_.Void>,
+              jni$_.JMethodIDPtr,
+              jni$_.Pointer<jni$_.Void>,
+            )
+          >();
+
+  /// from: `static public boolean youTubeHasLinks(android.content.Context context)`
+  ///
+  /// Whether the YouTube app still has YouTube's links: it opens one of them
+  /// with nothing asked, and Android keeps those from this app until the
+  /// listener turns that off.
+  static core$_.bool youTubeHasLinks(Context? context) {
+    final _$$classRef = _class.reference;
+    final _$context = context?.reference ?? jni$_.jNullReference;
+    return _youTubeHasLinks(
+      _$$classRef.pointer,
+      _id_youTubeHasLinks.pointer,
+      _$context.pointer,
+    ).boolean;
+  }
+
+  static final _id_openLinkSettings = _class.staticMethodId(
+    r'openLinkSettings',
+    r'(Landroid/content/Context;ZLjava/lang/String;)V',
+  );
+
+  static final _openLinkSettings =
+      jni$_.ProtectedJniExtensions.lookup<
+            jni$_.NativeFunction<
+              jni$_.JThrowablePtr Function(
+                jni$_.Pointer<jni$_.Void>,
+                jni$_.JMethodIDPtr,
+                jni$_.VarArgs<
+                  (
+                    jni$_.Pointer<jni$_.Void>,
+                    jni$_.Int32,
+                    jni$_.Pointer<jni$_.Void>,
+                  )
+                >,
+              )
+            >
+          >('globalEnv_CallStaticVoidMethod')
+          .asFunction<
+            jni$_.JThrowablePtr Function(
+              jni$_.Pointer<jni$_.Void>,
+              jni$_.JMethodIDPtr,
+              jni$_.Pointer<jni$_.Void>,
+              core$_.int,
+              jni$_.Pointer<jni$_.Void>,
+            )
+          >();
+
+  /// from: `static public void openLinkSettings(android.content.Context context, boolean youTube, java.lang.String hint)`
+  ///
+  /// Opens the Android screen where the listener says which links an app
+  /// opens, the YouTube app's or this one's: its Open by default on Android
+  /// 12 and later, its App info before, where Open by default is a row. A
+  /// toast over it says [hint], what to do there.
+  static void openLinkSettings(
+    Context? context,
+    core$_.bool youTube,
+    jni$_.JString? hint,
+  ) {
+    final _$$classRef = _class.reference;
+    final _$context = context?.reference ?? jni$_.jNullReference;
+    final _$hint = hint?.reference ?? jni$_.jNullReference;
+    _openLinkSettings(
+      _$$classRef.pointer,
+      _id_openLinkSettings.pointer,
+      _$context.pointer,
+      youTube ? 1 : 0,
+      _$hint.pointer,
+    ).check();
   }
 }
 
@@ -285,4 +420,26 @@ final class $SharedLinks$Listener$Type$
   @jni$_.internal
   @core$_.override
   String get className => r'com/listenjar/desktop/SharedLinks$Listener';
+}
+
+/// from: `android.content.Context`
+///
+/// WARNING: Context is a stub. To generate bindings for this class, include
+/// android.content.Context in your config's classes list.
+///
+extension type Context._(jni$_.JObject _$this) implements jni$_.JObject {
+  static const jni$_.JType<Context> type = $Context$Type$();
+}
+
+final class $Context$Type$ extends jni$_.JType<Context> {
+  @jni$_.internal
+  const $Context$Type$();
+
+  @jni$_.internal
+  @core$_.override
+  String get signature => r'Landroid/content/Context;';
+
+  @jni$_.internal
+  @core$_.override
+  String get className => r'android/content/Context';
 }

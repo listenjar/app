@@ -61,7 +61,9 @@ final class YouTubeLink {
 /// Where the app runs in a browser.
 const appHost = 'app.listenjar.com';
 
-const _hosts = {'youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com', 'youtu.be'};
+/// YouTube's: youtube.com and every name under it (www., m., music.), as
+/// Android sends this app taps on them (AndroidManifest.xml), and youtu.be.
+bool _youTubeHost(String host) => host == 'youtube.com' || host.endsWith('.youtube.com') || host == 'youtu.be';
 final _videoId = RegExp(r'^[\w-]{11}$');
 final _listId = RegExp(r'^[\w-]{10,}$');
 
@@ -69,7 +71,7 @@ YouTubeLink? parseYouTubeLink(String input) {
   final text = input.trim();
   if (text.isEmpty) return null;
   final url = Uri.tryParse(RegExp(r'^https?://', caseSensitive: false).hasMatch(text) ? text : 'https://$text');
-  if (url == null || !_hosts.contains(url.host.toLowerCase())) return null;
+  if (url == null || !_youTubeHost(url.host.toLowerCase())) return null;
 
   final parts = url.pathSegments.where((p) => p.isNotEmpty).toList();
   final first = parts.elementAtOrNull(0) ?? '';

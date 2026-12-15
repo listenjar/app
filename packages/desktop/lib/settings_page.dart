@@ -2,10 +2,11 @@
 // pages"). The Listenjar Cloud account leads it as a card (cloud.dart's
 // AccountPanel and the ways to sign in, sign_in_methods.dart, on its page);
 // under it how the player plays and downloads (the space downloads take is
-// storage_page.dart), moving shows in and out, updates (updates.dart), and
-// what the app sends where, with the switch for counting its use
-// (analytics.dart). Each row says what its page is set to now, where one
-// thing says it. Writing to support (support.dart) and saving a log for it
+// storage_page.dart), moving shows in and out, on Android whether YouTube
+// links tapped in other apps open here (Android's settings say, and
+// SharedLinks.java tells), updates (updates.dart), and what the app sends
+// where, with the switch for counting its use (analytics.dart). Each row
+// says what its page is set to now, where one thing says it. Writing to support (support.dart) and saving a log for it
 // are rows of the list itself: they do it at once.
 import 'dart:async';
 import 'dart:convert';
@@ -15,6 +16,7 @@ import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:share_plus/share_plus.dart';
 
+import 'android_calls.dart' if (dart.library.js_interop) 'android_calls_web.dart' show androidSdk;
 import 'cloud.dart' show AccountExits, AccountPanel, accountAvatar;
 import 'count_prompt.dart' show openWhatIsCounted;
 import 'library.dart';
@@ -27,6 +29,8 @@ import 'patch_notice.dart';
 import 'patches.dart';
 import 'player.dart' show speeds;
 import 'plans.dart' show formatBytes, planName;
+import 'shared_links_native.dart' if (dart.library.js_interop) 'shared_links_web.dart'
+  show androidOpensYouTube, androidYouTubeHasLinks, openAndroidLinkSettings;
 import 'shell.dart';
 import 'sign_in_methods.dart';
 import 'storage_page.dart';
@@ -43,6 +47,7 @@ enum SettingsPane {
   playback('Playback', Glyphs.gauge),
   downloads('Downloads', Glyphs.download),
   shows('Import and export', Glyphs.feed),
+  links('YouTube links', Glyphs.link),
   updates('Updates', Glyphs.downloadCircle),
   privacy('Privacy', Glyphs.shield);
 
@@ -70,7 +75,7 @@ final class SettingsPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = Services.of(context);
     return ListenableBuilder(
-      listenable: Listenable.merge([s.library, s.account, s.analytics, updates]),
+      listenable: Listenable.merge([s.library, s.account, s.analytics, updates, _youTubeLinks]),
       builder: (context, _) {
         void open(SettingsPane pane) => unawaited(Navigator.of(context).push(pageRoute(SettingsPanePage(pane))));
         Widget row(SettingsPane pane, [String? value]) => _paneRow(context, pane, value, () => open(pane));
@@ -87,6 +92,7 @@ final class SettingsPage extends StatelessWidget {
             row(SettingsPane.playback, speedLabel(s.library.settings.speed)),
             row(SettingsPane.downloads, bytes == 0 ? null : formatBytes(bytes)),
             row(SettingsPane.shows),
+            if (Platform.isAndroid) row(SettingsPane.links, _youTubeLinks.value == _YouTubeLinks.here ? 'Open here' : null),
           ]),
           const SizedBox(height: 24),
           rowsPanel([
@@ -268,7 +274,7 @@ final class SettingsPanePage extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = Services.of(context);
     return ListenableBuilder(
-      listenable: Listenable.merge([s.library, s.account, s.analytics]),
+      listenable: Listenable.merge([s.library, s.account, s.analytics, _youTubeLinks]),
       builder: (context, _) => PageBody(maxWidth: 720, children: [
         backButton(context, 'Settings'),
         pageTitle(context, pane.title),
@@ -286,6 +292,7 @@ final class SettingsPanePage extends StatelessWidget {
               _action(context, 'Export for another podcast app', 'Saves every show you follow as an OPML file.', () => unawaited(exportOpml(context))),
             ]),
           ],
+          SettingsPane.links => _links(context),
           SettingsPane.updates => [const _Updates()],
           SettingsPane.privacy => _privacy(context, s),
         },
@@ -374,6 +381,70 @@ final class SettingsPanePage extends StatelessWidget {
     return limit == null ? '$used. Set a limit and what goes on its own.' : '$used, up to ${formatBytes(limit)}.';
   }
 
+  /// Whether YouTube links tapped in other apps open here, and if not, the
+  /// Android screens that change it, each with a toast that says what to do
+  /// there. The YouTube app has those links first, and only the listener can
+  /// take them from it; back from its screen with them off, Listenjar's
+  /// opens on its own (_youTubeLinks). Android 12 and later have the app
+  /// opening a link added in its own Open by default; before, Android asks
+  /// which app on the next tap, once YouTube's are off.
+  List<Widget> _links(BuildContext context) {
+    final soft = Theme.of(context).textTheme.bodyMedium!.copyWith(color: brand.fgSoft);
+    final addsLinks = Platform.isAndroid && androidSdk() >= 31;
+    final choose = addsLinks
+      ? 'In Listenjar’s Open by default, tap Add link, tick every link, then tap Add.'
+      : 'Tap a YouTube link in any app, choose Listenjar, then tap Always.';
+    return switch (_youTubeLinks.value) {
+      _YouTubeLinks.here => [
+        Text('YouTube links you tap in any app open in Listenjar.', style: soft),
+        const SizedBox(height: 14),
+        rowsPanel([
+          _action(
+            context,
+            'Change this',
+            'In Listenjar’s Open by default, on your Android.',
+            () => openAndroidLinkSettings(youTube: false),
+            external: true,
+          ),
+        ]),
+      ],
+      _YouTubeLinks.youTube => [
+        Text(
+          'YouTube links you tap in other apps open in the YouTube app. To open them in Listenjar instead:',
+          style: soft,
+        ),
+        const SizedBox(height: 14),
+        rowsPanel([
+          _action(
+            context,
+            '1. Turn off YouTube’s links',
+            addsLinks
+              ? 'In YouTube’s Open by default, turn off Open supported links, then come back.'
+              : 'In YouTube’s app info, tap Open by default and stop it opening supported links, then come back.',
+            _turnOffYouTube,
+            external: true,
+          ),
+          settingRow(
+            context,
+            '2. Add them to Listenjar',
+            addsLinks ? 'Listenjar’s Open by default opens next: tap Add link, tick every link, then tap Add.' : choose,
+            const SizedBox.shrink(),
+          ),
+        ]),
+      ],
+      _YouTubeLinks.elsewhere => [
+        Text('To open YouTube links you tap in other apps in Listenjar:', style: soft),
+        const SizedBox(height: 14),
+        rowsPanel([
+          if (addsLinks)
+            _action(context, 'Add them to Listenjar', choose, _addToListenjar, external: true)
+          else
+            settingRow(context, 'Choose Listenjar', choose, const SizedBox.shrink()),
+        ]),
+      ],
+    };
+  }
+
   List<Widget> _privacy(BuildContext context, Services s) => [
     if (s.analytics.available) ...[
       rowsPanel([
@@ -415,6 +486,59 @@ final class SettingsPanePage extends StatelessWidget {
     final kept = await Services.of(context).analytics.choose(yes);
     if (!kept && context.mounted) tell(context, 'Couldn’t save that. Try again.');
   }
+}
+
+/// Where a YouTube link tapped in another app goes, on Android.
+enum _YouTubeLinks {
+  /// Listenjar.
+  here,
+
+  /// The YouTube app, which keeps them from Listenjar.
+  youTube,
+
+  /// A browser, or Android asks which app.
+  elsewhere,
+}
+
+/// On Android, where a YouTube link tapped in any app goes (SharedLinks.java);
+/// elsewhere, on other systems. Asked again each time the app comes back to
+/// the front, as it does from Android's settings: back from the YouTube
+/// app's with its links off, Listenjar's opens straight away, the next step.
+final ValueNotifier<_YouTubeLinks> _youTubeLinks = () {
+  _YouTubeLinks now() => !Platform.isAndroid
+    ? _YouTubeLinks.elsewhere
+    : androidOpensYouTube()
+    ? _YouTubeLinks.here
+    : androidYouTubeHasLinks()
+    ? _YouTubeLinks.youTube
+    : _YouTubeLinks.elsewhere;
+  final links = ValueNotifier(now());
+  if (Platform.isAndroid) {
+    AppLifecycleListener(onResume: () {
+      links.value = now();
+      if (_fromYouTube && links.value == _YouTubeLinks.elsewhere && androidSdk() >= 31) _addToListenjar();
+      _fromYouTube = false;
+    });
+  }
+  return links;
+}();
+
+/// The listener went to turn off the YouTube app's links.
+var _fromYouTube = false;
+
+void _turnOffYouTube() {
+  if (!Platform.isAndroid) return;
+  _fromYouTube = true;
+  openAndroidLinkSettings(
+    youTube: true,
+    hint: androidSdk() >= 31
+      ? 'Turn off Open supported links, then come back.'
+      : 'Tap Open by default and stop it opening supported links, then come back.',
+  );
+}
+
+void _addToListenjar() {
+  if (Platform.isAndroid) openAndroidLinkSettings(youTube: false, hint: 'Tap Add link, tick every link, then tap Add.');
 }
 
 /// Writing to support, and saving the log it may ask for.

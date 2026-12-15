@@ -7,6 +7,12 @@ void listenAndroidLinks(void Function(String link) take) {}
 
 void listenIOSLinks(void Function(String link) take) {}
 
+bool androidOpensYouTube() => false;
+
+bool androidYouTubeHasLinks() => false;
+
+void openAndroidLinkSettings({required bool youTube, String? hint}) {}
+
 /// The link the page's address carries, once: it leaves the address bar, so
 /// a reload doesn't open it again. A link typed without a scheme
 /// (`youtube.com/@name`) gets `https://`.

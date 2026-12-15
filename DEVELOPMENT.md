@@ -194,6 +194,19 @@ adb connect localhost:5555
 flutter run -d localhost:5555
 ```
 
+On a Mac, OrbStack's kernel has binder too, but its `/dev/*binder` are root's alone: open them up
+in OrbStack's machine before Redroid starts, and reach adb at the container's own address, as
+`localhost:5555` stays offline:
+
+```sh
+docker run --rm --privileged --pid=host alpine nsenter -t 1 -m -- chmod 666 /dev/binder /dev/hwbinder /dev/vndbinder
+docker run -itd --rm --privileged --name redroid redroid/redroid:14.0.0_64only-latest androidboot.use_memfd=true
+adb connect "$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' redroid):5555"
+```
+
+There it installs, runs and opens links (`am start -d`, `cmd package resolve-activity --user 0`),
+but its screen seldom draws: System UI stops responding under software rendering.
+
 ## UI tests
 
 [packages/desktop/ui_test](packages/desktop/ui_test) drives the Mac app headless, in `flutter test`'s
