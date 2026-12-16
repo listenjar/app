@@ -269,6 +269,23 @@ final class Podcasts extends ChangeNotifier {
     await _downloads.deleteFiles(library.unsubscribe(podcast.id));
   }
 
+  /// Empties the library ([Library.forget]): every show goes, with its
+  /// downloads, those running first, and the artwork kept here. Settings
+  /// stay.
+  Future<void> forgetAll() async {
+    for (final e in library.unfinishedDownloads()) {
+      await _downloads.delete(e);
+    }
+    await _downloads.deleteFiles(library.forget());
+    final artwork = Directory('${library.directory.path}/artwork');
+    if (await artwork.exists()) await artwork.delete(recursive: true);
+    _unreached.clear();
+    _retry?.cancel();
+    _retry = null;
+    _retryIn = _firstRetry;
+    notifyListeners();
+  }
+
   /// Refreshes every followed feed, unless they were refreshed in the last
   /// few minutes and [force] isn't set; one pass at a time.
   Future<void> refreshAll({bool force = false}) {

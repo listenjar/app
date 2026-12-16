@@ -133,6 +133,24 @@ Future<AppServices> startServices(YouTubeService youtube, {Analytics? analytics}
   final counting = analytics ?? Analytics(currentAnalytics(), asks: asksFirst());
   final account = Account()..install = () => counting.install;
   final feeds = Feeds(account, youtube);
+  // The library is the account's that signed in last (Library.owner):
+  // signing out empties it, and another account signs in to an empty one.
+  // Set before the account restores, which may sign in: a page back from
+  // Google or Apple.
+  final emptying = Completer<({Library library, Future<void> Function() empty})>();
+  account
+    ..forgetHere = () async {
+      try {
+        await (await emptying.future).empty();
+      } catch (e, stack) {
+        Logger('account').warning('Couldn’t empty the library on signing out', e, stack);
+      }
+    }
+    ..welcome = (user) async {
+      final (:library, :empty) = await emptying.future;
+      if (library.owner case final owner? when owner != user) await empty();
+      library.owner = user;
+    };
   unawaited(account.restore());
   final library = await Library.open();
   final downloads = Downloads(library, youtube);
@@ -169,6 +187,23 @@ Future<AppServices> startServices(YouTubeService youtube, {Analytics? analytics}
   InAppPurchases.start(account);
   if (InAppPurchases.instance case final store?) player.playedToEnd = store.playedToEnd;
   final sync = BackendSync(account, feeds, podcasts, player);
+  var emptied = Future<void>.value();
+  emptying.complete((
+    library: library,
+    // One at a time: signing in may want it while signing out's runs.
+    empty: () => emptied = emptied.then((_) {}, onError: (Object _) {}).then((_) async {
+      await player.stop();
+      await feeds.forget();
+      await podcasts.forgetAll();
+      await transcripts.tidy();
+    }),
+  ));
+  // Signed in before the library was anyone's: theirs.
+  void own() {
+    if (account.user case final user? when library.owner == null) library.owner = user.id;
+  }
+  account.addListener(own);
+  own();
   unawaited(podcasts.refreshAll());
   // Back online: what couldn't sync while it was gone syncs now.
   var wasOffline = podcasts.offline;

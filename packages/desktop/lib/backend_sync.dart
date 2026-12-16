@@ -142,6 +142,10 @@ final class BackendSync {
   /// Who is signed in, and what they have, as last seen.
   (String, Plan, int?)? _as;
 
+  /// Cancelled once whoever was signed in isn't: the shows their sync was
+  /// following here stop coming.
+  var _signedIn = CancellationToken();
+
   void _accountChanged() {
     final now = switch (_account.user) {
       final user? => (user.id, user.plan, user.storageLimitBytes),
@@ -149,6 +153,11 @@ final class BackendSync {
     };
     if (now == _as) return;
     final signedIn = _as == null;
+    if (now?.$1 != _as?.$1) {
+      _signedIn.cancel();
+      _signedIn = CancellationToken();
+      _unfollowable.clear();
+    }
     _as = now;
     _soon?.cancel();
     _retry?.cancel();
@@ -344,8 +353,9 @@ final class BackendSync {
 
   bool _changed({int? but}) => library && (_changes(_shows(), most: 1, but: but) != _none);
 
-  /// A listener new to this device: their library and this device's are
-  /// merged, the newer change of each.
+  /// A listener new to this device: their library and this device's own are
+  /// merged, the newer change of each. Another account's was emptied as they
+  /// signed in (main.dart).
   void _startFor(String user) {
     if (_setting('sync_user') == user) return;
     _transaction(() {
@@ -577,8 +587,9 @@ final class BackendSync {
   Future<void> _applyFollows() async {
     if (_following) return;
     _following = true;
+    final signedIn = _signedIn;
     try {
-      while (library && !_life.isCancelled) {
+      while (library && !_life.isCancelled && !signedIn.isCancelled) {
         final next = _db.select('select url, changed_at, removed from cloud_follows where waiting is 1').where((r) {
           final failed = _unfollowable[r['url']];
           return failed == null || DateTime.now().difference(failed) > _retryFollow;
@@ -586,11 +597,11 @@ final class BackendSync {
         if (next == null) break;
         final url = next['url'] as String;
         try {
-          await _applyFollow(url, removed: next['removed'] == 1);
+          await _applyFollow(url, signedIn, removed: next['removed'] == 1);
           _unfollowable.remove(url);
           _db.execute('update cloud_follows set waiting = 0 where url is ? and changed_at is ?', [url, next['changed_at']]);
         } catch (e) {
-          if (_life.isCancelled) return;
+          if (_life.isCancelled || signedIn.isCancelled) return;
           _log.warning('Couldn’t ${next['removed'] == 1 ? 'let go of' : 'follow'} $url as on another device', e);
           _unfollowable[url] = DateTime.now();
         }
@@ -602,14 +613,14 @@ final class BackendSync {
   }
 
   /// Follows an RSS show, or a YouTube playlist or channel, as another
-  /// device did, or lets go of it. A single video here is this device's
-  /// alone.
-  Future<void> _applyFollow(String url, {required bool removed}) async {
+  /// device did, or lets go of it, unless [signedIn] is cancelled first. A
+  /// single video here is this device's alone.
+  Future<void> _applyFollow(String url, CancellationToken signedIn, {required bool removed}) async {
     final youtube = parseYouTubeLink(url);
     if (youtube?.kind == SourceKind.video) return;
     final here = youtube == null ? _library.podcastByUrl(url) : _library.podcastBySource(url);
     if (here != null && here.kind != PodcastKind.rss && here.kind != PodcastKind.youtubeFeed) return;
-    final token = _life.merge(TimeoutCancellationToken(const Duration(minutes: 2)));
+    final token = _life.merge(signedIn).merge(TimeoutCancellationToken(const Duration(minutes: 2)));
     if (removed) {
       if (here != null && here.followed) await _podcasts.unfollow(here);
     } else if (here == null || !here.followed) {

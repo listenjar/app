@@ -37,8 +37,15 @@ Future<void> createPodcast(BuildContext context) async {
   if (await newOwnPodcast(context) case final show?) navigation.openShow(show.id);
 }
 
-/// Asks [title] with [body], and whether to [act]; true when they're sure.
-Future<bool> confirm(BuildContext context, {required String title, required String body, required String act}) async {
+/// Asks [title] with [body], and whether to [act] or [stay]; true when
+/// they're sure.
+Future<bool> confirm(
+  BuildContext context, {
+  required String title,
+  required String body,
+  required String act,
+  String stay = 'Keep it',
+}) async {
   final text = Theme.of(context).textTheme;
   final sure = await showDialog<bool>(
     context: context,
@@ -46,12 +53,16 @@ Future<bool> confirm(BuildContext context, {required String title, required Stri
       backgroundColor: brand.white,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(brand.radiusSheet)),
       title: Text(title, style: text.titleLarge),
-      content: Text(body, style: text.bodyMedium!.copyWith(color: brand.fgSoft)),
+      // As wide as a few lines read well, not as the window.
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 440),
+        child: Text(body, style: text.bodyMedium!.copyWith(color: brand.fgSoft)),
+      ),
       actions: [
         TextButton(
           style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm),
           onPressed: () => Navigator.pop(context, false),
-          child: const Text('Keep it'),
+          child: Text(stay),
         ),
         TextButton(
           style: brand.button(brand.Tone.ink, brand.ButtonSize.sm),
@@ -349,9 +360,12 @@ final class _AccountPanelState extends State<AccountPanel> {
           onPressed: s.feeds.loading ? null : s.feeds.syncNow,
         ),
       ]),
-      // A note under the rows, as Sign-in methods has one.
-      const SizedBox(height: 10),
-      Text('Your library, classic podcasts too, is the same on every device you sign in on.', style: soft),
+      // A note under the rows, as Sign-in methods has one: on a plan whose
+      // library syncs (backend_sync.dart).
+      if (user.plan == Plan.paid) ...[
+        const SizedBox(height: 10),
+        Text('Your library, classic podcasts too, is the same on every device you sign in on.', style: soft),
+      ],
     ]);
   }
 
@@ -379,18 +393,17 @@ final class _AccountPanelState extends State<AccountPanel> {
   }
 }
 
-/// The end of the account's page: signing out, and deleting the account
-/// with all its RSS feeds ([deleteAccount]).
+/// The end of the account's page: signing out ([signOut]), and deleting the
+/// account with all its RSS feeds ([deleteAccount]).
 final class AccountExits extends StatelessWidget {
   const AccountExits({super.key});
 
   @override
   Widget build(BuildContext context) {
-    final s = Services.of(context);
     return Padding(
       padding: const EdgeInsets.only(top: 32),
       child: rowsPanel([
-        _row(title: 'Sign out', onPressed: s.account.signOut),
+        _row(title: 'Sign out…', onPressed: () => unawaited(signOut(context))),
         _row(
           title: 'Delete account…',
           body: 'Deletes everything Listenjar keeps for you.',
@@ -400,6 +413,27 @@ final class AccountExits extends StatelessWidget {
       ]),
     );
   }
+}
+
+/// Asks, then signs out: the library on this device goes with the account
+/// (main.dart), as the next account to sign in here starts with none. On a
+/// plan their shows and places come back when they sign in again; on Free
+/// they're only here.
+Future<void> signOut(BuildContext context) async {
+  final s = Services.of(context);
+  final user = s.account.user;
+  if (user == null) return;
+  final after = user.plan == Plan.paid
+    ? 'Your shows and where you are in them come back when you sign in again.'
+    : 'On Free they’re saved only here, so they’ll be gone for good.';
+  final sure = await confirm(
+    context,
+    title: 'Sign out of Listenjar?',
+    body: 'The shows you follow, Up Next and your downloads leave this device. $after',
+    act: 'Sign out',
+    stay: 'Cancel',
+  );
+  if (sure) await s.account.signOut();
 }
 
 /// A row of the account's page that acts: a [TextButton] laid out as
@@ -482,7 +516,8 @@ final _dangerSolid = brand.button(brand.Tone.ink, brand.ButtonSize.sm).copyWith(
 /// the server cancels the plan and deletes the feeds, their audio and
 /// artwork, and every way in. Then this device forgets the Cloud shows and
 /// what their sync kept, and is signed out. Nothing on this device that
-/// isn't the account's (shows followed here, downloads, Up Next) changes.
+/// isn't the account's (shows followed here, downloads, Up Next) changes:
+/// it's the device's again, and the next account to sign in takes it along.
 Future<void> deleteAccount(BuildContext context) async {
   final s = Services.of(context);
   final user = s.account.user;
@@ -495,8 +530,9 @@ Future<void> deleteAccount(BuildContext context) async {
     builder: (context) => _DeleteAccountDialog(account: s.account, user: user),
   );
   if (deleted != true) return;
-  await s.feeds.forgetDeleted();
+  await s.feeds.forget();
   await s.podcasts.forgetCloud();
+  s.library.owner = null;
   if (messenger case final messenger? when messenger.mounted) {
     messenger
       ..hideCurrentSnackBar()

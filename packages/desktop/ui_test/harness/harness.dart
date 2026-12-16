@@ -23,6 +23,7 @@ import 'package:desktop/main.dart' as app;
 import 'package:desktop/player.dart' show Player;
 import 'package:desktop/settings_page.dart' show AccountCard, SettingsPage, SettingsPane;
 import 'package:desktop/shared_links.dart' show IncomingLinks;
+import 'package:desktop/signin.dart' show loadToken;
 import 'package:desktop/sync.dart' show episodeIdOf;
 import 'package:desktop/watch.dart' show Watch;
 import 'package:desktop/youtube.dart' show YouTubeService;
@@ -217,6 +218,30 @@ final class Ui {
     final paths = PathProviderPlatform.instance as _Paths;
     await away(() => paths.card = inside);
     return Directory('${paths.root}/card');
+  }
+
+  /// The app's session ends on the server, as when it expires or the
+  /// listener signs out everywhere, and the app hears so: signed out, by no
+  /// doing of theirs here.
+  Future<void> sessionEnds() async {
+    final token = await loadToken();
+    if (token == null) throw StateError('Signed out already');
+    final client = HttpClient();
+    try {
+      final request = await client.postUrl(devConfig.api.resolve('/logout'));
+      request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+      final response = await request.close();
+      await response.drain<void>();
+      if (response.statusCode != HttpStatus.noContent) throw StateError('POST /logout ${response.statusCode}');
+    } finally {
+      client.close(force: true);
+    }
+    // Asked again while one asking is under way: that one may have begun
+    // before.
+    await until('signed out', () {
+      unawaited(services.account.refresh(force: true));
+      return services.account.user == null;
+    });
   }
 
   /// Tells Flutter that the window is in front.
