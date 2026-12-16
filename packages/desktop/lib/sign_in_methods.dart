@@ -154,6 +154,7 @@ final class _SignInMethodsState extends State<SignInMethodsSection> {
     PasskeyExists() => 'This device already has a passkey for your account.',
     PasskeyNotKept() || NoPasskey() => 'The passkey couldn’t be saved. Try again.',
     PasskeysUnavailable() => 'This copy of Listenjar can’t use passkeys.',
+    PasskeysNotReady() => 'Passkeys aren’t ready yet. Try again in a minute.',
     GoogleTaken() =>
       'That Google account already signs in to another Listenjar account. Remove it there first, or pick another.',
     GoogleRefused() => 'Google didn’t confirm the account. Try again.',

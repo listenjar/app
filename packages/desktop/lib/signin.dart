@@ -101,6 +101,12 @@ final class PasskeysUnavailable extends SignInRefused {
   const PasskeysUnavailable();
 }
 
+/// Apple's system has yet to check that listenjar.com vouches for the app,
+/// which it does by itself soon after the app is installed or updated.
+final class PasskeysNotReady extends SignInRefused {
+  const PasskeysNotReady();
+}
+
 /// This device already has one of the account's passkeys, so it makes no
 /// other.
 final class PasskeyExists extends SignInRefused {

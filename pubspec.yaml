@@ -4,6 +4,7 @@ environment:
   sdk: ^3.14.0
 workspace:
   - packages/youtubei
+  - packages/passkeys_darwin
   - packages/desktop
 
 dependency_overrides:

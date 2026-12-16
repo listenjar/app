@@ -7,12 +7,15 @@ import 'dart:async';
 import 'package:cancellation_token/cancellation_token.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:logging/logging.dart';
 import 'package:passkeys_platform_interface/passkeys_platform_interface.dart';
 import 'package:passkeys_platform_interface/types/types.dart';
 
 import 'backend/api.dart';
 import 'os.dart';
 import 'signin.dart';
+
+final _log = Logger('passkeys');
 
 /// Whether this device has a passkey prompt the app can use. iOS has one at
 /// the app's minimum (iOS 18). Android has Credential Manager's from 9 (API
@@ -60,12 +63,28 @@ Object _refusal(PlatformException e) => switch (e.code) {
   _ => e,
 };
 
+/// Whether Apple's system has yet to check that listenjar.com vouches for the
+/// app: "Unable to verify webcredentials association of … with domain
+/// listenjar.com. Please try again in a few seconds." It says so before it
+/// shows anything.
+bool _unverified(PlatformException e) => e.code == 'failed' && '${e.message} ${e.details}'.contains('webcredentials association');
+
+/// How long after each such answer to ask again.
+const _askAgain = [Duration(seconds: 2), Duration(seconds: 4)];
+
 Future<T> _prompt<T>(Future<T> Function(PasskeysPlatform) ask, CancellationToken token) async {
   final platform = PasskeysPlatform.instance;
-  try {
-    return await ask(platform).asCancellable(token, onCancel: () => unawaited(platform.cancelCurrentAuthenticatorOperation()));
-  } on PlatformException catch (e) {
-    throw _refusal(e);
+  for (var asked = 0; ; asked++) {
+    try {
+      return await ask(platform).asCancellable(token, onCancel: () => unawaited(platform.cancelCurrentAuthenticatorOperation()));
+    } on PlatformException catch (e, stack) {
+      if (!_unverified(e)) throw _refusal(e);
+      if (asked == _askAgain.length) {
+        _log.warning('listenjar.com still unverified', e, stack);
+        throw const PasskeysNotReady();
+      }
+    }
+    await Future<void>.delayed(_askAgain[asked]).asCancellable(token);
   }
 }
 

@@ -19,6 +19,18 @@ import 'package:background_downloader/src/localstore/localstore.dart';
 /// own. Before anything else of this isolate reaches for the downloader.
 void keepDownloadRecordsHere() => FileDownloader(persistentStorage: _Records());
 
+/// Tells the downloader that its records are where it keeps them now. Before
+/// anything else of this isolate reaches for the downloader.
+///
+/// Records with no version, as a new install's are, it first moves out of the
+/// Documents folder, where its versions before Listenjar kept them. A Linux
+/// without that folder fails there, and no download starts.
+Future<void> settleDownloadRecords() async {
+  final records = _Records();
+  if ((await records.storedDatabaseVersion).$2 != 0) return;
+  await records._db.collection(_Records._metaData).doc('metaData').set({'version': records.currentDatabaseVersion.$2});
+}
+
 final class _Records implements PersistentStorage {
   static const _taskRecords = LocalStorePersistentStorage.taskRecordsPath;
   static const _resumeData = LocalStorePersistentStorage.resumeDataPath;

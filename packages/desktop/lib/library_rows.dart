@@ -422,6 +422,8 @@ extension LibraryRows on Library {
     final now = DateTime.now().millisecondsSinceEpoch;
     final added = <int>[];
     var moved = false;
+    // Unfollowed while YouTube answered.
+    if (_db.select('select 1 from podcasts where id is ?', [podcast]).isEmpty) return const [];
     _db.execute('begin');
     try {
       _db.execute(

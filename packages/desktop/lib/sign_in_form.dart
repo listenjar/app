@@ -521,6 +521,7 @@ final class _SignInFormState extends State<SignInForm> {
         'Sign in another way, then add a new one in Settings.',
     NoPasskey() => 'There’s no Listenjar passkey here. Sign in another way, then add one in Settings.',
     PasskeysUnavailable() => 'This copy of Listenjar can’t use passkeys. Sign in another way.',
+    PasskeysNotReady() => 'Passkeys aren’t ready yet. Try again in a minute, or sign in another way.',
     _ => widget.describe(error),
   };
 

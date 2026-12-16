@@ -20,6 +20,11 @@ apply_standard_settings(${BINARY_NAME})
 add_definitions(-DAPPLICATION_ID="${APPLICATION_ID}")
 
 # Add dependency libraries. Add any application-specific dependencies here.
+#
+# libgcc's unwinder comes first: plain Flutter's engine (Linux on arm64's)
+# exports one of its own, under which no plugin's C++ exception is caught, so
+# a Linux without a keyring would end the app (flutter_secure_storage_linux).
+target_link_libraries(${BINARY_NAME} PRIVATE "-Wl,--push-state,--no-as-needed -lgcc_s -Wl,--pop-state")
 target_link_libraries(${BINARY_NAME} PRIVATE flutter)
 target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::GTK)
 

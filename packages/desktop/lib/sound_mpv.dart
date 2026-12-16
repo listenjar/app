@@ -7,6 +7,7 @@ import 'dart:io' show Platform;
 
 import 'package:audio_session/audio_session.dart';
 import 'package:ffi/ffi.dart';
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:media_kit/generated/libmpv/bindings.dart' as mpv;
 import 'package:media_kit/media_kit.dart' as mk;
 
@@ -351,11 +352,22 @@ final class MpvSound implements Sound {
     if (loading != null && !loading.isCompleted) loading.completeError(const SoundException('interrupted'));
   }
 
+  /// Takes the sound from other apps; false when the system won't give it,
+  /// as iOS won't during a call: it stays paused then.
+  Future<bool> _activate() async {
+    try {
+      return await (await AudioSession.instance).setActive(true);
+    } on PlatformException catch (e) {
+      _log.info('The system gave no audio session: $e');
+      return false;
+    }
+  }
+
   @override
   Future<void> play() async {
     _interrupted = false;
     if (_wanted) return;
-    if (!await (await AudioSession.instance).setActive(true)) return;
+    if (!await _activate()) return;
     _want(true);
     await _ready;
     if (_wanted && _state != SoundState.idle) await _native.command(['set', 'pause', 'no']);
@@ -432,7 +444,7 @@ final class MpvSound implements Sound {
   @override
   Future<void> wake() async {
     if (!Platform.isIOS || !_wanted) return;
-    if (!await (await AudioSession.instance).setActive(true)) return;
+    if (!await _activate()) return;
     final moves = _moves;
     await Future<void>.delayed(_stuck);
     if (!_advancing || _moves != moves) return;

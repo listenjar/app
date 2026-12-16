@@ -58,13 +58,16 @@ Future<File> faststart(File file, CancellationToken token, {List<Chapter> chapte
     }
     if (e is! FormatException && e is! RangeError) rethrow;
     _log.warning('Can’t rewrite ${file.path}: $e');
-    throw const NotRewritable();
+    throw NotRewritable('$e');
   }
 }
 
 /// YouTube sent audio that [faststart] can't make a regular M4A of.
 final class NotRewritable implements Exception {
-  const NotRewritable();
+  const NotRewritable(this.reason);
+
+  /// What [faststart] met in the file, for its report (diagnostics.dart).
+  final String reason;
   @override
   String toString() => 'YouTube sent this video’s audio in a form Listenjar can’t read yet';
 }

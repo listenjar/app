@@ -11,9 +11,13 @@
 // ([scrub]): links, IDs, numbers, file paths and anything in quotes.
 //
 // A failure of the network on the way isn't reported (transfer.dart's
-// `passing`): it says nothing of the app. The same error many times is one
-// report with a count, and reports go a minute apart at most; what waits when
-// the app closes is lost. One per process; no widgets here.
+// `passing`): it says nothing of the app. Nor is what an outside server or the
+// listener's plan refuses ([_external]). What YouTube refuses a browser, and
+// the media it refuses any app, is one issue for each kind, wherever the app
+// met it. The same error goes once a day from a running app, so that an
+// issue's count is near how many listeners meet it and not how often one
+// does; reports go a minute apart at most, and what waits when the app closes
+// is lost. One per process; no widgets here.
 import 'dart:async';
 import 'dart:io' show IOException;
 
@@ -42,7 +46,7 @@ import 'sound.dart' show SoundException;
 import 'sync.dart' show PlanLimit;
 import 'transfer.dart' show TransferStatusException, passing;
 import 'uploads.dart' show NotAudio;
-import 'youtube.dart' show CaptionsRefused, MediaUnavailable, RateLimited, SignInRequired, VideoUnavailable;
+import 'youtube.dart' show CaptionsRefused, MediaUnavailable, RateLimited, SignInRequired, UnreadItem, VideoUnavailable, YouTubeRefusal;
 
 final _log = Logger('diagnostics');
 
@@ -67,6 +71,22 @@ final class Diagnostics {
   StreamSubscription<LogRecord>? _records;
   String? _version;
 
+  /// When each error last went, by what tells one from another.
+  final _told = <String, DateTime>{};
+  static const _tellAgain = Duration(days: 1);
+  static const _tellingFrames = 8;
+
+  /// Whether [error], as it would be reported, hasn't gone from [stack] for a
+  /// day. The numbers it says don't make it another.
+  bool _news(String error, StackTrace? stack) {
+    final now = DateTime.now();
+    _told.removeWhere((_, at) => now.difference(at) >= _tellAgain);
+    final key = '${error.replaceAll(_digits, '0')}\n${'$stack'.split('\n').take(_tellingFrames).join('\n')}';
+    if (_told.containsKey(key)) return false;
+    _told[key] = now;
+    return true;
+  }
+
   /// Reports what's logged from now on.
   void start() {
     keepDeepStacks();
@@ -84,6 +104,18 @@ final class Diagnostics {
     final hang = error is PlaybackHang ? error : null;
     if (hang == null && (error is CancelledException || passing(error) || _missingYouTube(error) || _external(error))) return;
     final errorType = kindOf(error);
+    // A kind alone is the whole message of most of the app's own errors.
+    final message = _runtimes(error) ? scrubCode('$error') : scrub(error is NotRewritable ? '$error: ${error.reason}' : '$error');
+    final where = '${r.loggerName}: ${scrub(r.message)}';
+    // YouTube's doing, whichever of the app's code heard of it.
+    final refusal = error is YouTubeRefusal;
+    // What was logged without one, or with an empty one (an error that came
+    // from another thread), still says who logged it.
+    final stack = refusal ? null : switch (r.stackTrace) {
+      final stack? when '$stack'.trim().isNotEmpty => stack,
+      _ => _loggedFrom(StackTrace.current),
+    };
+    if (!_news('$errorType\n${refusal ? '' : where}\n$message', stack)) return;
     final rawContext = hang != null
       ? (hang.context ?? capturePlaybackContext(reason: hang.reason))
       : _playbackLoggers.contains(r.loggerName)
@@ -94,19 +126,13 @@ final class Diagnostics {
       ..build = _build(_version)
       ..report(
         error,
-        // What was logged without one, or with an empty one (an error that
-        // came from another thread), still says who logged it.
-        switch (r.stackTrace) {
-          final stack? when '$stack'.trim().isNotEmpty => stack,
-          _ => _loggedFrom(StackTrace.current),
-        },
+        stack,
         kind: hang != null ? Kind.hang : null,
         type: errorType,
-        // A kind alone is the whole message of most of the app's own errors.
-        message: _runtimes(error) ? scrubCode('$error') : scrub('$error'),
-        place: '${r.loggerName}: ${scrub(r.message)}',
+        message: message,
+        place: refusal ? 'youtube: Refused' : where,
         handled: r.loggerName != uncaughtLogger,
-        context: rawContext == null ? null : scrubContext(rawContext),
+        context: rawContext == null && !refusal ? null : scrubContext({if (refusal) 'where': where, ...?rawContext}),
       );
   }
 
@@ -155,6 +181,8 @@ final _logging = RegExp(r'package:logging/|\bLogger\.(log|warning|severe|shout)\
 bool _external(Object error) => switch (error) {
   SignInRequired(:final botCheck) => !kIsWeb || !botCheck,
   RateLimited() || CaptionsRefused() => !kIsWeb,
+  // A newer load took its place.
+  SoundException(message: 'interrupted') => true,
   VideoUnavailable() || PlanLimit() || SignInRefused() || FeedStatus() || NotAFeed() => true,
   _ => false,
 };
@@ -189,6 +217,7 @@ String kindOf(Object error) {
     MediaUnavailable() => 'MediaUnavailable',
     CaptionsRefused() => 'CaptionsRefused',
     VideoUnavailable() => 'VideoUnavailable',
+    UnreadItem() => 'UnreadItem',
     HumanCheckFailed() => 'HumanCheckFailed',
     InnertubeError() => 'InnertubeError',
     SoundException() => 'SoundException',
@@ -253,6 +282,7 @@ Object? _scrubContextValue(Object? value) => switch (value) {
   _ => value,
 };
 
+final _digits = RegExp(r'\d+(?:\.\d+)?');
 final _link = RegExp(r'''\b[a-z][a-z0-9+.-]*://(?:[^\s/@]*@)?([^\s/:?#"'<>]*)[^\s"'<>)]*''', caseSensitive: false);
 final _known = RegExp(r'(^|\.)(youtube\.com|youtu\.be|googlevideo\.com|googleapis\.com|listenjar\.com|apple\.com|shorebird\.dev)$');
 final _quoted = RegExp(r'''“[^”]*”|"[^"]*"|(?<![A-Za-z0-9’'])'[^']*'|‘[^’]*’(?![a-z])''');

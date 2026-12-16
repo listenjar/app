@@ -5,6 +5,7 @@
 // origin, the worker asks here, and stream_server.dart answers as it does
 // libmpv, a chunk each time the browser wants one.
 import 'dart:async';
+import 'dart:collection';
 import 'dart:js_interop';
 import 'dart:typed_data';
 
@@ -39,6 +40,24 @@ int _activePulls = 0;
 int? _lastPullMs;
 DateTime? _pullStartedAt;
 DateTime? _lastChunkAt;
+
+/// What came in the last [_recently], which tells a slow network from a stuck
+/// player.
+final _received = Queue<({DateTime at, int bytes})>();
+const _recently = Duration(seconds: 10);
+
+void _got(int bytes) {
+  final now = _lastChunkAt = DateTime.now();
+  _received.add((at: now, bytes: bytes));
+  _letOld(now);
+}
+
+void _letOld(DateTime now) {
+  while (_received.isNotEmpty && now.difference(_received.first.at) > _recently) {
+    _received.removeFirst();
+  }
+}
+
 String? _lastStreamError;
 
 final _path = RegExp(r'^/stream/(\d+)/');
@@ -50,6 +69,7 @@ Future<void> readyStreams() => _ready ??= _listen();
 Map<String, Object?> streamHostDiagnostics() {
   final controller = web.window.navigator.serviceWorker.controller;
   final now = DateTime.now();
+  _letOld(now);
   final inflightMs = _pullStartedAt == null ? null : now.difference(_pullStartedAt!).inMilliseconds;
   return {
     'swController': controller?.state ?? 'none',
@@ -60,6 +80,7 @@ Map<String, Object?> streamHostDiagnostics() {
     'notFound': _notFound,
     'serverErrors': _serverErrors,
     'chunkErrors': _chunkErrors,
+    'bytesLast10s': _received.fold<int>(0, (sum, r) => sum + r.bytes),
     'inflightPullMs': ?inflightMs,
     if (_lastPullMs != null) 'lastPullMs': _lastPullMs,
     if (_lastChunkAt != null) 'sinceLastChunkMs': now.difference(_lastChunkAt!).inMilliseconds,
@@ -149,9 +170,9 @@ Future<void> _serve(_Ask ask, web.MessagePort port) async {
           if (await reading.moveNext()) {
             final elapsed = DateTime.now().difference(started).inMilliseconds;
             _lastPullMs = elapsed;
-            _lastChunkAt = DateTime.now();
             if (elapsed >= 5000) recordPlaybackEvent('sw.slow_pull #$key ${elapsed}ms');
             final bytes = Uint8List.fromList(reading.current);
+            _got(bytes.length);
             port.postMessage({'type': 'chunk'}.jsify()! as JSObject..bytes = bytes.buffer.toJS);
           } else {
             _lastPullMs = DateTime.now().difference(started).inMilliseconds;

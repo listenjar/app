@@ -1311,6 +1311,7 @@ final class YouTube {
     final videos = <Video>[];
     final seen = <String>{};
     var canRemove = true;
+    final unread = <String>{};
     var repeated = 0;
     for (var read = 1; ; read++) {
       if (read > _maximumPlaylistPages) throw StateError('YouTube playlist exceeds the scan limit');
@@ -1318,7 +1319,16 @@ final class YouTube {
       if (page.page.alerts.isNotEmpty) canRemove = false;
       final before = videos.length;
       for (final item in page.items) {
-        final video = _playlistVideo(item);
+        final Video video;
+        try {
+          video = _playlistVideo(item);
+        } on UnreadItem catch (e) {
+          // The rest of the listing is good, but this one may be a video the
+          // show has: nothing missing is gone.
+          unread.add(e.kind);
+          canRemove = false;
+          continue;
+        }
         if (seen.add(video.id)) videos.add(video);
       }
       repeated = videos.length == before ? repeated + 1 : 0;
@@ -1330,6 +1340,12 @@ final class YouTube {
         break;
       }
       page = await page.getContinuation(token: token);
+    }
+    if (unread.isNotEmpty) {
+      final error = UnreadItem((unread.toList()..sort()).join(', '));
+      // Not one video: an empty show would say the playlist is.
+      if (videos.isEmpty) throw error;
+      _log.warning('Left items out of a playlist', error, StackTrace.current);
     }
     return Snapshot(title: title, artworkUrl: artwork, owner: owner, videos: videos, canRemove: canRemove);
   });
@@ -2041,11 +2057,20 @@ void _validPlaylist(YT.Playlist page) {
   }
 }
 
+/// An item of a playlist that is no video this app can read, by its [kind]:
+/// what YouTube.js calls it, and its content type.
+final class UnreadItem implements Exception {
+  const UnreadItem(this.kind);
+  final String kind;
+  @override
+  String toString() => 'YouTube listed something Listenjar can’t read yet: $kind';
+}
+
 /// The video [item] is, or null when it's none.
 Video? _videoOrNull(YTNodes.YTNode item) {
   try {
     return _playlistVideo(item);
-  } on StateError {
+  } on UnreadItem {
     return null;
   }
 }
@@ -2066,7 +2091,7 @@ Video _playlistVideo(YTNodes.YTNode item) {
         published: item.video_info?.text?.split(RegExp(r'[•·]')).map(listedAge).nonNulls.firstOrNull,
       );
     case YTNodes.LockupView(content_id: final id?, :final content_type, :final metadata, :final content_image) when _videoId.hasMatch(id):
-      if (!const {'VIDEO', 'SHORT', 'STATION'}.contains(content_type)) throw StateError('Unsupported playlist item; listing is incomplete');
+      if (!const {'VIDEO', 'SHORT', 'STATION'}.contains(content_type)) throw UnreadItem('LockupView $content_type');
       final badges = _badges(content_image);
       final channel = _lockupChannel(item);
       return Video(
@@ -2079,7 +2104,11 @@ Video _playlistVideo(YTNodes.YTNode item) {
         published: _metadataRows(item).expand((row) => row).map(listedAge).nonNulls.firstOrNull,
       );
     default:
-      throw StateError('Playlist contains an unidentified unavailable item');
+      throw UnreadItem(switch (item) {
+        YTNodes.LockupView(:final content_type, :final content_id) => 'LockupView $content_type ${content_id == null ? 'without an id' : 'with an odd id'}',
+        YTNodes.PlaylistVideo() => 'PlaylistVideo with an odd id',
+        _ => item.type,
+      });
   }
 }
 

@@ -15,6 +15,7 @@ A [pub workspace](https://dart.dev/tools/pub/workspaces) ([pubspec.yaml](pubspec
 | --- | --- |
 | [packages/desktop](packages/desktop) | The Flutter app |
 | [packages/youtubei](packages/youtubei) | [listenbox/YouTube.js](https://github.com/listenbox/YouTube.js) in embedded QuickJS, for Dart |
+| [packages/passkeys_darwin](packages/passkeys_darwin) | pub.dev's passkeys_darwin, with one change: its errors say the whole of what Apple said |
 | [packages/youtubejs](packages/youtubejs) | Git submodule of the YouTube.js fork (`master`), which youtubei bundles |
 
 The app ships the bundle built from the pinned fork, and every push to the fork's `master`

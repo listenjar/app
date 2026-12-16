@@ -788,6 +788,8 @@ final class Library extends ChangeNotifier {
   /// What a refresh found: the feed, unless it hadn't changed. Returns the
   /// new episodes.
   List<PodcastEpisode> refreshed(int podcast, FeedFetch fetch) {
+    // Unfollowed while its server answered.
+    if (_db.select('select 1 from podcasts where id is ?', [podcast]).isEmpty) return const [];
     final now = DateTime.now().millisecondsSinceEpoch;
     var added = const <int>[];
     if (fetch.feed case final feed?) {

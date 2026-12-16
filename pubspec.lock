@@ -840,14 +840,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.15.0"
-  passkeys_darwin:
-    dependency: transitive
-    description:
-      name: passkeys_darwin
-      sha256: "83e4efcd1841f2031206cc9c9c5d30d6859e3624e1892c87fd100e97f612fb86"
-      url: "https://pub.dev"
-    source: hosted
-    version: "0.4.8"
   passkeys_platform_interface:
     dependency: transitive
     description:

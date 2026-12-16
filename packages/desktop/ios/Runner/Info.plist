@@ -74,6 +74,9 @@
 			</array>
 		</dict>
 	</array>
+	<!-- SharedLinks.swift takes the app's links; Flutter would open them as routes too. -->
+	<key>FlutterDeepLinkingEnabled</key>
+	<false/>
 	<!-- Plays on with the screen locked; downloads finish in the background. -->
 	<key>UIBackgroundModes</key>
 	<array>

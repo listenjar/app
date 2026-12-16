@@ -1,0 +1,104 @@
+// A playlist with something in it the app can't read yet still follows and
+// refreshes, with the rest of its videos, and the report says what that was;
+// a show unfollowed while YouTube answers lets go of the answer. What's
+// reported says each thing once, and one YouTube refusal wherever it's met.
+import 'dart:convert';
+
+import 'package:cancellation_token/cancellation_token.dart';
+import 'package:desktop/diagnostics.dart';
+import 'package:desktop/faststart.dart' show NotRewritable;
+import 'package:desktop/links.dart' show parseYouTubeLink;
+import 'package:desktop/settings_page.dart' show SettingsPane;
+import 'package:desktop/sound.dart' show SoundException;
+import 'package:desktop/youtube.dart' show MediaUnavailable;
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:logging/logging.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'harness/harness.dart';
+
+const _email = 'unread@example.com';
+const _password = 'correct horse';
+const _one = 'PLunreadoneaaaaaa';
+const _two = 'PLunreadtwoaaaaaa';
+
+List<Map<String, Object?>> _videos(String n) => [
+  {'id': 'unread${n}0003', 'title': 'After it $n', 'duration_seconds': 600},
+  {'id': 'unread${n}0002', 'unknown_item': true},
+  {'id': 'unread${n}0001', 'title': 'Before it $n', 'duration_seconds': 600},
+];
+
+void main() => uiTest(
+  'a playlist with an item the app can’t read follows and refreshes, and is reported once',
+  before: (backend) async {
+    await const YouTube().listing(_one, _videos('1'));
+    await const YouTube().listing(_two, _videos('2'));
+    await backend.account(email: _email, password: _password, plan: Plan.paid);
+  },
+  (ui) async {
+    final library = ui.services.library;
+    final podcasts = ui.services.podcasts;
+
+    await ui.settings(SettingsPane.account);
+    final form = find.byType(TextField).hitTestable();
+    await ui.until('the form', () => form.evaluate().length == 2);
+    await ui.tester.enterText(form.first, _email);
+    await ui.tester.enterText(form.last, _password);
+    await ui.tester.pump();
+    await ui.click(find.widgetWithText(TextButton, 'Sign in'));
+    await ui.until('the plan', () => podcasts.paid() ?? false);
+
+    final shows = <int>[];
+    for (final (list, n) in const [(_one, '1'), (_two, '2')]) {
+      final show = await podcasts.followYouTube(parseYouTubeLink('https://www.youtube.com/playlist?list=$list')!, CancellationToken());
+      shows.add(show.id);
+      await ui.until('its episodes', () => library.podcast(show.id)?.refreshedAt != null || library.podcast(show.id)?.refreshError != null);
+      expect(library.podcast(show.id)!.refreshError, isNull);
+      expect({for (final e in library.episodes(show.id)) e.title}, {'After it $n', 'Before it $n'});
+    }
+
+    final reported = <Map<String, Object?>>[];
+    Diagnostics(
+      Uri.parse('https://kaput.example.com'),
+      MockClient((request) async {
+        reported.addAll(((jsonDecode(request.body) as Map)['errors'] as List).cast());
+        return http.Response('', 204);
+      }),
+      allowed: () => true,
+    ).start();
+
+    for (final show in shows) {
+      await podcasts.refresh(library.podcast(show)!);
+      expect(library.podcast(show)!.refreshError, isNull);
+    }
+    Logger('player').warning('Playback failed', const MediaUnavailable(), StackTrace.current);
+    Logger('stream').warning('Fetching a stream failed', const MediaUnavailable(), StackTrace.current);
+    Logger('sound').warning('Load failed', const SoundException('interrupted'), StackTrace.current);
+    Logger('sync').warning('Syncing failed', const NotRewritable('FormatException: truncated moov box'), StackTrace.current);
+
+    // Unfollowed while YouTube answers: nothing of the answer is kept.
+    const youtube = YouTube();
+    await youtube.gate('$_two:0', enabled: true);
+    addTearDown(() => youtube.gate('$_two:0', enabled: false));
+    final asked = (await youtube.requests(_two)).length;
+    final refreshing = podcasts.refresh(library.podcast(shows.last)!);
+    await ui.heard('YouTube to be asked', () => youtube.requests(_two), (r) => r.length > asked);
+    await podcasts.unfollow(library.podcast(shows.last)!);
+    await youtube.gate('$_two:0', enabled: false);
+    await refreshing;
+    expect(library.podcast(shows.last), isNull);
+
+    await ui.until('the report', () => reported.isNotEmpty);
+    expect([for (final e in reported) (e['type'], e['place'], e['message'], (e['context'] as Map?)?['where'])], unorderedEquals([
+      ('UnreadItem', 'youtube: Left items out of a playlist', startsWith('YouTube listed something Listenjar can’t read yet: '), isNull),
+      ('MediaUnavailable', 'youtube: Refused', 'YouTube refused the media stream', 'player: Playback failed'),
+      ('NotRewritable', 'sync: Syncing failed', endsWith('FormatException: truncated moov box'), isNull),
+    ].map((e) => isA<(Object?, Object?, Object?, Object?)>()
+        .having((r) => r.$1, 'type', e.$1)
+        .having((r) => r.$2, 'place', e.$2)
+        .having((r) => r.$3, 'message', e.$3)
+        .having((r) => r.$4, 'where', e.$4))));
+    debugPrint('reported: ${[for (final e in reported) e['message']]}');
+  },
+);

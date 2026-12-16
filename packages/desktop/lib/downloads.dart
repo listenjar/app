@@ -24,6 +24,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 
 import 'backups.dart' if (dart.library.js_interop) 'backups_web.dart';
 import 'card.dart';
+import 'download_records.dart';
 import 'faststart.dart';
 import 'library.dart';
 import 'log.dart';
@@ -90,6 +91,7 @@ final class Downloads {
     await transfer.Journal.partials(Directory('${_library.directory.path}/$_offline'), _offline);
     // A browser has no downloader under the app: every download runs here.
     if (!kIsWeb) {
+      await settleDownloadRecords();
       _updates = FileDownloader().updates.listen(_update);
       await FileDownloader().start(autoCleanDatabase: true);
     }
