@@ -1202,6 +1202,7 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
     await _sound.stop();
     _current = null;
     _source = null;
+    _chapters = const [];
     _prepared = false;
     _resumeAt = null;
     _cutAt = null;

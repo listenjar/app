@@ -53,7 +53,11 @@ Future<bool> confirm(
       backgroundColor: brand.white,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(brand.radiusSheet)),
       title: Text(title, style: text.titleLarge),
-      content: Text(body, style: text.bodyMedium!.copyWith(color: brand.fgSoft)),
+      // As wide as a few lines read well, not as the window.
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 440),
+        child: Text(body, style: text.bodyMedium!.copyWith(color: brand.fgSoft)),
+      ),
       actions: [
         TextButton(
           style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm),
@@ -356,9 +360,12 @@ final class _AccountPanelState extends State<AccountPanel> {
           onPressed: s.feeds.loading ? null : s.feeds.syncNow,
         ),
       ]),
-      // A note under the rows, as Sign-in methods has one.
-      const SizedBox(height: 10),
-      Text('Your library, classic podcasts too, is the same on every device you sign in on.', style: soft),
+      // A note under the rows, as Sign-in methods has one: on a plan whose
+      // library syncs (backend_sync.dart).
+      if (user.plan == Plan.paid) ...[
+        const SizedBox(height: 10),
+        Text('Your library, classic podcasts too, is the same on every device you sign in on.', style: soft),
+      ],
     ]);
   }
 
