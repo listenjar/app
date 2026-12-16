@@ -586,11 +586,17 @@ final class _DeleteAccountDialogState extends State<_DeleteAccountDialog> {
               ),
               const SizedBox(height: 4),
               point('your RSS feeds and podcasts of your own, with their audio, so podcast apps stop getting new episodes'),
-              point('your artwork, passkeys, password and connected Google'),
+              point('your artwork, passkeys, password, and the Google account and Apple Account you sign in with'),
               point('your sign-in on every device, the website’s too'),
               if (widget.user.plan == Plan.paid) ...[
                 const SizedBox(height: 12),
-                Text('Your plan is cancelled now, with no refund for the time left.', style: body),
+                Text(
+                  widget.user.appStoreBilling ?? false
+                    // Apple bills it, and only the listener can stop that.
+                    ? 'Apple bills your plan, so it keeps renewing until you cancel it in $appleSubscriptions.'
+                    : 'Your plan is cancelled now, with no refund for the time left.',
+                  style: body,
+                ),
               ],
               const SizedBox(height: 12),
               Text(

@@ -32,6 +32,7 @@ import 'diagnostics.dart';
 import 'directory.dart';
 import 'downloads.dart';
 import 'feeds.dart';
+import 'in_app_purchase.dart';
 import 'keys.dart';
 import 'library.dart';
 import 'links.dart' show ChannelTab, channelLink, parseYouTubeLink;
@@ -165,6 +166,8 @@ Future<AppServices> startServices(YouTubeService youtube, {Analytics? analytics}
   downloads.downloaded = (episode) => unawaited(transcripts.prefetch(episode));
   unawaited(downloads.start());
   CloudShows(account, feeds, podcasts);
+  InAppPurchases.start(account);
+  if (InAppPurchases.instance case final store?) player.playedToEnd = store.playedToEnd;
   final sync = BackendSync(account, feeds, podcasts, player);
   unawaited(podcasts.refreshAll());
   // Back online: what couldn't sync while it was gone syncs now.
