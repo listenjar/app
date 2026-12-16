@@ -20,6 +20,14 @@ const _google = [
   (Color(0xFF34A853), 'M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z'),
 ];
 
+// Apple's logo on a 24 grid, for Continue with Apple.
+const _apple =
+  'M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 '
+  '1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 '
+  '3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559'
+  '-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052'
+  '-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701';
+
 final class _PathProxy implements PathProxy {
   final path = Path();
   @override
@@ -45,6 +53,7 @@ Path _parse(String data) {
 final _wavePath = _parse(_wave);
 final _wordmarkPath = _parse(_wordmark);
 final _googlePaths = [for (final (color, data) in _google) (color, _parse(data))];
+final _applePath = _parse(_apple);
 
 /// The logo in its paper colourway: a white mark on a periwinkle tile and a
 /// periwinkle wordmark. [height] is the tile's; the viewBox is 176.37 × 48.
@@ -168,6 +177,37 @@ final class _Google extends CustomPainter {
 
   @override
   bool shouldRepaint(_Google oldDelegate) => false;
+}
+
+/// Apple's logo, as Continue with Apple shows it: in [color] or the enclosing
+/// icon colour, the button's text, so white on an ink button and ink on a
+/// white one, as Apple's guidelines draw it.
+final class AppleMark extends StatelessWidget {
+  const AppleMark({super.key, this.size = 20, this.color});
+  final double size;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) => ExcludeSemantics(
+    child: SizedBox.square(
+      dimension: size,
+      child: CustomPaint(painter: _Apple(color ?? IconTheme.of(context).color ?? brand.fg)),
+    ),
+  );
+}
+
+final class _Apple extends CustomPainter {
+  const _Apple(this.color);
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.scale(size.width / 24);
+    canvas.drawPath(_applePath, Paint()..color = color);
+  }
+
+  @override
+  bool shouldRepaint(_Apple oldDelegate) => oldDelegate.color != color;
 }
 
 // The icons: one drawn set, as the website's Icon.tsx draws it. A 24 grid,

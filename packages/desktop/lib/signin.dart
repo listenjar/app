@@ -1,6 +1,6 @@
-// Signing in, by the app itself, in the three ways listenjar.com has
-// (public.yaml): Google, an email and password, and passkeys. Each answers a
-// session whose token the system credential store keeps.
+// Signing in, by the app itself (public.yaml): Google, Apple, an email and
+// password, and passkeys. Each answers a session whose token the system
+// credential store keeps.
 //
 // Google follows RFC 8252 (OAuth for native apps): the app listens on a
 // loopback port, opens Google in the browser for the "Listenjar desktop"
@@ -9,16 +9,21 @@
 // token. On iOS Google's page is over the app instead (sign_in_page.dart):
 // behind Safari iOS suspends the app, which then answers nobody. In a browser
 // the page itself goes to Google and comes back (google_return_web.dart).
+// Apple is the system's own sheet on iPhone and iPad (apple_sheet.dart).
+// Everywhere else the app opens Apple's page in the browser, which posts the
+// person's answer to the API, which sends the browser on to the app's
+// loopback port, as Google comes back; in a browser, to the page itself
+// (apple_return_web.dart). Either way Apple's answer carries the SHA-256 of a
+// nonce only the app knows, which the API checks the answer against.
 // Passkeys are listenjar.com's, through the platform's own prompt
 // (passkey_prompt.dart), or the browser's.
 //
 // A signed-in listener changes their ways in here too: adding and removing
-// passkeys, connecting and disconnecting Google accounts, and their password,
-// which is set by an emailed link and can be removed.
+// passkeys, connecting and disconnecting Google accounts and Apple Accounts,
+// and their password, which is set by an emailed link and can be removed.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io' hide Platform;
-import 'dart:math';
 
 import 'package:cancellation_token/cancellation_token.dart';
 import 'package:crypto/crypto.dart';
@@ -27,6 +32,9 @@ import 'package:flutter/widgets.dart' show AppLifecycleListener;
 import 'package:http/http.dart' as http;
 import 'package:logging/logging.dart';
 
+import 'apple_nonce.dart';
+import 'apple_return.dart' if (dart.library.js_interop) 'apple_return_web.dart';
+import 'apple_sheet.dart' if (dart.library.js_interop) 'apple_sheet_web.dart';
 import 'backend/api.dart';
 import 'config.dart';
 import 'google_return.dart' if (dart.library.js_interop) 'google_return_web.dart';
@@ -57,6 +65,22 @@ final class AccessDenied extends SignInRefused {
 /// Google refused the code, or the account has no verified email.
 final class GoogleRefused extends SignInRefused {
   const GoogleRefused();
+}
+
+/// Cancel on Apple's page.
+final class AppleDenied extends SignInRefused {
+  const AppleDenied();
+}
+
+/// Apple's answer didn't check out, or a new Apple Account came without an
+/// email.
+final class AppleRefused extends SignInRefused {
+  const AppleRefused();
+}
+
+/// The Apple Account already signs in to another Listenjar account.
+final class AppleTaken extends SignInRefused {
+  const AppleTaken();
 }
 
 /// No account with that email and password.
@@ -206,10 +230,7 @@ Future<User?> currentUser(PublicApiClient api, CancellationToken token) async {
   }
 }
 
-String _randomString() {
-  final random = Random.secure();
-  return base64Url.encode([for (var i = 0; i < 32; i++) random.nextInt(256)]).replaceAll('=', '');
-}
+String _randomString() => randomToken();
 
 /// [call]'s answer, or [refused] for the [status] it answers.
 Future<T> _refusing<T>(Future<T> call, int status, SignInRefused refused) async {
@@ -402,6 +423,135 @@ Future<void> googleReturnConnect(PublicApiClient api, GoogleReturn back, Cancell
   return _link(api, (code: code, verifier: back.verifier, redirectUri: back.redirectUri, web: true), token);
 }
 
+/// Apple's answer for the app: the iPhone's and iPad's sheet, or Apple's page,
+/// opened with [open], back at the app's loopback address. The browser then
+/// goes on to [_signedInPage], as after Google's. Closing the sheet cancels
+/// as the app's own Cancel does.
+Future<AppleSignIn> _appleAnswer(
+  PublicApiClient api,
+  Future<void> Function(Uri) open,
+  CancellationToken token, {
+  required String? install,
+}) async {
+  final nonce = appleNonce();
+  if (Platform.isIOS) {
+    try {
+      final answer = await appleSheet(hashNonce(nonce), token);
+      if (answer == null) throw const CancelledException();
+      return AppleSignIn(
+        identityToken: answer.identityToken,
+        authorizationCode: answer.authorizationCode,
+        nonce: nonce,
+        name: answer.name,
+      );
+    } on AppleSheetFailed {
+      throw const AppleRefused();
+    }
+  }
+
+  final state = _randomString();
+  final answer = CancellableCompleter<AppleSignIn>(token);
+  final loopback = await _loopback((request) async {
+    final query = request.uri.queryParameters;
+    final response = request.response;
+    if (request.method != 'GET' || request.uri.path != '/') {
+      response.statusCode = HttpStatus.notFound;
+    } else if (query['state'] != state) {
+      response
+        ..statusCode = HttpStatus.badRequest
+        ..write('This sign-in is not the one the app started.');
+    } else {
+      final (identityToken, code) = (query['id_token'] ?? '', query['code'] ?? '');
+      final denied = query['error'] != null || identityToken.isEmpty || code.isEmpty;
+      if (denied) {
+        response.headers.contentType = ContentType.html;
+        response.write(_callbackPage('Not signed in', 'You chose Cancel on Apple’s page, so the app isn’t signed in. Sign in again from the app.'));
+      } else {
+        response
+          ..statusCode = HttpStatus.seeOther
+          ..headers.set(HttpHeaders.locationHeader, '${_signedInPage(install)}');
+      }
+      if (!answer.isCompleted) {
+        denied
+          ? answer.completeError(const AppleDenied())
+          : answer.complete(AppleSignIn(
+              identityToken: identityToken,
+              authorizationCode: code,
+              nonce: nonce,
+              name: appleName(query['user']),
+            ));
+      }
+    }
+    await response.close();
+  });
+  try {
+    final apple = await api
+      .desktopAppleAuthUrl(redirectUri: 'http://127.0.0.1:${loopback.port}/', state: state, nonce: hashNonce(nonce))
+      .asCancellable(token);
+    await open(Uri.parse(apple.url));
+    return await answer.future;
+  } finally {
+    await loopback.close();
+  }
+}
+
+/// Signs in with Apple: its sheet on iPhone and iPad, else its page, opened
+/// with [open], in the browser. In a browser the page itself goes there, and
+/// [appleReturnSignIn] finishes when it is back. [install] as for
+/// [signInWithGoogle].
+Future<Session> signInWithApple(
+  PublicApiClient api,
+  Future<void> Function(Uri) open,
+  CancellationToken cancellation, {
+  required String? install,
+}) async {
+  final token = cancellation.merge(TimeoutCancellationToken(signInTimeout));
+  if (kIsWeb) return leaveForApple(api, link: false, token: token);
+  final apple = await _appleAnswer(api, open, token, install: install);
+  return _refusing(api.signInWithApple(body: apple), HttpStatus.badRequest, const AppleRefused()).asCancellable(token);
+}
+
+/// Signs in with what the page came [back] from Apple with.
+Future<Session> appleReturnSignIn(PublicApiClient api, AppleReturn back, CancellationToken token) {
+  final answer = back.answer;
+  if (answer == null) throw const AppleDenied();
+  return _refusing(api.signInWithApple(body: answer), HttpStatus.badRequest, const AppleRefused()).asCancellable(token);
+}
+
+/// Adds the Apple Account behind [apple] to whoever is signed in.
+Future<void> _linkApple(PublicApiClient api, AppleSignIn apple, CancellationToken token) async {
+  try {
+    await api.linkApple(body: apple).asCancellable(token);
+  } on ApiStatusException catch (e) {
+    throw switch (e.statusCode) {
+      HttpStatus.badRequest => const AppleRefused(),
+      HttpStatus.conflict => const AppleTaken(),
+      _ => e,
+    };
+  }
+}
+
+/// Connects an Apple Account to whoever is signed in, as [signInWithApple]
+/// reaches Apple: it signs them in from then on. [AppleTaken] when it already
+/// signs in to another account.
+Future<void> connectApple(
+  PublicApiClient api,
+  Future<void> Function(Uri) open,
+  CancellationToken cancellation, {
+  required String? install,
+}) async {
+  final token = cancellation.merge(TimeoutCancellationToken(signInTimeout));
+  if (kIsWeb) await leaveForApple(api, link: true, token: token);
+  await _linkApple(api, await _appleAnswer(api, open, token, install: install), token);
+}
+
+/// Connects the Apple Account the page came [back] from Apple with.
+Future<void> appleReturnConnect(PublicApiClient api, AppleReturn back, CancellationToken token) {
+  final answer = back.answer;
+  if (answer == null) throw const AppleDenied();
+  return _linkApple(api, answer, token);
+}
+
 /// [removal], or [LastWayIn] when the API keeps what it would remove.
 Future<void> _removing(Future<void> removal, CancellationToken token) async {
   try {
@@ -416,6 +566,10 @@ Future<void> _removing(Future<void> removal, CancellationToken token) async {
 /// Each takes away a way to sign in; [LastWayIn] when it is the only one.
 Future<void> disconnectGoogle(PublicApiClient api, String sub, CancellationToken token) =>
   _removing(api.unlinkGoogle(sub: sub), token);
+
+/// Apple is told too: the Apple Account no longer lists Listenjar.
+Future<void> disconnectApple(PublicApiClient api, String sub, CancellationToken token) =>
+  _removing(api.unlinkApple(sub: sub), token);
 
 Future<void> removePasskey(PublicApiClient api, String id, CancellationToken token) =>
   _removing(api.deletePasskey(id: id), token);

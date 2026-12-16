@@ -8,9 +8,8 @@ info:
     `/public.yaml`.
 
 
-    Signing in: the app signs in by itself, in the same three ways as
-    listenjar.com, each into the same account (a user is their email), and
-    each answering a `Session` whose token lasts a year. It sends the token as
+    Signing in: the app signs in by itself, in four ways, each into the
+    same account (a user is their email), and each answering a `Session` whose token lasts a year. It sends the token as
     `Authorization: Bearer <token>`.
 
 
@@ -24,6 +23,18 @@ info:
       `client: web`, the redirect is the page's own address,
       `https://app.listenjar.com/`, and Google comes back to it with `code`
       and `state` (or `error`) the same way.
+
+    - Apple: on iPhone and iPad the system's own Sign in with Apple sheet
+      answers an identity token and an authorization code, which the app
+      trades with `signInWithApple`. Elsewhere (macOS, Windows, Linux,
+      Android, and the app in a browser) the app asks `desktopAppleAuthUrl`
+      for Apple's page and opens it in the browser. Apple posts the person's
+      answer to `/desktop/apple/return` here, which sends the browser on to
+      the app's loopback address, or the web app's own, with `state` and
+      `code`, `id_token` and, the first time, `user` (or `error`); the app
+      then trades them with `signInWithApple`. Either way the authorization
+      carries the SHA-256 of a nonce only the app knows, and the app sends
+      the nonce itself with the trade.
 
     - Email and password: `signInWithPassword`. `signUp` and
       `requestPasswordLink` email a link that opens on listenjar.com, which
@@ -41,7 +52,7 @@ info:
     Sign-in methods: a signed-in listener sees theirs (`getSignInMethods`),
     adds and removes passkeys (`passkeyRegistrationOptions`, `addPasskey`,
     `deletePasskey`), connects and disconnects Google accounts (`linkGoogle`,
-    `unlinkGoogle`), and sets, changes or removes their password
+    `unlinkGoogle`) and Apple Accounts (`linkApple`, `unlinkApple`), and sets, changes or removes their password
     (`emailMyPasswordLink`, `removePassword`). An account always keeps one
     way to sign in: removing the last answers 409.
 
@@ -766,6 +777,83 @@ paths:
           description: Google refused the code, or the account has no verified email.
         "429":
           $ref: "#/components/responses/SignInLimited"
+  /desktop/apple/url:
+    get:
+      operationId: desktopAppleAuthUrl
+      summary: Apple's sign-in page for the app to open in the browser
+      description: >-
+        Apple's page, which asks for the person's name and email and posts its
+        answer to `/desktop/apple/return`. That sends the browser on to
+        `redirectUri` with `state`, and `code`, `id_token` and, the first time
+        a person signs in, `user` (Apple's JSON with their name), or `error`
+        when they cancel. The app keeps `state` and the nonce behind `nonce`
+        until then.
+      security: []
+      parameters:
+        - name: redirectUri
+          in: query
+          required: true
+          description: >-
+            `http://127.0.0.1:<port>/`, `http://[::1]:<port>/` or
+            `http://localhost:<port>/`; in a browser,
+            `https://app.listenjar.com/`.
+          schema:
+            type: string
+            format: uri
+        - name: state
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: nonce
+          in: query
+          required: true
+          description: The SHA-256, in lowercase hex, of a random nonce the app keeps for `signInWithApple`.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The URL.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthUrl"
+        "400":
+          description: >-
+            A parameter is missing, or the redirect is neither a loopback
+            address with a port nor the web app's address.
+  /desktop/apple:
+    post:
+      operationId: signInWithApple
+      summary: Trade Sign in with Apple's answer for the app's token
+      description: >-
+        Checks the identity token (Apple's signature, this app as its
+        audience, the nonce), exchanges the authorization code with Apple, and
+        signs into the Apple Account's user: the one it signed in before, else
+        the one with its email, else a new one, called `name` when Apple gave
+        one.
+        Past 30 failed sign-ins in 15 minutes from the caller's network (any way of signing in, any address), it answers 429 until the oldest is that old.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AppleSignIn"
+      responses:
+        "200":
+          description: Signed in.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Session"
+        "400":
+          description: >-
+            Apple refused the code, the identity token doesn't check out, its
+            nonce isn't the SHA-256 of `nonce`, or a new Apple Account has no
+            email.
+        "429":
+          $ref: "#/components/responses/SignInLimited"
   /desktop/password:
     post:
       operationId: signInWithPassword
@@ -1209,7 +1297,7 @@ paths:
       summary: The signed-in user's ways to sign in
       responses:
         "200":
-          description: Google accounts, password and passkeys.
+          description: Google accounts, Apple Accounts, password and passkeys.
           content:
             application/json:
               schema:
@@ -1354,6 +1442,50 @@ paths:
           description: The token is missing, revoked or expired.
         "404":
           description: The user has no Google account with that id.
+        "409":
+          description: It is the user's only way to sign in.
+  /me/apple:
+    post:
+      operationId: linkApple
+      summary: Add an Apple Account to the signed-in user
+      description: >-
+        Like `signInWithApple`, but the Apple Account joins this user whatever
+        its email.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AppleSignIn"
+      responses:
+        "204":
+          description: Linked, or it was already.
+        "400":
+          description: Apple refused the code, or the identity token or its nonce doesn't check out.
+        "401":
+          description: The token is missing, revoked or expired.
+        "409":
+          description: The Apple Account signs in to another Listenjar account.
+  /me/apple/{sub}:
+    delete:
+      operationId: unlinkApple
+      summary: Remove an Apple Account from the signed-in user
+      description: >-
+        Apple is told too, so the Apple Account no longer lists Listenjar
+        among the apps it signs in to.
+      parameters:
+        - name: sub
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: Removed; it signs in no more.
+        "401":
+          description: The token is missing, revoked or expired.
+        "404":
+          description: The user has no Apple Account with that id.
         "409":
           description: It is the user's only way to sign in.
   /logout:
@@ -1989,6 +2121,24 @@ components:
         The Google client a code is from: `desktop` for an installed app,
         which Google sends back to a loopback address, `web` for the app in a
         browser, which it sends back to `https://app.listenjar.com/`.
+    AppleSignIn:
+      type: object
+      required: [identityToken, authorizationCode, nonce]
+      properties:
+        identityToken:
+          type: string
+          description: The identity token (a JWT) Sign in with Apple answered.
+        authorizationCode:
+          type: string
+          description: The authorization code that came with it.
+        nonce:
+          type: string
+          description: The nonce whose SHA-256 the authorization carried.
+        name:
+          type: string
+          description: >-
+            The person's name, which Apple gives only the first time they sign
+            in to the app; it names a new account.
     PasswordSignIn:
       type: object
       required: [email, password]
@@ -2101,9 +2251,19 @@ components:
         email:
           type: string
           format: email
+    AppleAccount:
+      type: object
+      required: [sub, email]
+      properties:
+        sub:
+          type: string
+        email:
+          type: string
+          format: email
+          description: Their own address, or their private relay address at `privaterelay.appleid.com`.
     SignInMethods:
       type: object
-      required: [email, google, hasPassword, passkeys]
+      required: [email, google, apple, hasPassword, passkeys]
       properties:
         email:
           type: string
@@ -2112,6 +2272,10 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/GoogleAccount"
+        apple:
+          type: array
+          items:
+            $ref: "#/components/schemas/AppleAccount"
         hasPassword:
           type: boolean
         passkeys:

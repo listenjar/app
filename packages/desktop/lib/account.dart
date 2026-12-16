@@ -12,19 +12,20 @@ import 'package:http/http.dart' as http;
 import 'package:logging/logging.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'apple_return.dart' if (dart.library.js_interop) 'apple_return_web.dart';
 import 'backend/api.dart';
 import 'config.dart';
 import 'google_return.dart' if (dart.library.js_interop) 'google_return_web.dart';
 import 'stripe_page.dart' if (dart.library.js_interop) 'stripe_page_web.dart';
-import 'signin.dart' hide signInWithGoogle, signInWithPasskey, signInWithPassword, signUp, requestPasswordLink;
+import 'signin.dart' hide signInWithApple, signInWithGoogle, signInWithPasskey, signInWithPassword, signUp, requestPasswordLink;
 import 'signin.dart' as auth;
 
 final _log = Logger('account');
 
 const callTimeout = Duration(seconds: 30);
 
-/// The ways to sign in, as listenjar.com's sign-in page has them.
-enum SignInMethod { google, passkey, password }
+/// The ways to sign in.
+enum SignInMethod { apple, google, passkey, password }
 
 // How this device signed in last, for the sign-in form's "Last used" mark,
 // as listenjar.com's `last_sign_in` cookie does it: a plain file beside the
@@ -77,18 +78,27 @@ final class Account extends ChangeNotifier {
   /// first time.
   SignInMethod? lastSignIn;
 
+  /// What the page came back from Apple with, in a browser, where the page
+  /// itself goes there (apple_return_web.dart): [restore] finishes it. Taken
+  /// before Google's, which would take Apple's state for a stale one of its
+  /// own.
+  AppleReturn? _fromApple = takeAppleReturn();
+
   /// What the page came back from Google with, in a browser, where the page
   /// itself goes there (google_return_web.dart): [restore] finishes it.
   GoogleReturn? _fromGoogle = takeGoogleReturn();
 
-  /// Whether this start is the page's return from Google: Settings, where it
-  /// left from, says how it went.
-  late final bool cameFromGoogle = _fromGoogle != null;
+  /// Whether this start is the page's return from Google or Apple: Settings,
+  /// where it left from, says how it went.
+  late final bool cameBackFromSignIn = _fromGoogle != null || _fromApple != null;
 
   /// How connecting a Google account went when the page came back from
   /// Google for it, with what went wrong if anything did, until Settings'
   /// sign-in methods say so (sign_in_methods.dart).
   ({Object? error})? googleConnected;
+
+  /// The same for an Apple Account.
+  ({Object? error})? appleConnected;
 
   /// When Stripe's checkout or billing portal was last opened, until the plan
   /// changed: it may change any moment (backend_sync.dart). In a browser the
@@ -135,6 +145,27 @@ final class Account extends ChangeNotifier {
       _fromGoogle = null;
       await _finishGoogle(back);
     }
+    if (_fromApple case final back?) {
+      _fromApple = null;
+      await _finishApple(back);
+    }
+  }
+
+  /// Signs in with what the page came [back] from Apple with, or connects
+  /// its Apple Account to whoever is signed in.
+  Future<void> _finishApple(AppleReturn back) async {
+    if (!back.link) return _signIn(SignInMethod.apple, (token) => appleReturnSignIn(api, back, token));
+    try {
+      await appleReturnConnect(api, back, timeout());
+      appleConnected = (error: null);
+    } on CancelledException {
+      if (_life.isCancelled) return;
+      appleConnected = (error: const CancelledException());
+    } catch (e) {
+      _log.info('Connecting Apple failed: ${e.runtimeType}');
+      appleConnected = (error: e);
+    }
+    notifyListeners();
   }
 
   /// Signs in with what the page came [back] from Google with, or connects
@@ -259,6 +290,11 @@ final class Account extends ChangeNotifier {
   /// Signs in with Google, opening its page in the browser with [open].
   Future<void> signInWithGoogle(Future<void> Function(Uri) open) =>
     _signIn(SignInMethod.google, (token) => auth.signInWithGoogle(api, open, token, install: install()));
+
+  /// Signs in with Apple: its sheet on iPhone and iPad, else its page, opened
+  /// in the browser with [open].
+  Future<void> signInWithApple(Future<void> Function(Uri) open) =>
+    _signIn(SignInMethod.apple, (token) => auth.signInWithApple(api, open, token, install: install()));
 
   /// Signs in with a passkey from the platform's prompt.
   Future<void> signInWithPasskey() => _signIn(SignInMethod.passkey, (token) => auth.signInWithPasskey(api, token));

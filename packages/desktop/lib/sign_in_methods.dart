@@ -1,6 +1,7 @@
 // Settings' sign-in methods, for whoever is signed in: their passkeys, the
-// Google accounts that sign them in and their password, each added and
-// removed here (signin.dart). A password is set or changed by an emailed
+// Apple Accounts and Google accounts that sign them in and their password,
+// each added and removed here (signin.dart). Removing an Apple Account tells
+// Apple too, so it no longer lists Listenjar. A password is set or changed by an emailed
 // link, so a stolen session can't swap it. An account keeps at least one way
 // in: the API refuses to remove the last, and the panel says so.
 import 'dart:async';
@@ -9,12 +10,14 @@ import 'package:cancellation_token/cancellation_token.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'account.dart';
 import 'backend/api.dart';
 import 'cloud.dart' show failure;
 import 'keys.dart';
 import 'marks.dart';
+import 'os.dart';
 import 'sign_in_form.dart' show closeGooglePage, openGooglePage, tooManyEmails;
 import 'signin.dart';
 import 'theme.dart' as brand;
@@ -47,7 +50,7 @@ final class _SignInMethodsState extends State<SignInMethodsSection> {
   /// Whether this device can make a passkey, once it says.
   bool _passkeys = false;
 
-  /// What is under way: `passkey:add`, `google:<sub>`, `password:link`…
+  /// What is under way: `passkey:add`, `apple:<sub>`, `google:<sub>`, `password:link`…
   String? _busy;
 
   /// Cancels [_busy] while it waits for the browser.
@@ -95,15 +98,21 @@ final class _SignInMethodsState extends State<SignInMethodsSection> {
     }
   }
 
-  /// In a browser, connecting Google left the page and came back
+  /// In a browser, connecting Google or Apple left the page and came back
   /// (account.dart): says how that went, once.
   void _backFromGoogle() {
-    final back = _account.googleConnected;
+    final (back, connected, what) = switch ((_account.googleConnected, _account.appleConnected)) {
+      (final google?, _) => (google, _googleConnected, 'Google wasn’t connected'),
+      (_, final apple?) => (apple, _appleConnected, 'Apple wasn’t connected'),
+      _ => (null, '', ''),
+    };
     if (back == null) return;
-    _account.googleConnected = null;
+    _account
+      ..googleConnected = null
+      ..appleConnected = null;
     final said = switch (back.error) {
-      null => (ok: true, text: _googleConnected),
-      final error => (ok: false, text: _explain('Google wasn’t connected', error)),
+      null => (ok: true, text: connected),
+      final error => (ok: false, text: _explain(what, error)),
     };
     // The account tells its listeners while they build.
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -115,6 +124,7 @@ final class _SignInMethodsState extends State<SignInMethodsSection> {
   }
 
   static const _googleConnected = 'Google is connected. It signs you in from now on.';
+  static const _appleConnected = 'Apple is connected. Continue with Apple signs you in from now on.';
 
   /// Does [action], says [done] or what went wrong ([what] wasn't done), and
   /// reads the methods again either way.
@@ -159,6 +169,10 @@ final class _SignInMethodsState extends State<SignInMethodsSection> {
       'That Google account already signs in to another Listenjar account. Remove it there first, or pick another.',
     GoogleRefused() => 'Google didn’t confirm the account. Try again.',
     AccessDenied() => 'You chose Cancel on Google’s page, so nothing was connected.',
+    AppleTaken() =>
+      'That Apple Account already signs in to another Listenjar account. Remove it there first, or use another.',
+    AppleRefused() => 'Apple didn’t confirm the account. Try again.',
+    AppleDenied() => 'You chose Cancel on Apple’s page, so nothing was connected.',
     TooManyEmails(:final retryAfter) => tooManyEmails(retryAfter),
     ApiStatusException(statusCode: 401) => 'You’ve been signed out. Sign in again.',
     _ => failure(what, error, other: 'Try again.'),
@@ -191,6 +205,21 @@ final class _SignInMethodsState extends State<SignInMethodsSection> {
     waits: true,
   ));
 
+  void _connectApple() => unawaited(_run(
+    'apple:add',
+    'Apple wasn’t connected',
+    (token) => connectApple(
+      _account.api,
+      (url) async {
+        if (!await launchUrl(url, mode: LaunchMode.externalApplication)) throw StateError('open the browser');
+      },
+      token,
+      install: _account.install(),
+    ),
+    () => _appleConnected,
+    waits: true,
+  ));
+
   void _emailLink(SignInMethods methods) => unawaited(_run(
     'password:link',
     'The link wasn’t sent',
@@ -205,6 +234,7 @@ final class _SignInMethodsState extends State<SignInMethodsSection> {
     final methods = _methods;
     final passkeys = methods?.passkeys ?? const <Passkey>[];
     final google = methods?.google ?? const <GoogleAccount>[];
+    final apple = methods?.apple ?? const <AppleAccount>[];
     final busy = _busy != null || methods == null;
     final text = Theme.of(context).textTheme;
     return Keys(
@@ -272,6 +302,34 @@ final class _SignInMethodsState extends State<SignInMethodsSection> {
               ],
             ),
             _Method(
+              icon: const AppleMark(color: brand.fg),
+              title: 'Apple',
+              detail: apple.isEmpty ? 'Sign in with your Apple Account, without a password.' : 'Continue with Apple signs you in.',
+              actions: [
+                TextButton(
+                  style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm),
+                  onPressed: busy ? null : _connectApple,
+                  child: Text(switch (_busy) {
+                    'apple:add' => 'Waiting for Apple…',
+                    _ when apple.isEmpty => 'Connect Apple',
+                    _ => 'Connect another',
+                  }),
+                ),
+                if (_busy == 'apple:add' && !kIsWeb && !Platform.isIOS) _quiet('Cancel', () => _waiting?.cancel()),
+              ],
+              items: [
+                for (final account in apple)
+                  _item(
+                    'apple:${account.sub}',
+                    title: account.email,
+                    meta: account.email.endsWith('@privaterelay.appleid.com') ? 'Apple Account, email hidden' : 'Apple Account',
+                    what: '${account.email} wasn’t removed',
+                    remove: (token) => disconnectApple(_account.api, account.sub, token),
+                    removed: '${account.email} no longer signs you in, and Apple no longer lists Listenjar for it.',
+                  ),
+              ],
+            ),
+            _Method(
               icon: const GoogleMark(),
               title: 'Google',
               detail: google.isEmpty ? 'Sign in with your Google account, without a password.' : 'Continue with Google signs you in.',
@@ -324,7 +382,7 @@ final class _SignInMethodsState extends State<SignInMethodsSection> {
                     name: 'password',
                     what: 'Your password wasn’t removed',
                     remove: (token) => removePassword(_account.api, token),
-                    removed: 'Password removed. Sign in with Google or a passkey.',
+                    removed: 'Password removed. Sign in another way above.',
                   ),
               ],
             ),
