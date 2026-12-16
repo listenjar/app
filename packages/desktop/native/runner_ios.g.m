@@ -56,21 +56,21 @@ id objc_retainBlock(id);
 
 
 __attribute__((visibility("default")))
-@interface _t5n4os_BlockArgs_1pl9qdv : NSObject
+@interface _uv5z6k_BlockArgs_1pl9qdv : NSObject
 @property (copy) id block;
 
 @end
-@implementation _t5n4os_BlockArgs_1pl9qdv
+@implementation _uv5z6k_BlockArgs_1pl9qdv
 @end
 
 typedef void  (^_ListenerTrampoline)(void);
 __attribute__((visibility("default"))) __attribute__((used))
-_ListenerTrampoline _t5n4os_wrapListenerBlock_1pl9qdv(
+_ListenerTrampoline _uv5z6k_wrapListenerBlock_1pl9qdv(
     int64_t port, DOBJC_Context* ctx) NS_RETURNS_RETAINED {
   __block __weak _ListenerTrampoline weakSelfBlock = nil;
   _ListenerTrampoline strongSelfBlock = [^void() {
     @autoreleasepool {
-      _t5n4os_BlockArgs_1pl9qdv* args = [[_t5n4os_BlockArgs_1pl9qdv alloc] init];
+      _uv5z6k_BlockArgs_1pl9qdv* args = [[_uv5z6k_BlockArgs_1pl9qdv alloc] init];
       args.block = weakSelfBlock;
       
       ctx->invokeListenerPortBlock(port, (__bridge_retained void*)args);
@@ -82,20 +82,78 @@ _ListenerTrampoline _t5n4os_wrapListenerBlock_1pl9qdv(
 
 typedef void  (^_BlockingTrampoline)(void * waiter);
 __attribute__((visibility("default"))) __attribute__((used))
-_ListenerTrampoline _t5n4os_wrapBlockingBlock_1pl9qdv(int64_t port, DOBJC_Context* ctx,
+_ListenerTrampoline _uv5z6k_wrapBlockingBlock_1pl9qdv(int64_t port, DOBJC_Context* ctx,
     void (*directInvoke)(void*)) NS_RETURNS_RETAINED {
   BLOCKING_BLOCK_IMPL(ctx, _ListenerTrampoline, ^void(), {
     @autoreleasepool {
-      _t5n4os_BlockArgs_1pl9qdv* args = [[_t5n4os_BlockArgs_1pl9qdv alloc] init];
+      _uv5z6k_BlockArgs_1pl9qdv* args = [[_uv5z6k_BlockArgs_1pl9qdv alloc] init];
       args.block = weakSelfBlock;
       
       directInvoke((__bridge_retained void*)args);
     }
   }, {
     @autoreleasepool {
-      _t5n4os_BlockArgs_1pl9qdv* args = [[_t5n4os_BlockArgs_1pl9qdv alloc] init];
+      _uv5z6k_BlockArgs_1pl9qdv* args = [[_uv5z6k_BlockArgs_1pl9qdv alloc] init];
       args.block = weakSelfBlock;
       
+      ctx->invokeBlockingPortBlock(port, (__bridge_retained void*)args, waiter);
+    }
+  });
+}
+
+__attribute__((visibility("default")))
+@interface _uv5z6k_BlockArgs_kuunnf : NSObject
+@property (copy) id block;
+@property (strong) id arg0;
+@property (strong) id arg1;
+@property (strong) id arg2;
+@property BOOL arg3;
+@end
+@implementation _uv5z6k_BlockArgs_kuunnf
+@end
+
+typedef void  (^_ListenerTrampoline_1)(id arg0, id arg1, id arg2, BOOL arg3);
+__attribute__((visibility("default"))) __attribute__((used))
+_ListenerTrampoline_1 _uv5z6k_wrapListenerBlock_kuunnf(
+    int64_t port, DOBJC_Context* ctx) NS_RETURNS_RETAINED {
+  __block __weak _ListenerTrampoline_1 weakSelfBlock = nil;
+  _ListenerTrampoline_1 strongSelfBlock = [^void(id arg0, id arg1, id arg2, BOOL arg3) {
+    @autoreleasepool {
+      _uv5z6k_BlockArgs_kuunnf* args = [[_uv5z6k_BlockArgs_kuunnf alloc] init];
+      args.block = weakSelfBlock;
+      args.arg0 = arg0;
+      args.arg1 = arg1;
+      args.arg2 = arg2;
+      args.arg3 = arg3;
+      ctx->invokeListenerPortBlock(port, (__bridge_retained void*)args);
+    }
+  } copy];
+  weakSelfBlock = strongSelfBlock;
+  return strongSelfBlock;
+}
+
+typedef void  (^_BlockingTrampoline_1)(void * waiter, id arg0, id arg1, id arg2, BOOL arg3);
+__attribute__((visibility("default"))) __attribute__((used))
+_ListenerTrampoline_1 _uv5z6k_wrapBlockingBlock_kuunnf(int64_t port, DOBJC_Context* ctx,
+    void (*directInvoke)(void*)) NS_RETURNS_RETAINED {
+  BLOCKING_BLOCK_IMPL(ctx, _ListenerTrampoline_1, ^void(id arg0, id arg1, id arg2, BOOL arg3), {
+    @autoreleasepool {
+      _uv5z6k_BlockArgs_kuunnf* args = [[_uv5z6k_BlockArgs_kuunnf alloc] init];
+      args.block = weakSelfBlock;
+      args.arg0 = arg0;
+      args.arg1 = arg1;
+      args.arg2 = arg2;
+      args.arg3 = arg3;
+      directInvoke((__bridge_retained void*)args);
+    }
+  }, {
+    @autoreleasepool {
+      _uv5z6k_BlockArgs_kuunnf* args = [[_uv5z6k_BlockArgs_kuunnf alloc] init];
+      args.block = weakSelfBlock;
+      args.arg0 = arg0;
+      args.arg1 = arg1;
+      args.arg2 = arg2;
+      args.arg3 = arg3;
       ctx->invokeBlockingPortBlock(port, (__bridge_retained void*)args, waiter);
     }
   });

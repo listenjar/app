@@ -1,9 +1,11 @@
 // Signing in, in Settings' account panel (AccountPanel in cloud.dart): the
-// app's version of listenjar.com/auth/login, with the same three ways in, the same
-// order and the same words. Google and a passkey first, then the email form,
-// which also signs up and asks for a password link; both links open on
-// listenjar.com, and the person comes back here to sign in with the password.
-// In a browser Google's page takes the app's place, and comes back to it.
+// app's version of listenjar.com/auth/login, with its ways in, its order and
+// its words, and Apple's beside them. Apple, Google and a passkey first, then
+// the email form, which also signs up and asks for a password link; both
+// links open on listenjar.com, and the person comes back here to sign in with
+// the password. On iPhone and iPad Apple's own sheet comes up over the app;
+// elsewhere Apple's page opens in the browser, as Google's does. In a browser
+// Google's page or Apple's takes the app's place, and comes back to it.
 // Signing up and asking for a password link pass Cloudflare Turnstile first,
 // as on listenjar.com/auth/signup and /auth/forgot-password (turnstile.dart): its widget
 // sits above Create account or Email me a link, or, without a WebView, opens
@@ -190,6 +192,11 @@ final class _SignInFormState extends State<SignInForm> {
     }
   }
 
+  /// Opens Apple's page, where the app has no sheet for it: in the browser.
+  Future<void> _apple() => _account.signInWithApple((url) async {
+    if (!await _openBrowser(url)) throw StateError('open the browser');
+  });
+
   Future<void> _google() async {
     try {
       await _account.signInWithGoogle((url) => openGooglePage(url, onCancelled: () => _account.signingIn?.token.cancel()));
@@ -297,6 +304,14 @@ final class _SignInFormState extends State<SignInForm> {
           title: 'Confirm you’re a person',
           body: 'Cloudflare checks your browser on the page that opened. The app emails your link when it’s done.',
         ),
+        ((method: SignInMethod.apple, :final token), _) when !Platform.isIOS => _waitingForBrowser(
+          text,
+          token,
+          title: kIsWeb ? 'Signing in with Apple' : 'Finish in your browser',
+          body: kIsWeb
+            ? 'Apple’s page opens here, and brings you back signed in.'
+            : 'Sign in on Apple’s page that opened. The app signs in when you do.',
+        ),
         ((method: SignInMethod.google, :final token), _) => _waitingForBrowser(
           text,
           token,
@@ -322,7 +337,7 @@ final class _SignInFormState extends State<SignInForm> {
       controls,
     ]);
 
-  /// Google's page, or Turnstile's, is open in the browser.
+  /// Google's page, Apple's or Turnstile's is open in the browser.
   Widget _waitingForBrowser(TextTheme text, CancellationToken token, {required String title, required String body}) => _layout(
     text,
     title,
@@ -372,6 +387,7 @@ final class _SignInFormState extends State<SignInForm> {
   Widget _form(TextTheme text) {
     final signingIn = _account.signingIn?.method;
     final passkeyBusy = signingIn == SignInMethod.passkey;
+    final appleBusy = signingIn == SignInMethod.apple;
     final passwordBusy = signingIn == SignInMethod.password || _sending;
     final last = _account.lastSignIn;
     final problem = _problem ?? switch (_account.authError) {
@@ -389,7 +405,7 @@ final class _SignInFormState extends State<SignInForm> {
       ),
       _Mode.forgot => (
         'Set a new password',
-        'We’ll email you a link that sets it, or sets a first one if you’ve signed in only with Google or a passkey.',
+        'We’ll email you a link that sets it, or sets a first one if you’ve signed in only with Apple, Google or a passkey.',
       ),
     };
     return _layout(text, title, lede, AutofillGroup(
@@ -399,6 +415,16 @@ final class _SignInFormState extends State<SignInForm> {
           const SizedBox(height: 16),
         ],
         if (_mode == _Mode.signIn) ...[
+          _LastUsed(
+            shown: last == SignInMethod.apple,
+            child: TextButton.icon(
+              style: _button(brand.Tone.ink),
+              onPressed: _busy ? null : () => unawaited(_apple()),
+              icon: const AppleMark(),
+              label: Text(appleBusy ? 'Waiting for Apple…' : 'Continue with Apple'),
+            ),
+          ),
+          const SizedBox(height: 10),
           _LastUsed(
             shown: last == SignInMethod.google,
             child: TextButton.icon(
@@ -481,7 +507,7 @@ final class _SignInFormState extends State<SignInForm> {
             ),
           ),
         ),
-        // Continue with Google and Create account both make accounts.
+        // Continue with Apple or Google and Create account all make accounts.
         if (_mode != _Mode.forgot) ...[
           const SizedBox(height: 14),
           const _TermsLine(),
@@ -509,13 +535,15 @@ final class _SignInFormState extends State<SignInForm> {
   /// listenjar.com/auth/login's words for each refusal.
   String _explain(Object error) => switch (error) {
     WrongPassword() =>
-      'That email and password don’t match. If you signed up with Google, continue with Google, or reset your password.',
+      'That email and password don’t match. If you signed up with Apple or Google, continue with it, or reset your password.',
     TooManyPasswords() => 'Too many wrong passwords for this email. Wait 15 minutes, or reset your password.',
     HumanCheckNeeded() => 'Cloudflare hasn’t confirmed you’re a person yet. Try again in a moment.',
     TooManySignIns(:final retryAfter) =>
       'Too many sign-ins from this network didn’t work, so they’re paused. Try again ${_after(retryAfter)}.',
     GoogleRefused() => 'Google didn’t confirm your account. Try again, or pick another account.',
     AccessDenied() => 'You chose Cancel on Google’s page, so you’re not signed in.',
+    AppleRefused() => 'Apple didn’t confirm your account. Try again.',
+    AppleDenied() => 'You chose Cancel on Apple’s page, so you’re not signed in.',
     UnknownPasskey() =>
       'That passkey isn’t connected to a Listenjar account; it may have been removed. '
         'Sign in another way, then add a new one in Settings.',

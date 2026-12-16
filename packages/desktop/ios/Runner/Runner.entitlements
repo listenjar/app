@@ -8,5 +8,10 @@
 		<string>webcredentials:listenjar.com</string>
 		<string>applinks:listenjar.com</string>
 	</array>
+	<!-- Sign in with Apple's own sheet (AppleSignIn.swift). -->
+	<key>com.apple.developer.applesignin</key>
+	<array>
+		<string>Default</string>
+	</array>
 </dict>
 </plist>

@@ -374,7 +374,7 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
     // Back from Google's page, in a browser: the account's page in Settings,
     // where the listener left from, says how it went.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && Services.of(context).account.cameFromGoogle) openSettings(SettingsPane.account);
+      if (mounted && Services.of(context).account.cameBackFromSignIn) openSettings(SettingsPane.account);
     });
     // The macOS menus' items (macos/Runner/AppDelegate.swift). Settings…
     // closes Now Playing and any dialog over the shell first.

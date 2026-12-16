@@ -11,6 +11,7 @@ import 'package:ffigen/ffigen.dart';
 const _classes = {
   'SharedLinks': 'LJSharedLinks',
   'SignInPage': 'LJSignInPage',
+  'AppleSignIn': 'LJAppleSignIn',
 };
 
 Future<void> main() async {

@@ -220,8 +220,8 @@ tasks:
   ffigen-ios:
     description: >-
       Regenerate packages/desktop/lib/runner_ios.g.dart, the Objective-C bindings lib calls
-      ios/Runner/SharedLinks.swift and SignInPage.swift through, and native/runner_ios.g.m, their
-      blocks, after changing either.
+      ios/Runner/SharedLinks.swift, SignInPage.swift and AppleSignIn.swift through, and
+      native/runner_ios.g.m, their blocks, after changing one.
     script: cd packages/desktop && dart run tool/ffigen.dart
     inputs: []
     options:
