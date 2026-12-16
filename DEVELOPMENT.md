@@ -135,8 +135,8 @@ There are two:
 
 | Sync | Files | What | When |
 | --- | --- | --- | --- |
-| With Listenjar's backend | [backend_sync.dart](packages/desktop/lib/backend_sync.dart) | One call (`POST /me/sync`): the account, its feeds and, on a Cloud plan, the shows followed and where the listener is in each episode | The app has reason to: launch, sign-in, coming to the front or going away with changes, back online, a change to what's followed, a pause, every five minutes of playback, every hour in front, Sync now |
-| With YouTube | [schedule.dart](packages/desktop/lib/schedule.dart), [feeds.dart](packages/desktop/lib/feeds.dart), [sync.dart](packages/desktop/lib/sync.dart) | Local: the library and the device, against YouTube. Cloud: each feed's RSS in its bucket, against YouTube; the backend is called to change something, and once a round to say what was checked | Every hour, in the tray and Android's background job too; a feed the network failed again after 5 seconds, doubling to 15 minutes |
+| With Listenjar's backend | [backend_sync.dart](packages/desktop/lib/backend_sync.dart) | One call (`POST /me/sync`): the account, its feeds and, on a paid plan, the shows followed and where the listener is in each episode | The app has reason to: launch, sign-in, coming to the front or going away with changes, back online, a change to what's followed, a pause, every five minutes of playback, every hour in front, Sync now |
+| With YouTube | [schedule.dart](packages/desktop/lib/schedule.dart), [feeds.dart](packages/desktop/lib/feeds.dart), [sync.dart](packages/desktop/lib/sync.dart) | Local: the library and the device, against YouTube. RSS plans: each feed's RSS in its bucket, against YouTube; the backend is called to change something, and once a round to say what was checked | Every hour, in the tray and Android's background job too; a feed the network failed again after 5 seconds, doubling to 15 minutes |
 
 The server pushes nothing. What plays, Up Next, downloads and settings are each device's own. The
 newest change of a show or an episode wins, by the server's say; a place pulled from another device
@@ -438,6 +438,24 @@ DevTools can call:
 | `ext.listenjar.log` | Recent records; `since` a sequence number, `level` (default FINE), `logger` a name prefix |
 | `ext.listenjar.running` | Traced work not finished yet, oldest first |
 | `ext.listenjar.state` | Account plan, what plays, Up Next, downloads, links waiting, the YouTube.js release in use (no names or email) |
+| `ext.listenjar.control` | Drives the app by `action` (play, mute, open, tap, key, drag, scroll, window, signIn, checkout…; [log.dart](packages/desktop/lib/log.dart) lists them all), then answers as `state` does |
+| `ext.listenjar.screenshot` | The window as drawn now, a PNG; `scale` (1 for logical pixels); answers its `path` |
+
+To drive a running debug build from the Dart MCP:
+
+1. `dtd connect` with the URI `app:dev` prints (`--print-dtd`), or `vm_service connect` with the
+   VM service's `ws://` address. `vm_service callMethod getVM` names the `main` isolate, which
+   every `ext.listenjar.*` call takes.
+2. `control {action: mute}` before anything plays, and again after each hot restart:
+   `player.mutedForTests` in its answer says whether it's silent.
+3. `hot_reload` after an edit, with the same `appUri`. A change to how a sheet or dialog
+   opens (its route) shows once it opens again.
+4. `screenshot` writes inside the sandbox's container, not the temp directory a shell sees:
+   `~/Library/Containers/com.listenjar.desktop.dev/Data/tmp/listenjar-screenshot.png`.
+
+`tap` finds a button by its tooltip or the text on it, where this layout put it. `key` reaches
+what has focus even with the window behind others: it puts back the focus Flutter parked as the
+window lost it, and lets go of keys Flutter still believes held (Command, after Command-Tab).
 
 SEVERE records and uncaught async errors are reported as Flutter errors, so they show where
 runtime errors show (the MCP's `get_runtime_errors`).

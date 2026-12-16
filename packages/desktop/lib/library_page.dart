@@ -1,6 +1,6 @@
 // Library: every show the listener follows, as a wall of covers or a list
 // of rows, in the order they picked, each saying who makes it, when it last
-// had an episode and how many they haven't heard. The listener's Listenjar Cloud feeds are shows here like any other,
+// had an episode and how many they haven't heard. The listener's Listenjar RSS feeds are shows here like any other,
 // each saying what its sync is doing, and one with nothing uploaded yet
 // waits here too. Podcasts of the listener's own start here, and on phones
 // the way to Downloads and Settings.

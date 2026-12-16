@@ -29,41 +29,44 @@
 //                          `level` (default FINE), `logger` a name prefix
 //   ext.listenjar.running  traced work not finished yet, oldest first
 //   ext.listenjar.state    what the app is doing (main.dart's appState)
-//   ext.listenjar.control  drives the app: `action` play (`episode` an
-//                          id, or a `show`'s newest), pause, stop, seek (`seconds`), refresh,
-//                          sync (with the backend, now),
-//                          drag (a pointer `kind` touch, mouse or
-//                          trackpad from `x`,`y` by `dx`,`dy` over `ms`),
-//                          add (a YouTube `url` `into` a podcast of the
-//                          listener's own: a Cloud feed id or
-//                          `local:<show>`; the first in the Cloud if
-//                          not given), create (a podcast of their own
-//                          called `title`, in the Cloud if `cloud` is
-//                          true, else on this device), rss (a podcast's
-//                          feed `url`), video (a YouTube video `url`,
-//                          looked up and played as Search does), follow (a YouTube
-//                          playlist or channel `url`, on this device),
-//                          unfollow (`show`), visibility (a podcast
-//                          of their own, `feed`, made `to` public or
-//                          private), move (a `show` on this
-//                          device to the Cloud, or a Cloud `feed` here),
-//                          open (a `feed` or `show`
-//                          id, a YouTube `link`, `settings`,
-//                          `nowPlaying`, a `section` (library,
-//                          queue…), `plans`,
-//                          `newPodcast` or `search` a query, of
-//                          YouTube if `youtube` is true), download
-//                          (`episode`) or key (`key` up, down, left,
-//                          right, space, enter, escape or tab, to
-//                          whatever has focus, with Option held if
-//                          `alt` is true), watch (the episode playing
-//                          on its Video tab, or `to` audio), window
-//                          (`width` × `height`, a phone's too),
-//                          signIn (`email`, `password`), sleep (in
-//                          `minutes`, at the `end`, or `off`), tap (the
-//                          button whose tooltip is `label`) or queue
-//                          (the `count` newest episodes of a `show`
-//                          at the end of Up Next)
+//   ext.listenjar.control  drives the app, then answers as state does:
+//                          `action` play (`episode` an id, or a `show`'s
+//                          newest), mute (`on=false` to hear it again),
+//                          transcript (`retry`, or `choose` a track),
+//                          pause, stop, seek (`seconds`), sync (with the
+//                          backend, now), refresh, add (a YouTube `url`
+//                          `into` a podcast of the listener's own: a
+//                          Cloud feed id or `local:<show>`; the first in
+//                          the Cloud if not given), create (a podcast of
+//                          their own called `title`, in the Cloud if
+//                          `cloud` is true, else on this device), video (a
+//                          YouTube video `url`, looked up and played as
+//                          Search does), restart (quits and opens again),
+//                          rss (a podcast's RSS feed `url`), follow (a
+//                          YouTube playlist or channel `url`, on this
+//                          device), unfollow (`show`), visibility (a
+//                          podcast of their own, `feed`, made `to` public
+//                          or private), open (a `feed` or `show` id, a
+//                          YouTube `link`, `settings`, `nowPlaying`, a
+//                          `section` (library, queue…), `plans`,
+//                          `newPodcast` or `search` a query, of YouTube
+//                          if `youtube` is true), watch (the episode
+//                          playing on its Video tab, or `to` audio),
+//                          download (`episode`), drag (a pointer `kind`
+//                          touch, mouse or trackpad from `x`,`y` by
+//                          `dx`,`dy` over `ms`), scroll (the scroll view
+//                          under `x`,`y` by `dy`, with no fling), tap (the
+//                          button whose tooltip is `label`, or the text
+//                          that says it), queue (the `count` newest
+//                          episodes of a `show` at the end of Up Next),
+//                          key (`key` up, down, left, right, space, enter,
+//                          f, escape or tab, to whatever has focus, with
+//                          Option held if `alt` is true; the window may be
+//                          behind others), window (`width` × `height`, a
+//                          phone's too), signIn (`email`, `password`),
+//                          sleep (in `minutes`, at the `end`, or `off`) or
+//                          checkout (what a plan arriving from Stripe
+//                          Checkout opens: an RSS plan's welcome sheet)
 //   ext.listenjar.screenshot  the window as it's drawn now, a PNG at
 //                          `path` (default one in the app's temp
 //                          directory, which a sandbox allows), at `scale`

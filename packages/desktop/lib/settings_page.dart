@@ -1,5 +1,5 @@
 // Settings: a short list that opens a page per part (DESIGN.md "Paper
-// pages"). The Listenjar Cloud account leads it as a card (cloud.dart's
+// pages"). The Listenjar account leads it as a card (cloud.dart's
 // AccountPanel and the ways to sign in, sign_in_methods.dart, on its page);
 // under it how the player plays and downloads (the space downloads take is
 // storage_page.dart), moving shows in and out, on Android whether YouTube
@@ -19,6 +19,7 @@ import 'package:share_plus/share_plus.dart';
 import 'android_calls.dart' if (dart.library.js_interop) 'android_calls_web.dart' show androidSdk;
 import 'cloud.dart' show AccountExits, AccountPanel, accountAvatar;
 import 'count_prompt.dart' show openWhatIsCounted;
+import 'feeds.dart' show Feeds;
 import 'library.dart';
 import 'log.dart' show diagnosticLog;
 import 'marks.dart';
@@ -29,6 +30,7 @@ import 'patch_notice.dart';
 import 'patches.dart';
 import 'player.dart' show speeds;
 import 'plans.dart' show formatBytes, planName;
+import 'podcasts.dart' show Podcasts;
 import 'shared_links_native.dart' if (dart.library.js_interop) 'shared_links_web.dart'
   show androidOpensYouTube, androidYouTubeHasLinks, openAndroidLinkSettings;
 import 'shell.dart';
@@ -43,7 +45,7 @@ import 'video.dart' show showsPictures;
 /// Settings' own pages, each opened from a row of its first page, and at
 /// `/settings/<name>` (links.dart's settingsPages).
 enum SettingsPane {
-  account('Listenjar Cloud', Glyphs.cloud),
+  account('Listenjar account', Glyphs.channel),
   playback('Playback', Glyphs.gauge),
   downloads('Downloads', Glyphs.download),
   shows('Import and export', Glyphs.feed),
@@ -205,7 +207,7 @@ Widget _paneRow(BuildContext context, SettingsPane pane, String? value, VoidCall
   );
 }
 
-/// The Listenjar Cloud account at the top of Settings: who is signed in and
+/// The Listenjar account at the top of Settings: who is signed in and
 /// their plan, or the way to sign in. Either way it opens the account's page.
 final class AccountCard extends StatelessWidget {
   const AccountCard({super.key, required this.onTap});
@@ -219,7 +221,7 @@ final class AccountCard extends StatelessWidget {
     final user = account.user;
     final (String title, String? body, Color tone) = switch (user) {
       null when account.restoring => ('Signing in…', null, brand.fgSoft),
-      null => ('Sign in to Listenjar Cloud', 'Whole YouTube channels, your library on every device, and RSS feeds for any podcast app.', brand.fgSoft),
+      null => ('Sign in to Listenjar', 'Whole YouTube channels, your library on every device, and RSS feeds for any podcast app.', brand.fgSoft),
       final user => (
         user.name.isEmpty ? user.email : user.name,
         switch ((user.storageLimitBytes, user.storageUsedBytes ?? 0)) {
@@ -245,7 +247,7 @@ final class AccountCard extends StatelessWidget {
               width: 48,
               height: 48,
               decoration: const BoxDecoration(color: brand.mist, shape: BoxShape.circle),
-              child: const Center(child: GlyphIcon(Glyphs.cloud, size: 24, color: brand.accent)),
+              child: const Center(child: GlyphIcon(Glyphs.channel, size: 24, color: brand.accent)),
             ),
           const SizedBox(width: 14),
           Expanded(
@@ -289,7 +291,7 @@ final class SettingsPanePage extends StatelessWidget {
           SettingsPane.shows => [
             rowsPanel([
               _action(context, 'Import from another podcast app', 'Choose an OPML file it exported.', () => unawaited(importOpml(context))),
-              _action(context, 'Export for another podcast app', 'Saves every show you follow as an OPML file.', () => unawaited(exportOpml(context))),
+              _action(context, 'Export for another podcast app', 'Saves every podcast you follow, and your RSS feeds, as an OPML file.', () => unawaited(exportOpml(context))),
             ]),
           ],
           SettingsPane.links => _links(context),
@@ -719,10 +721,18 @@ Future<void> importOpml(BuildContext context) async {
   }
 }
 
-Future<void> exportOpml(BuildContext context) async {
-  final podcasts = Services.of(context).podcasts;
-  await _save(context, podcasts.exportOpml(), 'Listenjar.opml', 'text/x-opml', _opml, 'Exported your shows.');
+/// Saves [opmlExport] as a file.
+Future<void> exportOpml(BuildContext context) {
+  final s = Services.of(context);
+  return _save(context, opmlExport(s.podcasts, s.feeds), 'Listenjar.opml', 'text/x-opml', _opml, 'Exported your shows.');
 }
+
+/// Every podcast followed, and every Listenjar RSS feed the listener has, as
+/// one OPML file for another podcast app.
+String opmlExport(Podcasts podcasts, Feeds feeds) => podcasts.exportOpml(hosted: [
+  for (final feed in feeds.cloud)
+    if (feed.rssUrl case final url?) (title: feed.title, url: url, page: feed.source?.url ?? feed.pageUrl),
+]);
 
 const _text = XTypeGroup(label: 'Text', extensions: ['txt'], uniformTypeIdentifiers: ['public.plain-text'], mimeTypes: ['text/plain']);
 

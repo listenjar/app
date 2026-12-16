@@ -85,7 +85,7 @@ const cloudLatest = 10;
 
 /// Why the journal skips a video from before the show's start: not once the
 /// listener takes the show whole.
-const _beforeStart = 'before the show’s start in the Cloud';
+const _beforeStart = 'before the show’s start in its RSS feed';
 
 /// A channel's video from before the show's start in the listener's Cloud:
 /// not theirs, and neither is any older one.
@@ -114,7 +114,7 @@ final class PlanLimit implements Exception {
   final String message;
 
   /// 507: the plan's storage is full. Otherwise 402: the plan has no
-  /// Listenjar Cloud (Free, Local YouTube), which this takes.
+  /// Listenjar RSS (Free, Local YouTube), which this takes.
   final bool storageFull;
 
   static const pricing = 'listenjar.com/pricing';
@@ -122,7 +122,7 @@ final class PlanLimit implements Exception {
   /// 402 and 507 from the API, as the listener reads them.
   static PlanLimit? of(Object e) => switch (e) {
     ApiStatusException(statusCode: 402) => const PlanLimit(
-      'RSS feeds in Listenjar Cloud need a Cloud plan: $pricing',
+      'RSS feeds need an RSS plan: $pricing',
     ),
     ApiStatusException(statusCode: 507) => const PlanLimit(
       'Your plan’s storage is full. Remove episodes or pick a bigger plan: $pricing',

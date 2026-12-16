@@ -1,4 +1,4 @@
-// A show's Listenjar Cloud feed, on the show's own page (show_page.dart):
+// A show's Listenjar RSS feed, on the show's own page (show_page.dart):
 // what its sync is doing, and how far the video uploading now has got. A
 // show in the listener's Cloud is the show it was: its episodes list and
 // play as before, Listenjar's copies first (stored_audio.dart).

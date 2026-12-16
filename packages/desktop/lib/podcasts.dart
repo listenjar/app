@@ -729,8 +729,10 @@ final class Podcasts extends ChangeNotifier {
 
   // OPML.
 
-  /// Every followed feed as OPML, the format every podcast app imports.
-  String exportOpml() {
+  /// Every followed podcast's RSS feed as OPML, the format every podcast app
+  /// imports, and [hosted]: the listener's own Listenjar RSS feeds, of
+  /// YouTube channels, playlists and podcasts of their own.
+  String exportOpml({List<({String title, String url, String? page})> hosted = const []}) {
     final builder = XmlBuilder()..processing('xml', 'version="1.0" encoding="UTF-8"');
     builder.element('opml', attributes: {'version': '2.0'}, nest: () {
       builder.element('head', nest: () {
@@ -738,13 +740,24 @@ final class Podcasts extends ChangeNotifier {
         builder.element('dateCreated', nest: HttpDate.format(DateTime.now()));
       });
       builder.element('body', nest: () {
-        for (final p in library.podcasts.where((p) => p.kind == PodcastKind.rss)) {
+        // Another listener's public podcast is followed by its Listenjar
+        // address, which only Listenjar reads.
+        for (final p in library.podcasts.where((p) => p.kind == PodcastKind.rss && !p.feedUrl.startsWith('listenjar:'))) {
           builder.element('outline', attributes: {
             'type': 'rss',
             'text': p.title,
             'title': p.title,
             'xmlUrl': p.feedUrl,
             if (p.link != null) 'htmlUrl': p.link!,
+          });
+        }
+        for (final feed in hosted) {
+          builder.element('outline', attributes: {
+            'type': 'rss',
+            'text': feed.title,
+            'title': feed.title,
+            'xmlUrl': feed.url,
+            if (feed.page != null) 'htmlUrl': feed.page!,
           });
         }
       });

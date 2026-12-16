@@ -49,14 +49,16 @@ playlists and channels too, and where they are in each episode; what plays and U
 device's own.
 
 - Local YouTube: that's all. Podcasts of the listener's own stay on the device they were made on.
-- Cloud (Cloud 10 GB or Cloud 100 GB): podcasts of the listener's own come to every device too,
-  and the listener can put a show in their Cloud, asked when they follow it or make it, or later
-  from its page. A show in the Cloud goes in whole: the devices upload each video's audio to
-  Listenjar, and it gets an RSS feed for any podcast app. It stays the same show in the app.
-  Taking it out leaves it followed, streaming from YouTube; unfollowing takes it out too. The
+  A followed YouTube show's page still has RSS, which says what an RSS plan adds and costs.
+- Listenjar RSS (RSS 10 GB or RSS 100 GB): podcasts of the listener's own come to every device
+  too, and the listener can get a show an RSS feed, asked when they follow it or make it, or later
+  from its page (in code, the show goes in their Cloud). The devices upload each of its videos'
+  audio to Listenjar, the whole show, for an RSS feed in any podcast app. It stays the same show
+  in the app. Removing its RSS feed leaves it followed, streaming from YouTube; unfollowing
+  removes it too. The
   plan's storage pays for the audio, counted per listener as if nobody else had any of it.
 
-One feed per YouTube playlist or channel serves every listener who has it in their Cloud, with
+One RSS feed per YouTube playlist or channel serves every listener who has one for it, with
 the same link whenever it comes back. Every signed-in listener plays Listenjar's stored copy of a
 video before YouTube's, so the more paying listeners there are, the more plays come from
 Listenjar's own storage.
@@ -66,12 +68,12 @@ source (YouTube's short and mobile links become its watch link), so another sour
 fits the same way.
 
 Success: a listener who came for a podcast player stays for one that is quiet, fast and
-complete; a Cloud listener sets their feeds up once and forgets them.
+complete; a Listenjar RSS listener sets their RSS feeds up once and forgets them.
 
 ## Positioning
 
 The podcast app for YouTube lovers, not another general podcast app: any video plays free, and
-whole YouTube channels (Local YouTube) and feeds for any podcast app (Cloud) are what people pay
+whole YouTube channels (Local YouTube) and RSS feeds for any podcast app (Listenjar RSS) are what people pay
 for. Downloads from
 YouTube happen on the listener's own device, not on a server. The app is
 open source; it counts use, never what anyone listens to, and asks

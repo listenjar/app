@@ -1,12 +1,13 @@
 // Listenjar: a podcast player first, free and without an account (the
 // library, refresh, downloads and playback: library.dart, podcasts.dart,
-// downloads.dart, player.dart), and Listenjar Cloud beside it for listeners
+// downloads.dart, player.dart), and Listenjar RSS beside it for listeners
 // who sign in (cloud.dart: their YouTube feeds, synced from this device by
 // feeds.dart and sync.dart). Their own feeds play here like any podcast.
 // The window is shell.dart. Everything below lives for the process: the
 // window, the tray (tray.dart) and the schedule (schedule.dart) share it.
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' show ViewFocusDirection, ViewFocusEvent, ViewFocusState;
 
 import 'package:cancellation_token/cancellation_token.dart';
 import 'package:flutter/foundation.dart';
@@ -220,6 +221,7 @@ Map<String, Object?> appState(AppServices? s, IncomingLinks? links) {
       'speed': player.speed,
       'volume': player.volume,
       'muted': player.muted,
+      'mutedForTests': player.mutedForTests,
       'sleep': player.sleep?.toString(),
       'problem': player.problem,
       'error': player.error?.toString(),
@@ -438,9 +440,9 @@ void control(AppServices? s, Map<String, String> parameters) {
       final count = int.tryParse(parameters['count'] ?? '') ?? 3;
       s.library.playLast([for (final e in s.library.episodes(show).take(count)) e.id]);
     case 'key':
-      // A `key` (up, down, left, right, space, enter, escape or tab) pressed
-      // and let go, to whatever has focus, with Option held when `alt` is
-      // true.
+      // A `key` (up, down, left, right, space, enter, f, escape or tab)
+      // pressed and let go, to whatever has focus, with Option held when
+      // `alt` is true.
       final (physical, logical) = switch (parameters['key']) {
         'up' => (PhysicalKeyboardKey.arrowUp, LogicalKeyboardKey.arrowUp),
         'down' => (PhysicalKeyboardKey.arrowDown, LogicalKeyboardKey.arrowDown),
@@ -451,7 +453,7 @@ void control(AppServices? s, Map<String, String> parameters) {
         'f' => (PhysicalKeyboardKey.keyF, LogicalKeyboardKey.keyF),
         'escape' => (PhysicalKeyboardKey.escape, LogicalKeyboardKey.escape),
         'tab' => (PhysicalKeyboardKey.tab, LogicalKeyboardKey.tab),
-        final key => throw ArgumentError('key $key? up, down, left, right, space, enter, escape or tab'),
+        final key => throw ArgumentError('key $key? up, down, left, right, space, enter, f, escape or tab'),
       };
       _press([
         if (parameters['alt'] == 'true') (PhysicalKeyboardKey.altLeft, LogicalKeyboardKey.altLeft),
@@ -482,10 +484,16 @@ void control(AppServices? s, Map<String, String> parameters) {
         {'off': _} => null,
         _ => throw ArgumentError('sleep how? minutes, end or off'),
       });
+    case 'checkout':
+      // What the app does as a plan arrives from Stripe Checkout, for the
+      // account's plan now: an RSS plan's welcome sheet, or Local YouTube's
+      // message.
+      s.sync.onCheckoutPlan?.call(s.account.user ?? (throw StateError('signed out')));
     case final action:
       throw ArgumentError(
-        'unknown action $action; play, pause, stop, seek, sync, refresh, add, follow, unfollow, move, open, download, '
-        'drag, scroll, tap, queue, key, window, signIn or sleep',
+        'unknown action $action; play, mute, transcript, pause, stop, seek, sync, refresh, add, create, video, restart, '
+        'rss, follow, unfollow, visibility, open, watch, download, drag, scroll, tap, queue, key, window, signIn, '
+        'sleep or checkout',
       );
   }
 }
@@ -499,10 +507,32 @@ bool windowOpen() {
 /// [keys] down and then up, last first, through the focus tree as a
 /// keyboard's would go.
 void _press(List<(PhysicalKeyboardKey, LogicalKeyboardKey)> keys) {
+  // A window in the background has nothing focused: Flutter parks focus at
+  // its root as the window loses it, and a key sent then reaches nothing.
+  // Told what the window coming to the front would tell it, Flutter puts
+  // focus back where it was, and leaves the window where it is.
+  final focus = FocusManager.instance;
+  final dispatcher = WidgetsBinding.instance.platformDispatcher;
+  final view = dispatcher.implicitView;
+  if (focus.primaryFocus == focus.rootScope && view != null) {
+    dispatcher.onViewFocusChange?.call(
+      ViewFocusEvent(viewId: view.viewId, state: ViewFocusState.focused, direction: ViewFocusDirection.undefined),
+    );
+    focus.applyFocusChangesIfNeeded();
+  }
   // The key message handler is what still routes a key through the focus tree.
   // ignore: deprecated_member_use
   final handler = ServicesBinding.instance.keyEventManager.keyMessageHandler ?? (throw StateError('no key handler'));
   final keyboard = HardwareKeyboard.instance;
+  // A key held as the window went to the back (Command, of Command-Tab) stays
+  // held for Flutter until the next real key tells it otherwise, and a key
+  // sent here would go with it: Escape as Command-Escape, which nothing takes.
+  for (final physical in keyboard.physicalKeysPressed.toList()) {
+    if (keys.any((k) => k.$1 == physical)) continue;
+    final logical = keyboard.lookUpLayout(physical);
+    if (logical == null) continue;
+    keyboard.handleKeyEvent(KeyUpEvent(physicalKey: physical, logicalKey: logical, timeStamp: Duration.zero, synthesized: true));
+  }
   for (final event in <KeyEvent>[
     for (final (physical, logical) in keys) KeyDownEvent(physicalKey: physical, logicalKey: logical, timeStamp: Duration.zero),
     for (final (physical, logical) in keys.reversed) KeyUpEvent(physicalKey: physical, logicalKey: logical, timeStamp: Duration.zero),

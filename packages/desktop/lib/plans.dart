@@ -7,10 +7,10 @@
 //
 // Free is the whole podcast player, single YouTube videos included, on this
 // device. Every plan adds YouTube: following playlists and channels, and
-// podcasts of the listener's own, with the library on every device. Cloud
-// 10 GB and Cloud 100 GB add Listenjar Cloud: the shows the listener puts
-// there keep their audio, with a feed for any podcast app, and their own
-// podcasts come to every device too.
+// podcasts of the listener's own, with the library on every device. RSS
+// 10 GB and RSS 100 GB add Listenjar RSS: a show the listener gets an RSS
+// feed for keeps its audio (in code, it is in their Cloud), for any podcast
+// app, and their own podcasts come to every device too.
 import 'dart:async';
 
 import 'package:cancellation_token/cancellation_token.dart';
@@ -41,7 +41,7 @@ const _planPerks = [
 /// any plan, Local YouTube included.
 bool isPaid(User? user) => user?.plan == Plan.paid;
 
-/// Whether the listener's plan has Listenjar Cloud: Cloud 10 GB or 100 GB.
+/// Whether the listener's plan has Listenjar RSS: RSS 10 GB or 100 GB.
 /// Local YouTube pays without it.
 bool hasCloud(User? user) => user?.plan == Plan.paid && user?.storageLimitBytes != null;
 
@@ -51,14 +51,14 @@ pricing.Plan? catalogPlan(User user) => switch (user.plan) {
   Plan.paid => pricing.plans.where((p) => p.storageBytes == (user.storageLimitBytes ?? 0)).firstOrNull,
 };
 
-/// A bigger Cloud plan than the listener's, if there is one.
+/// A bigger RSS plan than the listener's, if there is one.
 pricing.Plan? biggerPlan(User user) => pricing.plans.where((p) => p.cloud && p.storageBytes > (user.storageLimitBytes ?? 0)).firstOrNull;
 
-/// The plan's name: "Cloud 10 GB", "Local YouTube" (an older catalog's
+/// The plan's name: "RSS 10 GB", "Local YouTube" (an older catalog's
 /// "Listenjar " prefix dropped).
 String _size(pricing.Plan plan) => plan.name.replaceFirst(RegExp(r'^Listenjar\s+'), '');
 
-/// "Cloud 10 GB plan", or "Free plan".
+/// "RSS 10 GB plan", or "Free plan".
 String planName(User user) => switch (user.plan) {
   Plan.free => 'Free plan',
   Plan.paid => switch (catalogPlan(user)) {
@@ -84,6 +84,21 @@ String _money(int cents, String currency) {
 
 /// "about 170 hours", from the plan's description.
 String? _hours(pricing.Plan plan) => RegExp(r'\((about [^)]+)\)').firstMatch(plan.description)?.group(1);
+
+/// The smallest plan with Listenjar RSS: what Local YouTube is offered.
+pricing.Plan get smallestRssPlan => pricing.plans.firstWhere((p) => p.cloud);
+
+/// "RSS 10 GB".
+String planTitle(pricing.Plan plan) => _size(plan);
+
+/// "$5.99 a month or $59 a year · about 170 hours of audio".
+String planOffer(pricing.Plan plan) => [
+  [
+    for (final price in plan.prices)
+      '${_money(price.amount, price.currency)} a ${price.interval == pricing.PlanInterval.monthly ? 'month' : 'year'}',
+  ].join(' or '),
+  if (_hours(plan) case final hours?) '$hours of audio',
+].join(' · ');
 
 /// Stripe Checkout for [price], made by the API for the signed-in listener.
 Future<Uri> _checkoutUrl(Account account, pricing.PlanPrice price) async {
@@ -271,7 +286,7 @@ Widget _closeOnInk(BuildContext context) => IconButton(
 
 /// The sheet of plans: pick one and how often to pay, then pay on Stripe
 /// Checkout in the browser, signing in here first if need be. [title] says
-/// why it opened; [cloud] when it's for something only Listenjar Cloud does,
+/// why it opened; [cloud] when it's for something only Listenjar RSS does,
 /// which leaves Local YouTube out. Someone who pays already (on Local YouTube) changes plans
 /// in the billing portal instead.
 Future<void> showPlans(BuildContext context, {String title = 'Whole channels, with a plan', bool cloud = false}) => showDialog<void>(
@@ -279,7 +294,7 @@ Future<void> showPlans(BuildContext context, {String title = 'Whole channels, wi
   builder: (_) => _PlansSheet(title: title, cloud: cloud, account: Services.of(context).account),
 );
 
-/// What Listenjar Cloud adds to every plan's perks, as the pricing page puts it.
+/// What Listenjar RSS adds to every plan's perks, as the pricing page puts it.
 const _cloudPerks = [
   'Audio-only RSS feeds for podcast apps',
   'Podcasts of your own on every device',
@@ -835,8 +850,8 @@ final class _NewPodcastSheetState extends State<_NewPodcastSheet> {
       child: TextButton.icon(
         style: brand.button(brand.Tone.accent, brand.ButtonSize.sm),
         onPressed: ready ? () => _done(inCloud: true) : null,
-        icon: const GlyphIcon(Glyphs.cloud, size: 17),
-        label: const Text('Create in Cloud'),
+        icon: const GlyphIcon(Glyphs.feed, size: 17),
+        label: const Text('Create with RSS feed'),
       ),
     );
     return _sheet(
@@ -854,7 +869,7 @@ final class _NewPodcastSheetState extends State<_NewPodcastSheet> {
               Text(
                 widget.cloud
                   ? 'Any videos you pick, as one podcast. Its page searches YouTube for them. '
-                    'In your Cloud, their audio is kept, with an audio-only RSS feed for any podcast app.'
+                    'With an RSS feed, their audio is kept, for any podcast app.'
                   : 'Any videos you pick, as one podcast. Its page searches YouTube for them.',
                 style: text.bodySmall!.copyWith(color: brand.fgSoft),
               ),
@@ -995,7 +1010,7 @@ final class _MakeRoomSheetState extends State<_MakeRoomSheet> {
             const SizedBox(height: 10),
           ],
           Text(
-            'A show you remove from your Cloud stays followed and plays from YouTube; a shared video’s link opens the web app. '
+            'A show whose RSS feed you remove stays followed and plays from YouTube; a shared video’s link opens the web app. '
             'A video’s audio counts once, however many of your shows have it.',
             style: text.bodySmall!.copyWith(color: brand.fgSoft, fontSize: 13),
           ),
@@ -1021,7 +1036,7 @@ final class _MakeRoomSheetState extends State<_MakeRoomSheet> {
                     if (feeds.isEmpty)
                       Padding(
                         padding: const EdgeInsets.all(16),
-                        child: Text('Nothing in your Cloud.', style: text.bodySmall!.copyWith(color: brand.fgSoft)),
+                        child: Text('Nothing uses your storage.', style: text.bodySmall!.copyWith(color: brand.fgSoft)),
                       ),
                   ],
                 ),

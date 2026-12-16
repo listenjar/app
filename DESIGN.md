@@ -212,7 +212,7 @@ The core's corners, plus the shapes glass takes. Every glass control is a full c
 ### Floating controls (glass)
 Small, round and out of the picture's way.
 - **Back:** a 44px clear-glass circle at the top-left, a chevron in snow. On pages that open from a root it isn't there; the edge-swipe back gesture (iOS) and predictive back (Android) keep working alongside it.
-- **Action cluster:** one 44px clear-glass pill at the top-right holding up to two icons (share, more). Share opens the paper Share dialog (local artwork/title header, Share…, Copy link, Cloud RSS feed or Put in Cloud for RSS feed when applicable, source copy/open actions, and Public/Private for a podcast of your own). More holds only listening and library management actions, and hides when a page has none. Full Cloud controls and sync status live on the sleeve's Cloud circle.
+- **Action cluster:** one 44px clear-glass pill at the top-right holding up to two icons (share, more). Share opens the paper Share dialog (local artwork/title header, Share…, Copy link, Copy RSS feed link or Get RSS feed when applicable, source copy/open actions, and Public/Private for a podcast of your own). More holds only listening and library management actions, and hides when a page has none. The RSS feed's controls live in the sheet the sleeve's RSS pill opens, and its sync status under the sleeve's buttons.
 - **Over light artwork:** if the artwork's top 20% has an average luminance over 0.6, these controls use dark glass instead of clear, so the icons keep 3:1.
 - **Press:** the core's press, plus the glass brightening one step (ink-tile over it) for 150ms.
 
@@ -237,14 +237,28 @@ A podcast of the listener's own has YouTube's search at its very top: a 44px gla
 
 ### Play pill
 The one primary action on a sleeve: periwinkle, 48px tall, a full pill, the core's accent shadow. Its label tells you what pressing it does:
-- **Unplayed:** a play icon and the length ("1h", "42m").
-- **Started:** a play icon and the time left ("23m left"), with the played part washed in accent-hover from the left.
+- **Unplayed:** a play icon and the length ("1h", "42m"). On a show's sleeve, "Play": it plays one of many episodes, and a length there would read as the whole show's.
+- **Started:** a play icon and the time left ("23m left"), with the played part washed in accent-hover from the left. On a show's sleeve, "Resume", and "Pause" while it plays.
 - **Playing:** a pause icon, and the same label. The icon morphs between play and pause (`AnimatedIcons.play_pause`, 150ms).
 - **Played:** a check and "Played"; pressing plays it again.
 - The pill's width follows its label (200ms, ease-out-expo).
 
 ### Sleeve circles
 Secondary actions on a sleeve: 48px circles of ink-tile with a light-periwinkle icon, hovering one step brighter. Every one has a tooltip and a screen-reader label.
+
+### RSS pill
+Beside a show's follow tick, on an RSS plan for a YouTube playlist, channel or podcast of your own, and on Local YouTube for a YouTube playlist or channel: a 48px pill of ink-tile, the RSS glyph in light periwinkle and "RSS" in snow, about 84px wide, so Play, the tick, RSS and refresh share one row on a phone. Once the show has an RSS feed it's tinted (accent at 26%, a light-periwinkle hairline). While its first episode uploads, a ring of that upload's progress takes the glyph's place and its percentage the word's. Its tooltip says "Get RSS feed" or "RSS feed". It opens the RSS feed sheet. Where the action row is under 320px wide (beside the artwork on a smaller Mac window), it's a 48px circle of the glyph alone, tinted and ringed the same, so refresh stays on the row; its tooltip names it.
+
+### RSS feed sheet
+White, from the bottom on a phone, a 460px dialog on a wide window; the show's artwork, a title and a line under it head it. What it holds follows the show:
+- **No RSS feed yet, on an RSS plan:** "Get an RSS feed for …", what uploads (a channel's 10 newest episodes, a playlist's videos) and that any podcast app can then follow it, the storage used on a meter, then the accent Get RSS feed, 50px tall. The sheet stays open and turns into the next state.
+- **First episode uploading:** in a paper box where the link will be, that episode's progress ring, its title and its percentage, then "Its link shows up here once the first episode is up."
+- **RSS feed ready:** its sync line with a dot, the link on paper, the accent Copy RSS feed link (it reads "Copied" for two seconds), then the three Apple Podcasts steps, numbered, which stay on screen while the listener goes to paste.
+- Below a line: Sync now, Add older episodes (when it starts at the latest ones), and Remove RSS feed in the danger colour, 48px rows.
+- **Local YouTube:** "Listen to … in any podcast app", what RSS 10 GB adds, its prices and hours on mist, and See RSS plans, which opens the plans with only the RSS ones.
+
+### RSS welcome
+Right after paying for an RSS plan, once: a sheet that says which plan it is and what it gives, then every YouTube channel and playlist already followed, each with Get RSS feed (a check once it has one), or with none followed, how to get one. Find a YouTube channel goes to Search on YouTube; Done closes it. Local YouTube gets its one-line message instead.
 
 ### Sleeve link
 Where the kicker would be, when it leads somewhere: a video's channel, a playlist's owner. Light periwinkle with a chevron, on a tile of its own when hovered or focused.
@@ -321,8 +335,8 @@ Wide windows only. A glass panel 216px wide until the listener makes it wider or
 ### Paper pages
 Home, Library, Search, Up Next, Downloads and Settings keep the core's paper surfaces, panels and rows, with two changes: artwork leads wherever a show appears (shelves of 160px squares; 56px in rows), and a page's large title at the top folds into the light-glass title bar on scroll, the same way a sleeve does.
 - **Title actions on a phone:** at most two icons beside the large title, held together in one 44px white pill with the paper hairline; the rest go in its More menu. Library's pill is New podcast and More, and More holds the ways to Downloads (counting downloads under way, as the sidebar does) and Settings, then Library's View and Sort by. Importing and exporting shows (OPML) and writing to support live in Settings. Wide windows reach those through the sidebar, so Library keeps its labelled New podcast button there, with a More of its own holding View and Sort by.
-- **Settings is a short list, not one long page.** At the top, the Listenjar Cloud account is a card in a panel of its own: the listener's 48px picture, name and plan with how much of its storage is used (that line in the danger colour once full); signed out, a mist circle with the cloud, "Sign in to Listenjar Cloud" and what that's for. Under it, two panels of rows, each a 20px icon, the part's name, what it's set to now in the soft colour at the row's end where one thing says it, and a chevron: Playback (the speed), Downloads (the space downloads take), Import and export; then Updates (the version, where the app updates itself) and Privacy ("Sharing usage" while it is). A value with no room beside its name goes under it, so a large text size wraps rows instead of cutting them. Last, support's panel acts at once rather than opening a page: Email support (the mail app, with Copy address) and Save a diagnostic log.
-- **Each part is a page of its own,** pushed over the list on every window size; a wide window never puts the list beside it. Its back button says Settings, it slides in as the platform's pages do, iOS's edge swipe and Android's back take it away, and in a browser it has its own address (`/settings/playback`). The card opens Listenjar Cloud: the sign-in form while nobody is signed in, otherwise the account, its plan and its sign-in methods. Every Sign in elsewhere in the app, and coming back from Google, opens that page straight over the list; Settings… in the Mac's menu opens Settings as it was left. Storage opens from the Downloads page in Settings and from the Downloads section, its back saying Downloads either way.
+- **Settings is a short list, not one long page.** At the top, the Listenjar account is a card in a panel of its own: the listener's 48px picture, name and plan with how much of its storage is used (that line in the danger colour once full); signed out, a mist circle with a person, "Sign in to Listenjar" and what that's for. Under it, two panels of rows, each a 20px icon, the part's name, what it's set to now in the soft colour at the row's end where one thing says it, and a chevron: Playback (the speed), Downloads (the space downloads take), Import and export; then Updates (the version, where the app updates itself) and Privacy ("Sharing usage" while it is). A value with no room beside its name goes under it, so a large text size wraps rows instead of cutting them. Last, support's panel acts at once rather than opening a page: Email support (the mail app, with Copy address) and Save a diagnostic log.
+- **Each part is a page of its own,** pushed over the list on every window size; a wide window never puts the list beside it. Its back button says Settings, it slides in as the platform's pages do, iOS's edge swipe and Android's back take it away, and in a browser it has its own address (`/settings/playback`). The card opens the Listenjar account: the sign-in form while nobody is signed in, otherwise the account, its plan and its sign-in methods. Every Sign in elsewhere in the app, and coming back from Google, opens that page straight over the list; Settings… in the Mac's menu opens Settings as it was left. Storage opens from the Downloads page in Settings and from the Downloads section, its back saying Downloads either way.
 
 ### Library
 The shelf the listener reaches into for a show they already have in mind; what's new from them is Listen Now's job. It has to stay quick to scan at fifty shows, not only at five.
@@ -330,8 +344,8 @@ The shelf the listener reaches into for a show they already have in mind; what's
 - **What each show says**, in both views, as Apple's Podcasts does under a cover: the name (up to two lines); what it is and who makes it; what's wrong or under way, if anything; then when its newest episode came out and how many the listener hasn't heard.
   - **What it is** leads the second line, so a podcast never passes for a playlist: YouTube's things start with the app's YouTube mark and a word, "Playlist · Tim Pool Show", "Channel" (a channel is its own maker) or "Video · its channel"; the listener's own podcasts with the podcast glyph and "Your podcast"; every other podcast with the podcast glyph and its author alone, or "Podcast" with none. Glyph and mark are soft, never YouTube's red; a screen reader hears "YouTube playlist", "YouTube channel" and so on.
   - **When and how many:** "Yesterday · 3 new", or "Updated Nov 30" with none (a day of an earlier year as "Oct 2024"). The count is periwinkle at 600, tabular.
-  - **What's wrong or under way** ("Couldn’t refresh" in the danger colour, "New videos paused", what a Cloud sync is doing) gets a line of its own above when, since a phone's cover has no room for it beside the count; the line goes when it's over.
-  - Nothing sits on the cover but a Cloud sync's progress along its foot.
+  - **What's wrong or under way** ("Couldn’t refresh" in the danger colour, "New videos paused", what an RSS feed's sync is doing) gets a line of its own above when, since a phone's cover has no room for it beside the count; the line goes when it's over.
+  - Nothing sits on the cover but an RSS feed's sync progress along its foot.
 - **Covers:** a wall of tiles, the lines under each cover. Three across on a phone, at least, with 12px gaps; on a wide window, about a shelf's 160px and three across at least, with 20px gaps.
 - **List:** one panel of rows, the cover (56px on a phone, 64px wide) beside the same lines.
 - **Sort by:** Newest episode (the default), Name (a leading "The" doesn't count) or Recently followed, in More beside View. The sidebar's Following list keeps the same order.

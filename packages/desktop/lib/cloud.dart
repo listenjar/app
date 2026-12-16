@@ -1,24 +1,22 @@
-// Listenjar Cloud inside the one player: the signed-in listener's
-// Listenjar feeds (account.dart) and how each syncs from this device
-// (feeds.dart, sync.dart) through the Listenjar API (public.yaml) and its
-// oasmith client in lib/backend (`moon run app:codegen`). There is no
-// Cloud section and no Cloud page: a show is in the Cloud or not, and is
-// the same show either way, in the Library (library_page.dart) and on its
-// show page (show_page.dart), whose Cloud circle puts it in or takes it
-// out, and which says how its uploads go (hosted_feed.dart). Library makes
+// Listenjar RSS inside the one player: the signed-in listener's Listenjar
+// feeds (account.dart) and how each syncs from this device (feeds.dart,
+// sync.dart) through the Listenjar API (public.yaml) and its oasmith client
+// in lib/backend (`moon run app:codegen`). In code a show with an RSS feed is
+// "in the Cloud", the listener's hosted storage. There is no RSS section and
+// no RSS page: a show has an RSS feed or not, and is the same show either
+// way, in the Library (library_page.dart) and on its show page
+// (show_page.dart), whose RSS pill opens its RSS feed sheet (rss_sheet.dart),
+// and which says how its uploads go (hosted_feed.dart). Library makes
 // podcasts of the listener's own; Search (search_page.dart) adds YouTube
 // links and videos to them; Settings holds the account (AccountPanel).
 import 'dart:async';
 
 import 'package:cancellation_token/cancellation_token.dart';
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'account.dart';
 import 'backend/api.dart';
-import 'features.dart';
 import 'marks.dart';
-import 'menu.dart';
 import 'net.dart';
 import 'net_image.dart';
 import 'plans.dart';
@@ -66,21 +64,21 @@ Future<bool> confirm(BuildContext context, {required String title, required Stri
   return sure ?? false;
 }
 
-/// What leaving the Cloud does to [feed]: its show stays, its audio goes.
+/// What removing [feed]'s RSS feed does: its show stays, its audio goes.
 String cloudLeaving(Feed feed) => feed.source == null
   ? 'It stays yours on all your devices and plays from YouTube. Its audio stops counting toward your storage, '
     'and its RSS feed link stops getting episodes.'
   : 'You keep following it on all your devices, and it plays from YouTube. Its audio stops counting toward your storage.';
 
-/// Asks, then takes [feed] out of the listener's Cloud.
+/// Asks, then removes [feed]'s RSS feed: takes it out of the listener's Cloud.
 Future<void> takeOutOfCloud(BuildContext context, Feed feed) async {
   final feeds = Services.of(context).feeds;
-  if (!await confirm(context, title: 'Remove “${feed.title}” from your Cloud?', body: cloudLeaving(feed), act: 'Remove from Cloud')) return;
+  if (!await confirm(context, title: 'Remove the RSS feed of “${feed.title}”?', body: cloudLeaving(feed), act: 'Remove RSS feed')) return;
   try {
     await feeds.takeOut(feed);
-    if (context.mounted) tell(context, '“${feed.title}” is out of your Cloud.');
+    if (context.mounted) tell(context, '“${feed.title}” has no RSS feed now.');
   } catch (e) {
-    if (context.mounted) tell(context, failure('Couldn’t remove it from your Cloud', e, other: 'Try again.'));
+    if (context.mounted) tell(context, failure('Couldn’t remove its RSS feed', e, other: 'Try again.'));
   }
 }
 
@@ -95,7 +93,7 @@ Future<void> addOlderEpisodes(BuildContext context, Feed feed) async {
   final sure = await confirm(
     context,
     title: 'Add older episodes of “${feed.title}”?',
-    body: 'Your Cloud has this show from its latest episodes on. Adding the older ones uploads the whole channel '
+    body: 'Its RSS feed has this show from its latest episodes on. Adding the older ones uploads the whole channel '
       'from your devices, which can take hours and a lot of your storage. '
       'When your storage fills up, the oldest episodes leave to make room for new ones.',
     act: 'Add older episodes',
@@ -112,29 +110,6 @@ Future<void> addOlderEpisodes(BuildContext context, Feed feed) async {
 /// The podcast apps this device can open feeds in, asked once.
 final podcastApps = installedPodcastApps();
 
-/// RSS feed actions inside a show's Cloud menu: copying its RSS feed link (and
-/// opening in installed podcast apps when [listenInOtherApps] is on). Until the
-/// feed's first episode is uploaded it has no RSS feed yet.
-List<Widget> listenIn(BuildContext context, Feed feed, List<PodcastApp> apps) {
-  Widget icon(String asset) => ClipRRect(
-    borderRadius: BorderRadius.circular(5),
-    child: Image.asset(asset, width: 18, height: 18, filterQuality: FilterQuality.medium),
-  );
-  final rss = feed.rssUrl;
-  return [
-    if (rss == null)
-      const MenuEntry('RSS feed link ready after first upload', icon: Glyphs.feed)
-    else ...[
-      if (listenInOtherApps) for (final app in apps)
-        MenuEntry(app.web ? '${app.title} (web)' : app.title, leading: icon(app.icon), onPressed: () => openInPodcastApp(app, rss)),
-      MenuEntry('Copy RSS feed link', icon: Glyphs.feed, onPressed: () async {
-        await Clipboard.setData(ClipboardData(text: rss));
-        if (context.mounted) tell(context, 'RSS feed link copied. Add it to your podcast app as a podcast by URL.');
-      }),
-    ],
-  ];
-}
-
 DateTime? _time(String? date) => date == null ? null : DateTime.tryParse(date);
 
 /// What syncing is doing with a feed, in a line, and whether it failed.
@@ -144,7 +119,7 @@ DateTime? _time(String? date) => date == null ? null : DateTime.tryParse(date);
     case FeedSync(phase: FeedPhase.failed, error: PlanLimit(storageFull: true), :final waiting):
       return (waiting > 0 ? 'Storage full · $waiting waiting to upload' : 'Storage full', true);
     case FeedSync(phase: FeedPhase.failed, error: PlanLimit()):
-      return ('Paused: takes a Cloud plan', true);
+      return ('Paused: takes an RSS plan', true);
     case FeedSync(phase: FeedPhase.failed, :final error) when unreachable(error):
       return ('Offline · syncs when you’re back online', false);
     case FeedSync(phase: FeedPhase.failed, :final error) when notAPerson(error):
@@ -186,7 +161,7 @@ DateTime? _time(String? date) => date == null ? null : DateTime.tryParse(date);
 /// nothing to say, so the tile says who makes the show.
 (String, bool)? feedTileStatus(Feed feed, FeedSync? sync, {required bool playable}) => switch (sync) {
   FeedSync(phase: FeedPhase.failed, error: PlanLimit(storageFull: true)) => ('Storage full', true),
-  FeedSync(phase: FeedPhase.failed, error: PlanLimit()) => ('Paused: takes a Cloud plan', true),
+  FeedSync(phase: FeedPhase.failed, error: PlanLimit()) => ('Paused: takes an RSS plan', true),
   FeedSync(phase: FeedPhase.failed, :final error) when unreachable(error) => ('Offline', false),
   FeedSync(phase: FeedPhase.failed) => ('Couldn’t sync', true),
   FeedSync(phase: FeedPhase.scanning) => ('Checking YouTube…', false),
@@ -217,7 +192,7 @@ final class StorageFullNotice extends StatelessWidget {
       },
       body: [
         if (waiting > 0) waiting == 1 ? '1 episode is waiting to upload.' : '$waiting episodes are waiting to upload.',
-        'Remove shows from your Cloud${bigger == null ? '' : ', or move to a bigger plan'}, and they upload by themselves.',
+        'Remove some RSS feeds${bigger == null ? '' : ', or move to a bigger plan'}, and they upload by themselves.',
       ].join(' '),
       actions: [
         if (bigger != null)
@@ -236,7 +211,7 @@ final class StorageFullNotice extends StatelessWidget {
   }
 }
 
-/// Settings' Listenjar Cloud: how to sign in, while nobody is; then who is,
+/// Settings' Listenjar account: how to sign in, while nobody is; then who is,
 /// their plan and storage, and what to do with them (making room, the
 /// plan, syncing now). Signing out and deleting the account close the page,
 /// under the ways to sign in ([AccountExits]).
@@ -322,8 +297,8 @@ final class _AccountPanelState extends State<AccountPanel> {
             const SizedBox(height: 12),
             Text(
               switch ((full, biggerPlan(user))) {
-                (true, _?) => 'Your Cloud is full. Make room, or move to a bigger plan.',
-                (true, null) => 'Your Cloud is full. Make room, and what waits goes up by itself.',
+                (true, _?) => 'Your storage is full. Make room, or move to a bigger plan.',
+                (true, null) => 'Your storage is full. Make room, and what waits goes up by itself.',
                 (false, _) => 'Only YouTube audio counts. Classic podcasts play from their publishers and don’t use your storage.',
               },
               style: soft.copyWith(color: full ? brand.danger : brand.fgSoft),
@@ -350,12 +325,12 @@ final class _AccountPanelState extends State<AccountPanel> {
       ),
       const SizedBox(height: 16),
       rowsPanel([
-        // Open at any time, not only once it's full: what's in the Cloud,
-        // shared videos too, by what each holds (plans.dart).
+        // Open at any time, not only once it's full: the RSS feeds, shared
+        // videos too, by what each holds (plans.dart).
         if (limit != null)
           _row(
             title: 'Make room',
-            body: 'What’s in your Cloud, biggest first',
+            body: 'What uses your storage, biggest first',
             trailing: const GlyphIcon(Glyphs.chevronRight, color: brand.fgSoft),
             onPressed: () => unawaited(showMakeRoom(context, account: s.account, feeds: s.feeds)),
           ),
@@ -395,7 +370,7 @@ final class _AccountPanelState extends State<AccountPanel> {
           ),
           TextButton(
             style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm),
-            onPressed: () => _plans('Listenjar Cloud plans'),
+            onPressed: () => _plans('Listenjar plans'),
             child: const Text('See plans'),
           ),
         ]),
@@ -405,7 +380,7 @@ final class _AccountPanelState extends State<AccountPanel> {
 }
 
 /// The end of the account's page: signing out, and deleting the account
-/// with everything in its Cloud ([deleteAccount]).
+/// with all its RSS feeds ([deleteAccount]).
 final class AccountExits extends StatelessWidget {
   const AccountExits({super.key});
 
@@ -418,7 +393,7 @@ final class AccountExits extends StatelessWidget {
         _row(title: 'Sign out', onPressed: s.account.signOut),
         _row(
           title: 'Delete account…',
-          body: 'Deletes everything in your Listenjar Cloud.',
+          body: 'Deletes everything Listenjar keeps for you.',
           color: brand.danger,
           onPressed: () => unawaited(deleteAccount(context)),
         ),
@@ -610,7 +585,7 @@ final class _DeleteAccountDialogState extends State<_DeleteAccountDialog> {
                 style: body,
               ),
               const SizedBox(height: 4),
-              point('your podcasts in Listenjar Cloud, their RSS feeds and audio, so podcast apps stop getting new episodes'),
+              point('your RSS feeds and podcasts of your own, with their audio, so podcast apps stop getting new episodes'),
               point('your artwork, passkeys, password and connected Google'),
               point('your sign-in on every device, the website’s too'),
               if (widget.user.plan == Plan.paid) ...[

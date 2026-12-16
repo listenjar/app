@@ -2,7 +2,7 @@
 // every episode their feeds list, where they stopped in each, what is
 // downloaded, the Up Next queue and the player's settings. One SQLite file
 // (library.sqlite) in the app's support directory; no account needed, and
-// only a Cloud plan's sync (backend_sync.dart) sends any of it anywhere.
+// only a paid plan's sync (backend_sync.dart) sends any of it anywhere.
 // Queries are synchronous (package:sqlite3 over FFI) and small, so widgets
 // read straight from it on build; every change notifies once. What it does
 // a row at a time is in library_rows.dart. No widgets here.
@@ -542,7 +542,7 @@ final class Library extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// The library's database, for keeping it in step with Listenjar Cloud
+  /// The library's database, for keeping it in step with the Listenjar account
   /// (backend_sync.dart), which calls [reload] after changing it.
   Database get database => _db;
   void reload() => _changed();
@@ -1090,8 +1090,8 @@ final class Library extends ChangeNotifier {
   }
 
   /// Adds the YouTube video [videoId] to [podcast], a podcast of the
-  /// listener's own, dated [addedAt] (now by default), as Listenjar Cloud
-  /// dates what is added to one there. Null when it's already there,
+  /// listener's own, dated [addedAt] (now by default), as the Listenjar
+  /// account dates what is added to one there. Null when it's already there,
   /// streaming or uploaded to its Listenjar feed: one episode per source.
   /// Played from search and not in the library until now, it is that same
   /// episode: where the listener is in it, its download and its place in Up

@@ -1,16 +1,18 @@
 // What Share opens, for a show (podcast, YouTube channel, playlist, or a
 // podcast of the listener's own) or an episode, chapter, or quote picked from
 // its transcript (transcript_view.dart): a compact local header for what's
-// being shared, then what the link does (start timestamp, Cloud audio, or
+// being shared, then what the link does (start timestamp, uploaded audio, or
 // Public visibility for a podcast of the listener's own), then Share and Copy
-// link, and every source/Cloud action (Copy RSS feed link, Put in Cloud for
-// RSS feed, Copy YouTube link, Open on YouTube, Open website / listenjar.com).
+// link, and every source/RSS action (Copy RSS feed link, Get RSS feed, Copy
+// YouTube link, Open on YouTube, Open website / listenjar.com). Get RSS feed,
+// and the first upload's progress, open the show's RSS feed sheet
+// (rss_sheet.dart).
 // A quote whose words are timed can go as a video of its own instead, made
 // here (quote_video.dart), for stories and posts that play a video in place.
 //
 // A YouTube video plays on its page for anyone once its audio is in
-// someone's Cloud; on a plan with the Cloud, turning Upload to Cloud on puts
-// it in the listener's, alone, at once (feeds.dart). Until it's up, the page
+// someone's Cloud; on an RSS plan, turning Upload its audio on puts it in the
+// listener's, alone, at once (feeds.dart). Until it's up, the page
 // opens the web app.
 //
 // YouTube turns some of listenjar.com's data centres away from some videos'
@@ -35,9 +37,9 @@ import 'library.dart';
 import 'links.dart' show ChannelTab, QuoteSpan, hostedAddress, shareUrl, youTubeVideoUrl;
 import 'log.dart';
 import 'marks.dart';
-import 'plans.dart' show hasCloud, showPlans;
+import 'plans.dart' show hasCloud, isPaid, showPlans;
+import 'rss_sheet.dart' show showRssSheet;
 import 'quote_video.dart';
-import 'shared_links.dart' show putInCloud;
 import 'sync.dart' show FeedPhase, FeedSync, PlanLimit;
 import 'theme.dart' as brand;
 import 'ui.dart';
@@ -69,7 +71,7 @@ Future<void> showShareSheet(BuildContext context, PodcastEpisode episode, {Durat
     if (episodeUrl(episode) case final url?) await shareLink(context, url, title: episode.title);
     return;
   }
-  return _presentShareSheet(context, _ShareSheet(episode: episode, at: chapter?.start ?? at, quote: quote, chapter: chapter, outer: context));
+  return presentWhiteSheet(context, _ShareSheet(episode: episode, at: chapter?.start ?? at, quote: quote, chapter: chapter, outer: context));
 }
 
 /// Whether [show] (or [feed]) has anything to open the Share dialog for: a
@@ -89,10 +91,12 @@ bool canShareShow(BuildContext context, {Podcast? show, Feed? feed, ChannelTab? 
 /// a podcast of the listener's own).
 Future<void> showShowShareSheet(BuildContext context, {Podcast? show, Feed? feed, ChannelTab? tab}) {
   assert(show != null || feed != null);
-  return _presentShareSheet(context, _ShowShareSheet(show: show, feed: feed, tab: tab, outer: context));
+  return presentWhiteSheet(context, _ShowShareSheet(show: show, feed: feed, tab: tab, outer: context));
 }
 
-Future<void> _presentShareSheet(BuildContext context, Widget sheet) {
+/// Opens [sheet] on white: a dialog on a wide window, else a sheet from the
+/// bottom.
+Future<void> presentWhiteSheet(BuildContext context, Widget sheet) {
   if (MediaQuery.sizeOf(context).width >= 760) {
     return showDialog<void>(
       context: context,
@@ -172,7 +176,7 @@ final class _ShareSheetState extends State<_ShareSheet> {
   late final Services _s = Services.of(context);
   late final Podcast? _show = _s.library.podcast(widget.episode.podcastId);
   late bool _startAt = (widget.at ?? Duration.zero) >= _startAtFrom;
-  /// Upload to Cloud is on: the video is going in the listener's Cloud.
+  /// Upload its audio is on: the video is going in the listener's Cloud.
   bool _adding = false;
   _Plays _plays = _Plays.asking;
 
@@ -308,7 +312,7 @@ final class _ShareSheetState extends State<_ShareSheet> {
     }
   }
 
-  /// Puts the video in the listener's Cloud, alone, as Upload to Cloud goes
+  /// Puts the video in the listener's Cloud, alone, as Upload its audio goes
   /// on: the sync uploads it from here (sync.dart), and the row follows it.
   /// It goes on if the sheet closes; sharing doesn't wait for it.
   Future<void> _uploadToCloud() async {
@@ -328,9 +332,9 @@ final class _ShareSheetState extends State<_ShareSheet> {
       if (mounted) setState(() => _adding = false);
       if (!outer.mounted) return;
       if (e is PlanLimit) {
-        tell(outer, e.storageFull ? 'Your Cloud is full, so the link opens the web app.' : e.message);
+        tell(outer, e.storageFull ? 'Your storage is full, so the link opens the web app.' : e.message);
       } else {
-        tell(outer, 'It didn’t go in your Cloud, so the link opens the web app.', error: e);
+        tell(outer, 'It didn’t upload, so the link opens the web app.', error: e);
       }
     }
   }
@@ -533,37 +537,37 @@ final class _ShareSheetState extends State<_ShareSheet> {
 
   /// What the link's page does with the episode's audio.
   Widget _cloudRow(BuildContext context) => switch (_plays) {
-    _Plays.asking => const _Row(glyph: Glyphs.cloud, title: 'Checking where it plays…'),
-    _Plays.onPage => const _Row(glyph: Glyphs.cloudFilled, title: 'Plays on the page for anyone', tint: brand.accent),
+    _Plays.asking => const _Row(glyph: Glyphs.upload, title: 'Checking where it plays…'),
+    _Plays.onPage => const _Row(glyph: Glyphs.globe, title: 'Plays on the page for anyone', tint: brand.accent),
     _Plays.uploading => switch (_s.feeds.statusOf(_cloudFeed!)) {
       // Failed, or done without it: YouTube wouldn't give it up.
       final FeedSync sync when sync.phase == FeedPhase.failed || sync.phase == FeedPhase.upToDate && sync.skipped > 0 => _Row(
-        glyph: Glyphs.cloud,
+        glyph: Glyphs.upload,
         tint: brand.Surface.of(context).danger,
-        title: 'Not in your Cloud yet',
+        title: 'Not uploaded yet',
         body: '${feedStatus(_cloudFeed!, sync).$1}\nUntil it’s up, the link opens the web app.',
       ),
       FeedSync(phase: FeedPhase.syncing, :final stage?, :final fraction?) => _Row(
-        glyph: Glyphs.cloud,
-        title: 'Uploading to your Cloud',
+        glyph: Glyphs.upload,
+        title: 'Uploading its audio',
         body: '$stage ${(fraction * 100).floor()}%. Until it’s up, the link opens the web app.',
       ),
-      _ => const _Row(glyph: Glyphs.cloud, title: 'Uploading to your Cloud', body: 'Until it’s up, the link opens the web app.'),
+      _ => const _Row(glyph: Glyphs.upload, title: 'Uploading its audio', body: 'Until it’s up, the link opens the web app.'),
     },
     _Plays.canUpload => _Row(
-      glyph: _adding ? Glyphs.cloudFilled : Glyphs.cloud,
+      glyph: Glyphs.upload,
       tint: _adding ? brand.accent : null,
-      title: 'Upload to Cloud',
-      body: _adding ? 'Uploads from here, then it plays on the page for anyone.' : 'Until it’s in a Cloud, the link opens the web app.',
+      title: 'Upload its audio',
+      body: _adding ? 'Uploads from here, then it plays on the page for anyone.' : 'Until it’s uploaded, the link opens the web app.',
       trailing: _toggle(_adding, (on) {
         if (on) unawaited(_uploadToCloud());
       }),
       onTap: () => unawaited(_uploadToCloud()),
     ),
     _Plays.inWebApp => _Row(
-      glyph: Glyphs.cloud,
+      glyph: Glyphs.globe,
       title: 'Plays in the Listenjar web app',
-      body: 'With Cloud, it plays right on the page.',
+      body: 'With an RSS plan, it plays right on the page.',
       trailing: TextButton(
         onPressed: () => unawaited(showPlans(context, title: 'Share episodes that play on the page', cloud: true)),
         style: _small(context),
@@ -642,10 +646,10 @@ final class _ShowShareSheetState extends State<_ShowShareSheet> {
     unawaited(launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication));
   }
 
-  void _putInCloud(Podcast show, Feed? feed) {
+  void _rssSheet(Podcast show) {
     final outer = widget.outer;
     Navigator.of(context).pop();
-    if (outer.mounted) unawaited(putInCloud(outer, show, feed));
+    if (outer.mounted) unawaited(showRssSheet(outer, show));
   }
 
   @override
@@ -700,12 +704,13 @@ final class _ShowShareSheetState extends State<_ShowShareSheet> {
           : null;
         final inCloud = feed != null && feed.inCloud;
         final cloudRss = inCloud ? feed.rssUrl : null;
+        // On Local YouTube, a YouTube show's RSS sheet offers an RSS plan.
         final canPutInCloud =
           !inCloud &&
           show != null &&
           show.followed &&
-          (own ? feed != null : show.kind == PodcastKind.youtubeFeed) &&
-          hasCloud(_s.account.user);
+          (own ? feed != null && hasCloud(_s.account.user) : show.kind == PodcastKind.youtubeFeed && isPaid(_s.account.user));
+        final uploading = inCloud && cloudRss == null ? _s.feeds.statusOf(feed)?.fraction : null;
 
         final secondary = <({Glyph glyph, String label, VoidCallback? onTap})>[
           if (cloudRss != null)
@@ -714,10 +719,14 @@ final class _ShowShareSheetState extends State<_ShowShareSheet> {
               label: 'Copy RSS feed link',
               onTap: () => _copy(cloudRss, 'RSS feed link copied. Add it to your podcast app as a podcast by URL.'),
             )
-          else if (inCloud)
-            (glyph: Glyphs.feed, label: 'RSS feed link ready after first upload', onTap: null)
+          else if (inCloud && show != null)
+            (
+              glyph: Glyphs.feed,
+              label: ['Uploading the first episode', if (uploading != null) '${(uploading * 100).floor()}%'].join(' · '),
+              onTap: () => _rssSheet(show),
+            )
           else if (canPutInCloud)
-            (glyph: Glyphs.cloud, label: 'Put in Cloud for RSS feed', onTap: () => _putInCloud(show, feed)),
+            (glyph: Glyphs.feed, label: 'Get RSS feed', onTap: () => _rssSheet(show)),
           if (isYouTube && external != null) ...[
             (glyph: Glyphs.link, label: 'Copy YouTube link', onTap: () => _copy(external, 'YouTube link copied.')),
             (glyph: Glyphs.external, label: 'Open on YouTube', onTap: () => _open(external)),

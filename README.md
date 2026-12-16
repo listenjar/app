@@ -25,7 +25,8 @@ arrive by themselves on all of them, and on x64 Linux.
 ## What it does
 
 - **Any podcast.** Search Apple's podcast directory and its charts, or paste a show's RSS link.
-  Bring your shows over from another app with an OPML file, and take them with you the same way.
+  Bring your shows over from another app with an OPML file, and take them with you the same way,
+  your Listenjar RSS feeds included.
 - **Your shows at a glance.** Each show's page leads with its artwork, lit by its own colours,
   and on a computer the shows you follow sit in the sidebar, a click away.
 - **Listening.** Up Next, chapters, searchable captions, exact-second resume, variable playback
@@ -49,7 +50,7 @@ arrive by themselves on all of them, and on x64 Linux.
   there. On Android, turn on "Open supported links" in the app's settings for YouTube links to
   open in Listenjar.
 
-## Listenjar Cloud
+## Listenjar RSS
 
 Sign in to turn YouTube playlists and channels, or any videos you gather, into
 [podcasts of your own](https://listenjar.com/youtube-to-podcast). Listenjar hosts them as

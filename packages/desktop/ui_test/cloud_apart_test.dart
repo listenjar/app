@@ -1,12 +1,12 @@
 // Following and the Cloud are apart: a playlist followed in the Cloud uploads
 // its videos and plays Listenjar's copy of them, not YouTube's; taken out of
-// the Cloud, it stays followed. Its Cloud circle holds its Cloud and RSS feed
-// actions, with no RSS feed row on the header.
+// the Cloud, it stays followed. Its RSS pill opens its RSS feed sheet, with
+// no RSS feed row on the header.
 import 'package:cancellation_token/cancellation_token.dart';
 import 'package:desktop/library.dart' show Podcast, PodcastKind;
 import 'package:desktop/links.dart' show parseYouTubeLink, youTubeVideoUrl;
 import 'package:desktop/main.dart' show appNavigation;
-import 'package:desktop/settings_page.dart' show SettingsPane;
+import 'package:desktop/settings_page.dart' show SettingsPane, opmlExport;
 import 'package:desktop/shell.dart' show Section;
 import 'package:desktop/show_page.dart' show ShowPage;
 import 'package:desktop/sleeve.dart' show GlassIcon;
@@ -44,10 +44,10 @@ void main() => uiTest(
     final follow = find.byTooltip('Follow').hitTestable();
     await ui.until('the playlist', () => follow.evaluate().isNotEmpty);
     await ui.click(follow);
-    final inCloud = find.widgetWithText(MenuItemButton, 'Follow in Cloud');
+    final inCloud = find.widgetWithText(MenuItemButton, 'Follow with RSS feed');
     final localFollow = find.widgetWithText(MenuItemButton, 'Follow');
     await ui.until('the choices', () => inCloud.evaluate().isNotEmpty);
-    // Cloud subscribers see Follow in Cloud first, with audio-only RSS wording.
+    // RSS plan subscribers see Follow with RSS feed first, with audio-only RSS wording.
     expect(ui.tester.getTopLeft(inCloud).dy, lessThan(ui.tester.getTopLeft(localFollow).dy));
     expect(find.text('Also an audio-only RSS feed for podcast apps'), findsOneWidget);
     await ui.click(inCloud);
@@ -58,16 +58,21 @@ void main() => uiTest(
       if (status?.failed case final failed? when failed > 0) fail('The sync failed: ${status!.error}');
       return show() != null && status?.added == 1;
     });
-    final cloudCircle = find.byTooltip('In your Cloud').hitTestable();
-    await ui.until('the Cloud circle filled', () => cloudCircle.evaluate().isNotEmpty);
-    // No inline RSS feed row on the header: Cloud & RSS live under the Cloud circle.
+    final pill = find.byTooltip('RSS feed').hitTestable();
+    await ui.until('the RSS pill', () => pill.evaluate().isNotEmpty);
+    // No inline RSS feed row on the header: the RSS feed lives under the RSS pill.
     expect(find.widgetWithText(TextButton, 'Copy RSS feed link'), findsNothing);
     expect(find.descendant(of: find.byType(ShowPage), matching: find.textContaining('RSS feed')), findsNothing);
+    // A show's Play says Play, never one episode's time as if it were the show's.
+    expect(find.descendant(of: find.byType(ShowPage), matching: find.text('Play')), findsOneWidget);
 
-    // Its RSS feed link, copied from the Cloud menu.
-    await ui.click(cloudCircle);
-    final copy = find.widgetWithText(MenuItemButton, 'Copy RSS feed link').hitTestable();
-    await ui.until('the Cloud menu', () => copy.evaluate().isNotEmpty);
+    // Its RSS feed link, copied from the RSS feed sheet, which shows it and
+    // how to add it to Apple Podcasts.
+    await ui.click(pill);
+    final copy = find.widgetWithText(FilledButton, 'Copy RSS feed link').hitTestable();
+    await ui.until('the RSS feed sheet', () => copy.evaluate().isNotEmpty);
+    expect(find.text(feeds.cloud.single.rssUrl!), findsOneWidget);
+    expect(find.text('In Apple Podcasts'), findsOneWidget);
     String? copied;
     ui.tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
       if (call.method == 'Clipboard.setData') copied = (call.arguments as Map)['text'] as String?;
@@ -77,6 +82,12 @@ void main() => uiTest(
     await ui.until('the RSS feed link copied', () => copied != null);
     expect(copied, feeds.cloud.single.rssUrl);
     ui.tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null);
+    await ui.until('Copied, on the button', () => find.widgetWithText(FilledButton, 'Copied').evaluate().isNotEmpty);
+    await ui.press(LogicalKeyboardKey.escape);
+    await ui.until('the sheet gone', () => find.text('In Apple Podcasts').evaluate().isEmpty);
+
+    // Exported for another podcast app, with the podcasts followed.
+    expect(opmlExport(ui.services.podcasts, feeds), contains('xmlUrl="${feeds.cloud.single.rssUrl}"'));
 
     // Its RSS feed link is also directly in Share.
     final showShare = find.byWidgetPredicate((w) => w is GlassIcon && w.tooltip == 'Share').hitTestable();
@@ -104,30 +115,37 @@ void main() => uiTest(
     expect(SilentSound.loaded.last, stored);
     await player.stop();
 
-    // Out of the Cloud via the Cloud menu, still followed.
-    await ui.click(cloudCircle);
-    final remove = find.widgetWithText(MenuItemButton, 'Remove from Cloud').hitTestable();
-    await ui.until('Remove from Cloud', () => remove.evaluate().isNotEmpty);
+    // Its RSS feed removed from the RSS feed sheet, still followed.
+    await ui.click(pill);
+    final remove = find.widgetWithText(TextButton, 'Remove RSS feed').hitTestable();
+    await ui.until('Remove RSS feed', () => remove.evaluate().isNotEmpty);
     await ui.click(remove);
-    final sure = find.widgetWithText(TextButton, 'Remove from Cloud');
+    final sure = find.descendant(of: find.byType(AlertDialog), matching: find.widgetWithText(TextButton, 'Remove RSS feed'));
     await ui.until('the question', () => sure.evaluate().isNotEmpty);
     await ui.click(sure);
     await ui.until('it out of the Cloud', () => feeds.cloud.isEmpty);
     expect(show()?.followed, isTrue);
-    final emptyCloud = find.byTooltip('Listenjar Cloud').hitTestable();
-    await ui.until('the Cloud circle empty', () => emptyCloud.evaluate().isNotEmpty);
-    // No nagging RSS feed row on the header out of the Cloud; Put in Cloud lives in the Cloud menu.
+    final emptyPill = find.byTooltip('Get RSS feed').hitTestable();
+    await ui.until('the RSS pill with no RSS feed', () => emptyPill.evaluate().isNotEmpty);
+    // No nagging RSS feed row on the header without one; Get RSS feed lives in the RSS feed sheet.
     expect(find.textContaining('No RSS feed'), findsNothing);
-    expect(find.widgetWithText(TextButton, 'Put in Cloud'), findsNothing);
-    await ui.click(emptyCloud);
-    await ui.until('Put in Cloud in the Cloud menu', () => find.widgetWithText(MenuItemButton, 'Put in Cloud').hitTestable().evaluate().isNotEmpty);
+    expect(find.widgetWithText(FilledButton, 'Get RSS feed'), findsNothing);
+    await ui.click(emptyPill);
+    await ui.until('Get RSS feed in the RSS feed sheet', () => find.widgetWithText(FilledButton, 'Get RSS feed').hitTestable().evaluate().isNotEmpty);
+    expect(find.text('Your storage'), findsOneWidget);
     await ui.press(LogicalKeyboardKey.escape);
+    await ui.until('the sheet gone', () => find.text('Your storage').evaluate().isEmpty);
 
-    // Out of the Cloud, Share also lets a Cloud subscriber put the show back in Cloud for an RSS feed.
+    // Without an RSS feed, Share's Get RSS feed opens the same sheet, which
+    // gets it and then shows its first upload.
     await ui.click(showShare);
-    final sharePut = find.text('Put in Cloud for RSS feed').hitTestable();
-    await ui.until('Put in Cloud for RSS feed in Share', () => sharePut.evaluate().isNotEmpty);
+    final sharePut = find.text('Get RSS feed').hitTestable();
+    await ui.until('Get RSS feed in Share', () => sharePut.evaluate().isNotEmpty);
     await ui.click(sharePut);
+    final get = find.widgetWithText(FilledButton, 'Get RSS feed').hitTestable();
+    await ui.until('the RSS feed sheet from Share', () => get.evaluate().isNotEmpty);
+    await ui.click(get);
     await ui.until('back in the Cloud from Share', () => feeds.cloud.isNotEmpty);
+    await ui.until('the sheet on its RSS feed', () => find.textContaining('RSS feed of').evaluate().isNotEmpty);
   },
 );

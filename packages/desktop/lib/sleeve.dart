@@ -719,8 +719,13 @@ Widget glassMore(List<Widget> items) => Dropdown(
 /// The one primary action on a sleeve (DESIGN.md "Play pill"): periwinkle,
 /// and its label says what pressing it does.
 final class PlayPill extends StatefulWidget {
-  const PlayPill({super.key, required this.episode});
+  const PlayPill({super.key, required this.episode, this.timed = true});
   final PodcastEpisode episode;
+
+  /// Whether the label says how long [episode] is, or how long it has left.
+  /// A show's page plays one of many episodes, so there it says Play or
+  /// Resume: a time would read as the whole show's.
+  final bool timed;
 
   @override
   State<PlayPill> createState() => _PlayPillState();
@@ -761,14 +766,16 @@ final class _PlayPillState extends State<PlayPill> with SingleTickerProviderStat
         };
         final label = played
           ? 'Played'
-          : fraction > 0 && duration != null
-            ? '${spokenDuration(duration - position)} left'
-            : duration != null ? spokenDuration(duration) : 'Play';
+          : !widget.timed
+            ? playing ? 'Pause' : fraction > 0 ? 'Resume' : 'Play'
+            : fraction > 0 && duration != null
+              ? '${spokenDuration(duration - position)} left'
+              : duration != null ? spokenDuration(duration) : 'Play';
         return brand.accentShadow(
           enabled: true,
           child: Semantics(
             button: true,
-            label: playing ? 'Pause' : played ? 'Play again' : 'Play, $label',
+            label: playing ? 'Pause' : played ? 'Play again' : widget.timed ? 'Play, $label' : label,
             excludeSemantics: true,
             child: Material(
               shape: const StadiumBorder(),
@@ -859,6 +866,85 @@ final class SleeveCircle extends StatelessWidget {
         : GlyphIcon(icon, size: 22),
     ),
   );
+}
+
+/// The RSS pill beside following (DESIGN.md "RSS pill"): a 48px pill that
+/// says RSS, tinted once the show has an RSS feed. While its first episode
+/// uploads it shows how far that has got, in place of the word. [compact],
+/// a 48px circle of the glyph alone, for a row too narrow for the word.
+final class RssPill extends StatelessWidget {
+  const RssPill({super.key, required this.has, this.uploading = false, this.fraction, this.compact = false, required this.onPressed});
+
+  /// Below this width, a show's actions hold the pill only as a circle.
+  static const compactBelow = 320.0;
+
+  /// Whether the show has an RSS feed.
+  final bool has;
+
+  /// Whether its first episode is uploading, so its link isn't there yet;
+  /// [fraction] is how far that one has got, when known.
+  final bool uploading;
+  final double? fraction;
+  final bool compact;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final percent = uploading && fraction != null ? '${(fraction! * 100).floor()}%' : null;
+    final mark = SizedBox.square(
+      dimension: 20,
+      child: uploading
+        ? Padding(
+            padding: const EdgeInsets.all(2),
+            child: CircularProgressIndicator(value: fraction, strokeWidth: 2, color: brand.accentLight, backgroundColor: brand.inkLine),
+          )
+        : const GlyphIcon(Glyphs.feed, size: 20, color: brand.accentLight),
+    );
+    return Tooltip(
+      message: has ? 'RSS feed' : 'Get RSS feed',
+      child: Semantics(
+        button: true,
+        label: has ? 'RSS feed${uploading ? ', uploading the first episode' : ''}' : 'Get RSS feed',
+        excludeSemantics: true,
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            customBorder: const StadiumBorder(),
+            hoverColor: const Color(0x14FFFFFF),
+            highlightColor: const Color(0x1AFFFFFF),
+            onTap: onPressed,
+            child: Ink(
+              height: 48,
+              width: compact ? 48 : null,
+              padding: compact ? EdgeInsets.zero : const EdgeInsets.fromLTRB(14, 0, 18, 0),
+              decoration: ShapeDecoration(
+                color: has ? const Color(0x425165EE) : brand.inkTile,
+                shape: StadiumBorder(side: has ? const BorderSide(color: Color(0x8C8F9CFF)) : BorderSide.none),
+              ),
+              child: compact ? Center(child: mark) : Row(mainAxisSize: MainAxisSize.min, children: [
+                mark,
+                const SizedBox(width: 8),
+                AnimatedSize(
+                  duration: brand.labelSpeed,
+                  curve: brand.easeOutExpo,
+                  child: Text(
+                    percent ?? 'RSS',
+                    style: text.labelLarge!.copyWith(
+                      color: brand.snow,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
+              ]),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// Who makes it, over its title, where that's a page to open.

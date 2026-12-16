@@ -285,7 +285,7 @@ sealed class RemoteStream {
 }
 
 /// A video's sound: the only thing of YouTube's that ever leaves the device,
-/// on a Cloud plan (sync.dart).
+/// on an RSS plan (sync.dart).
 final class MediaStream extends RemoteStream {
   const MediaStream({required super.url, required super.userAgent, required super.identity, required super.format});
 }

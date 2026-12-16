@@ -74,13 +74,13 @@ void closeGooglePage() {
 }
 
 /// Draws in the tone of the surface it's on ([brand.Surface]): paper on the
-/// Cloud page, ink in the plans sheet.
+/// account's page, ink in the plans sheet.
 final class SignInForm extends StatefulWidget {
   const SignInForm({super.key, required this.account, required this.describe, this.why});
   final Account account;
 
   /// What signing in is for, as a heading and a line under it, in place of
-  /// Listenjar Cloud's: the plans sheet's "Sign in to get 10 GB".
+  /// the account page's: the plans sheet's "Sign in to get 10 GB".
   final (String, String)? why;
 
   /// Says what went wrong when it isn't one of the refusals this form
@@ -380,7 +380,7 @@ final class _SignInFormState extends State<SignInForm> {
     };
     final (title, lede) = switch (_mode) {
       _Mode.signIn => widget.why ?? (
-        'Sign in to Listenjar Cloud',
+        'Sign in to Listenjar',
         'Follow whole YouTube channels and playlists, and listen to them in any podcast app.',
       ),
       _Mode.signUp => (

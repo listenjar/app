@@ -59,7 +59,7 @@ final class CloudShows {
     _ => false,
   };
 
-  /// Signed in on a plan with Listenjar Cloud (Cloud 10 GB / 100 GB).
+  /// Signed in on a plan with Listenjar RSS (RSS 10 GB / 100 GB).
   bool get _cloudReady => switch (_account.user) {
     User(plan: Plan.paid, storageLimitBytes: _?) => _paidReady,
     _ => false,

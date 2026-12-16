@@ -14,7 +14,7 @@
 // from; following a channel or playlist there takes a paid plan, and so does
 // adding a video to a podcast of the listener's own. Any other link goes to
 // search, which knows podcast feeds. Local YouTube pays for everything on
-// this device; what goes to the Cloud takes Cloud 10 GB or 100 GB
+// this device; an RSS feed takes RSS 10 GB or 100 GB
 // (mayUseCloud). An Apple Podcasts link opens its show, and the episode it
 // names, through Apple's directory. Links in show notes open here too
 // (openWebLink), or in the browser, and so does the channel a video or a
@@ -36,6 +36,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'backend/api.dart' show Feed, SourceKind;
 import 'library.dart' show Podcast, PodcastEpisode, PodcastKind;
 import 'config.dart' show appScheme, currentConfig;
+import 'feeds.dart' show Feeds;
 import 'links.dart';
 import 'log.dart';
 import 'marks.dart';
@@ -423,7 +424,7 @@ Future<void> followYouTube(
   bool inCloud = false,
 }) async {
   if (!await mayFollowInCloud(context, what) || !context.mounted) return;
-  if (inCloud && (!await mayUseCloud(context, 'Follow $what in your Cloud') || !context.mounted)) return;
+  if (inCloud && (!await mayUseCloud(context, 'Follow $what with its RSS feed') || !context.mounted)) return;
   final s = Services.of(context);
   final navigation = Navigation.of(context);
   await _guard(context, () async {
@@ -431,7 +432,7 @@ Future<void> followYouTube(
     final show = await s.podcasts.followYouTube(link, token, found: found);
     if (!onPage) navigation.openShow(show.id);
     if (inCloud) await s.feeds.add(show.feedUrl, token);
-    if (context.mounted) tell(context, inCloud ? 'Following “${show.title}”, in your Cloud. Tap Cloud for its RSS feed link.' : 'Following “${show.title}”.');
+    if (context.mounted) tell(context, inCloud ? 'Following “${show.title}”, with its RSS feed. Tap RSS for the link.' : 'Following “${show.title}”.');
   }, youtube: true);
 }
 
@@ -443,32 +444,27 @@ Future<void> followShow(BuildContext context, Podcast show, {bool inCloud = fals
   await followYouTube(context, parseYouTubeLink(show.feedUrl)!, '“${show.title}”', onPage: true, inCloud: inCloud);
 }
 
-/// What following a YouTube playlist or channel offers on a plan with the
-/// Cloud: following it in the Cloud first, or following it in Listenjar only.
-/// Each says what it gives: only the Cloud makes an audio-only RSS feed for
+/// What following a YouTube playlist or channel offers on an RSS plan:
+/// following it with its RSS feed first, or following it in Listenjar only.
+/// Each says what it gives: only the first makes an audio-only RSS feed for
 /// another podcast app.
 List<Widget> followChoices(void Function({required bool inCloud}) follow) => [
-  MenuEntry('Follow in Cloud', icon: Glyphs.cloud, detail: 'Also an audio-only RSS feed for podcast apps', onPressed: () => follow(inCloud: true)),
+  MenuEntry('Follow with RSS feed', icon: Glyphs.feed, detail: 'Also an audio-only RSS feed for podcast apps', onPressed: () => follow(inCloud: true)),
   MenuEntry('Follow', icon: Glyphs.plus, detail: 'Plays in Listenjar only, on all your devices', onPressed: () => follow(inCloud: false)),
 ];
 
-/// Puts [show], followed, in the listener's Cloud: a YouTube playlist's or
-/// channel's audio uploads from here on, and a podcast of their own's.
-Future<void> putInCloud(BuildContext context, Podcast show, Feed? feed) async {
-  if (!await mayUseCloud(context, 'Put “${show.title}” in your Cloud') || !context.mounted) return;
-  final s = Services.of(context);
-  await _guard(context, () async {
-    if (show.isOwn) {
-      if (feed == null) throw StateError('“${show.title}” is still on its way to your account. Try again in a moment.');
-      await s.feeds.putInCloud(feed);
-    } else {
-      await s.feeds.add(show.feedUrl, TimeoutCancellationToken(const Duration(minutes: 1)));
-    }
-    if (context.mounted) tell(context, '“${show.title}” is in your Cloud. Tap Cloud for its RSS feed link.');
-  });
+/// Puts [show], followed, in the listener's Cloud, on a plan that has it.
+/// Throws [PlanLimit] when their storage is full.
+Future<void> getRssFeed(Feeds feeds, Podcast show, Feed? feed) async {
+  if (show.isOwn) {
+    if (feed == null) throw StateError('“${show.title}” is still on its way to your account. Try again in a moment.');
+    await feeds.putInCloud(feed);
+  } else {
+    await feeds.add(show.feedUrl, TimeoutCancellationToken(const Duration(minutes: 1)));
+  }
 }
 
-/// Whether the listener's plan has Listenjar Cloud (Cloud 10 GB, 100 GB). On
+/// Whether the listener's plan has Listenjar RSS (RSS 10 GB, 100 GB). On
 /// Local YouTube it doesn't: offers the plans that have it, under [title]. Signed
 /// out or free, callers have asked [mayFollowInCloud] and the like first.
 Future<bool> mayUseCloud(BuildContext context, String title) async {
@@ -479,7 +475,7 @@ Future<bool> mayUseCloud(BuildContext context, String title) async {
 }
 
 /// Whether the listener may follow [what] (“Lex Fridman”, this YouTube
-/// channel), on this device or in Listenjar Cloud: both take a plan. If they
+/// channel), in Listenjar or with an RSS feed: both take a plan. If they
 /// can't, says why: signed out, offers to sign in; on the free plan, the
 /// plans.
 Future<bool> mayFollowInCloud(BuildContext context, String what) async {
@@ -489,7 +485,7 @@ Future<bool> mayFollowInCloud(BuildContext context, String what) async {
       context,
       title: 'Follow $what',
       body: 'You can play its episodes for free, one at a time. Following a playlist or a channel takes a plan: '
-        'with Local YouTube, its new videos stream from YouTube on all your devices; with Cloud, '
+        'with Local YouTube, its new videos stream from YouTube on all your devices; with Listenjar RSS, '
         'you can also keep their audio, with an audio-only RSS feed for any podcast app. Sign in to pick a plan.',
     );
     return false;
@@ -510,7 +506,7 @@ Future<bool> mayMakePodcast(BuildContext context) async {
       context,
       title: 'Make a podcast of your own',
       body: 'Gather any YouTube videos into a podcast with your own name and artwork: '
-        'on this device with Local YouTube, or as an audio-only RSS feed for any podcast app with Cloud. '
+        'on this device with Local YouTube, or as an audio-only RSS feed for any podcast app with Listenjar RSS. '
         'That takes an account and a plan.',
     );
     return false;

@@ -1,7 +1,7 @@
 // This device and the listener's Listenjar account, in step, in one call
 // (sync, public.yaml). It answers the account, its plan and storage
 // (account.dart), and its feeds (feeds.dart); and on every paid plan (Local
-// YouTube, Cloud 10 GB, Cloud 100 GB) it keeps the library the same on each
+// YouTube, RSS 10 GB, RSS 100 GB) it keeps the library the same on each
 // of the listener's devices: the RSS shows they follow, by feed URL, and the
 // YouTube playlists and channels, by their canonical URL; and where they are
 // in each of their episodes, an RSS episode by its guid and a YouTube video

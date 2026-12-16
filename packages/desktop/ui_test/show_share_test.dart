@@ -104,13 +104,13 @@ void main() => uiTest(
     expect(find.textContaining('No RSS feed'), findsNothing);
     expect(showShare, findsOneWidget);
 
-    // More menu has no visibility, copy, or Cloud/RSS rows.
+    // More menu has no visibility, copy, or RSS rows.
     await ui.click(showMore);
     await ui.until('own More menu', () => find.widgetWithText(MenuItemButton, 'Change artwork').hitTestable().evaluate().isNotEmpty);
     expect(find.widgetWithText(MenuItemButton, 'Public'), findsNothing);
     expect(find.widgetWithText(MenuItemButton, 'Copy page link'), findsNothing);
     expect(find.widgetWithText(MenuItemButton, 'Copy link'), findsNothing);
-    expect(find.widgetWithText(MenuItemButton, 'Put in Cloud to get one'), findsNothing);
+    expect(find.widgetWithText(MenuItemButton, 'Get RSS feed'), findsNothing);
     await ui.press(LogicalKeyboardKey.escape);
 
     // Inside Share: Public toggle is off and Copy link is disabled until turned on.

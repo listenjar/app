@@ -51,10 +51,10 @@ info:
     only while the listener lets its use be counted.
 
 
-    Library: on every paid plan (Local YouTube, Cloud 10 GB, Cloud 100 GB)
+    Library: on every paid plan (Local YouTube, RSS 10 GB, RSS 100 GB)
     `sync` keeps the listener's library the same on every device: the shows
     they follow (`Follow`), RSS shows by their feed URL and YouTube playlists
-    and channels by their canonical URL; on Cloud 10 GB and Cloud 100 GB,
+    and channels by their canonical URL; on RSS 10 GB and RSS 100 GB,
     their podcasts of their own, which are feeds (`Feed` without a
     `source`); and where they are in each episode and whether they played it
     (`EpisodeState`). On Local YouTube a podcast of the listener's own stays
@@ -72,7 +72,8 @@ info:
     stays, `removed`, so every device learns it went.
 
 
-    The Cloud: on Cloud 10 GB and Cloud 100 GB a listener puts shows in their
+    The Cloud (Listenjar RSS to the listener, who gets a show an RSS feed):
+    on RSS 10 GB and RSS 100 GB a listener puts shows in their
     Cloud, a YouTube playlist or channel they follow (`addFeed` with its
     `source`), one video alone, to share it so it plays for anyone, or a
     podcast of their own (`putInCloud`), and takes them out again
@@ -307,7 +308,7 @@ paths:
         "402":
           description: >-
             Putting something in the Cloud, or making a podcast of the
-            listener's own, takes Cloud 10 GB or Cloud 100 GB.
+            listener's own, takes RSS 10 GB or RSS 100 GB.
   /me/feeds/checked:
     post:
       operationId: reportChecked
@@ -388,7 +389,7 @@ paths:
         "401":
           description: The token is missing, revoked or expired.
         "402":
-          description: The Cloud takes Cloud 10 GB or Cloud 100 GB.
+          description: The Cloud takes RSS 10 GB or RSS 100 GB.
         "404":
           description: The listener has no feed with that id.
     delete:
@@ -476,7 +477,7 @@ paths:
         "401":
           description: The token is missing, revoked or expired.
         "402":
-          description: Podcasts of the listener's own take artwork on Cloud 10 GB and Cloud 100 GB.
+          description: Podcasts of the listener's own take artwork on RSS 10 GB and RSS 100 GB.
         "404":
           description: The listener has no feed with that id.
   /me/feeds/{feedId}/image/complete:
@@ -501,7 +502,7 @@ paths:
         "401":
           description: The token is missing, revoked or expired.
         "402":
-          description: Podcasts of the listener's own take artwork on Cloud 10 GB and Cloud 100 GB.
+          description: Podcasts of the listener's own take artwork on RSS 10 GB and RSS 100 GB.
         "404":
           description: The listener has no feed with that id.
   /me/feeds/{feedId}/episodes:
@@ -539,7 +540,7 @@ paths:
         its audio is already uploaded and held, the episode is live at once
         (`uploadedAt` is set) and the RSS is republished; otherwise upload
         it with `createUpload`. A podcast of the listener's own takes any
-        video on Cloud 10 GB and Cloud 100 GB, in the Cloud or not; a YouTube feed, its
+        video on RSS 10 GB and RSS 100 GB, in the Cloud or not; a YouTube feed, its
         source's. Adding a video another show in the listener's Cloud has
         costs no storage. 201 says this call made the episode: of calls
         racing to add the same video to the feed, exactly one gets it.
@@ -1906,12 +1907,12 @@ components:
       type: string
       enum: [free, paid]
       description: >-
-        `paid` while a Local YouTube, Cloud 10 GB or Cloud 100 GB
+        `paid` while a Local YouTube, RSS 10 GB or RSS 100 GB
         subscription bought by this account (or with its email) is live: the
         app's YouTube features, following YouTube playlists and channels,
         podcasts of the listener's own (on one device alone, on Local
         YouTube), and the library on every device.
-        `User.storageLimitBytes` says whether it also has Listenjar Cloud;
+        `User.storageLimitBytes` says whether it also has Listenjar RSS;
         Local YouTube doesn't. A listener who leaves the Cloud has their
         shows taken out of it a day later.
     User:
@@ -1936,8 +1937,8 @@ components:
           type: integer
           minimum: 1
           description: >-
-            What the listener's plan stores in Listenjar Cloud, in bytes (Cloud 10
-            GB or Cloud 100 GB): the YouTube audio the app uploads, since classic
+            What the listener's plan stores in Listenjar RSS, in bytes (RSS 10
+            GB or RSS 100 GB): the YouTube audio the app uploads, since classic
             podcasts play from their publishers and don't count. Absent
             without the Cloud: on Free and on Local YouTube, whose plan is
             still `paid`.

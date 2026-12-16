@@ -19,7 +19,7 @@ void main() => uiTest(
   'Listen Now has what is in the library, and nothing only looked at or played once',
   before: (backend) async {
     await const YouTube().playlist('PLlistennowaaaaaa', const [_video]);
-    // Nothing of Listenjar Cloud's: what they make stays on this device.
+    // Nothing of Listenjar RSS's: what they make stays on this device.
     await backend.account(email: _email, password: _password, plan: Plan.paid);
   },
   (ui) async {

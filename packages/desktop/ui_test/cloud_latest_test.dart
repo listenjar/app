@@ -53,7 +53,7 @@ void main() => uiTest(
     final follow = find.byTooltip('Follow').hitTestable();
     await ui.until('the channel', () => follow.evaluate().isNotEmpty);
     await ui.click(follow);
-    final inCloud = find.widgetWithText(MenuItemButton, 'Follow in Cloud');
+    final inCloud = find.widgetWithText(MenuItemButton, 'Follow with RSS feed');
     await ui.until('the choices', () => inCloud.evaluate().isNotEmpty);
     await ui.click(inCloud);
 
@@ -71,12 +71,12 @@ void main() => uiTest(
     });
     expect(feeds.cloud.single.waitingCount, 0);
 
-    // The older ones, asked for from the Cloud circle menu.
-    await ui.click(find.byTooltip('In your Cloud').hitTestable());
-    final older = find.widgetWithText(MenuItemButton, 'Add older episodes');
-    await ui.until('the menu', () => older.evaluate().isNotEmpty);
+    // The older ones, asked for from the RSS pill's sheet.
+    await ui.click(find.byTooltip('RSS feed').hitTestable());
+    final older = find.widgetWithText(TextButton, 'Add older episodes').hitTestable();
+    await ui.until('the RSS feed sheet', () => older.evaluate().isNotEmpty);
     await ui.click(older);
-    final sure = find.widgetWithText(TextButton, 'Add older episodes');
+    final sure = find.descendant(of: find.byType(AlertDialog), matching: find.widgetWithText(TextButton, 'Add older episodes'));
     await ui.until('the question', () => sure.evaluate().isNotEmpty);
     await ui.click(sure);
     await ui.until('the older episodes', () {

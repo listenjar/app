@@ -11,11 +11,12 @@
 // (video_page.dart). A podcast of the
 // listener's own has YouTube's search at its top, to fill it from
 // (own_search.dart). Every show opens here,
-// whatever the plan. On a plan with the Cloud, a YouTube playlist, channel
-// or podcast of the listener's own goes in their Cloud or not, and is the
-// same show either way: a Cloud circle beside its follow tick opens its Cloud
-// and RSS feed menu, and in the Cloud its page also says how its uploads go
-// (hosted_feed.dart). A feed made on another device that isn't a show here
+// whatever the plan. On an RSS plan, a YouTube playlist, channel or podcast
+// of the listener's own has an RSS feed or not (in code, it is in their Cloud
+// or not), and is the same show either way: an RSS pill beside its follow
+// tick opens its RSS feed sheet (rss_sheet.dart), and with an RSS feed its
+// page also says how its uploads go (hosted_feed.dart). On Local YouTube a
+// YouTube show has the RSS pill too, whose sheet offers an RSS plan. A feed made on another device that isn't a show here
 // yet opens by its feed.
 import 'dart:async';
 
@@ -28,9 +29,8 @@ import 'package:material_ui/material_ui.dart';
 import 'artwork.dart' show UnreadablePicture, artworkExtensions;
 import 'backend/api.dart' show Feed, SourceKind;
 import 'channel_tabs.dart';
-import 'cloud.dart' show StorageFullNotice, addOlderEpisodes, confirm, failure, listenIn, podcastApps, startsLate, takeOutOfCloud;
+import 'cloud.dart' show StorageFullNotice, confirm, failure;
 import 'cloud_shows.dart' show feedOf, removeOwnVideo, showOf;
-import 'features.dart';
 import 'free_plan.dart';
 import 'hosted_feed.dart';
 import 'keys.dart';
@@ -41,11 +41,11 @@ import 'marks.dart';
 import 'menu.dart';
 import 'net.dart';
 import 'own_search.dart';
-import 'podcast_apps.dart' show PodcastApp;
-import 'plans.dart' show hasCloud, showPlans;
+import 'plans.dart' show hasCloud, isPaid, showPlans;
+import 'rss_sheet.dart' show showRssSheet;
 import 'settings_page.dart' show SettingsPane;
 import 'share_sheet.dart' show canShareShow, showShowShareSheet;
-import 'shared_links.dart' show OwnPodcast, followChoices, followShow, openChannelOfShow, putInCloud;
+import 'shared_links.dart' show OwnPodcast, followChoices, followShow, openChannelOfShow;
 import 'sync.dart' show PlanLimit;
 import 'shell.dart';
 import 'sleeve.dart';
@@ -119,9 +119,6 @@ final class _ShowPageState extends State<ShowPage> {
   /// The videos of a playlist or channel not followed, as they list.
   YouTubeListing? _listing;
 
-  /// The podcast apps this device can open the feed in, for "Listen in".
-  List<PodcastApp> _apps = const [];
-
   /// YouTube, searched from a podcast of the listener's own.
   final _youtubeField = TextEditingController();
   final _youtubeFocus = FocusNode();
@@ -130,11 +127,6 @@ final class _ShowPageState extends State<ShowPage> {
   @override
   void initState() {
     super.initState();
-    if (listenInOtherApps) {
-      unawaited(podcastApps.then((apps) {
-        if (mounted) setState(() => _apps = apps);
-      }));
-    }
     if (widget.link case final link?) unawaited(_open(link));
     _youtubeFocus.addListener(_changed);
   }
@@ -635,8 +627,10 @@ final class _ShowPageState extends State<ShowPage> {
         style: text.headlineMedium!.copyWith(color: brand.snow, fontSize: wide ? 40 : 28, height: wide ? 1.08 : 1.1),
       ),
       const SizedBox(height: 20),
-      Wrap(spacing: 10, runSpacing: 10, crossAxisAlignment: WrapCrossAlignment.center, children: [
-        if (newest != null) PlayPill(episode: newest),
+      // Beside the artwork on a smaller window, the RSS pill is a circle, so
+      // the actions stay on one row.
+      LayoutBuilder(builder: (context, box) => Wrap(spacing: 10, runSpacing: 10, crossAxisAlignment: WrapCrossAlignment.center, children: [
+        if (newest != null) PlayPill(episode: newest, timed: false),
         if (own)
           SleeveCircle(
             icon: Glyphs.plus,
@@ -663,17 +657,16 @@ final class _ShowPageState extends State<ShowPage> {
             tooltip: 'Follow',
             onPressed: () => unawaited(followShow(context, show)),
           ),
-        // In the Cloud or not, beside following: filled while it is, opening
-        // the show's Cloud & RSS feed menu.
-        if (show != null && show.followed && (show.isOwn ? feed != null : show.kind == PodcastKind.youtubeFeed) && (inCloud || cloud))
-          Dropdown(
-            tone: MenuTone.ink,
-            items: _cloudMenu(context, show, feed),
-            builder: (context, menu) => SleeveCircle(
-              icon: inCloud ? Glyphs.cloudFilled : Glyphs.cloud,
-              tooltip: inCloud ? 'In your Cloud' : 'Listenjar Cloud',
-              onPressed: menu.toggle,
-            ),
+        // With an RSS feed or not, beside following: opening the show's RSS
+        // feed sheet. On Local YouTube, a YouTube show's says what an RSS
+        // plan adds.
+        if (show != null && show.followed && (inCloud || (show.isOwn ? feed != null && cloud : show.kind == PodcastKind.youtubeFeed && isPaid(s.account.user))))
+          RssPill(
+            has: inCloud,
+            uploading: inCloud && feed!.rssUrl == null,
+            fraction: inCloud && feed!.rssUrl == null ? s.feeds.statusOf(feed)?.fraction : null,
+            compact: box.maxWidth < RssPill.compactBelow,
+            onPressed: () => unawaited(showRssSheet(context, show)),
           ),
         if (listed == null && (show?.refreshes ?? false))
           SleeveCircle(
@@ -682,7 +675,7 @@ final class _ShowPageState extends State<ShowPage> {
             busy: refreshing,
             onPressed: () => unawaited(s.podcasts.refresh(show!)),
           ),
-      ]),
+      ])),
       if (s.podcasts.offline) ...[
         const SizedBox(height: 16),
         const OfflineLine(),
@@ -726,37 +719,9 @@ final class _ShowPageState extends State<ShowPage> {
     ]);
   }
 
-  /// The show's Cloud & RSS feed menu, on the Cloud circle beside Following.
-  List<Widget> _cloudMenu(BuildContext context, Podcast show, Feed? feed) {
-    final s = Services.of(context);
-    if (feed != null && feed.inCloud) {
-      return menuGroups([
-        [
-          const MenuHeader('Listenjar Cloud'),
-          ...listenIn(context, feed, _apps),
-          MenuEntry('Sync now', icon: Glyphs.sync, onPressed: s.feeds.loading ? null : s.feeds.syncNow),
-          if (startsLate(feed))
-            MenuEntry('Add older episodes', icon: Glyphs.clock, onPressed: () => unawaited(addOlderEpisodes(context, feed))),
-        ],
-        [
-          MenuEntry('Remove from Cloud', icon: Glyphs.cloudOff, danger: true, onPressed: () => unawaited(takeOutOfCloud(context, feed))),
-        ],
-      ]);
-    }
-    return [
-      const MenuHeader('Listenjar Cloud'),
-      MenuEntry(
-        'Put in Cloud',
-        icon: Glyphs.cloud,
-        detail: 'An audio-only RSS feed for any podcast app',
-        onPressed: () => unawaited(putInCloud(context, show, feed)),
-      ),
-    ];
-  }
-
   /// The show's more menu, in the glass cluster at the top right: listening
-  /// and library management only. Sharing lives in Share; Cloud & RSS live
-  /// under the Cloud circle.
+  /// and library management only. Sharing lives in Share; the RSS feed lives
+  /// under the RSS pill.
   List<Widget> _menu(BuildContext context, Podcast? show, Feed? feed, bool own) {
     final s = Services.of(context);
     return menuGroups([
@@ -935,8 +900,8 @@ final class _ShowPageState extends State<ShowPage> {
   }
 
   /// Makes a picture the listener picks the artwork of [feed], a podcast of
-  /// their own: uploaded, on every device, and in its RSS while it's in
-  /// their Cloud.
+  /// their own: uploaded, on every device, and in its RSS feed while it has
+  /// one.
   Future<void> _uploadArtwork(BuildContext context, Feed feed) async {
     final feeds = Services.of(context).feeds;
     final file = await openFile(acceptedTypeGroups: const [
@@ -974,7 +939,7 @@ final class _ShowPageState extends State<ShowPage> {
 
 /// Unfollows [show], or removes a video, once the listener is sure, and
 /// leaves its page. [feed], its Listenjar feed: a podcast of the listener's
-/// own goes from every device, and a YouTube show in their Cloud leaves it.
+/// own goes from every device, and a YouTube show loses its RSS feed.
 Future<void> removeShow(BuildContext context, Podcast show, [Feed? feed]) async {
   final s = Services.of(context);
   if (show.isOwn && show.cloudFeedId != null && feed == null) {
@@ -996,7 +961,7 @@ Future<void> removeShow(BuildContext context, Podcast show, [Feed? feed]) async 
         'It leaves your library on all your devices.'
       else
         'Its new episodes stop arriving.',
-      if (inCloud) show.isOwn ? 'Its audio and RSS feed link go too.' : 'It leaves your Cloud too, and its audio stops counting toward your storage.',
+      if (inCloud) show.isOwn ? 'Its audio and RSS feed link go too.' : 'Its RSS feed goes too, and its audio stops counting toward your storage.',
       if (downloaded > 0) downloaded == 1 ? 'Its download is deleted from this device.' : 'Its $downloaded downloads are deleted from this device.',
     ].join(' '),
     act: show.isOwn ? 'Delete' : show.isYouTube ? 'Remove' : 'Unfollow',

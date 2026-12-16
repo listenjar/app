@@ -1,4 +1,4 @@
-// The window: the player's sections. Listenjar Cloud has none of its own:
+// The window: the player's sections. Listenjar RSS has none of its own:
 // its feeds are shows in the Library (cloud.dart). Wide windows (desktop, tablets) get a sidebar; phones a bottom bar. The
 // mini player sits under every section once something is loaded and opens
 // Now Playing (now_playing.dart). Each section keeps one stack of pages, so
@@ -34,6 +34,7 @@ import 'marks.dart';
 import 'now_playing.dart';
 import 'patches.dart' show checkPatches;
 import 'plans.dart';
+import 'rss_sheet.dart' show showRssWelcome;
 import 'queue_page.dart';
 import 'search_page.dart';
 import 'settings_page.dart';
@@ -233,14 +234,16 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
     if (state case null || AppLifecycleState.inactive || AppLifecycleState.resumed) s.analytics.cameToFront();
   }
 
-  /// Confirms a plan that just arrived from Stripe Checkout and points Cloud
-  /// subscribers to Follow in Cloud so they can find their RSS feed right away.
+  /// Confirms a plan that just arrived from Stripe Checkout. An RSS plan
+  /// opens its welcome sheet once, which offers an RSS feed for every YouTube
+  /// show already followed (rss_sheet.dart).
   void _checkoutPlanArrived(User user) {
     if (!mounted) return;
-    final message = hasCloud(user)
-      ? '${planName(user)} is active. Follow any YouTube channel in Cloud for its audio-only RSS feed.'
-      : '${planName(user)} is active. Follow any YouTube channel or playlist to keep it in sync.';
-    tell(context, message);
+    if (hasCloud(user)) {
+      unawaited(showRssWelcome(context, user));
+      return;
+    }
+    tell(context, '${planName(user)} is active. Follow any YouTube channel or playlist to keep it in sync.');
   }
 
   /// A sidebar show unfollowed leaves for the Library, where it was.

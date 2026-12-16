@@ -687,7 +687,7 @@ final class _SearchPageState extends State<SearchPage> {
               video
                 ? 'Plays here as an episode of its own. Free, on this device.'
                 : hasCloud(Services.of(context).account.user)
-                  ? 'Open it to listen here, or follow it, in your Cloud as a podcast for any podcast app if you like.'
+                  ? 'Open it to listen here, or follow it, with an RSS feed for any podcast app if you like.'
                   : 'Open it to listen. Its videos stream from YouTube.',
               style: text.bodySmall!.copyWith(color: brand.fgSoft),
             ),
@@ -759,7 +759,7 @@ final class _SearchPageState extends State<SearchPage> {
           constraints: const BoxConstraints(maxWidth: 560),
           child: Text(
             'Search YouTube or paste a link. Any video plays here as an episode, free, straight from YouTube to this device. '
-            'Following a playlist or a channel makes it a show here with Local YouTube, and an RSS feed for any podcast app with Cloud.',
+            'Following a playlist or a channel makes it a show here with Local YouTube, and an RSS feed for any podcast app with Listenjar RSS.',
             style: text.bodyMedium!.copyWith(color: brand.fgSoft),
           ),
         ),
@@ -768,8 +768,8 @@ final class _SearchPageState extends State<SearchPage> {
           TextButton.icon(
             style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm),
             onPressed: () => Navigation.of(context).openSettings(SettingsPane.account),
-            icon: const GlyphIcon(Glyphs.cloud, size: 18),
-            label: const Text('About Listenjar Cloud'),
+            icon: const GlyphIcon(Glyphs.feed, size: 18),
+            label: const Text('About Listenjar RSS'),
           ),
         ],
       ]),

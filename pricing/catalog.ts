@@ -5,7 +5,7 @@
 // pricing page and the desktop app (tool/pricing-dart.ts) show the rest.
 //
 // Every plan unlocks the paid features. Local (storage_bytes 0) keeps them on
-// the listener's device; 10 GB and 100 GB add Listenjar Cloud, which hosts
+// the listener's device; 10 GB and 100 GB add Listenjar RSS, which hosts
 // that much audio.
 // Every app reads the live catalog. The sandbox's (catalog.test.json) must
 // match it, which `root:pricing-check` enforces, so dev checks out in the
@@ -28,7 +28,7 @@ export interface Plan {
   product_id: string
   name: string
   description: string
-  /** What it stores in Listenjar Cloud; 0 for Local, which has no Cloud. */
+  /** What it stores for its RSS feeds; 0 for Local, which has none. */
   storage_bytes: number
   /** A yearly price, and maybe a monthly one; cheapest first. */
   prices: PlanPrice[]
@@ -40,10 +40,10 @@ export interface PricingCatalog {
 
 export const CATALOG: PricingCatalog = live as PricingCatalog
 
-/** The paid plans, smallest first: Local, then the Cloud ones. */
+/** The paid plans, smallest first: Local, then the RSS ones. */
 export const PLANS: readonly Plan[] = CATALOG.plans
 
-/** Whether the plan has Listenjar Cloud: 10 GB and 100 GB do, Local doesn't. */
+/** Whether the plan has Listenjar RSS: 10 GB and 100 GB do, Local doesn't. */
 export const hasCloud = (plan: Plan): boolean => plan.storage_bytes > 0
 
 /** A plan's price for the interval, if it sells one (Local is yearly only). */

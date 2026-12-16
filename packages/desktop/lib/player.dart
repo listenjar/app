@@ -241,7 +241,14 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
 
   /// Silences what plays, whatever the volume: for whoever tests the app
   /// (`ext.listenjar.control`'s `mute`). The listener's own is [toggleMute].
-  Future<void> setMuted(bool muted) => _sound.setMuted(muted);
+  Future<void> setMuted(bool muted) {
+    _mutedForTests = muted;
+    return _sound.setMuted(muted);
+  }
+
+  /// Whether [setMuted] silenced it, which a hot restart forgets.
+  bool get mutedForTests => _mutedForTests;
+  var _mutedForTests = false;
 
   /// How loud it plays, 0 to 1, as the listener set it; kept on this device
   /// ([Library.volume]).
@@ -940,7 +947,7 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
   /// [episode]'s chapters, once it loads: its download's own; else, for a
   /// YouTube video YouTube streams (or a download without them), YouTube's,
   /// kept on this device once found, and for any other episode its stream's
-  /// own, read with range requests: a Listenjar Cloud episode's are baked
+  /// own, read with range requests: a Listenjar RSS episode's are baked
   /// into its upload (faststart.dart), so YouTube isn't asked for them.
   /// Without any of those, the ones its show notes list; for a podcast
   /// episode those show at once, until its audio's own are read.

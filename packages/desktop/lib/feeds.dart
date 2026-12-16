@@ -338,7 +338,7 @@ final class Feeds extends ChangeNotifier {
       (Account(user: null, restoring: true), _) => 'Starting…',
       (Account(user: null), _) => 'Sign in to sync',
       (_, Feeds(loading: true, feeds: [])) => 'Loading your podcasts…',
-      _ when cloud.isEmpty => 'Nothing in your Cloud yet',
+      _ when cloud.isEmpty => 'No RSS feeds yet',
       _ when busy > 0 => cloud.length == 1 ? 'Syncing…' : 'Syncing $busy of ${cloud.length} shows…',
       _ when offline > 0 && offline == failed => 'Offline · syncs when you’re back online',
       _ when failed > 0 => failed == 1 ? '1 show couldn’t sync' : '$failed shows couldn’t sync',

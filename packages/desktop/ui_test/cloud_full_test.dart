@@ -61,7 +61,7 @@ void main() => uiTest(
     final follow = find.byTooltip('Follow').hitTestable();
     await ui.until('the channel', () => follow.evaluate().isNotEmpty);
     await ui.click(follow);
-    final inCloud = find.widgetWithText(MenuItemButton, 'Follow in Cloud');
+    final inCloud = find.widgetWithText(MenuItemButton, 'Follow with RSS feed');
     await ui.until('the choices', () => inCloud.evaluate().isNotEmpty);
     await ui.click(inCloud);
 
