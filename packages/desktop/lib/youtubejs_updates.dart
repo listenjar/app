@@ -2,17 +2,19 @@
 // (crates/sync-engine/youtubejs.go). The app builds a bundle in, so YouTube
 // works at once, and the fork's signed GitHub releases replace it without an
 // app release: a push to listenbox/YouTube.js reaches every listener within
-// seconds of its release workflow finishing.
+// an hour of its release workflow finishing, or at their next launch.
 //
 // GitHub, the network and the bundle directory are all untrusted. Only source
 // whose manifest the pinned release key signed, built for this app's bundle
 // ABI ([Bundle.abi]) and newer than the bundle in use is ever evaluated.
 //
 // Releases are tags bundle-v<ABI>.<N> carrying youtubejs.json (the signed
-// manifest) and youtubejs.js. Every ten seconds the app lists its ABI's tags
-// with Git's own ref listing (`git ls-remote`), which, unlike GitHub's REST
-// API, has no hourly limit for clients without a token; only a release number
-// it hasn't seen yet costs more.
+// manifest) and youtubejs.js. At launch and then hourly the app lists its
+// ABI's tags with Git's own ref listing (`git ls-remote`), which, unlike
+// GitHub's REST API, has no hourly limit for clients without a token; only a
+// release number it hasn't seen yet costs more. Not more often: the app plays
+// on with the screen locked, and frequent checks would keep a phone's radio
+// awake the whole time.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -29,7 +31,7 @@ import 'backups.dart' if (dart.library.js_interop) 'backups_web.dart';
 final _log = Logger('youtube.bundle');
 
 const _repository = 'listenbox/YouTube.js';
-const _checkEvery = Duration(seconds: 10);
+const _checkEvery = Duration(hours: 1);
 const _sourceAsset = 'youtubejs.js';
 const _manifestAsset = 'youtubejs.json';
 const _manifestFile = 'manifest.json';
@@ -188,7 +190,7 @@ final class YouTubeJsUpdates {
     }
   }
 
-  /// Checks for a newer release now and every ten seconds, until [close];
+  /// Checks for a newer release now and every hour, until [close];
   /// [adopted] runs once one verifies.
   void watch(FutureOr<void> Function(ReleasedBundle) adopted) {
     _timer?.cancel();
