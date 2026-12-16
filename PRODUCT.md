@@ -102,7 +102,7 @@ first where the law wants that; it reports its own errors, which say nothing of 
 
 ## Brand Commitments
 
-- Name: Listenjar. Logo: not made yet (`resources/icon.png` is a placeholder).
+- Name: Listenjar. Logo: [resources/icon.svg](resources/icon.svg) (with `icon.png`), the app icon that ships.
 - Visual reference named by the user: [mave.digital](https://mave.digital/). New visual work takes its
   direction from it. Take its feel and structure, not its brand: no copying its name, logo, illustrations
   or copy.
