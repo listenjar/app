@@ -1,7 +1,8 @@
 // Plans in the window: which plan the listener is on and how much of its
 // storage they use, the sheet that sends them to Stripe Checkout, which the
 // API makes for the signed-in listener (prices from lib/pricing, `moon run
-// app:codegen`), the sheet that makes
+// app:codegen`), or on the App Store build of the iPhone and iPad app sells
+// them through in-app purchase (in_app_purchase.dart), the sheet that makes
 // room when the storage is full, and naming a podcast of their own. The
 // backend decides what a plan allows (public.yaml); this only shows it.
 //
@@ -17,10 +18,14 @@ import 'package:cancellation_token/cancellation_token.dart';
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:url_launcher/url_launcher.dart';
+
 import 'account.dart';
 import 'backend/api.dart';
 import 'cloud.dart' show failure;
+import 'config.dart';
 import 'feeds.dart';
+import 'in_app_purchase.dart';
 import 'links.dart';
 import 'marks.dart';
 import 'pricing/catalog.dart' as pricing;
@@ -132,10 +137,28 @@ Future<void> _openStripe(Account account, ScaffoldMessengerState? messenger, Uri
     ));
 }
 
-/// Opens the billing portal in the browser, to change or cancel the plan.
+/// Where an App Store plan is cancelled, on iPhone and iPad.
+const appleSubscriptions = 'Settings → Apple Account → Subscriptions';
+
+/// Opens the billing portal in the browser, to change or cancel the plan; a
+/// plan Apple bills changes in Apple's own sheet on the App Store build, and
+/// on an iPhone or iPad elsewhere. On the App Store build outside the US, a
+/// plan bought on listenjar.com changes where it was bought.
 Future<void> manageBilling(BuildContext context) async {
   final messenger = ScaffoldMessenger.maybeOf(context);
   final account = Services.of(context).account;
+  void tell(String message) => messenger
+    ?..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(content: Text(message)));
+  final store = InAppPurchases.instance;
+  if (account.user?.appStoreBilling ?? false) {
+    if (store == null || !await store.manage()) tell('Apple bills your plan. Change or cancel it in $appleSubscriptions.');
+    return;
+  }
+  if (store != null && !store.unitedStates) {
+    tell(_billedElsewhere);
+    return;
+  }
   try {
     await _openStripe(account, messenger, await _portalUrl(account));
   } catch (e) {
@@ -284,6 +307,30 @@ Widget _closeOnInk(BuildContext context) => IconButton(
   icon: const GlyphIcon(Glyphs.close, size: 18, color: brand.snowSoft),
 );
 
+/// A plan bought on listenjar.com, seen in the App Store build outside the
+/// US, where the app may not send anyone to pay elsewhere.
+const _billedElsewhere = 'You bought your plan outside the App Store, so it changes there.';
+
+/// An App Store purchase made for another Listenjar account.
+const _otherAccount = 'This Apple Account’s plan belongs to another Listenjar account. Sign in to that one to use it.';
+
+/// A quiet button on the ink, at least 44 points tall.
+final _quietOnInk = brand.button(brand.Tone.quietOnInk, brand.ButtonSize.sm).copyWith(
+  minimumSize: const WidgetStatePropertyAll(Size(0, 44)),
+);
+
+/// A small link on the ink, as tall as a finger needs.
+final _linkOnInk = TextButton.styleFrom(
+  foregroundColor: brand.snowSoft,
+  minimumSize: const Size(44, 44),
+  padding: const EdgeInsets.symmetric(horizontal: 8),
+  textStyle: const TextStyle(fontSize: 13, decoration: TextDecoration.underline, decorationColor: Color(0x59F3F4F7)),
+);
+
+/// One of listenjar.com's pages, in the browser.
+Future<void> _openWeb(String path) =>
+  launchUrl(currentConfig().web.resolve(path), mode: LaunchMode.externalApplication);
+
 /// The sheet of plans: pick one and how often to pay, then pay on Stripe
 /// Checkout in the browser, signing in here first if need be. [title] says
 /// why it opened; [cloud] when it's for something only Listenjar RSS does,
@@ -316,20 +363,37 @@ final class _PlansSheetState extends State<_PlansSheet> {
   var _interval = pricing.PlanInterval.monthly;
   late var _plan = _plans.first;
 
-  /// Signing in first, to go on to checkout once that's done.
+  /// Signing in first, to go on to checkout once that's done, or to Restore
+  /// Purchases when [_restoreNext].
   var _signingIn = false;
+  var _restoreNext = false;
 
-  /// Waiting on the API for Stripe's page.
+  /// Waiting on the API for Stripe's page, or on the App Store.
   var _opening = false;
 
-  /// Why the last try didn't open Stripe's page.
+  /// Waiting on Restore Purchases.
+  var _restoring = false;
+
+  /// Why the last try didn't open Stripe's page, or buy the plan.
   String? _problem;
 
   /// The guarantee's address writes to support.
   late final _writeToSupport = TapGestureRecognizer()..onTap = () => unawaited(contactSupport(context));
 
+  /// Apple's refunds page, for a plan bought through the App Store.
+  late final _reportProblem = TapGestureRecognizer()
+    ..onTap = () => unawaited(launchUrl(Uri.parse('https://reportaproblem.apple.com'), mode: LaunchMode.externalApplication));
+
+  /// The App Store, on its build of the iPhone and iPad app: plans are
+  /// bought there.
+  final InAppPurchases? _store = InAppPurchases.instance;
+
   Account get _account => widget.account;
   bool get _paid => isPaid(_account.user);
+
+  /// Whether the App Store sells the plan here: on its build, to anyone but
+  /// a listener who pays on listenjar.com already, whose plan changes there.
+  bool get _inApp => _store != null && !(_paid && !(_account.user?.appStoreBilling ?? false));
 
   // Local YouTube is yearly only: picked on Monthly, it checks out yearly.
   pricing.PlanPrice get _price => _plan.price(_interval) ?? _plan.price(pricing.PlanInterval.yearly)!;
@@ -338,33 +402,59 @@ final class _PlansSheetState extends State<_PlansSheet> {
   void initState() {
     super.initState();
     _account.addListener(_accountChanged);
+    _store?.addListener(_storeChanged);
+    // Prices the App Store couldn't say before, it may say now.
+    unawaited(_store?.loadPrices());
   }
 
   @override
   void dispose() {
     _writeToSupport.dispose();
+    _reportProblem.dispose();
     _account.removeListener(_accountChanged);
+    _store?.removeListener(_storeChanged);
     super.dispose();
   }
 
   void _accountChanged() {
     if (_signingIn && _account.user != null) {
       _signingIn = false;
-      unawaited(_go());
+      unawaited(_restoreNext ? _restore() : _go());
     }
     setState(() {});
   }
 
-  /// Stripe Checkout for the plan, or the billing portal for someone who
-  /// pays already, in the browser; signed out, the sign-in comes first.
+  void _storeChanged() => setState(() {});
+
+  /// Signed out, the sign-in comes first; [restore] after it, else the plan.
+  bool _signInFirst({bool restore = false}) {
+    if (_account.user != null) return false;
+    setState(() {
+      _signingIn = true;
+      _restoreNext = restore;
+      _problem = null;
+    });
+    return true;
+  }
+
+  /// The plan through the App Store on its build; else Stripe Checkout for
+  /// it, or the billing portal for someone who pays already, in the browser.
+  /// On the App Store build outside the US, a plan bought on listenjar.com
+  /// changes where it was bought.
   Future<void> _go() async {
-    if (_account.user == null) {
-      setState(() {
-        _signingIn = true;
-        _problem = null;
-      });
+    if (_signInFirst()) return;
+    if (_store case final store? when _inApp) return _buy(store);
+    if (_store case final store? when !store.unitedStates) {
+      setState(() => _problem = _billedElsewhere);
       return;
     }
+    return _stripe();
+  }
+
+  /// Stripe Checkout for the plan, or the billing portal for someone who
+  /// pays already, in the browser.
+  Future<void> _stripe() async {
+    if (_signInFirst()) return;
     setState(() {
       _opening = true;
       _problem = null;
@@ -391,19 +481,83 @@ final class _PlansSheetState extends State<_PlansSheet> {
     }
   }
 
+  /// Buys the plan through the App Store, for the signed-in listener.
+  Future<void> _buy(InAppPurchases store) async {
+    setState(() {
+      _opening = true;
+      _problem = null;
+    });
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final plan = _size(_plan);
+    final bought = await store.buy(_price);
+    if (!mounted) return;
+    if (bought case Bought.done || Bought.waiting) {
+      Navigator.pop(context);
+      messenger
+        ?..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(
+          content: Text(bought == Bought.done ? 'You’re on $plan.' : 'Waiting for approval. $plan starts once it’s approved.'),
+        ));
+      return;
+    }
+    setState(() {
+      _opening = false;
+      _problem = switch (bought) {
+        Bought.otherAccount => _otherAccount,
+        Bought.failed => 'Couldn’t buy $plan. Try again.',
+        _ => null,
+      };
+    });
+  }
+
+  /// Restore Purchases: the plan the listener's Apple Account pays for comes
+  /// back to their Listenjar account.
+  Future<void> _restore() async {
+    if (_signInFirst(restore: true)) return;
+    final store = _store;
+    if (store == null) return;
+    setState(() {
+      _restoring = true;
+      _problem = null;
+    });
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final restored = await store.restore();
+    if (!mounted) return;
+    if (restored == Restored.restored) {
+      Navigator.pop(context);
+      messenger
+        ?..hideCurrentSnackBar()
+        ..showSnackBar(const SnackBar(content: Text('Your plan is back.')));
+      return;
+    }
+    setState(() {
+      _restoring = false;
+      _problem = switch (restored) {
+        Restored.nothing => 'This Apple Account has no Listenjar plan.',
+        Restored.otherAccount => _otherAccount,
+        _ => 'Couldn’t restore purchases. Try again.',
+      };
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
     if (_signingIn) return _signIn();
     final narrow = _narrow(context);
     final soft = text.bodySmall!.copyWith(color: brand.snowSoft);
+    final store = _inApp ? _store : null;
     final note = Text(
-      _paid ? 'Your plan changes in your browser.' : 'Checkout opens in your browser.',
+      switch (store) {
+        _? => 'Billed to your Apple Account. Renews until you cancel.',
+        null when _paid => 'Your plan changes in your browser.',
+        null => 'Checkout opens in your browser.',
+      },
       style: soft.copyWith(fontSize: 13),
       textAlign: narrow ? TextAlign.center : null,
     );
     final go = brand.accentShadow(
-      enabled: !_opening,
+      enabled: !_opening && (store == null || store.priceOf(_price) != null),
       child: TextButton.icon(
         // Waiting, it dims on the ink instead of turning to paper.
         style: brand.button(brand.Tone.accent).copyWith(
@@ -417,7 +571,7 @@ final class _PlansSheetState extends State<_PlansSheet> {
           iconColor: WidgetStateProperty.fromMap({WidgetState.disabled: brand.snowSoft, WidgetState.any: brand.white}),
         ),
         autofocus: true,
-        onPressed: _opening ? null : () => unawaited(_go()),
+        onPressed: _opening || (store != null && store.priceOf(_price) == null) ? null : () => unawaited(_go()),
         iconAlignment: IconAlignment.end,
         icon: const Arrow(),
         label: Text(switch (_opening) {
@@ -433,6 +587,7 @@ final class _PlansSheetState extends State<_PlansSheet> {
       selected: plan == _plan,
       row: row,
       onTap: () => setState(() => _plan = plan),
+      store: store,
     );
     return _inkSheet(
       context: context,
@@ -510,7 +665,47 @@ final class _PlansSheetState extends State<_PlansSheet> {
               ],
             ]);
           }),
+          if (store != null && store.pricesFailed) ...[
+            const SizedBox(height: 12),
+            Row(children: [
+              Expanded(
+                child: Text('Couldn’t reach the App Store.', style: text.bodySmall!.copyWith(color: brand.dangerOnInk)),
+              ),
+              TextButton(
+                style: _quietOnInk,
+                onPressed: () => unawaited(store.loadPrices()),
+                child: const Text('Try again'),
+              ),
+            ]),
+          ],
           const SizedBox(height: 18),
+          if (store != null)
+            // Apple bills it, so Apple cancels and refunds it (/terms#refunds).
+            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Padding(padding: EdgeInsets.only(top: 1), child: GlyphIcon(Glyphs.shield, size: 18, color: brand.accentLight)),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text.rich(
+                  TextSpan(children: [
+                    const TextSpan(text: 'Cancel anytime', style: TextStyle(color: brand.snow, fontWeight: FontWeight.w600)),
+                    const TextSpan(text: ' in $appleSubscriptions. Apple handles refunds, at '),
+                    TextSpan(
+                      text: 'reportaproblem.apple.com',
+                      style: const TextStyle(
+                        color: brand.snow,
+                        decoration: TextDecoration.underline,
+                        decorationColor: Color(0x59F3F4F7),
+                      ),
+                      recognizer: _reportProblem,
+                      mouseCursor: SystemMouseCursors.click,
+                    ),
+                    const TextSpan(text: '.'),
+                  ]),
+                  style: soft,
+                ),
+              ),
+            ])
+          else
           // The refund policy, as listenjar.com/pricing and /terms#refunds word it.
           Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
             const Padding(padding: EdgeInsets.only(top: 1), child: GlyphIcon(Glyphs.shield, size: 18, color: brand.accentLight)),
@@ -548,6 +743,40 @@ final class _PlansSheetState extends State<_PlansSheet> {
             const SizedBox(height: 12),
             Text(problem, style: text.bodySmall!.copyWith(color: brand.dangerOnInk)),
           ],
+          if (_store case final store?) ...[
+            const SizedBox(height: 10),
+            // What the App Store asks of a subscription's sheet: Restore
+            // Purchases, and the terms and privacy policy. In the US,
+            // listenjar.com may sell the plan beside it.
+            // As wide as the sheet, so a narrow one centers each line.
+            SizedBox(
+              width: double.infinity,
+              child: Wrap(
+              alignment: narrow ? WrapAlignment.center : WrapAlignment.start,
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                TextButton(
+                  style: _quietOnInk,
+                  onPressed: _restoring ? null : () => unawaited(_restore()),
+                  child: Text(_restoring ? 'Restoring…' : 'Restore purchases'),
+                ),
+                if (store.unitedStates && !_paid)
+                  TextButton(
+                    style: _quietOnInk,
+                    onPressed: _opening ? null : () => unawaited(_stripe()),
+                    child: const Text('Or pay on listenjar.com'),
+                  ),
+              ],
+            ),
+            ),
+            const SizedBox(height: 4),
+            Row(mainAxisAlignment: narrow ? MainAxisAlignment.center : MainAxisAlignment.start, children: [
+              TextButton(style: _linkOnInk, onPressed: () => unawaited(_openWeb('/terms')), child: const Text('Terms of Use')),
+              Text('·', style: soft),
+              TextButton(style: _linkOnInk, onPressed: () => unawaited(_openWeb('/privacy')), child: const Text('Privacy Policy')),
+            ]),
+          ],
         ]),
       ),
     );
@@ -578,10 +807,20 @@ final class _PlansSheetState extends State<_PlansSheet> {
           SignInForm(
             account: _account,
             describe: (error) => failure('Couldn’t sign in', error, other: 'Try again.'),
-            why: (
-              'Sign in to get ${_size(_plan)}',
-              'Your plan goes with your Listenjar account. Checkout opens in your browser once you’re in.',
-            ),
+            why: switch (_inApp) {
+              _ when _restoreNext => (
+                'Sign in to restore your plan',
+                'Your plan goes with your Listenjar account. It comes back once you’re in.',
+              ),
+              true => (
+                'Sign in to get ${_size(_plan)}',
+                'Your plan goes with your Listenjar account. The App Store asks you to confirm once you’re in.',
+              ),
+              false => (
+                'Sign in to get ${_size(_plan)}',
+                'Your plan goes with your Listenjar account. Checkout opens in your browser once you’re in.',
+              ),
+            },
           ),
         ]),
       ),
@@ -645,10 +884,21 @@ final class _IntervalSwitch extends StatelessWidget {
 /// Selected, it's washed in the accent under a light-periwinkle ring, its
 /// mark filled.
 final class _PlanTile extends StatefulWidget {
-  const _PlanTile({required this.plan, required this.interval, required this.selected, required this.row, required this.onTap});
+  const _PlanTile({
+    required this.plan,
+    required this.interval,
+    required this.selected,
+    required this.row,
+    required this.onTap,
+    this.store,
+  });
   final pricing.Plan plan;
   final pricing.PlanInterval interval;
   final bool selected;
+
+  /// The App Store's price list, when the plan is bought through in-app
+  /// purchase: its prices, in the listener's own currency, replace Stripe's.
+  final InAppPurchases? store;
 
   /// Laid out as a row, for a narrow sheet: what it is on the left, its
   /// price on the right.
@@ -670,9 +920,13 @@ final class _PlanTileState extends State<_PlanTile> {
     // Local YouTube sells only yearly.
     final price = plan.price(widget.interval) ?? plan.price(pricing.PlanInterval.yearly)!;
     const tabular = [FontFeature.tabularFigures()];
+    final store = widget.store;
+    // The App Store's price, until it's known a dash.
+    final amountText = store == null ? _money(price.amount, price.currency) : store.priceOf(price) ?? '—';
     final per = switch (price.interval) {
       _ when price.interval != widget.interval => 'Yearly only',
       pricing.PlanInterval.monthly => 'Billed every month',
+      pricing.PlanInterval.yearly when store != null => 'Billed every year',
       pricing.PlanInterval.yearly => '${_money((price.amount / 12).round(), price.currency)} a month, billed yearly',
     };
     final period = switch (price.interval) {
@@ -746,7 +1000,7 @@ final class _PlanTileState extends State<_PlanTile> {
                   ),
                   const SizedBox(width: 12),
                   Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                    Text(_money(price.amount, price.currency), style: amount(22)),
+                    Text(amountText, style: amount(22)),
                     const SizedBox(height: 2),
                     Text(period, style: small),
                   ]),
@@ -763,7 +1017,7 @@ final class _PlanTileState extends State<_PlanTile> {
                   const Spacer(),
                   Text.rich(
                     TextSpan(children: [
-                      TextSpan(text: _money(price.amount, price.currency), style: amount(30)),
+                      TextSpan(text: amountText, style: amount(30)),
                       TextSpan(text: ' $period', style: soft),
                     ]),
                   ),

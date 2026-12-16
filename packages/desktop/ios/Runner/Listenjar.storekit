@@ -1,0 +1,122 @@
+{
+  "identifier": "4C5A1D1F",
+  "nonRenewingSubscriptions": [],
+  "products": [],
+  "settings": {
+    "_locale": "en_US",
+    "_storefront": "USA"
+  },
+  "subscriptionGroups": [
+    {
+      "id": "4C5A1D20",
+      "localizations": [],
+      "name": "Listenjar plans",
+      "subscriptions": [
+        {
+          "adHocOffers": [],
+          "displayPrice": "9.99",
+          "familyShareable": false,
+          "groupNumber": 1,
+          "internalID": "4C5A1D25",
+          "introductoryOffer": null,
+          "localizations": [
+            {
+              "description": "Audio RSS feeds for any podcast app, 100 GB.",
+              "displayName": "RSS 100 GB",
+              "locale": "en_US"
+            }
+          ],
+          "productID": "listenjar_100gb_monthly",
+          "recurringSubscriptionPeriod": "P1M",
+          "referenceName": "listenjar_100gb_monthly",
+          "subscriptionGroupID": "4C5A1D20",
+          "type": "RecurringSubscription"
+        },
+        {
+          "adHocOffers": [],
+          "displayPrice": "99.99",
+          "familyShareable": false,
+          "groupNumber": 1,
+          "internalID": "4C5A1D24",
+          "introductoryOffer": null,
+          "localizations": [
+            {
+              "description": "Audio RSS feeds for any podcast app, 100 GB.",
+              "displayName": "RSS 100 GB",
+              "locale": "en_US"
+            }
+          ],
+          "productID": "listenjar_100gb_yearly",
+          "recurringSubscriptionPeriod": "P1Y",
+          "referenceName": "listenjar_100gb_yearly",
+          "subscriptionGroupID": "4C5A1D20",
+          "type": "RecurringSubscription"
+        },
+        {
+          "adHocOffers": [],
+          "displayPrice": "5.99",
+          "familyShareable": false,
+          "groupNumber": 2,
+          "internalID": "4C5A1D23",
+          "introductoryOffer": null,
+          "localizations": [
+            {
+              "description": "Audio RSS feeds for any podcast app, 10 GB.",
+              "displayName": "RSS 10 GB",
+              "locale": "en_US"
+            }
+          ],
+          "productID": "listenjar_10gb_monthly",
+          "recurringSubscriptionPeriod": "P1M",
+          "referenceName": "listenjar_10gb_monthly",
+          "subscriptionGroupID": "4C5A1D20",
+          "type": "RecurringSubscription"
+        },
+        {
+          "adHocOffers": [],
+          "displayPrice": "59.99",
+          "familyShareable": false,
+          "groupNumber": 2,
+          "internalID": "4C5A1D22",
+          "introductoryOffer": null,
+          "localizations": [
+            {
+              "description": "Audio RSS feeds for any podcast app, 10 GB.",
+              "displayName": "RSS 10 GB",
+              "locale": "en_US"
+            }
+          ],
+          "productID": "listenjar_10gb_yearly",
+          "recurringSubscriptionPeriod": "P1Y",
+          "referenceName": "listenjar_10gb_yearly",
+          "subscriptionGroupID": "4C5A1D20",
+          "type": "RecurringSubscription"
+        },
+        {
+          "adHocOffers": [],
+          "displayPrice": "29.99",
+          "familyShareable": false,
+          "groupNumber": 3,
+          "internalID": "4C5A1D21",
+          "introductoryOffer": null,
+          "localizations": [
+            {
+              "description": "YouTube playlists and channels in the Listenjar app.",
+              "displayName": "Local YouTube",
+              "locale": "en_US"
+            }
+          ],
+          "productID": "listenjar_local_yearly",
+          "recurringSubscriptionPeriod": "P1Y",
+          "referenceName": "listenjar_local_yearly",
+          "subscriptionGroupID": "4C5A1D20",
+          "type": "RecurringSubscription"
+        }
+      ]
+    }
+  ],
+  "version": {
+    "major": 1,
+    "minor": 0
+  }
+}

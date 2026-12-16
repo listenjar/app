@@ -12,6 +12,7 @@ const _classes = {
   'SharedLinks': 'LJSharedLinks',
   'SignInPage': 'LJSignInPage',
   'AppleSignIn': 'LJAppleSignIn',
+  'Store': 'LJStore',
 };
 
 Future<void> main() async {

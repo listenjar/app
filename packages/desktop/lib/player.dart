@@ -309,6 +309,9 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
   /// Whether the device is offline. Set where that's known.
   bool Function() offline = () => false;
 
+  /// Hears each episode that plays to its end. Set where it's wanted.
+  void Function() playedToEnd = () {};
+
   /// Where Listenjar stores the YouTube video at a source URL, if it does
   /// (stored_audio.dart): played before YouTube's stream. Set where that's
   /// known.
@@ -1104,6 +1107,7 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
       return;
     }
     _library.setPlayed([done.id], true);
+    playedToEnd();
     // Settings, Storage: a played download may go now.
     await tidyDownloads(_library, _downloads);
     if (_current?.id != done.id) return;

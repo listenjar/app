@@ -1012,6 +1012,42 @@ paths:
             answer doesn't check out.
         "429":
           $ref: "#/components/responses/SignInLimited"
+  /me/app-store/transactions:
+    post:
+      operationId: claimAppStoreTransaction
+      summary: Hand over an App Store purchase
+      description: >-
+        What the iPhone and iPad app built for the App Store calls with each
+        StoreKit 2 transaction it hears of: a purchase, a renewal, or one
+        Restore Purchases finds. The backend checks Apple's signature and makes
+        the plan the user's while the App Store bills it, as App Store Server
+        Notifications keep it up to date after. A transaction counts for the
+        account the purchase named as its `appAccountToken`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AppStoreTransaction"
+      responses:
+        "200":
+          description: Counted; the user as `getMe` has them, with the plan it gives.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        "400":
+          description: >-
+            Not a transaction the App Store signed for this app, or not one of
+            Listenjar's plans.
+        "401":
+          description: The token is missing, revoked or expired.
+        "403":
+          description: >-
+            A purchase in Apple's sandbox (TestFlight), which production counts
+            only for the App Review account.
+        "409":
+          description: The purchase belongs to another Listenjar account.
   /billing/checkout:
     post:
       operationId: createCheckout
@@ -2047,6 +2083,15 @@ components:
         `User.storageLimitBytes` says whether it also has Listenjar RSS;
         Local YouTube doesn't. A listener who leaves the Cloud has their
         shows taken out of it a day later.
+    AppStoreTransaction:
+      type: object
+      required: [signedTransaction]
+      properties:
+        signedTransaction:
+          type: string
+          description: >-
+            The transaction's `jwsRepresentation`, as StoreKit 2 has it: a JWS
+            the App Store signed.
     User:
       type: object
       required: [id, email, name, plan]
@@ -2081,6 +2126,12 @@ components:
             What the listener stores, in bytes: each video they hold once,
             however many of the shows in their Cloud have it, counting uploads
             in progress. Only from `getMe` and `sync`.
+        appStoreBilling:
+          type: boolean
+          description: >-
+            True when the App Store bills the plan, or some of it: an in-app
+            purchase on iPhone or iPad, which only the App Store can change,
+            cancel or refund. Absent otherwise.
     Session:
       type: object
       required: [token, user]
