@@ -78,9 +78,12 @@ import UIKit
       answer(token, code, name?.isEmpty == false ? name : nil, cancelled: false)
     }
 
+    /// Closing the sheet is a cancel, and so is `.unknown`: it's what comes
+    /// when the device has no Apple Account and the person closes the system's
+    /// own alert, which already told them to sign in to one in Settings.
     func authorizationController(controller: ASAuthorizationController, didCompleteWithError error: Error) {
       let code = (error as? ASAuthorizationError)?.code
-      answer(nil, nil, nil, cancelled: code == .canceled)
+      answer(nil, nil, nil, cancelled: code == .canceled || code == .unknown)
     }
 
     func presentationAnchor(for controller: ASAuthorizationController) -> ASPresentationAnchor {
