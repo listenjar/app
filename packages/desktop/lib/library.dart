@@ -2,7 +2,8 @@
 // every episode their feeds list, where they stopped in each, what is
 // downloaded, the Up Next queue and the player's settings. One SQLite file
 // (library.sqlite) in the app's support directory; no account needed, and
-// only a paid plan's sync (backend_sync.dart) sends any of it anywhere.
+// only a paid plan's sync (backend_sync.dart) sends any of it anywhere. It's
+// the account's that signed in last ([Library.owner]): signing out empties it.
 // Queries are synchronous (package:sqlite3 over FFI) and small, so widgets
 // read straight from it on build; every change notifies once. What it does
 // a row at a time is in library_rows.dart. No widgets here.
@@ -1162,6 +1163,55 @@ final class Library extends ChangeNotifier {
       },
     ];
     _db.execute('delete from podcasts where id = ?', [podcast]);
+    _changed();
+    return files;
+  }
+
+  /// The account whose library this is: the last one signed in here, while
+  /// the listener hasn't signed out. Null for this device's own, which the
+  /// next account to sign in takes along (backend_sync.dart). Before it was
+  /// kept, the account the library last synced with says.
+  String? get owner {
+    final rows = _db.select("select key, value from settings where key in ('library_owner', 'sync_user')");
+    final kv = {for (final r in rows) r['key'] as String: r['value'] as String};
+    return kv['library_owner'] ?? kv['sync_user'];
+  }
+
+  /// Null gives the library to this device, and the sync starts afresh with
+  /// the next account.
+  set owner(String? user) {
+    if (user == null) {
+      _db.execute("delete from settings where key in ('library_owner', 'sync_user')");
+    } else {
+      _set('library_owner', user);
+    }
+  }
+
+  /// Forgets every show, followed or only looked at, with its episodes, where
+  /// the listener was in them, Up Next and what's playing, and what the sync
+  /// kept of them: the account signed out. Settings stay. Returns the
+  /// downloads' files to delete; downloads still running are the caller's to
+  /// stop first.
+  List<String> forget() {
+    final files = [
+      for (final row in _db.select('select download_path, video_path from episodes')) ...{
+        ?row['download_path'] as String?,
+        ?row['video_path'] as String?,
+      },
+    ];
+    _db.execute('begin');
+    try {
+      _db
+        ..execute('delete from podcasts')
+        ..execute('delete from cloud_follows')
+        ..execute('delete from cloud_episodes')
+        ..execute('delete from carried')
+        ..execute("delete from settings where key in ('library_owner', 'sync_user', 'sync_version')")
+        ..execute('commit');
+    } catch (_) {
+      _db.execute('rollback');
+      rethrow;
+    }
     _changed();
     return files;
   }

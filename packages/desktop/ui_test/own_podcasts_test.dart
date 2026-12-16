@@ -1,6 +1,6 @@
 // On a plan with the Cloud, the podcasts of the listener's own made on another
 // device come here, and the menu that adds a YouTube video to one has them,
-// also while the listener is signed out: their shows stay in the library.
+// also once their session ended by itself: their shows stay in the library.
 import 'package:desktop/settings_page.dart' show SettingsPane;
 import 'package:desktop/shell.dart' show Section;
 import 'package:desktop/youtube_results.dart' show ResultRow;
@@ -26,7 +26,7 @@ Feed _feed(String title, {Source? source}) => Feed(
 );
 
 void main() => uiTest(
-  'a video can go to the podcasts of the listener’s own made on another device, signed in or out',
+  'a video can go to the podcasts of the listener’s own made on another device, signed in or after the session ends',
   before: (backend) async {
     // Nothing for this device to upload.
     await const YouTube().playlist(_playlist, const []);
@@ -72,9 +72,7 @@ void main() => uiTest(
     expect(await menu(), unorderedEquals(rows));
     await closeMenu();
 
-    await ui.settings(SettingsPane.account);
-    await ui.click(find.widgetWithText(TextButton, 'Sign out'));
-    await ui.until('to be signed out', () => find.widgetWithText(TextButton, 'Sign in').evaluate().isNotEmpty);
+    await ui.sessionEnds();
 
     expect(await menu(), unorderedEquals(rows));
     await ui.click(find.widgetWithText(MenuItemButton, 'Talks'));

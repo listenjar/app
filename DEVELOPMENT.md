@@ -143,6 +143,13 @@ The server pushes nothing. What plays, Up Next, downloads and settings are each 
 newest change of a show or an episode wins, by the server's say; a place pulled from another device
 never moves the episode loaded on this one.
 
+The library on a device is the account's that signed in there last (`Library.owner`). Signing out
+asks first, then empties it: the shows, their episodes and places, Up Next, what plays and the
+downloads; settings stay. A session that ends by itself (revoked or expired) leaves it for the same
+account to sign in to again, and another account signs in to an empty one. A library from before
+any sign-in, or one a deleted account left, goes along with the next account to sign in, and on a
+paid plan merges into theirs.
+
 ## Run
 
 Flutter 3.50 and [oasmith](https://github.com/responsibleapi/oasmith), and [aube](https://aube.dev)
@@ -528,7 +535,7 @@ instead, in the system's sign-in browser, which has Safari's cookies
 ([SignInPage.swift](packages/desktop/ios/Runner/SignInPage.swift)), and an app that slept while the
 person went for a code listens on the port again. The token lives in the system credential store
 (Keychain, Credential Manager, Secret Service or the Android Keystore); "Sign out" revokes and
-forgets it.
+forgets it, and empties the library ([Syncing](#syncing)).
 
 The macOS app runs on macOS 13.0, the oldest Flutter compiles native code for, but the passkeys
 plugin needs 13.5: below it the runner registers none

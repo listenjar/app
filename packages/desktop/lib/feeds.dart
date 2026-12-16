@@ -132,10 +132,10 @@ final class Feeds extends ChangeNotifier {
   /// The last sync's closing, since it stopped on sign-out.
   Future<void> _closed = Future.value();
 
-  /// After the account is deleted: once its sync has stopped, forgets what
-  /// it kept on this device, its journal and the partial downloads waiting
-  /// to upload (sync.dart).
-  Future<void> forgetDeleted() async {
+  /// Signed out, or the account deleted: once its sync has stopped, forgets
+  /// what it kept on this device, its journal and the partial downloads
+  /// waiting to upload (sync.dart).
+  Future<void> forget() async {
     if (_account.user != null) return;
     await _closed;
     final support = await getApplicationSupportDirectory();

@@ -66,6 +66,13 @@ final class Account extends ChangeNotifier {
   /// This install, while its use is counted (analytics.dart).
   String? Function() install = () => null;
 
+  /// Readies this device for [user], who is signing in: the library here may
+  /// be another account's (main.dart). Throwing stops the sign-in.
+  Future<void> Function(String user) welcome = (_) async {};
+
+  /// What this device kept of whoever signed out goes (main.dart).
+  Future<void> Function() forgetHere = () async {};
+
   /// Null while signed out. [restoring] covers reading the kept token at
   /// start, [signingIn] the sign-in under way and how, which its token
   /// cancels.
@@ -323,6 +330,7 @@ final class Account extends ChangeNotifier {
     notifyListeners();
     try {
       final session = await how(_life.merge(token));
+      await welcome(session.user.id);
       await saveToken(session.token);
       await keepUser(session.user);
       _token = session.token;
@@ -342,13 +350,15 @@ final class Account extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Revokes the token and forgets it, even when the API is unreachable.
+  /// Revokes the token and forgets it, even when the API is unreachable,
+  /// and what this device kept of the account ([forgetHere]).
   Future<void> signOut() async {
     final revoked = _token;
     _stopRetrying();
     user = null;
     _token = null;
     notifyListeners();
+    final forgetting = forgetHere();
     try {
       await forgetToken();
       if (revoked != null) await apiClient(_config.api, _http, () => revoked).logout().asCancellable(timeout());
@@ -357,6 +367,8 @@ final class Account extends ChangeNotifier {
     } catch (e) {
       authError = e is ApiStatusException ? null : e;
       notifyListeners();
+    } finally {
+      await forgetting;
     }
   }
 
