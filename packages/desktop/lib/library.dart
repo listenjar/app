@@ -7,7 +7,7 @@
 // read straight from it on build; every change notifies once. What it does
 // a row at a time is in library_rows.dart. No widgets here.
 import 'dart:convert';
-import 'dart:io';
+import 'dart:io' hide Platform;
 
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
@@ -17,8 +17,10 @@ import 'backend/api.dart' show SourceKind;
 import 'chapters.dart';
 import 'card.dart' show cardDirectory;
 import 'directory.dart' show AppleEpisodeArt;
+import 'features.dart' show appStore;
 import 'links.dart';
 import 'migrations.dart';
+import 'os.dart' show Platform;
 
 import 'rss.dart';
 import 'video.dart' show showsPictures;
@@ -318,8 +320,9 @@ final class PodcastEpisode {
     return (usual.isEmpty ? files : usual).fold(null, (best, v) => (v.height ?? 0) > (best?.height ?? -1) ? v : best);
   }
 
-  /// Whether its picture can download.
-  bool get videoDownloads => showsPictures && (pictureVideoId != null || pictureFile != null);
+  /// Whether its picture can download. A YouTube video's doesn't in the App
+  /// Store's iPhone and iPad builds ([appStore]).
+  bool get videoDownloads => showsPictures && ((pictureVideoId != null && !(appStore && Platform.isIOS)) || pictureFile != null);
   bool get started => position > Duration.zero && !played;
 
   /// The YouTube video the episode is: a video added on its own, or a feed
