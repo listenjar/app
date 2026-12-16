@@ -17,6 +17,7 @@ import 'backend/api.dart' show SourceKind;
 import 'chapters.dart';
 import 'card.dart' show cardDirectory;
 import 'directory.dart' show AppleEpisodeArt;
+import 'features.dart' show youtubeVideoDownloadsOnIOS;
 import 'links.dart';
 import 'migrations.dart';
 import 'os.dart' show Platform;
@@ -319,9 +320,10 @@ final class PodcastEpisode {
     return (usual.isEmpty ? files : usual).fold(null, (best, v) => (v.height ?? 0) > (best?.height ?? -1) ? v : best);
   }
 
-  /// Whether its picture can download. On iPhone and iPad a YouTube video
-  /// keeps only its sound offline; its picture still streams.
-  bool get videoDownloads => showsPictures && ((pictureVideoId != null && !Platform.isIOS) || pictureFile != null);
+  /// Whether its picture can download. On iPhone and iPad a YouTube video's
+  /// does only while [youtubeVideoDownloadsOnIOS] is on.
+  bool get videoDownloads =>
+    showsPictures && ((pictureVideoId != null && (youtubeVideoDownloadsOnIOS || !Platform.isIOS)) || pictureFile != null);
   bool get started => position > Duration.zero && !played;
 
   /// The YouTube video the episode is: a video added on its own, or a feed
