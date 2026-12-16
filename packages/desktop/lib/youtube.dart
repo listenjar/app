@@ -538,7 +538,7 @@ final class YouTubeService {
   /// Starts the session now, so the first search doesn't wait for it.
   void warmUp() => unawaited(session(_life).then<void>((_) {}, onError: (_) {}));
 
-  /// Checks for YouTube.js releases every few seconds; once one verifies,
+  /// Checks for YouTube.js releases hourly; once one verifies,
   /// the next call starts a session with it.
   void watchReleases() => bundles.watch((_) async {
     // A session starting now runs the bundle before this one.
