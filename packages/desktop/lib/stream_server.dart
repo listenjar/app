@@ -83,6 +83,7 @@ final class StreamServer {
     required Duration from,
     required Future<RemoteStream> Function({required bool fallback}) renew,
   }) async {
+    if (stream.segmented) return _serveLive(stream, token, from: from, renew: renew);
     final length = await transfer.mediaLength(_http, stream, token);
     final contentType = stream.format.mime_type.split(';').first;
     final served = _Stream(_http, stream, length, contentType, token, renew);
@@ -93,6 +94,22 @@ final class StreamServer {
       'video/mp4' => 'mp4',
       _ => 'm4a',
     });
+  }
+
+  /// A live stream that has ended, which YouTube hasn't processed yet
+  /// ([RemoteStream.segmented]), as a timeline of its segments. A browser
+  /// has no player for one, so there it waits for YouTube.
+  Future<Uri> _serveLive(
+    RemoteStream stream,
+    CancellationToken token, {
+    required Duration from,
+    required Future<RemoteStream> Function({required bool fallback}) renew,
+  }) async {
+    if (kIsWeb) throw const VideoUnavailable(processingReason);
+    final head = await traced(_log, 'live stream length', () => transfer.liveHead(_http, stream, token), describe: (h) => '${h.last + 1} segments');
+    final hls = _Hls.live(_http, token, _Relink(_http, stream, renew), head);
+    await hls.open(from);
+    return _bind(hls, '/timeline.edl', hls.handle);
   }
 
   /// A URL that plays the file at [url], fetched once however many read it,
@@ -259,11 +276,12 @@ typedef _Block = ({int start, int end, Future<Uint8List> bytes});
 
 /// A YouTube stream.
 final class _Stream extends _Served {
-  _Stream(this._http, this._stream, this.length, this.contentType, this.token, this._renewed);
+  _Stream(this._http, RemoteStream stream, this.length, this.contentType, this.token, Future<RemoteStream> Function({required bool fallback}) renewed)
+    : _relink = _Relink(_http, stream, renewed);
 
   final HttpClient _http;
-  RemoteStream _stream;
-  final Future<RemoteStream> Function({required bool fallback}) _renewed;
+  final _Relink _relink;
+  RemoteStream get _stream => _relink.stream;
   @override
   final int length;
   @override
@@ -276,17 +294,6 @@ final class _Stream extends _Served {
   /// Playing starts here, past the first segment: libmpv reads the file's
   /// start and then seeks.
   bool _seeks = false;
-
-  /// A renewal under way, and when the last one started.
-  Future<void>? _renewing;
-  DateTime? _lastRenewed;
-  static const _renewEvery = Duration(minutes: 1);
-
-  /// Nothing came since the last one. A device that moves from network to
-  /// network needs one at each; a stream that's refused on the primary client
-  /// tries the fallback client once before cooling down.
-  bool _refused = false;
-  bool _fellBack = false;
 
   /// How long to wait for libmpv to seek before fetching what follows the
   /// file's first bytes.
@@ -377,8 +384,7 @@ final class _Stream extends _Served {
         await for (final chunk in transfer.streamRange(_http, stream, at, until, length, token)) {
           at += chunk.length;
           tries.got();
-          _refused = false;
-          _fellBack = false;
+          _relink.got();
           cached.add(chunk);
           if (cached.length >= transfer.rangeBytes) {
             _block(chunkStart, at, Future.value(cached.takeBytes()));
@@ -390,7 +396,7 @@ final class _Stream extends _Served {
       } on MediaUnavailable {
         if (cached.isNotEmpty) _block(chunkStart, at, Future.value(cached.takeBytes()));
         try {
-          await _renew(stream);
+          await _relink.renew(stream);
         } catch (e, stack) {
           await tries.again(e, stack, 'Renewing the stream');
         }
@@ -400,12 +406,40 @@ final class _Stream extends _Served {
       }
     }
   }
+}
+
+/// A YouTube stream, looked up afresh whenever its media server refuses it.
+final class _Relink {
+  _Relink(this._http, this.stream, this._renewed);
+
+  final HttpClient _http;
+
+  /// The stream as last looked up.
+  RemoteStream stream;
+  final Future<RemoteStream> Function({required bool fallback}) _renewed;
+
+  /// A renewal under way, and when the last one started.
+  Future<void>? _renewing;
+  DateTime? _lastRenewed;
+  static const _renewEvery = Duration(minutes: 1);
+
+  /// Nothing came since the last one. A device that moves from network to
+  /// network needs one at each; a stream that's refused on the primary client
+  /// tries the fallback client once before cooling down.
+  bool _refused = false;
+  bool _fellBack = false;
+
+  /// More came since the last refusal.
+  void got() {
+    _refused = false;
+    _fellBack = false;
+  }
 
   /// Goes on with the same rendition, looked up afresh, after the media
   /// server [refused] its stream: first from the primary client (a stale link
   /// or network switch), then once from the fallback client, then cooling down.
-  Future<void> _renew(RemoteStream refused) {
-    if (!identical(_stream, refused)) return Future.value();
+  Future<void> renew(RemoteStream refused) {
+    if (!identical(stream, refused)) return Future.value();
     return _renewing ??= () async {
       final last = _lastRenewed;
       if (_refused && _fellBack && last != null && DateTime.now().difference(last) < _renewEvery) throw const MediaUnavailable();
@@ -424,7 +458,7 @@ final class _Stream extends _Served {
       _refused = true;
       if (fallback) _fellBack = true;
       if (stream.identity != refused.identity) throw const MediaUnavailable();
-      _stream = stream;
+      this.stream = stream;
     }().whenComplete(() => _renewing = null);
   }
 }
@@ -525,16 +559,46 @@ final class _Shared extends _Served {
 
 typedef _Segment = ({Uint8List bytes, String contentType});
 
-/// An HLS media playlist proxied over loopback so Dart's [HttpClient] reuses
+/// An HLS media playlist, or the segments of a YouTube live stream that has
+/// ended ([_Hls.live]), proxied over loopback so Dart's [HttpClient] reuses
 /// persistent TLS connections across redirects and prefetches segments ahead
 /// of libmpv.
 final class _Hls extends _Entry {
-  _Hls(this._http, this._url, this.token);
+  _Hls(this._http, Uri this._url, this.token) : _relink = null;
+
+  /// The segments of a YouTube live stream that has ended, numbered from 0 to
+  /// [head]'s last: each is a whole MP4 of about 5 s (its own `ftyp` and
+  /// `moov`, then `moof` and `mdat`), timed from the stream's start.
+  ///
+  /// libmpv plays them as an mpv EDL timeline in DASH mode, which opens each
+  /// segment as a file of its own and seeks by opening the one at that time.
+  /// Not as HLS: after a seek, the FFmpeg it's built with (6.0) carries on
+  /// reading MP4 segments where the last one left off, and stalls.
+  _Hls.live(this._http, this.token, _Relink this._relink, ({int last, Duration at}) head) : _url = null {
+    _durations = List.filled(head.last + 1, head.at.inMicroseconds / head.last / Duration.microsecondsPerSecond);
+    _ended = true;
+    _relinked();
+  }
+
+  /// The timeline of a live stream's segments, at this server's [origin].
+  Uint8List _timeline(String origin) {
+    final text = StringBuffer('# mpv EDL v0\n!mp4_dash\n');
+    for (final (i, length) in _durations.indexed) {
+      final url = '$origin/seg/$i.mp4';
+      text.writeln('%${url.length}%$url,length=${length.toStringAsFixed(6)}');
+    }
+    return Uint8List.fromList(utf8.encode(text.toString()));
+  }
 
   final HttpClient _http;
-  final Uri _url;
+
+  /// The playlist proxied; null for a live stream's, made here.
+  final Uri? _url;
   @override
   final CancellationToken token;
+
+  /// The live stream whose segments these are.
+  final _Relink? _relink;
 
   static final _uriAttr = RegExp(r'URI="([^"]+)"');
   static final _extPattern = RegExp(r'\.([a-zA-Z0-9]{1,5})$');
@@ -556,7 +620,7 @@ final class _Hls extends _Entry {
 
   Future<void> open(Duration from) async {
     _from = from;
-    await _refresh();
+    if (_url != null) await _refresh();
     if (!_byteRange && _segments.isNotEmpty) {
       var at = 0.0;
       var start = 0;
@@ -579,13 +643,14 @@ final class _Hls extends _Entry {
     final tries = _Tries(token);
     while (true) {
       try {
-        final response = await net.get(_http, _url, const {HttpHeaders.userAgentHeader: userAgent}, token);
+        final url = _url!;
+        final response = await net.get(_http, url, const {HttpHeaders.userAgentHeader: userAgent}, token);
         if (response.statusCode != HttpStatus.ok) {
           unawaited(response.listen((_) {}).cancel());
           throw transfer.TransferStatusException('HLS playlist', response.statusCode);
         }
         final text = await net.audible(_http, response).transform(const Utf8Decoder(allowMalformed: true)).join().asCancellable(token);
-        final base = response.redirects.fold(_url, (at, redirect) => at.resolveUri(redirect.location));
+        final base = response.redirects.fold(url, (at, redirect) => at.resolveUri(redirect.location));
         _rewrite(text, base);
         failure = null;
         return;
@@ -647,9 +712,17 @@ final class _Hls extends _Entry {
     _playlist = Uint8List.fromList(utf8.encode(out.toString()));
   }
 
+  /// A live stream's segments at its link as last looked up.
+  void _relinked() {
+    final url = _relink!.stream.url;
+    _segments = [
+      for (var i = 0; i < _durations.length; i++) url.replace(queryParameters: {...url.queryParametersAll, 'sq': '$i'}),
+    ];
+  }
+
   Future<_Segment> _getSegment(int index) {
     if (_cache.remove(index) case final kept?) return _cache[index] = kept;
-    final pending = _fetch(_segments[index], 'HLS segment $index', meter: true);
+    final pending = _fetch(() => _segments[index], 'HLS segment $index', meter: true);
     _cache[index] = pending;
     pending.then(
       (seg) {
@@ -675,18 +748,25 @@ final class _Hls extends _Entry {
   }
 
   Future<_Segment> _getResource(int index) =>
-    _resourceCache[index] ??= _fetch(_resources[index], 'HLS resource $index', meter: false)..then<void>((_) {}, onError: (Object _) {
+    _resourceCache[index] ??= _fetch(() => _resources[index], 'HLS resource $index', meter: false)..then<void>((_) {}, onError: (Object _) {
       _resourceCache.remove(index);
     });
 
-  Future<_Segment> _fetch(Uri url, String what, {required bool meter}) async {
+  Future<_Segment> _fetch(Uri Function() url, String what, {required bool meter}) async {
     final tries = _Tries(token);
     while (true) {
       if (meter) transfer.network.begin();
+      final live = _relink?.stream;
       try {
-        final response = await net.get(_http, url, const {HttpHeaders.userAgentHeader: userAgent}, token);
+        final response = await net.get(
+          _http,
+          url(),
+          live == null ? const {HttpHeaders.userAgentHeader: userAgent} : transfer.mediaHeaders(live),
+          token,
+        );
         if (response.statusCode != HttpStatus.ok && response.statusCode != HttpStatus.partialContent) {
           unawaited(response.listen((_) {}).cancel());
+          if (live != null && response.statusCode == HttpStatus.forbidden) throw const MediaUnavailable();
           throw transfer.TransferStatusException(what, response.statusCode);
         }
         final expected = response.contentLength;
@@ -709,7 +789,20 @@ final class _Hls extends _Entry {
         final bytes = builder.takeBytes();
         if (expected >= 0 && bytes.length != expected) throw HttpException('$what was truncated');
         failure = null;
+        _relink?.got();
         return (bytes: bytes, contentType: response.headers.contentType?.mimeType ?? 'video/mp2t');
+      } on MediaUnavailable catch (e) {
+        // The live stream's link expired, or the device moved to another
+        // network: its segments go on at the one looked up now, until
+        // [_Relink] gives up.
+        failure = e;
+        try {
+          await _relink!.renew(live!);
+          _relinked();
+        } catch (e, stack) {
+          if (e is! CancelledException) failure = e;
+          await tries.again(e, stack, 'Renewing the live stream');
+        }
       } catch (e, stack) {
         if (e is! CancelledException) failure = e;
         await tries.again(e, stack, 'Fetching $what');
@@ -786,12 +879,20 @@ final class _Hls extends _Entry {
     final response = request.response;
     final path = request.uri.path;
     try {
-      if (path == '/playlist.m3u8') {
+      if (path == '/playlist.m3u8' && _relink == null) {
         if (!_ended) await _refresh();
         response.statusCode = HttpStatus.ok;
         response.headers.set(HttpHeaders.contentTypeHeader, 'application/vnd.apple.mpegurl');
         response.headers.set(HttpHeaders.contentLengthHeader, '${_playlist.length}');
         if (request.method != 'HEAD') response.add(_playlist);
+        return;
+      }
+      if (path == '/timeline.edl' && _relink != null) {
+        final timeline = _timeline(request.requestedUri.origin);
+        response.statusCode = HttpStatus.ok;
+        response.headers.set(HttpHeaders.contentTypeHeader, 'text/plain; charset=utf-8');
+        response.headers.set(HttpHeaders.contentLengthHeader, '${timeline.length}');
+        if (request.method != 'HEAD') response.add(timeline);
         return;
       }
       if (path.startsWith('/seg/')) {
@@ -803,7 +904,8 @@ final class _Hls extends _Entry {
           return;
         }
         final range = request.headers.value(HttpHeaders.rangeHeader);
-        if (range != null || _byteRange) {
+        // A live stream's media servers send a segment whole, and only so.
+        if (_relink == null && (range != null || _byteRange)) {
           await _proxyRange(_segments[index], range, request);
           return;
         }
@@ -814,10 +916,18 @@ final class _Hls extends _Entry {
           }
         }
         final seg = await _getSegment(index);
-        response.statusCode = HttpStatus.ok;
+        final total = seg.bytes.length;
+        final (start, end) = range == null ? (0, total) : _range(range, total) ?? (-1, -1);
+        if (start < 0) {
+          response.statusCode = HttpStatus.requestedRangeNotSatisfiable;
+          response.headers.set(HttpHeaders.contentRangeHeader, 'bytes */$total');
+          return;
+        }
+        response.statusCode = range == null ? HttpStatus.ok : HttpStatus.partialContent;
         response.headers.set(HttpHeaders.contentTypeHeader, seg.contentType);
-        response.headers.set(HttpHeaders.contentLengthHeader, '${seg.bytes.length}');
-        if (request.method != 'HEAD') response.add(seg.bytes);
+        response.headers.set(HttpHeaders.contentLengthHeader, '${end - start}');
+        if (range != null) response.headers.set(HttpHeaders.contentRangeHeader, 'bytes $start-${end - 1}/$total');
+        if (request.method != 'HEAD') response.add(Uint8List.sublistView(seg.bytes, start, end));
         return;
       }
       if (path.startsWith('/res/')) {

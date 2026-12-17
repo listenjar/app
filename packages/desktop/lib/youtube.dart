@@ -282,6 +282,11 @@ sealed class RemoteStream {
   /// same one.
   final String identity;
   final Misc.Format format;
+
+  /// A live stream that has ended, which YouTube hasn't processed yet: its
+  /// media servers send it as numbered segments, about 5 s each, with no
+  /// length to ask ranges of (StreamServer plays them as a timeline).
+  bool get segmented => url.queryParameters['source'] == 'yt_live_broadcast';
 }
 
 /// A video's sound: the only thing of YouTube's that ever leaves the device,
@@ -505,6 +510,11 @@ final class SignInRequired extends YouTubeRefusal {
 }
 
 const _liveReason = 'It’s live or yet to start, and plays here once it has ended';
+
+/// Why a live stream that just ended doesn't download yet: until YouTube has
+/// processed it, its media servers send it as live segments, with no length.
+/// It streams meanwhile (StreamServer).
+const processingReason = 'This live stream just ended, and YouTube is still processing it. Try again in an hour or so';
 const _rateLimitNotice = "This content isn't available, try again later";
 const _maximumPlaylistPages = 10000;
 
@@ -1357,6 +1367,7 @@ final class YouTube {
     if (reason != null) return (null, reason);
     final metadata = info!;
     if (_liveOf(metadata) != null) return (null, _liveReason);
+    if (metadata.basic_info.is_post_live_dvr == true) return (null, processingReason);
 
     var client = _playbackClient;
     var (yt, playback, playbackReason) = await _playerInfo(id, client, token);
@@ -1416,9 +1427,10 @@ final class YouTube {
     if (_playbacks[id] case final kept?) return (kept.playback, null);
     final gen = _generation;
     final (playback, reason) = await _findPlayback(id, token, fresh: fresh, fallback: fallback);
-    // Without a length, the first request is one nothing renews.
-    if (playback?.audio.format.content_length != null && _generation == gen) {
-      _playbacks[id] = (at: DateTime.now(), playback: playback!);
+    // Without a length, the first request is one nothing renews; a live
+    // stream's segments renew as any range does (StreamServer).
+    if (playback != null && (playback.audio.format.content_length != null || playback.audio.segmented) && _generation == gen) {
+      _playbacks[id] = (at: DateTime.now(), playback: playback);
     }
     return (playback, reason);
   }

@@ -54,6 +54,14 @@ const _soundShare = 0.1;
 /// Ends the name of a file that has a picture.
 const _videoMark = '-video';
 
+/// What a download waiting for YouTube to process a live stream that just
+/// ended says, while it waits ([Downloads._waitForYouTube]).
+const processingNote = 'Downloads once YouTube finishes processing it';
+
+/// How often downloads waiting for YouTube to process a stream ask again,
+/// while the app is open; opening it asks too.
+const _processingEvery = Duration(minutes: 20);
+
 final class Downloads {
   Downloads(this._library, this._youtube);
 
@@ -77,6 +85,7 @@ final class Downloads {
   Future<transfer.Journal>? _opening;
   StreamSubscription<TaskUpdate>? _updates;
   Timer? _tidyTimer;
+  Timer? _processingTimer;
 
   /// Library writes for progress, at most this often per episode.
   final _lastProgress = <int, DateTime>{};
@@ -350,6 +359,12 @@ final class Downloads {
       // Deleted, or the app is closing; a restart resumes the latter.
       return;
     } catch (e, stack) {
+      if (e case VideoUnavailable(reason: processingReason)) {
+        _log.info('Download of ${episode.id} waits for YouTube to process the stream');
+        _library.setDownload(episode.id, DownloadState.queued, error: processingNote);
+        _waitForYouTube();
+        return;
+      }
       _log.warning('Download of ${episode.id} failed', e, stack);
       _library.setDownload(episode.id, DownloadState.failed, error: '$e');
       return;
@@ -404,6 +419,7 @@ final class Downloads {
     final id = episode.youtubeId!;
     final session = await _youtube.session(token);
     final (media, reason) = await session.media(id, channel: false, token: token);
+    if (reason == processingReason) throw const VideoUnavailable(processingReason);
     if (media == null) throw StateError(reason ?? 'YouTube won’t give this video’s audio');
     _library.fillVideoDetails(episode.id, title: media.title, description: media.description, publishedAt: media.publishedAt);
     // Chapters are best-effort so a refusal never stops an offline download.
@@ -495,8 +511,22 @@ final class Downloads {
     _progress(episode, _library.episode(episode)?.downloadVideo ?? false ? from + (to - from) * part : part);
   };
 
+  /// Asks again, in a while, for the downloads of live streams YouTube was
+  /// still processing.
+  void _waitForYouTube() {
+    _processingTimer ??= Timer(_processingEvery, () {
+      _processingTimer = null;
+      for (final e in _library.unfinishedDownloads()) {
+        if (e.downloadState == DownloadState.queued && e.downloadError == processingNote && !_youtubeRunning.containsKey(e.id)) {
+          unawaited(_resume(e));
+        }
+      }
+    });
+  }
+
   Future<void> close() async {
     _tidyTimer?.cancel();
+    _processingTimer?.cancel();
     _life.cancel();
     await _updates?.cancel();
     _journal?.close();

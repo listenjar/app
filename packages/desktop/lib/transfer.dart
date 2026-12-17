@@ -303,18 +303,40 @@ Stream<List<int>> streamRange(HttpClient http, RemoteStream stream, int start, i
   }
 }
 
-Map<String, String> _mediaHeaders(RemoteStream stream) => {
+/// What YouTube's media servers expect with a request for [stream].
+Map<String, String> mediaHeaders(RemoteStream stream) => {
   'Origin': 'https://www.youtube.com',
   'User-Agent': stream.userAgent,
 };
 
+/// How far the live stream [stream] goes: its last segment's number and
+/// where that segment starts, as its media server says with any answer. Its
+/// first segment is the quickest to ask: a range of the stream waits about
+/// 8 s for more of it before answering.
+Future<({int last, Duration at})> liveHead(HttpClient http, RemoteStream stream, CancellationToken token) async {
+  final first = stream.url.replace(queryParameters: {...stream.url.queryParametersAll, 'sq': '0'});
+  final response = await net.get(http, first, mediaHeaders(stream), token);
+  await net.audible(http, response).drain<void>();
+  if (response.statusCode == HttpStatus.forbidden) throw const MediaUnavailable();
+  if (response.statusCode != HttpStatus.ok) {
+    throw TransferStatusException('live stream', response.statusCode);
+  }
+  final last = int.tryParse(response.headers.value('x-head-seqnum') ?? '');
+  final at = int.tryParse(response.headers.value('x-head-time-millis') ?? '');
+  if (last == null || at == null || last <= 0 || at <= 0) throw StateError('YouTube didn’t say how long the live stream is');
+  return (last: last, at: Duration(milliseconds: at));
+}
+
 /// The stream's size and validator, from its first byte.
 Future<(int, String?)> _probe(HttpClient http, RemoteStream stream, CancellationToken token) async {
-  final response = await net.get(http, stream.url, {..._mediaHeaders(stream), HttpHeaders.rangeHeader: 'bytes=0-0'}, token);
+  final response = await net.get(http, stream.url, {...mediaHeaders(stream), HttpHeaders.rangeHeader: 'bytes=0-0'}, token);
   await net.audible(http, response).drain<void>();
   if (response.statusCode == HttpStatus.forbidden) throw const MediaUnavailable();
   if (response.statusCode != HttpStatus.partialContent) throw TransferStatusException('download source', response.statusCode);
   final range = response.headers.value(HttpHeaders.contentRangeHeader) ?? '';
+  // A live stream YouTube hasn't processed yet: it has segments, and no
+  // length to download (streamed, StreamServer plays the segments).
+  if (range == 'bytes 0-0/*') throw const VideoUnavailable(processingReason);
   final total = range.startsWith('bytes 0-0/') ? int.tryParse(range.substring('bytes 0-0/'.length)) : null;
   if (total == null || total <= 0 || total > 5000000000) throw StateError('invalid initial media range "$range"');
   var validator = response.headers.value(HttpHeaders.etagHeader);
@@ -395,7 +417,7 @@ Future<Uint8List> _fetch(
   CancellationToken token,
 ) async {
   final response = await net.get(http, stream.url, {
-    ..._mediaHeaders(stream),
+    ...mediaHeaders(stream),
     HttpHeaders.rangeHeader: 'bytes=$start-$end',
     HttpHeaders.ifRangeHeader: ?validator,
   }, token);

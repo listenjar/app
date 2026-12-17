@@ -856,7 +856,8 @@ final class SyncEngine {
         show('Looking up');
         final (media, reason) = await youtube.media(video.id, channel: channel, token: token);
         if (media == null) {
-          journal.skip(key, reason!);
+          // One YouTube is still processing is asked about again next pass.
+          if (reason != processingReason) journal.skip(key, reason!);
           status.skipped++;
           return;
         }

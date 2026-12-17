@@ -466,7 +466,7 @@ final class DownloadButton extends StatelessWidget {
         () => downloadEpisode(context, episode),
       ),
       DownloadState.queued => (
-        'Waiting to download · Cancel',
+        '${episode.downloadError ?? 'Waiting to download'} · Cancel',
         SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2, color: p.fgFaint)),
         () => downloads.cancel(episode),
       ),

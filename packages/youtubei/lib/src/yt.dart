@@ -23,6 +23,7 @@ final class BasicInfo {
       view_count = integer(m['view_count']),
       is_live = boolean(m['is_live']),
       is_upcoming = boolean(m['is_upcoming']),
+      is_post_live_dvr = boolean(m['is_post_live_dvr']),
       start_timestamp = date(m['start_timestamp']),
       is_private = boolean(m['is_private']);
   final String id;
@@ -35,6 +36,10 @@ final class BasicInfo {
   final int? view_count;
   final bool? is_live;
   final bool? is_upcoming;
+
+  /// A live stream that has ended, which YouTube still serves as live
+  /// segments, with no length, until it has processed it.
+  final bool? is_post_live_dvr;
 
   /// When a live stream began, or is to.
   final DateTime? start_timestamp;
