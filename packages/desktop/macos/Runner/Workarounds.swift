@@ -6,7 +6,7 @@ import Cocoa
 /// Each says the version it's for, what breaks without it, and the fix it
 /// waits for. Delete it with the first version that has that fix.
 enum Workarounds {
-  /// For: Flutter 3.50.1, and the copy of it Shorebird builds with.
+  /// For: Flutter 3.50.3, and the copy of it Shorebird builds with.
   /// Until: a Flutter with cf75578ba9 (master, 2026-11-23; flutter/flutter
   /// #185394), and Shorebird's copy of it.
   ///

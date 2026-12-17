@@ -1,18 +1,19 @@
 # The desktop app's tools. The desktop repo builds on its own (its CI has no
 # parent monorepo), so it pins the shared tools here too; these pins agree
-# with the listenjar monorepo's mise.toml.
+# with the listenjar monorepo's mise.toml. Flutter and the rest are pinned here
+# alone: from the monorepo's root, mise's shims run these for the app's tasks.
 [plugins]
 # Shorebird isn't in mise's registry, nor anything a backend installs.
 shorebird = "./tool/mise-shorebird"
 
 [tools]
 # Flutter: the app, on macOS, Windows, Linux and Android.
-flutter = "3.50.1"
+flutter = "3.50.3"
 # Shorebird: the release builds, and the patches they take (DEVELOPMENT.md's
 # Patches), with Shorebird's own copy of the Flutter above. tool/mise-shorebird/lib/pin.lua
 # pins the same version and its commit: change both together. Its servers stop
 # taking old versions over time.
-shorebird = "1.6.156"
+shorebird = "1.6.159"
 # Node and aube: the YouTube.js fork's bundle (app:bundle, app:scripts)
 # and the pricing codegen (tool/pricing-dart.ts).
 node = "26"

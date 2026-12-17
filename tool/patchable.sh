@@ -12,6 +12,10 @@
 # changes nothing the release runs, only what builds its patch, which Shorebird
 # may refuse to build with one too old for the release's Flutter.
 #
+# An asset takes a release too: Shorebird patches assets on Android and iOS
+# only, and a patch goes to every platform or none. Once it patches them on
+# macOS, Windows and Linux, packages/desktop/assets can join the Dart above.
+#
 # Dart that is hot takes a release too: iOS runs what a patch changed in an
 # interpreter, and these work through a byte, a sample, a pixel, a row or an
 # XML element at a time, or on every frame of a gesture. A changed string is a

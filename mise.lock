@@ -96,29 +96,29 @@ signer = "sigstore-oidc:https://github.com/aubepkg/aube/.github/workflows/releas
 repository_ids = { repository = "1214542327" }
 
 [[tools.flutter]]
-version = "3.50.1"
+version = "3.50.3"
 backend = "http:flutter"
-specifiers = ["3.50.1"]
+specifiers = ["3.50.3"]
 unsupported_platforms = [
     "linux-arm64",
     "windows-arm64",
 ]
 
 [tools.flutter."platforms.linux-x64"]
-checksum = "sha256:4ad17fc8462fbcef2ba19ff4a78c0a16b7147fde1add8578e267ea62cdb92678"
-url = "https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_3.50.1-stable.tar.xz"
+checksum = "sha256:2e33e549e2dc61593bad95296ca55da2bae072c2d84e9c010d80a982037364ce"
+url = "https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_3.50.3-stable.tar.xz"
 
 [tools.flutter."platforms.macos-arm64"]
-checksum = "sha256:872883d49965e0cc1d8e477d2d87f2f45930d13f94b34889e53783586f04c715"
-url = "https://storage.googleapis.com/flutter_infra_release/releases/stable/macos/flutter_macos_arm64_3.50.1-stable.zip"
+checksum = "sha256:2a6c9fef5472d4edf8ca56ac32ba9b09220146c10e07ca219cd4b7d65cb981ae"
+url = "https://storage.googleapis.com/flutter_infra_release/releases/stable/macos/flutter_macos_arm64_3.50.3-stable.zip"
 
 [tools.flutter."platforms.macos-x64"]
-checksum = "sha256:5c3d3bbabc8edd58eb98605047c59c31a82895cfe7d119318d0f62cdbd5d47ed"
-url = "https://storage.googleapis.com/flutter_infra_release/releases/stable/macos/flutter_macos_3.50.1-stable.zip"
+checksum = "sha256:f28ce50c8d1b6263bc9eba2f6e666e7d646a1d2d7e9260a8853e4c9618e38bde"
+url = "https://storage.googleapis.com/flutter_infra_release/releases/stable/macos/flutter_macos_3.50.3-stable.zip"
 
 [tools.flutter."platforms.windows-x64"]
-checksum = "sha256:33c1e3d4dd08f1136ddb9c7976cfd2b0ab20296f1565b78ba176a4cbb4e140eb"
-url = "https://storage.googleapis.com/flutter_infra_release/releases/stable/windows/flutter_windows_3.50.1-stable.zip"
+checksum = "sha256:83e0f5179acbef95a2f01db609753820296834fb7b4e15907a425726fb9963b3"
+url = "https://storage.googleapis.com/flutter_infra_release/releases/stable/windows/flutter_windows_3.50.3-stable.zip"
 
 [[tools."github:responsibleapi/oasmith"]]
 version = "0.1.0"
@@ -215,9 +215,9 @@ checksum = "sha256:e2edda75bfb089654705cf65a13b58933bfd5f57148e8ebda916f58a2474f
 url = "https://nodejs.org/dist/v26.13.1/node-v26.13.1-win-x64.zip"
 
 [[tools.shorebird]]
-version = "1.6.156"
+version = "1.6.159"
 backend = "vfox:shorebird"
-specifiers = ["1.6.156"]
+specifiers = ["1.6.159"]
 
 [[tools.swift]]
 version = "6.4.3"

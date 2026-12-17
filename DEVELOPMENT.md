@@ -554,7 +554,9 @@ Shorebird, which builds the patch and changes nothing the release runs, or is wh
 release (`.github`, tool/release-tag.sh, tool/testflight.ts); tool/patchable.sh names the paths.
 `moon run app:ships` says, before a push, which of the two HEAD would be, and which paths take a release.
 Anything else takes the next release: native code, an asset (a SQL migration is one, and an icon of
-Material's the release doesn't use), a package, a tool, the YouTube.js or QuickJS submodule, and the
+Material's the release doesn't use: Shorebird [patches assets](https://docs.shorebird.dev/code-push/assets/)
+on Android, iPhone and iPad, from a release on Flutter 3.50.2, but not yet on a Mac, Windows or Linux,
+and a patch goes to every platform or none), a package, a tool, the YouTube.js or QuickJS submodule, and the
 Dart that is hot, which that script lists too (a changed string there is a changed function, so wording takes a release as well). iOS runs no code Apple hasn't signed, so there what a patch
 changed runs in an interpreter, many times slower: slow enough to notice where a byte, a sample, a
 pixel or a row at a time is worked through, or every frame of a gesture. New code like that joins the
@@ -579,7 +581,8 @@ place of one still waiting, its patch has all of their changes, or its release h
    dispatches [release.yaml](.github/workflows/release.yaml) on it as for a release.
 2. Each platform's job builds with `node tool/build.ts patch`, on the same image and with the same tools as
    its release. Shorebird sends the difference to its staging track, where no install looks. It
-   refuses one with native code or assets that differ, which the paths miss when an image's Xcode has
+   refuses one with native code that differs, or assets on a Mac, Windows or Linux (Android's and
+   iOS's go into the patch), which the paths miss when an image's Xcode has
    moved on, say, and an iOS one that leaves more than 5% of the app to the interpreter
    ([tool/build.ts](tool/build.ts)).
 3. Once every platform's is there, the promote job puts them on the stable track. If any was refused,

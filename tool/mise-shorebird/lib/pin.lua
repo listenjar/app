@@ -7,6 +7,6 @@
 -- the plugin none of mise.toml's options. With one version on offer, latest is
 -- this one, whatever Shorebird has released since.
 return {
-    version = "1.6.156",
-    commit = "8e08e77b7ef3e2ce03c27f8da42d8c7972a91a21",
+    version = "1.6.159",
+    commit = "4a9958649e6c997fdfe07ac296de44894446beb8",
 }
