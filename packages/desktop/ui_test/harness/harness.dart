@@ -284,6 +284,7 @@ final class Backend {
     final client = HttpClient();
     final request = await client.postUrl(env.Address.control.url.resolve(backendsPath));
     final response = await request.close();
+    if (response.statusCode != HttpStatus.ok) throw StateError('The env started no backend: ${response.statusCode} ${await utf8.decodeStream(response)}');
     final said = Completer<String>();
     final held = response.transform(utf8.decoder).transform(const LineSplitter()).listen(
       (line) {

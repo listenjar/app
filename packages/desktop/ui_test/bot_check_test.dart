@@ -138,7 +138,11 @@ void main() => uiTest(
 
     final field = find.byType(TextField).hitTestable();
     await ui.settings(SettingsPane.account);
-    await ui.until('the form', () => field.evaluate().length == 2);
+    // The video plays on, and the mini player floats over the page's end,
+    // where the password is: the listener scrolls down to the form.
+    await ui.until('the form', () => find.byType(TextField).evaluate().length == 2);
+    await ui.tester.ensureVisible(find.widgetWithText(TextButton, 'Sign in'));
+    await ui.until('the form in view', () => field.evaluate().length == 2);
     await ui.tester.enterText(field.first, _email);
     await ui.tester.enterText(field.last, _password);
     await ui.tester.pump();
