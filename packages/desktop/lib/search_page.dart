@@ -355,18 +355,25 @@ final class _SearchPageState extends State<SearchPage> {
           ),
           const SizedBox(width: 12),
           Expanded(
-            child: TextField(
-              controller: _field,
-              focusNode: _focus,
-              textInputAction: TextInputAction.search,
-              onSubmitted: (_) => unawaited(_search(now: true)),
-              style: text.bodyLarge!.copyWith(height: 1.2),
-              cursorColor: brand.accent,
-              decoration: InputDecoration(
-                isCollapsed: true,
-                border: InputBorder.none,
-                hintText: _mode == _Mode.podcasts ? 'Shows, episodes, or an RSS link' : 'Videos, channels, playlists, or a YouTube link',
-                hintStyle: text.bodyLarge!.copyWith(color: brand.fgSoft, height: 1.2),
+            // The field is a node of its own. Merged with the page's words,
+            // it was made anew as they changed with what's typed, and in a
+            // browser with semantics on that put a new, empty box in its
+            // place at every key: nothing typed stayed.
+            child: Semantics(
+              container: true,
+              child: TextField(
+                controller: _field,
+                focusNode: _focus,
+                textInputAction: TextInputAction.search,
+                onSubmitted: (_) => unawaited(_search(now: true)),
+                style: text.bodyLarge!.copyWith(height: 1.2),
+                cursorColor: brand.accent,
+                decoration: InputDecoration(
+                  isCollapsed: true,
+                  border: InputBorder.none,
+                  hintText: _mode == _Mode.podcasts ? 'Shows, episodes, or an RSS link' : 'Videos, channels, playlists, or a YouTube link',
+                  hintStyle: text.bodyLarge!.copyWith(color: brand.fgSoft, height: 1.2),
+                ),
               ),
             ),
           ),
