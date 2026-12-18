@@ -86,6 +86,10 @@ final class Feeds extends ChangeNotifier {
   Future<void> Function()? ask;
   void Function()? askSoon;
 
+  /// Called when an episode goes into one of the listener's RSS feeds from
+  /// this device, in front or not: its use is counted (analytics.dart).
+  void Function()? published;
+
   /// Runs while someone is signed in.
   SyncEngine? _sync;
 
@@ -104,7 +108,10 @@ final class Feeds extends ChangeNotifier {
     if (signedIn && _sync == null) {
       _sync = SyncEngine(_account.api, _youtube, getApplicationSupportDirectory)
         ..addListener(notifyListeners)
-        ..onPublished = ((_) => askSoon?.call())
+        ..onPublished = ((_) {
+          askSoon?.call();
+          published?.call();
+        })
         // A feed the API no longer has: the list as it is now drops it.
         ..onGone = ((_) => unawaited(_report(const {})))
         ..onChecked = _report;

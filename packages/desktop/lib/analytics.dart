@@ -1,15 +1,19 @@
-// Counting the app's use: that it was opened, that something played and, while
-// it's in front or playing, that it's in use now. It goes to Listenjar's own
-// duckfunnel (duckfunnel.yaml) under a random ID of this install, which
-// outlives the app on the device, and never says what anyone listens to,
-// searches for or adds (listenjar.com/privacy#use).
+// Counting the app's use: that it was opened, that something played, that it
+// put an episode in the listener's RSS feed and, while it's in front or
+// playing, that it's in use now. It goes to Listenjar's own duckfunnel
+// (duckfunnel.yaml) under a random ID of this install, which outlives the app
+// on the device, and never says what anyone listens to, searches for or adds
+// (listenjar.com/privacy#use).
 //
 // Someone used the app on a UTC day, duckfunnel's active events, if it said
-// either: `app_opened`, once a day while the app is in front of them, or
-// `episode_played`, once a day for each episode that plays. A start with
-// nothing in front, as a tray's or a background job's, says neither. Each
-// minute says them again for whoever still has it in front or playing, so a
-// day that begins while they do counts them too.
+// any of them: `app_opened`, once a day while the app is in front of them, its
+// window or its tray menu; `episode_played`, once a day for each episode that
+// plays; or `episode_synced`, once a day it puts an episode in one of their
+// RSS feeds, in front or not: from the tray with its window closed, or in a
+// job Android started with no window (schedule.dart). A start that does none
+// of that, as a tray's or a background job's with nothing new, says nothing.
+// Each minute says them again for whoever still has it in front or playing,
+// so a day that begins while they do counts them too.
 //
 // Times are the server's: its answers say its clock, and an event goes stamped
 // by it, as one this device's clock put in the server's future or a month
@@ -22,8 +26,8 @@
 // Settings has the switch; off, what this device sent is deleted.
 //
 // Only a build given a client (config.dart) counts, as duckfunnel's `app`
-// client on every platform, the web included. One per process; no widgets
-// here.
+// client on every platform, the web included. One per process, or per job
+// Android starts without the app; no widgets here.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io' hide Platform;
@@ -115,6 +119,7 @@ final class Analytics extends ChangeNotifier {
   /// What was counted on the day, so it counts once.
   var _today = 0;
   var _opened = false;
+  var _synced = false;
   final _played = <int>{};
 
   /// Whether this build counts at all.
@@ -143,6 +148,18 @@ final class Analytics extends ChangeNotifier {
     _minutes = Timer.periodic(_every, (_) => _minute());
     onPageShown(cameToFront);
     await _know();
+  }
+
+  /// Counts for a job with no window (schedule.dart), without a clock of its
+  /// own: what a previous run left waiting goes now, and [finish] sends what
+  /// the job counted.
+  Future<void> startJob() => _know();
+
+  /// Sends what waits, or keeps it for the next run, as a job ends.
+  Future<void> finish() async {
+    if (!available) return;
+    await _catchUp();
+    await _keeping;
   }
 
   /// Whoever still has the app in front, or something playing, on a day that
@@ -240,12 +257,28 @@ final class Analytics extends ChangeNotifier {
 
   void _seen() {
     if (install == null || !_inFront) return;
-    _newDay();
-    if (!_opened) {
-      _opened = true;
-      _count('app_opened');
-    }
+    opened();
     _sayOnline();
+  }
+
+  /// The app is in front of the listener, if only for a moment, as its tray
+  /// menu (tray.dart): opened, if it hasn't been today.
+  void opened() {
+    if (install == null) return;
+    _newDay();
+    if (_opened) return;
+    _opened = true;
+    _count('app_opened');
+  }
+
+  /// An episode went into one of the listener's RSS feeds from here, in front
+  /// or not (sync.dart): counted, if one hasn't today.
+  void synced() {
+    if (install == null) return;
+    _newDay();
+    if (_synced) return;
+    _synced = true;
+    _count('episode_synced');
   }
 
   /// Counts what plays now, if it hasn't yet today, as no more than what kind
@@ -264,7 +297,7 @@ final class Analytics extends ChangeNotifier {
     final today = _now().millisecondsSinceEpoch ~/ _day;
     if (today == _today) return;
     _today = today;
-    _opened = false;
+    _opened = _synced = false;
     _played.clear();
   }
 

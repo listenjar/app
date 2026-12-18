@@ -28,7 +28,9 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:workmanager/workmanager.dart';
 
 import 'account.dart';
+import 'analytics.dart';
 import 'backend/api.dart' show Plan;
+import 'config.dart';
 import 'download_records.dart';
 import 'downloads.dart';
 import 'feeds.dart';
@@ -73,11 +75,14 @@ Future<void> runSyncJob() async {
   }
   // Android started the process for this job: the account and its feeds are
   // as they were kept, and nothing is asked of the backend but by the sync.
-  // Nor does anything of the job outlive it (download_records.dart).
+  // Nor does anything of the job outlive it (download_records.dart). An
+  // episode it puts in the listener's RSS feed counts as their use of the app
+  // (analytics.dart).
   keepDownloadRecordsHere();
   final youtube = YouTubeService();
-  final account = Account();
-  final feeds = Feeds(account, youtube);
+  final counting = Analytics(currentAnalytics(), asks: asksFirst());
+  final account = Account()..install = () => counting.install;
+  final feeds = Feeds(account, youtube)..published = counting.synced;
   final library = await Library.open();
   final downloads = Downloads(library, youtube);
   final podcasts = Podcasts(library, downloads, youtube)..paid = () => account.restoring ? null : account.user?.plan == Plan.paid;
@@ -87,7 +92,7 @@ Future<void> runSyncJob() async {
   };
   try {
     await downloads.start();
-    await account.restoreKept();
+    await (account.restoreKept(), counting.startJob()).wait;
     await Future.wait([feeds.sync(), podcasts.refreshAll(force: true)]);
   } finally {
     podcasts.dispose();
@@ -96,6 +101,8 @@ Future<void> runSyncJob() async {
     feeds.dispose();
     account.dispose();
     await youtube.close();
+    await counting.finish();
+    counting.dispose();
   }
 }
 

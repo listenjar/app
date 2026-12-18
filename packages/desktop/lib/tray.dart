@@ -6,7 +6,8 @@
 // On macOS and Windows Listenjar keeps syncing after its window closes: closing
 // only hides it, and on macOS its Dock icon with it, and quitting is the only
 // way the sync stops. On Linux closing the window quits, as not every desktop
-// there has a tray to bring it back from.
+// there has a tray to bring it back from. Opening the menu is using the app,
+// window or not, and is counted so (analytics.dart).
 import 'dart:async';
 import 'dart:io';
 
@@ -41,8 +42,8 @@ final class Tray {
 
   /// Puts the icon in the tray, on macOS, Windows and Linux, and keeps the
   /// window from closing, except on Linux; null elsewhere, or when the system
-  /// has no tray for it.
-  static Tray? start(Account account, Feeds feeds) {
+  /// has no tray for it. [opened] is called each time its menu opens.
+  static Tray? start(Account account, Feeds feeds, {required void Function() opened}) {
     if (!Platform.isMacOS && !Platform.isWindows && !Platform.isLinux) return null;
     if (!TrayManager.instance.isSupported()) return null;
     final icon = TrayIcon.create();
@@ -65,6 +66,9 @@ final class Tray {
     final status = item('Listenjar');
     final syncNow = item('Sync now', feeds.syncNow);
     menu
+      ..addListener((event) {
+        if (event is MenuOpenedEvent) opened();
+      })
       ..addItem(status)
       ..addSeparator()
       ..addItem(item('Open Listenjar', () => tray.show()))

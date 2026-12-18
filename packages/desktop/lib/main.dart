@@ -77,7 +77,7 @@ Future<void> main([List<String> arguments = const []]) async {
     // A browser gets its YouTube.js with the page, not from the fork's releases.
     if (!kIsWeb) youtube.watchReleases();
     final s = await startServices(youtube);
-    Tray.start(s.account, s.feeds);
+    Tray.start(s.account, s.feeds, opened: s.analytics.opened);
     s.watch.windowOpen = windowOpen;
     // The process's, as the tray is: UI tests, which start the rest, report nothing.
     // A release's alone, as counting is: a build from source reports nothing.
@@ -132,7 +132,7 @@ final class _CouldNotStart extends StatelessWidget {
 Future<AppServices> startServices(YouTubeService youtube, {Analytics? analytics}) async {
   final counting = analytics ?? Analytics(currentAnalytics(), asks: asksFirst());
   final account = Account()..install = () => counting.install;
-  final feeds = Feeds(account, youtube);
+  final feeds = Feeds(account, youtube)..published = counting.synced;
   // The library is the account's that signed in last (Library.owner):
   // signing out empties it, and another account signs in to an empty one.
   // Set before the account restores, which may sign in: a page back from
