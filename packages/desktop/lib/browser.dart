@@ -18,6 +18,12 @@ void keepDeepStacks() {}
 /// Calls [flush] when a browser tab hides or unloads; no-op outside web.
 void onPageLeave(void Function() flush) {}
 
+/// Whether a browser's tab is out of sight; never outside one.
+bool get pageHidden => false;
+
+/// Calls [shown] each time a browser's tab comes into sight; no-op outside web.
+void onPageShown(void Function() shown) {}
+
 /// HTTP client for kaput diagnostics reports.
 http.Client diagnosticsClient() => http.Client();
 

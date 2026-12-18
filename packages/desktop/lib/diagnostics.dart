@@ -35,6 +35,7 @@ import 'os.dart';
 import 'patches.dart';
 import 'package:youtubei/youtubei.dart' show InnertubeError;
 
+import 'analytics.dart' show AnalyticsDropped, AnalyticsRefused, ClockOff;
 import 'artwork.dart' show UnreadablePicture;
 import 'backend/api.dart' show ApiStatusException;
 import 'faststart.dart' show NotRewritable;
@@ -229,6 +230,9 @@ String kindOf(Object error) {
     NotAudio() => 'NotAudio',
     NotRewritable() => 'NotRewritable',
     UnreadablePicture() => 'UnreadablePicture',
+    AnalyticsRefused() => 'AnalyticsRefused',
+    AnalyticsDropped() => 'AnalyticsDropped',
+    ClockOff() => 'ClockOff',
     ApiStatusException() => 'ApiStatusException',
     http.ClientException() => 'ClientException',
     FormatException() => 'FormatException',

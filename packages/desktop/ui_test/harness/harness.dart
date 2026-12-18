@@ -49,12 +49,14 @@ export 'package:flutter_test/flutter_test.dart';
 /// A test of the Mac app in a wide window in front, signed out, with nothing
 /// in its library; [before] it starts, the backend can be given accounts. Its
 /// use isn't counted, unless it's [counted], as a client no other test may be,
-/// which asks first if so.
+/// which asks first if so, by [clock] if given: its time, and how often it
+/// counts again whoever still uses the app.
 void uiTest(
   String description,
   Future<void> Function(Ui ui) body, {
   Future<void> Function(Backend backend)? before,
   ({String client, bool asks})? counted,
+  ({DateTime Function() now, Duration every})? clock,
   Size size = const Size(1200, 800),
 }) {
   // Live: its servers, files and SQLite are real, so its time is too.
@@ -87,6 +89,8 @@ void uiTest(
         analytics: counted == null ? null : Analytics(
           (url: env.Address.duckfunnel.url, id: counted.client, secret: 'secret'),
           asks: counted.asks,
+          clock: clock?.now ?? DateTime.now,
+          every: clock?.every ?? const Duration(minutes: 1),
         ),
       );
       final ui = Ui._(tester, services, backend);
@@ -447,6 +451,29 @@ Future<Object?> _post(String path, PublicJsonValue body, {String? token}) async 
 /// What [client] told the duckfunnel every test in the run shares.
 Future<Told> told(String client) async =>
   decodeTold(await _get(env.Address.duckfunnel.url.resolve('$toldPath/$client')));
+
+/// Sets the clock duckfunnel has for [client] to [now], from which it runs on.
+Future<void> duckfunnelClock(String client, DateTime now) =>
+  _put(env.Address.duckfunnel.url.resolve('$clockPath/$client'), {'now': now.toUtc().toIso8601String()});
+
+/// Has duckfunnel refuse [client]'s events with these [names], as it refuses
+/// one a client may not send.
+Future<void> refuseEvents(String client, List<String> names) =>
+  _put(env.Address.duckfunnel.url.resolve('$refusePath/$client'), {'names': names});
+
+Future<void> _put(Uri url, Object body) async {
+  final client = HttpClient();
+  try {
+    final request = await client.putUrl(url);
+    request.headers.contentType = ContentType.json;
+    request.write(jsonEncode(body));
+    final response = await request.close();
+    final said = await utf8.decodeStream(response);
+    if (response.statusCode != HttpStatus.noContent) throw StateError('PUT $url ${response.statusCode}: $said');
+  } finally {
+    client.close(force: true);
+  }
+}
 
 Future<Object?> _get(Uri url) async {
   final client = HttpClient();

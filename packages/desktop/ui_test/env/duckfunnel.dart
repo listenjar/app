@@ -6,6 +6,13 @@ import 'package:desktop/duckfunnel/models.dart';
 /// Where tests read what a client told, at `/<client>`: [Told].
 const toldPath = '/test/told';
 
+/// Where tests set a client's clock, at `/<client>`: `{"now": <RFC 3339>}`.
+const clockPath = '/test/clock';
+
+/// Where tests name the events refused from a client, at `/<client>`:
+/// `{"names": [...]}`.
+const refusePath = '/test/refuse';
+
 /// What a client told, oldest first.
 typedef Told = ({List<NewEvent> events, List<Online> online, List<Forget> forgotten});
 

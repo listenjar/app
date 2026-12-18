@@ -4,6 +4,19 @@
 // outlives the app on the device, and never says what anyone listens to,
 // searches for or adds (listenjar.com/privacy#use).
 //
+// Someone used the app on a UTC day, duckfunnel's active events, if it said
+// either: `app_opened`, once a day while the app is in front of them, or
+// `episode_played`, once a day for each episode that plays. A start with
+// nothing in front, as a tray's or a background job's, says neither. Each
+// minute says them again for whoever still has it in front or playing, so a
+// day that begins while they do counts them too.
+//
+// Times are the server's: its answers say its clock, and an event goes stamped
+// by it, as one this device's clock put in the server's future or a month
+// back would be dropped. What it refuses goes again in halves until the one
+// it refuses is alone, and only that one is dropped. Both, and what it drops,
+// are reported (diagnostics.dart).
+//
 // Where the law wants it asked ([asksFirst]) nothing is counted, kept or sent
 // until the listener allows it (count_prompt.dart). Elsewhere it's on.
 // Settings has the switch; off, what this device sent is deleted.
@@ -37,9 +50,6 @@ const _answerKey = 'analytics';
 
 const _callTimeout = Duration(seconds: 30);
 
-/// How often the app says it's in use, and tries again what couldn't be sent.
-const _every = Duration(minutes: 1);
-
 /// Windows come and go: not said again sooner than this.
 const _soon = Duration(seconds: 45);
 
@@ -50,6 +60,10 @@ const _mostAtOnce = 100;
 
 const _day = Duration.millisecondsPerDay;
 
+/// A device's clock this far from the server's is wrong, not just slow to
+/// hear from: the server's clock goes on its events.
+const _offClock = Duration(minutes: 2);
+
 /// What the listener said: the [install] counted, none when they said no, and
 /// one whose events are still to be deleted.
 typedef _Answer = ({String? install, String? forgetting});
@@ -58,9 +72,14 @@ typedef _Answer = ({String? install, String? forgetting});
 typedef Playing = ({int episode, bool youtube, bool downloaded});
 
 final class Analytics extends ChangeNotifier {
-  Analytics(this._client, {required this.asks});
+  /// [clock] is this device's, and [every] how often the app says it's in
+  /// use, counts again whoever still uses it, and tries again what couldn't
+  /// be sent.
+  Analytics(this._client, {required this.asks, this._clock = DateTime.now, this._every = const Duration(minutes: 1)});
 
   final AnalyticsClient? _client;
+  final DateTime Function() _clock;
+  final Duration _every;
 
   /// Whether to ask before counting, rather than after.
   final bool asks;
@@ -70,8 +89,8 @@ final class Analytics extends ChangeNotifier {
 
   final _http = http.Client();
   final _life = CancellationToken();
-  late final PublicApiClient _api = _apiClient(_client!, _http);
-  Timer? _clock;
+  late final PublicApiClient _api = PublicApiClient(baseUri: _client!.url, send: _call, responseError: _refusal);
+  Timer? _minutes;
   String? _version;
   String? _osVersion;
   String? _browser;
@@ -87,6 +106,11 @@ final class Analytics extends ChangeNotifier {
 
   var _inFront = false;
   DateTime? _saidOnline;
+
+  /// The server's clock less this device's, as its last answer said; zero
+  /// while that's within [_offClock].
+  var _skew = Duration.zero;
+  var _toldClock = false;
 
   /// What was counted on the day, so it counts once.
   var _today = 0;
@@ -116,11 +140,18 @@ final class Analytics extends ChangeNotifier {
   Future<void> start() async {
     if (!available) return;
     await _prepare();
-    _clock = Timer.periodic(_every, (_) {
-      _sayOnline();
-      unawaited(_catchUp());
-    });
+    _minutes = Timer.periodic(_every, (_) => _minute());
+    onPageShown(cameToFront);
     await _know();
+  }
+
+  /// Whoever still has the app in front, or something playing, on a day that
+  /// hasn't counted them yet, as one that began since, is counted.
+  void _minute() {
+    _seen();
+    played();
+    _sayOnline();
+    unawaited(_catchUp());
   }
 
   Future<void> _prepare() => _preparing ??= () async {
@@ -167,7 +198,13 @@ final class Analytics extends ChangeNotifier {
     // Two presses at once: the first is the answer.
     if (_answer != before) return (install != null) == yes;
     _answer = answer;
-    if (!yes) _waiting.clear();
+    if (yes) {
+      // A new install's day starts now, not once it's kept: what's counted
+      // meanwhile is its.
+      _today = 0;
+    } else {
+      _waiting.clear();
+    }
     notifyListeners();
     try {
       await keep(_answerKey, _encodeAnswer(answer), secret: false);
@@ -178,7 +215,6 @@ final class Analytics extends ChangeNotifier {
       return false;
     }
     if (yes) {
-      _today = 0;
       _seen();
       played();
     } else {
@@ -188,8 +224,10 @@ final class Analytics extends ChangeNotifier {
     return true;
   }
 
-  /// The app is in front of the listener, or no longer.
+  /// The app is in front of the listener, or no longer. A browser's tab
+  /// opened behind others says it's in front before it's ever been seen.
   void cameToFront() {
+    if (pageHidden) return;
     _inFront = true;
     if (_known) {
       _seen();
@@ -218,16 +256,12 @@ final class Analytics extends ChangeNotifier {
     if (now == null) return;
     _newDay();
     if (!_played.add(now.episode)) return;
-    if (!_opened) {
-      _opened = true;
-      _count('app_opened');
-    }
     _count('episode_played', {'kind': now.youtube ? 'youtube' : 'podcast', 'downloaded': now.downloaded});
     _sayOnline();
   }
 
   void _newDay() {
-    final today = DateTime.now().millisecondsSinceEpoch ~/ _day;
+    final today = _now().millisecondsSinceEpoch ~/ _day;
     if (today == _today) return;
     _today = today;
     _opened = false;
@@ -238,7 +272,7 @@ final class Analytics extends ChangeNotifier {
     _waiting.add(NewEvent(
       id: _uuid(_random(), version: 4),
       name: name,
-      time: DateTime.now().toUtc().toIso8601String(),
+      time: _clock().toUtc().toIso8601String(),
       install: install,
       os: _os,
       osVersion: _osVersion,
@@ -250,13 +284,14 @@ final class Analytics extends ChangeNotifier {
     ));
     if (_waiting.length > _mostWaiting) _waiting.removeRange(0, _waiting.length - _mostWaiting);
     unawaited(_keepWaiting());
-    unawaited(_catchUp());
+    // What's counted at once goes at once.
+    scheduleMicrotask(() => unawaited(_catchUp()));
   }
 
   void _sayOnline() {
     final install = this.install;
     if (install == null || !_inFront && playing() == null) return;
-    final now = DateTime.now();
+    final now = _clock();
     if (_saidOnline case final said? when now.difference(said).abs() < _soon) return;
     _saidOnline = now;
     unawaited(
@@ -287,13 +322,7 @@ final class Analytics extends ChangeNotifier {
         }
         if (_waiting.isEmpty) return;
         final some = _waiting.take(_mostAtOnce).toList();
-        try {
-          await _api.sendEvents(body: NewEvents(events: some)).asCancellable(_timeout());
-        } on ApiStatusException catch (e) {
-          if (e.statusCode == HttpStatus.tooManyRequests || e.statusCode >= HttpStatus.internalServerError) rethrow;
-          // It never will take them.
-          _log.warning('Events refused', e);
-        }
+        await _send(some);
         _waiting.removeWhere(some.contains);
         await _keepWaiting();
       }
@@ -302,6 +331,93 @@ final class Analytics extends ChangeNotifier {
     } catch (e) {
       _log.info('Couldn’t send what was counted; it waits', e);
     }
+  }
+
+  /// Sends [events], or throws for them all to wait. Ones refused for what
+  /// they are go again in halves, until each refused one is alone and is
+  /// dropped. Ones dropped when this very answer showed this device's clock
+  /// is off go again, by the server's; others dropped are reported.
+  Future<void> _send(List<NewEvent> events, {bool again = false}) async {
+    final skew = _skew;
+    final Stored stored;
+    try {
+      stored = await _api
+        .sendEvents(body: NewEvents(events: [for (final event in events) _onServerClock(event, skew)]))
+        .asCancellable(_timeout());
+    } on AnalyticsRefused catch (e) {
+      if (e.status == HttpStatus.tooManyRequests || e.status >= HttpStatus.internalServerError) rethrow;
+      if (e.status != HttpStatus.badRequest && e.status != HttpStatus.requestEntityTooLarge) {
+        // This build's client, not its events: they wait for it to be let in.
+        _log.warning('Events refused', e);
+        rethrow;
+      }
+      if (events.length == 1) {
+        _log.warning('An event refused, and dropped', AnalyticsRefused(e.status, e.why, event: events.single.name));
+        return;
+      }
+      final half = events.length ~/ 2;
+      await _send(events.sublist(0, half));
+      await _send(events.sublist(half));
+      return;
+    }
+    if (stored.dropped == 0) return;
+    if (!again && (_skew - skew).abs() >= _offClock) return _send(events, again: true);
+    _log.warning('Events dropped', AnalyticsDropped(stored.dropped));
+  }
+
+  /// [event] as the server's clock stamps it: [skew] from this device's, and
+  /// never past its now, as one stamped before this device's clock went
+  /// back would be. Reported once, if that's a clock that's off.
+  NewEvent _onServerClock(NewEvent event, Duration skew) {
+    final at = DateTime.tryParse(event.time ?? '');
+    if (at == null) return event;
+    final now = _clock().add(skew);
+    final on = at.add(skew).isAfter(now) ? now.toUtc() : at.add(skew);
+    if (on.isAtSameMomentAs(at)) return event;
+    final by = on.difference(at);
+    if (!_toldClock && by.abs() >= _offClock) {
+      _toldClock = true;
+      _log.warning('Events go by the server’s clock', ClockOff(by));
+    }
+    return NewEvent.fromJson({...event.toJson(), 'time': on.toIso8601String()});
+  }
+
+  late final _credentials = 'Basic ${base64.encode(utf8.encode('${_client!.id}:${_client.secret}'))}';
+
+  /// Asks duckfunnel, and reads its clock in the answer.
+  Future<http.StreamedResponse> _call(http.BaseRequest request) async {
+    request.headers['Authorization'] = _credentials;
+    final asked = _clock();
+    final response = await _http.send(request);
+    _heardClock(response.headers['date'], asked, _clock());
+    return response;
+  }
+
+  /// The server's clock against this one's, by what it said between [asked]
+  /// and [heard]. A browser isn't shown it.
+  void _heardClock(String? date, DateTime asked, DateTime heard) {
+    if (date == null) return;
+    final DateTime said;
+    try {
+      said = HttpDate.parse(date);
+    } on HttpException {
+      return;
+    }
+    final skew = said.difference(asked.add(heard.difference(asked) ~/ 2));
+    _skew = skew.abs() < _offClock ? Duration.zero : skew;
+  }
+
+  /// The server's now, as best this device knows it: what a day is counted by.
+  DateTime _now() => _clock().add(_skew);
+
+  Future<Exception> _refusal(http.StreamedResponse response) async {
+    String? why;
+    try {
+      why = Refusal.fromJson(jsonDecode(await response.stream.bytesToString())).error;
+    } on Object {
+      // It says no more than its status.
+    }
+    return AnalyticsRefused(response.statusCode, why);
   }
 
   Future<void> _readWaiting() async {
@@ -332,7 +448,7 @@ final class Analytics extends ChangeNotifier {
 
   @override
   void dispose() {
-    _clock?.cancel();
+    _minutes?.cancel();
     _life.cancel();
     _http.close();
     super.dispose();
@@ -341,15 +457,36 @@ final class Analytics extends ChangeNotifier {
 
 Future<File> _waitingFile() async => File('${(await getApplicationSupportDirectory()).path}/analytics-events.json');
 
-PublicApiClient _apiClient(AnalyticsClient client, http.Client http) {
-  final credentials = 'Basic ${base64.encode(utf8.encode('${client.id}:${client.secret}'))}';
-  return PublicApiClient(
-    baseUri: client.url,
-    send: (request) {
-      request.headers['Authorization'] = credentials;
-      return http.send(request);
-    },
-  );
+/// What duckfunnel refused: its status and, for one [event], its name; why,
+/// as it says. Never who it was of, or what they played.
+final class AnalyticsRefused implements Exception {
+  const AnalyticsRefused(this.status, this.why, {this.event});
+  final int status;
+  final String? why;
+  final String? event;
+
+  @override
+  String toString() => '${event ?? 'Events'} refused with HTTP $status${why == null ? '' : ': $why'}';
+}
+
+/// Events duckfunnel took and didn't keep: a bot's or an app store
+/// reviewer's, or ones stamped far from its clock.
+final class AnalyticsDropped implements Exception {
+  const AnalyticsDropped(this.count);
+  final int count;
+
+  @override
+  String toString() => 'Dropped $count events';
+}
+
+/// This device's clock is off from the server's: its events were moved [by]
+/// this much.
+final class ClockOff implements Exception {
+  const ClockOff(this.by);
+  final Duration by;
+
+  @override
+  String toString() => 'The clock is ${by.inMinutes.abs()} minutes ${by.isNegative ? 'ahead' : 'behind'}';
 }
 
 String _encodeAnswer(_Answer answer) => jsonEncode({'install': answer.install, 'forgetting': answer.forgetting});

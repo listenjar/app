@@ -116,6 +116,18 @@ void onPageLeave(void Function() flush) {
   }).toJS);
 }
 
+/// Whether the tab is out of sight. Flutter says a tab opened behind others is
+/// resumed until it's first been hidden.
+bool get pageHidden => web.document.visibilityState == 'hidden';
+
+/// Calls [shown] each time the tab comes into sight, as Flutter doesn't for
+/// one opened behind others.
+void onPageShown(void Function() shown) {
+  web.document.addEventListener('visibilitychange', ((web.Event _) {
+    if (web.document.visibilityState == 'visible') shown();
+  }).toJS);
+}
+
 /// Sends kaput reports with `keepalive: true` (when within the 64 KiB browser
 /// limit) so a flush on tab close or reload survives navigation.
 http.Client diagnosticsClient() => _KeepaliveClient();
