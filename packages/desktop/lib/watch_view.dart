@@ -876,7 +876,10 @@ final class _FullscreenState extends State<_Fullscreen> with WidgetsBindingObser
                         ),
                       if (!_swiping) _captions(s, size: _computer ? 26 : 19, bottom: _shown ? (_computer ? 150 : 120) : 40),
                       if (!_swiping) const WatchNotice(),
-                      if (e != null && (_shown || _controlsMounted))
+                      // With animations off they go at once: a fade of no
+                      // length would end inside this build, where its onEnd
+                      // can't set state.
+                      if (e != null && (_shown || (_controlsMounted && !still)))
                         AnimatedOpacity(
                           opacity: _shown ? 1 : 0,
                           duration: still ? Duration.zero : const Duration(milliseconds: 200),
