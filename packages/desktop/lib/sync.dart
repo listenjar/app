@@ -280,13 +280,15 @@ final class SyncEngine {
     _changed();
   }
 
-  /// Runs a pass now, unless one is running already, and completes when
-  /// that pass is done: a scheduled sync (Feeds.sync).
+  /// Syncs every feed now, each one already syncing right after, and
+  /// completes when the pass is done: a scheduled sync, or Sync now
+  /// (Feeds.sync). A pass already under way may have asked YouTube before
+  /// what's new there, so waiting for it alone isn't a sync.
   Future<void> syncAndWait() {
     if (_life.isCancelled) return Future.value();
     final passed = Completer<void>();
     _passed.add(passed);
-    if (!_running) syncNow();
+    syncNow();
     return passed.future;
   }
 
