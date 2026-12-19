@@ -1079,7 +1079,33 @@ paths:
         "401":
           description: The token is missing, revoked or expired.
         "409":
-          description: The user pays already (Local included); they change plans in the billing portal.
+          description: >-
+            The user pays already (Local included); they change plans in the
+            billing portal. A free week of Local YouTube (`startTrial`) isn't
+            paying: Checkout charges at once and the plan goes on from there.
+  /billing/trial:
+    post:
+      operationId: startTrial
+      summary: Start the signed-in user's free week of Local YouTube
+      description: >-
+        Local YouTube for 7 days, with no card and no Stripe, once per
+        account: for one whose `trial` is `available`. The plan is `paid`
+        until the week's `endsAt`, then Free again unless they buy a plan.
+        The App Store build doesn't offer it: there the App Store's
+        introductory offer is the free week.
+      responses:
+        "201":
+          description: The user, on Local YouTube until their `trial`'s `endsAt`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        "401":
+          description: The token is missing, revoked or expired.
+        "409":
+          description: >-
+            The account had its free week, or another Listenjar plan, before:
+            Checkout sells Local YouTube instead.
   /billing/portal:
     post:
       operationId: createBillingPortal
@@ -2132,6 +2158,27 @@ components:
             True when the App Store bills the plan, or some of it: an in-app
             purchase on iPhone or iPad, which only the App Store can change,
             cancel or refund. Absent otherwise.
+        trial:
+          $ref: "#/components/schemas/Trial"
+    Trial:
+      type: object
+      required: [available]
+      description: >-
+        Local YouTube's free week (`startTrial`), for an account whose only
+        Listenjar plan was ever this week. Absent from a user who had another
+        plan, so absent once they buy one. From signing in, `getMe`, `sync`
+        and `startTrial`.
+      properties:
+        available:
+          type: boolean
+          description: True until the week starts; then `endsAt` says when it ends.
+        endsAt:
+          type: string
+          format: date-time
+          description: >-
+            When the free week ends, or ended. Until then the plan is `paid`
+            through the week alone, and Checkout sells Local YouTube at its
+            price.
     Session:
       type: object
       required: [token, user]

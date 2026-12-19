@@ -316,12 +316,15 @@ final class _AccountPanelState extends State<AccountPanel> {
             ),
           ] else ...[
             Text(
-              user.plan == Plan.free
-                ? 'Podcasts and single YouTube videos, on this device.'
-                : 'Playlists, channels and podcasts of your own, on this device.',
+              switch ((user.plan, trialEnds(user))) {
+                (Plan.free, _) => 'Podcasts and single YouTube videos, on this device.',
+                // The free week sells Local YouTube here, not in the portal.
+                (_, final ends?) => 'Playlists, channels and podcasts of your own, on this device. ${trialLeft(ends)}.',
+                _ => 'Playlists, channels and podcasts of your own, on this device.',
+              },
               style: soft,
             ),
-            if (user.plan == Plan.free) ...[
+            if (user.plan == Plan.free || trialEnds(user) != null) ...[
               const SizedBox(height: 16),
               Align(
                 alignment: Alignment.centerLeft,
@@ -345,7 +348,7 @@ final class _AccountPanelState extends State<AccountPanel> {
             trailing: const GlyphIcon(Glyphs.chevronRight, color: brand.fgSoft),
             onPressed: () => unawaited(showMakeRoom(context, account: s.account, feeds: s.feeds)),
           ),
-        if (user.plan != Plan.free)
+        if (user.plan != Plan.free && trialEnds(user) == null)
           _row(
             title: 'Manage plan',
             trailing: const GlyphIcon(Glyphs.external, size: 20, color: brand.fgSoft),

@@ -11,7 +11,10 @@
 // podcasts of the listener's own, with the library on every device. RSS
 // 10 GB and RSS 100 GB add Listenjar RSS: a show the listener gets an RSS
 // feed for keeps its audio (in code, it is in their Cloud), for any podcast
-// app, and their own podcasts come to every device too.
+// app, and their own podcasts come to every device too. Local YouTube has a
+// free week first, one tap here with no card, once per account (the API's
+// startTrial); on the App Store build, Apple's introductory offer is the free
+// week instead, since only in-app purchase may unlock a plan there.
 import 'dart:async';
 
 import 'package:cancellation_token/cancellation_token.dart';
@@ -66,6 +69,7 @@ String _size(pricing.Plan plan) => plan.name.replaceFirst(RegExp(r'^Listenjar\s+
 /// "RSS 10 GB plan", or "Free plan".
 String planName(User user) => switch (user.plan) {
   Plan.free => 'Free plan',
+  Plan.paid when trialEnds(user) != null => 'Local YouTube free week',
   Plan.paid => switch (catalogPlan(user)) {
     final plan? => '${_size(plan)} plan',
     null => 'Your plan',
@@ -89,6 +93,30 @@ String _money(int cents, String currency) {
 
 /// "about 170 hours", from the plan's description.
 String? _hours(pricing.Plan plan) => RegExp(r'\((about [^)]+)\)').firstMatch(plan.description)?.group(1);
+
+/// How long Local YouTube's free week lasts (apps/web/src/lib/trial.ts in
+/// the listenjar monorepo).
+const _trialDays = 7;
+
+/// When the listener's free week of Local YouTube ends, while it's their
+/// plan: the week alone, which Checkout may replace.
+DateTime? trialEnds(User? user) => switch (DateTime.tryParse(user?.trial?.endsAt ?? '')) {
+  final ends? when ends.isAfter(DateTime.now()) => ends,
+  _ => null,
+};
+
+/// "5 days left in your free week", rounding up: a week that ends tonight has
+/// a day left.
+String trialLeft(DateTime ends) {
+  final days = (ends.difference(DateTime.now()).inMinutes / (24 * 60)).ceil();
+  return '$days ${days == 1 ? 'day' : 'days'} left in your free week';
+}
+
+/// "$29.99 a year", Local YouTube's price.
+String _yearly(pricing.Plan plan) {
+  final year = plan.price(pricing.PlanInterval.yearly)!;
+  return '${_money(year.amount, year.currency)} a year';
+}
 
 /// The smallest plan with Listenjar RSS: what Local YouTube is offered.
 pricing.Plan get smallestRssPlan => pricing.plans.firstWhere((p) => p.cloud);
@@ -389,7 +417,23 @@ final class _PlansSheetState extends State<_PlansSheet> {
   final InAppPurchases? _store = InAppPurchases.instance;
 
   Account get _account => widget.account;
-  bool get _paid => isPaid(_account.user);
+
+  /// Paying for a plan: the free week alone isn't, and Checkout sells Local
+  /// YouTube during it.
+  bool get _paid => isPaid(_account.user) && trialEnds(_account.user) == null;
+
+  /// Whether one tap starts the free week of [plan]: Local YouTube, off the
+  /// App Store build, for an account that may still start it, or for someone
+  /// signed out, who signs in first.
+  bool _offersTrial(pricing.Plan plan) =>
+    _store == null && !plan.cloud && switch (_account.user) {
+      null => true,
+      final user => user.trial?.available ?? false,
+    };
+
+  /// Tapped the free week signed out: once signed in to an account that had
+  /// it, the sheet shows the price instead of opening Checkout.
+  var _wantedTrial = false;
 
   /// Whether the App Store sells the plan here: on its build, to anyone but
   /// a listener who pays on listenjar.com already, whose plan changes there.
@@ -442,8 +486,14 @@ final class _PlansSheetState extends State<_PlansSheet> {
   /// On the App Store build outside the US, a plan bought on listenjar.com
   /// changes where it was bought.
   Future<void> _go() async {
+    if (_offersTrial(_plan)) _wantedTrial = true;
     if (_signInFirst()) return;
     if (_store case final store? when _inApp) return _buy(store);
+    if (_offersTrial(_plan)) return _startTrial();
+    if (_wantedTrial) {
+      setState(() => _wantedTrial = false);
+      return;
+    }
     if (_store case final store? when !store.unitedStates) {
       setState(() => _problem = _billedElsewhere);
       return;
@@ -476,6 +526,38 @@ final class _PlansSheetState extends State<_PlansSheet> {
         setState(() {
           _opening = false;
           _problem = failure('Couldn’t open checkout', e, other: 'Try again.');
+        });
+      }
+    }
+  }
+
+  /// Starts the signed-in listener's free week of Local YouTube, here and
+  /// now: no browser, no card.
+  Future<void> _startTrial() async {
+    setState(() {
+      _opening = true;
+      _wantedTrial = false;
+      _problem = null;
+    });
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    try {
+      _account.take(await _account.api.startTrial().asCancellable(_account.timeout()));
+      if (!mounted) return;
+      Navigator.pop(context);
+      messenger
+        ?..hideCurrentSnackBar()
+        ..showSnackBar(const SnackBar(
+          content: Text('Your free week of Local YouTube starts now. Follow any YouTube channel or playlist.'),
+        ));
+    } catch (e) {
+      // Had it already, as of a moment ago: the sheet shows the price.
+      if (e is ApiStatusException && e.statusCode == 409) unawaited(_account.refresh(force: true));
+      if (mounted) {
+        setState(() {
+          _opening = false;
+          _problem = e is ApiStatusException && e.statusCode == 409
+            ? 'This account had its free week. Local YouTube is ${_yearly(_plan)}.'
+            : failure('Couldn’t start your free week', e, other: 'Try again.');
         });
       }
     }
@@ -547,10 +629,17 @@ final class _PlansSheetState extends State<_PlansSheet> {
     final narrow = _narrow(context);
     final soft = text.bodySmall!.copyWith(color: brand.snowSoft);
     final store = _inApp ? _store : null;
+    // The free week, during it and after it: Checkout sells Local YouTube.
+    final weekEnds = trialEnds(_account.user);
+    final weekOver = weekEnds == null && _account.user?.trial?.endsAt != null;
+    final keep = !_plan.cloud && (weekEnds != null || weekOver);
     final note = Text(
       switch (store) {
         _? => 'Billed to your Apple Account. Renews until you cancel.',
         null when _paid => 'Your plan changes in your browser.',
+        null when _offersTrial(_plan) => 'Try $_trialDays days free. No card needed.',
+        null when keep && weekEnds != null => '${trialLeft(weekEnds)}. Keep Local YouTube for ${_yearly(_plan)}.',
+        null when keep => 'Your free week is over. Keep Local YouTube for ${_yearly(_plan)}.',
         null => 'Checkout opens in your browser.',
       },
       style: soft.copyWith(fontSize: 13),
@@ -577,6 +666,8 @@ final class _PlansSheetState extends State<_PlansSheet> {
         label: Text(switch (_opening) {
           true => 'Opening…',
           false when _paid => 'Move to ${_size(_plan)}',
+          false when store == null && _offersTrial(_plan) => 'Try $_trialDays days free',
+          false when keep => 'Keep ${_size(_plan)}',
           false => 'Get ${_size(_plan)}',
         }),
       ),
@@ -588,6 +679,7 @@ final class _PlansSheetState extends State<_PlansSheet> {
       row: row,
       onTap: () => setState(() => _plan = plan),
       store: store,
+      trial: store == null && _offersTrial(plan),
     );
     return _inkSheet(
       context: context,
@@ -891,6 +983,7 @@ final class _PlanTile extends StatefulWidget {
     required this.row,
     required this.onTap,
     this.store,
+    this.trial = false,
   });
   final pricing.Plan plan;
   final pricing.PlanInterval interval;
@@ -903,6 +996,9 @@ final class _PlanTile extends StatefulWidget {
   /// Laid out as a row, for a narrow sheet: what it is on the left, its
   /// price on the right.
   final bool row;
+
+  /// Whether one tap starts its free week.
+  final bool trial;
   final VoidCallback onTap;
 
   @override
@@ -924,6 +1020,7 @@ final class _PlanTileState extends State<_PlanTile> {
     // The App Store's price, until it's known a dash.
     final amountText = store == null ? _money(price.amount, price.currency) : store.priceOf(price) ?? '—';
     final per = switch (price.interval) {
+      _ when widget.trial => '$_trialDays days free',
       _ when price.interval != widget.interval => 'Yearly only',
       pricing.PlanInterval.monthly => 'Billed every month',
       pricing.PlanInterval.yearly when store != null => 'Billed every year',
