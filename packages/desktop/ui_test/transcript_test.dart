@@ -29,22 +29,6 @@ void main() => uiTest('a feed’s transcript reads along, plays from a tapped li
   Finder inPlayer(Finder finder) => find.descendant(of: find.byType(NowPlaying), matching: finder).hitTestable();
   final tab = inPlayer(find.text('Transcript'));
 
-  // A window of [size]: what's laid out in it and what the app is told of
-  // it alike.
-  final view = tester.view.physicalSize;
-  addTearDown(() async {
-    tester.view.physicalSize = view;
-    await tester.binding.setSurfaceSize(null);
-  });
-  Future<void> window(Size size) async {
-    tester.view.physicalSize = size;
-    await tester.binding.setSurfaceSize(size);
-    await tester.pump();
-  }
-
-  // A computer's, wide enough for the panel beside the player.
-  await window(const Size(1280, 800));
-
   // A feed without one: nothing to read.
   await play('Unwritten', transcript: false);
   await ui.until('its transcripts looked for', () => transcripts.episode != null && !transcripts.looking);
@@ -140,7 +124,7 @@ void main() => uiTest('a feed’s transcript reads along, plays from a tapped li
   // A phone: the same tabs, under the player, still on the transcript. A
   // drag up on the words folds the page into the strip before they move, so
   // they fill what's left of the screen under the tabs, pinned there.
-  await window(const Size(393, 852));
+  await ui.window(const Size(393, 852));
   final words = find.descendant(of: find.byType(TranscriptView), matching: find.byType(Scrollable)).first;
   await ui.until('the transcript under the player', () => words.evaluate().isNotEmpty);
   final page = tester.state<ScrollableState>(find.ancestor(of: words, matching: find.byType(Scrollable)).first).position;
@@ -162,7 +146,7 @@ void main() => uiTest('a feed’s transcript reads along, plays from a tapped li
   await tester.tap(inPlayer(find.text('Transcript')));
   await ui.until('the transcript again', () => line(0).evaluate().isNotEmpty);
   await ui.press(LogicalKeyboardKey.escape);
-  await window(const Size(1280, 800));
+  await ui.window(const Size(1280, 800));
 
   // Over the episode's video, C shows the line being said as a caption.
   await play('Written and seen', video: true);
@@ -178,4 +162,7 @@ void main() => uiTest('a feed’s transcript reads along, plays from a tapped li
   await ui.until('the next caption', () => caption(3).evaluate().isNotEmpty);
   await ui.press(LogicalKeyboardKey.keyC);
   await ui.until('no captions', () => find.byType(Captions).evaluate().isEmpty);
-});
+},
+  // A computer's window, wide enough for the panel beside the player.
+  size: const Size(1280, 800),
+);

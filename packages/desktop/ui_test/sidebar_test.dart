@@ -28,12 +28,6 @@ void main() => uiTest('the sidebar resizes by its edge, and keeps its width', (u
     await tester.pump();
   }
 
-  Future<void> window(double width) async {
-    tester.view.physicalSize = Size(width, 800);
-    await tester.pump();
-    await tester.pump();
-  }
-
   expect(width(), 216);
   // Under the sidebar, so before it.
   final title = find.text(Section.home.label).first;
@@ -48,9 +42,9 @@ void main() => uiTest('the sidebar resizes by its edge, and keeps its width', (u
   expect(width(), 180, reason: 'no narrower');
   await drag(120);
 
-  await window(800);
+  await ui.window(const Size(800, 800));
   expect(width(), 256, reason: 'a narrow window keeps the page its room');
-  await window(1200);
+  await ui.window(const Size(1200, 800));
   expect(width(), 300, reason: 'and the width is back with the room');
 
   await tester.pumpWidget(const SizedBox());

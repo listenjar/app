@@ -11,15 +11,6 @@ import 'harness/harness.dart';
 
 void main() => uiTest('the speaker mutes with a click or M, and its slider and the wheel set the volume and keep it', (ui) async {
   final (player, library, tester) = (ui.services.player, ui.services.library, ui.tester);
-  // A computer's window, wide enough for the mini player's controls.
-  final view = tester.view.physicalSize;
-  addTearDown(() async {
-    tester.view.physicalSize = view;
-    await tester.binding.setSurfaceSize(null);
-  });
-  tester.view.physicalSize = const Size(1280, 800);
-  await tester.binding.setSurfaceSize(const Size(1280, 800));
-  await tester.pump();
   final show = await ui.services.podcasts.follow(ui.podcast.feedOf('Loud and quiet'), CancellationToken());
   await player.playEpisode(library.episodes(show.id).first);
   await ui.until('playing', () => player.playing && !player.loading);
@@ -77,4 +68,7 @@ void main() => uiTest('the speaker mutes with a click or M, and its slider and t
   await ui.press(LogicalKeyboardKey.keyM);
   await ui.press(LogicalKeyboardKey.keyM);
   expect((player.muted, player.volume), (false, 0.5));
-});
+},
+  // A computer's window, wide enough for the mini player's controls.
+  size: const Size(1280, 800),
+);

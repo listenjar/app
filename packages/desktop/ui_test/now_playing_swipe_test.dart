@@ -40,7 +40,8 @@ void main() => uiTest('swiping the mini player back to rest does not crash', (ui
   await ui.tester.pumpAndSettle();
   expect(find.byType(NowPlaying), findsOneWidget);
 
-  final dismiss = await ui.tester.startGesture(ui.tester.getTopLeft(find.byType(NowPlaying)) + const Offset(200, 20));
+  // Its grip is its top bar, wherever the layout puts it: beside Close.
+  final dismiss = await ui.tester.startGesture(ui.tester.getCenter(find.byTooltip('Close (Esc)')) + const Offset(200, 0));
   await dismiss.moveBy(const Offset(0, 40));
   await ui.tester.pump();
   await dismiss.moveBy(const Offset(0, 900));

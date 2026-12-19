@@ -46,11 +46,12 @@ export 'package:desktop/sync.dart' show episodeIdOf;
 export 'package:flutter/services.dart' show LogicalKeyboardKey;
 export 'package:flutter_test/flutter_test.dart';
 
-/// A test of the Mac app in a wide window in front, signed out, with nothing
-/// in its library; [before] it starts, the backend can be given accounts. Its
-/// use isn't counted, unless it's [counted], as a client no other test may be,
-/// which asks first if so, by [clock] if given: its time, and how often it
-/// counts again whoever still uses the app.
+/// A test of the Mac app in a window of [size] in front, a wide one unless
+/// told, signed out, with nothing in its library; [before] it starts, the
+/// backend can be given accounts. Its use isn't counted, unless it's
+/// [counted], as a client no other test may be, which asks first if so, by
+/// [clock] if given: its time, and how often it counts again whoever still
+/// uses the app.
 void uiTest(
   String description,
   Future<void> Function(Ui ui) body, {
@@ -66,9 +67,10 @@ void uiTest(
   testWidgets(
     description,
     (tester) async {
-      tester.view
-        ..devicePixelRatio = 1
-        ..physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      addTearDown(() => binding.setSurfaceSize(null));
+      await _window(tester, size);
       tester.platformDispatcher.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(disableAnimations: true);
       final home = await env.home.createTemp();
       PathProviderPlatform.instance = _Paths(home.path);
@@ -115,6 +117,14 @@ void uiTest(
     // with the rest on a busy machine. Each wait has its own limit (until).
     timeout: const Timeout(Duration(minutes: 2)),
   );
+}
+
+/// Makes the window [size], what the app is laid out in and what it's told of
+/// it alike: the live binding lays it out in a surface of its own, 800x600
+/// unless set, whatever size the view says it is.
+Future<void> _window(WidgetTester tester, Size size) async {
+  tester.view.physicalSize = size;
+  await tester.binding.setSurfaceSize(size);
 }
 
 /// Text as wide as letters are, not flutter_tester's squares: Flutter's own
@@ -206,6 +216,13 @@ final class Ui {
   Future<void> doubleClick(Offset at) async {
     await tester.tapAt(at, kind: PointerDeviceKind.mouse);
     await tester.tapAt(at, kind: PointerDeviceKind.mouse);
+    await _still();
+  }
+
+  /// Resizes the window to [size], as a listener drags its corner or turns
+  /// their phone, and waits for the app to be laid out in it.
+  Future<void> window(Size size) async {
+    await _window(tester, size);
     await _still();
   }
 

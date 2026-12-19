@@ -950,14 +950,20 @@ final class _FullscreenState extends State<_Fullscreen> with WidgetsBindingObser
                 const SizedBox(width: 10),
                 inkIcon(skipIcon(settings.skipForward, forward: true), 'Forward ${settings.skipForward.inSeconds} seconds', player.fastForward, size: 30),
                 Expanded(
-                  child: Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-                    _captionsButton(s, size: 24),
-                    QualityButton(onOpen: (open) {
-                      _menu = open;
-                      _wake();
-                    }),
-                    inkIcon(Glyphs.collapse, 'Leave full screen (F)', () async => _leave(), size: 22),
-                  ]),
+                  // Smaller, rather than past the edge, in a browser window
+                  // narrower than a computer's can be (MainFlutterWindow.swift).
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerRight,
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      _captionsButton(s, size: 24),
+                      QualityButton(onOpen: (open) {
+                        _menu = open;
+                        _wake();
+                      }),
+                      inkIcon(Glyphs.collapse, 'Leave full screen (F)', () async => _leave(), size: 22),
+                    ]),
+                  ),
                 ),
               ]),
             ]),

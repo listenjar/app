@@ -45,19 +45,14 @@ void main() => uiTest(
 
     // Rotate the phone to landscape (crossing wideWidth): Search behind full
     // screen must not steal focus or raise the keyboard.
-    tester.view.physicalSize = const Size(852, 393);
-    await tester.pump();
-    await tester.pump();
-    await tester.pump();
+    await ui.window(const Size(852, 393));
     expect(listenerTypes, isFalse, reason: 'rotating to landscape keeps focus out of Search');
     expect(tester.testTextInput.isVisible, isFalse, reason: 'rotating to landscape keeps the keyboard down');
 
     // Leave full screen and rotate back to portrait.
     await ui.press(LogicalKeyboardKey.escape);
     await ui.until('Now Playing back', () => find.byType(NowPlaying).hitTestable().evaluate().isNotEmpty);
-    tester.view.physicalSize = const Size(393, 852);
-    await tester.pump();
-    await tester.pump();
+    await ui.window(const Size(393, 852));
     expect(listenerTypes, isFalse);
     expect(tester.testTextInput.isVisible, isFalse);
 

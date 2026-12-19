@@ -94,12 +94,10 @@ void main() => uiTest('a podcast’s video plays while it’s seen, and its audi
   // A phone: the tabs sit in the bar's middle, with as many of its buttons
   // as fit beside them and the rest in More.
   final tester = ui.tester;
-  addTearDown(() => tester.binding.setSurfaceSize(null));
   Finder inPlayer(Finder finder) => find.descendant(of: find.byType(NowPlaying), matching: finder).hitTestable();
   final more = inPlayer(find.byTooltip('More'));
   for (final width in const [430.0, 393.0, 375.0, 360.0, 320.0]) {
-    await tester.binding.setSurfaceSize(Size(width, 852));
-    await tester.pump();
+    await ui.window(Size(width, 852));
     final tabs = tester.getRect(find.byType(WatchTabs));
     expect(tabs.center.dx, moreOrLessEquals(width / 2), reason: 'the tabs in the middle at $width');
     for (final tip in ['Close (Esc)', 'Up Next', 'Share', 'More']) {
@@ -129,21 +127,21 @@ void main() => uiTest('a podcast’s video plays while it’s seen, and its audi
   }
   expect(inPlayer(find.byTooltip('Up Next')), findsNothing, reason: 'no room for Up Next beside the tabs at 320');
 
-  // Switching tabs moves nothing under the frame.
-  await tester.binding.setSurfaceSize(const Size(393, 852));
-  await tester.pump();
+  // Switching tabs moves nothing under the frame. Tapped as they are: a
+  // click would scroll the page to bring the tab into view.
+  await ui.window(const Size(393, 852));
   final scrubber = find.byType(Scrubber);
   final at = tester.getTopLeft(scrubber);
-  await ui.click(tab('Audio'));
+  await tester.tap(tab('Audio'));
   await noPicture('on the Audio tab');
   expect(tester.getTopLeft(scrubber), at, reason: 'the cover in the picture’s frame');
-  await ui.click(tab('Video'));
+  await tester.tap(tab('Video'));
   await picture('on the Video tab');
   expect(tester.getTopLeft(scrubber), at);
 
   // Pushed up, the picture shrinks into a strip under the bar and stays in
   // view; the strip takes the page back to the top.
-  await tester.binding.setSurfaceSize(const Size(393, 400));
+  await ui.window(const Size(393, 400));
   // The clicks above brought what they clicked into view, scrolling the page
   // under the bar a little: back to its top, the picture whole.
   final page = tester.state<ScrollableState>(find.descendant(of: find.byType(CustomScrollView), matching: find.byType(Scrollable)).first);
