@@ -14,7 +14,10 @@
 // app, and their own podcasts come to every device too. Local YouTube has a
 // free week first, one tap here with no card, once per account (the API's
 // startTrial); on the App Store build, Apple's introductory offer is the free
-// week instead, since only in-app purchase may unlock a plan there.
+// week instead, since only in-app purchase may unlock a plan there. A
+// listener who pays already, or was granted a plan, is told which one the
+// sheet opens on; a smaller plan is in theirs (Local YouTube in an RSS plan),
+// so it's never offered, and a bigger one still is.
 import 'dart:async';
 
 import 'package:cancellation_token/cancellation_token.dart';
@@ -389,7 +392,7 @@ final class _PlansSheet extends StatefulWidget {
 final class _PlansSheetState extends State<_PlansSheet> {
   late final _plans = [for (final p in pricing.plans) if (p.cloud || !widget.cloud) p];
   var _interval = pricing.PlanInterval.monthly;
-  late var _plan = _plans.first;
+  late var _plan = _opensOn;
 
   /// Signing in first, to go on to checkout once that's done, or to Restore
   /// Purchases when [_restoreNext].
@@ -421,6 +424,25 @@ final class _PlansSheetState extends State<_PlansSheet> {
   /// Paying for a plan: the free week alone isn't, and Checkout sells Local
   /// YouTube during it.
   bool get _paid => isPaid(_account.user) && trialEnds(_account.user) == null;
+
+  /// The plan the listener pays for, or was granted, when the catalog has it.
+  pricing.Plan? get _current => _paid ? catalogPlan(_account.user!) : null;
+
+  /// Whether the listener's plan has all of [plan]'s, being bigger: Local
+  /// YouTube in an RSS plan. Moving to it would be no upgrade.
+  bool _included(pricing.Plan plan) => switch (_current) {
+    final current? => plan.storageBytes < current.storageBytes,
+    null => false,
+  };
+
+  /// What the sheet opens on: the listener's own plan, or the smallest one
+  /// bigger when it isn't listed (an RSS sheet, on Local YouTube); for
+  /// anyone else, the first.
+  pricing.Plan get _opensOn => switch (_current) {
+    final current? when _plans.contains(current) => current,
+    _? => _plans.firstWhere((p) => !_included(p), orElse: () => _plans.first),
+    null => _plans.first,
+  };
 
   /// Whether one tap starts the free week of [plan]: Local YouTube, off the
   /// App Store build, for an account that may still start it, or for someone
@@ -463,8 +485,18 @@ final class _PlansSheetState extends State<_PlansSheet> {
   void _accountChanged() {
     if (_signingIn && _account.user != null) {
       _signingIn = false;
-      unawaited(_restoreNext ? _restore() : _go());
+      if (_restoreNext) {
+        unawaited(_restore());
+      } else if (_current != null) {
+        // Signed in to a plan already, from the pricing page say: the sheet
+        // says which, with no week to start and nothing smaller to move to.
+        _plan = _opensOn;
+        _wantedTrial = false;
+      } else {
+        unawaited(_go());
+      }
     }
+    if (_included(_plan)) _plan = _opensOn;
     setState(() {});
   }
 
@@ -482,12 +514,19 @@ final class _PlansSheetState extends State<_PlansSheet> {
   }
 
   /// The plan through the App Store on its build; else Stripe Checkout for
-  /// it, or the billing portal for someone who pays already, in the browser.
+  /// it, or the billing portal for someone who pays already, in the browser;
+  /// their own plan, managed where it's billed.
   /// On the App Store build outside the US, a plan bought on listenjar.com
   /// changes where it was bought.
   Future<void> _go() async {
     if (_offersTrial(_plan)) _wantedTrial = true;
     if (_signInFirst()) return;
+    // Their own plan: Manage plan, as Settings has it.
+    if (_current != null && _plan == _current) {
+      final managing = manageBilling(context);
+      Navigator.pop(context);
+      return managing;
+    }
     if (_store case final store? when _inApp) return _buy(store);
     if (_offersTrial(_plan)) return _startTrial();
     if (_wantedTrial) {
@@ -665,6 +704,7 @@ final class _PlansSheetState extends State<_PlansSheet> {
         icon: const Arrow(),
         label: Text(switch (_opening) {
           true => 'Opening…',
+          false when _paid && _plan == _current => 'Manage plan',
           false when _paid => 'Move to ${_size(_plan)}',
           false when store == null && _offersTrial(_plan) => 'Try $_trialDays days free',
           false when keep => 'Keep ${_size(_plan)}',
@@ -677,9 +717,14 @@ final class _PlansSheetState extends State<_PlansSheet> {
       interval: _interval,
       selected: plan == _plan,
       row: row,
-      onTap: () => setState(() => _plan = plan),
+      onTap: _included(plan) ? null : () => setState(() => _plan = plan),
       store: store,
       trial: store == null && _offersTrial(plan),
+      standing: switch (_current) {
+        final current? when plan == current => _Standing.yours,
+        _ when _included(plan) => _Standing.included,
+        _ => null,
+      },
     );
     return _inkSheet(
       context: context,
@@ -706,6 +751,13 @@ final class _PlansSheetState extends State<_PlansSheet> {
             const SizedBox(width: 12),
             _closeOnInk(context),
           ]),
+          if (_current case final current?) ...[
+            const SizedBox(height: 6),
+            Text(
+              'You’re on ${_size(current)}.',
+              style: text.titleMedium!.copyWith(fontSize: 17, color: brand.accentLight),
+            ),
+          ],
           const SizedBox(height: 16),
           for (final perk in [
             for (final text in _planPerks) (icon: Glyphs.check, text: text, muted: false),
@@ -972,9 +1024,19 @@ final class _IntervalSwitch extends StatelessWidget {
   }
 }
 
+/// Where a plan stands for a listener who pays already.
+enum _Standing {
+  /// The plan they pay for, or were granted.
+  yours,
+
+  /// Smaller than theirs, so theirs has all of it.
+  included,
+}
+
 /// One plan on the ink: its size and hours, its price for the interval.
 /// Selected, it's washed in the accent under a light-periwinkle ring, its
-/// mark filled.
+/// mark filled. One included in the listener's plan is dimmed, and nothing
+/// happens on a tap.
 final class _PlanTile extends StatefulWidget {
   const _PlanTile({
     required this.plan,
@@ -984,6 +1046,7 @@ final class _PlanTile extends StatefulWidget {
     required this.onTap,
     this.store,
     this.trial = false,
+    this.standing,
   });
   final pricing.Plan plan;
   final pricing.PlanInterval interval;
@@ -999,7 +1062,12 @@ final class _PlanTile extends StatefulWidget {
 
   /// Whether one tap starts its free week.
   final bool trial;
-  final VoidCallback onTap;
+
+  /// Where it stands for a listener who pays already.
+  final _Standing? standing;
+
+  /// Picks it; null when it can't be picked.
+  final VoidCallback? onTap;
 
   @override
   State<_PlanTile> createState() => _PlanTileState();
@@ -1020,6 +1088,8 @@ final class _PlanTileState extends State<_PlanTile> {
     // The App Store's price, until it's known a dash.
     final amountText = store == null ? _money(price.amount, price.currency) : store.priceOf(price) ?? '—';
     final per = switch (price.interval) {
+      _ when widget.standing == _Standing.yours => 'Your plan',
+      _ when widget.standing == _Standing.included => 'Included in your plan',
       _ when widget.trial => '$_trialDays days free',
       _ when price.interval != widget.interval => 'Yearly only',
       pricing.PlanInterval.monthly => 'Billed every month',
@@ -1037,7 +1107,10 @@ final class _PlanTileState extends State<_PlanTile> {
     };
     final name = text.titleMedium!.copyWith(fontSize: 17, color: brand.snow);
     final soft = text.bodySmall!.copyWith(color: brand.snowSoft);
-    final small = soft.copyWith(fontSize: 13, fontFeatures: tabular);
+    final small = widget.standing == null
+      ? soft.copyWith(fontSize: 13, fontFeatures: tabular)
+      : soft.copyWith(fontSize: 13, color: brand.accentLight, fontWeight: FontWeight.w600);
+    final tappable = widget.onTap != null;
     TextStyle amount(double size) => text.titleLarge!.copyWith(
       fontSize: size,
       height: 1.1,
@@ -1064,13 +1137,16 @@ final class _PlanTileState extends State<_PlanTile> {
     return Semantics(
       selected: selected,
       button: true,
+      enabled: tappable,
       child: MouseRegion(
-        cursor: SystemMouseCursors.click,
-        onEnter: (_) => setState(() => _hover = true),
+        cursor: tappable ? SystemMouseCursors.click : MouseCursor.defer,
+        onEnter: (_) => setState(() => _hover = tappable),
         onExit: (_) => setState(() => _hover = false),
         child: GestureDetector(
           onTap: widget.onTap,
-          child: AnimatedContainer(
+          child: Opacity(
+            opacity: tappable ? 1 : 0.6,
+            child: AnimatedContainer(
             duration: brand.labelSpeed,
             curve: brand.easeOutExpo,
             padding: widget.row ? const EdgeInsets.fromLTRB(14, 14, 16, 14) : const EdgeInsets.fromLTRB(18, 16, 16, 18),
@@ -1121,6 +1197,7 @@ final class _PlanTileState extends State<_PlanTile> {
                   const SizedBox(height: 4),
                   Text(per, style: small),
                 ]),
+            ),
           ),
         ),
       ),
