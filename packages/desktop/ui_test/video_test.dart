@@ -3,8 +3,7 @@
 import 'package:cancellation_token/cancellation_token.dart';
 import 'package:desktop/now_playing.dart' show NowPlaying, Scrubber;
 import 'package:desktop/shell.dart' show Section;
-import 'package:desktop/watch_view.dart' show WatchFrame, WatchTabs;
-import 'package:flutter/gestures.dart' show PointerDeviceKind;
+import 'package:desktop/watch_view.dart' show WatchFrame, WatchPicture, WatchTabs;
 import 'package:material_ui/material_ui.dart';
 
 import 'harness/harness.dart';
@@ -44,15 +43,8 @@ void main() => uiTest('a podcast’s video plays while it’s seen, and its audi
 
   // Double-clicking the video fills the screen, and holding Escape leaves full
   // screen once without closing Now Playing underneath.
-  Future<void> mouseDoubleClick(Offset at) async {
-    for (var i = 0; i < 2; i++) {
-      await ui.tester.tapAt(at, kind: PointerDeviceKind.mouse);
-      await ui.tester.pump(const Duration(milliseconds: 40));
-    }
-  }
-
   final videoCenter = ui.tester.getCenter(find.byType(WatchFrame));
-  await mouseDoubleClick(videoCenter);
+  await ui.doubleClick(videoCenter);
   await ui.until('double-click enters full screen', () => find.byType(NowPlaying).hitTestable().evaluate().isEmpty);
   expect(player.playing, isTrue, reason: 'double-click leaves playback running');
   await ui.tester.sendKeyDownEvent(LogicalKeyboardKey.escape);
@@ -61,10 +53,11 @@ void main() => uiTest('a podcast’s video plays while it’s seen, and its audi
   await ui.until('Escape leaves full screen', () => find.byType(NowPlaying).hitTestable().evaluate().isNotEmpty);
   expect(find.byType(NowPlaying).hitTestable(), findsOneWidget, reason: 'held Escape does not close Now Playing');
 
-  // Double-clicking inside full screen leaves it too.
-  await mouseDoubleClick(videoCenter);
+  // Double-clicking inside full screen leaves it too: in the middle of its
+  // picture, the only one in sight, clear of its controls.
+  await ui.doubleClick(videoCenter);
   await ui.until('second double-click enters full screen', () => find.byType(NowPlaying).hitTestable().evaluate().isEmpty);
-  await mouseDoubleClick(const Offset(600, 400));
+  await ui.doubleClick(ui.tester.getCenter(find.byType(WatchPicture)));
   await ui.until('double-click leaves full screen', () => find.byType(NowPlaying).hitTestable().evaluate().isNotEmpty);
 
   // The window closes, and opens.

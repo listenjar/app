@@ -11,7 +11,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data' show BytesBuilder;
-import 'dart:ui' show AppLifecycleState, ViewFocusDirection, ViewFocusEvent, ViewFocusState;
+import 'dart:ui' show AppLifecycleState, PointerDeviceKind, ViewFocusDirection, ViewFocusEvent, ViewFocusState;
 
 import 'package:audio_service_platform_interface/audio_service_platform_interface.dart';
 import 'package:audio_service_platform_interface/no_op_audio_service.dart';
@@ -110,7 +110,10 @@ void uiTest(
       // directory deleted under it fails the test. The env deletes them all.
     },
     variant: TargetPlatformVariant.only(TargetPlatform.macOS),
-    timeout: const Timeout(Duration(minutes: 1)),
+    // Each test starts a backend of its own, and the heaviest (a Cloud's
+    // uploads, a YouTube video's download) take over a minute side by side
+    // with the rest on a busy machine. Each wait has its own limit (until).
+    timeout: const Timeout(Duration(minutes: 2)),
   );
 }
 
@@ -194,6 +197,15 @@ final class Ui {
     await tester.ensureVisible(target);
     await tester.pump();
     await tester.longPress(target);
+    await _still();
+  }
+
+  /// Double-clicks [at] with a mouse, and waits for what it opens. Both clicks
+  /// land before the next frame: on a busy machine one frame between them can
+  /// take longer than a double-click may.
+  Future<void> doubleClick(Offset at) async {
+    await tester.tapAt(at, kind: PointerDeviceKind.mouse);
+    await tester.tapAt(at, kind: PointerDeviceKind.mouse);
     await _still();
   }
 
