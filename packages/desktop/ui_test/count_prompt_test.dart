@@ -13,17 +13,17 @@ const _client = 'asked';
 void main() => uiTest('use is counted once allowed, and deleted once it’s not', counted: (client: _client, asks: true), (ui) async {
   final analytics = ui.services.analytics;
   final player = ui.services.player;
-  final question = find.text('Help make Listenjar better').hitTestable();
+  final question = find.text('Share usage?').hitTestable();
   Finder answer(String label) => find.widgetWithText(TextButton, label).hitTestable();
   await ui.until('the question', () => question.evaluate().isNotEmpty);
 
   final show = await ui.services.podcasts.follow(ui.podcast.feedOf('Counted'), CancellationToken());
   await player.playEpisode(ui.services.library.episodes(show.id).single);
   await ui.until('it playing', () => player.advancing);
-  expect(ui.tester.getSize(answer('No thanks')), ui.tester.getSize(answer('Share usage')), reason: 'either answer is as easy');
+  expect(ui.tester.getSize(answer('Don’t share')), ui.tester.getSize(answer('Share')), reason: 'either answer is as easy');
   expect(analytics.install, isNull);
 
-  await ui.click(answer('Share usage'));
+  await ui.click(answer('Share'));
   await ui.until('it allowed', () => question.evaluate().isEmpty && analytics.install != null);
   final install = analytics.install!;
   final counted = await ui.heard('what was counted', () => told(_client), (t) => t.events.length >= 2 && t.online.isNotEmpty);

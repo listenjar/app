@@ -1,7 +1,8 @@
 // Asks to count the app's use, once, over the window, only where the law wants
-// it asked (analytics.dart). Either answer is one press, and the same size;
-// left without one, by Android's back, nothing is counted and the next start
-// asks again.
+// it asked (analytics.dart): what's counted, what never is, and where to turn
+// it off, in the words the Settings switch uses. Either answer is one press,
+// the same size and look; left without one, by Android's back, nothing is
+// counted and the next start asks again.
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
@@ -11,6 +12,10 @@ import 'config.dart';
 import 'marks.dart';
 import 'theme.dart' as brand;
 import 'ui.dart';
+
+/// What Share usage counts, and what it never does: the prompt's and the
+/// Settings switch's words.
+const whatIsCounted = 'how often the app is used, never what you play, follow or search';
 
 /// What's counted, on the website.
 Future<void> openWhatIsCounted() =>
@@ -66,15 +71,13 @@ final class _Question extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
-    Widget point(Glyph icon, String what) => Row(children: [
-      GlyphIcon(icon, size: 20, color: brand.accent),
-      const SizedBox(width: 12),
-      Expanded(child: Text(what, style: text.bodyMedium!.copyWith(fontSize: 14.5, height: 1.3))),
-    ]);
-    Widget answer(String label, brand.Tone tone, bool yes) => TextButton(
-      style: brand.button(tone),
-      onPressed: () => Navigator.pop(context, yes),
-      child: Text(label),
+    // Neither answer is the one to press.
+    Widget answer(String label, bool yes) => Expanded(
+      child: TextButton(
+        style: brand.button(brand.Tone.quiet),
+        onPressed: () => Navigator.pop(context, yes),
+        child: Text(label),
+      ),
     );
     return Dialog(
       backgroundColor: brand.white,
@@ -97,32 +100,25 @@ final class _Question extends StatelessWidget {
                 const SizedBox(height: 16),
                 Semantics(
                   header: true,
-                  child: Text('Help make Listenjar better', textAlign: TextAlign.center, style: text.titleLarge!.copyWith(fontSize: 24)),
+                  child: Text('Share usage?', textAlign: TextAlign.center, style: text.titleLarge!.copyWith(fontSize: 24)),
                 ),
-                const SizedBox(height: 6),
+                const SizedBox(height: 8),
                 Text(
-                  'Share how the app gets used, so we know what to fix and build next.',
+                  'Lets Listenjar count $whatIsCounted. Turn it off any time in Settings.',
                   textAlign: TextAlign.center,
                   style: text.bodyMedium!.copyWith(color: brand.fgSoft),
                 ),
-                const SizedBox(height: 20),
-                point(Glyphs.playing, 'Counts opening the app and playing'),
-                const SizedBox(height: 10),
-                point(Glyphs.lock, 'Never your shows, searches or links'),
-                const SizedBox(height: 10),
-                point(Glyphs.gear, 'Turn it off any time in Settings'),
               ]),
             ),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(28, 20, 28, 10),
+            padding: const EdgeInsets.fromLTRB(28, 22, 28, 10),
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              brand.accentShadow(enabled: true, child: answer('Share usage', brand.Tone.accent, true)),
-              const SizedBox(height: 8),
-              answer('No thanks', brand.Tone.quiet, false),
+              Row(children: [answer('Don’t share', false), const SizedBox(width: 10), answer('Share', true)]),
               const SizedBox(height: 4),
               Center(
                 child: TextButton(
+                  style: TextButton.styleFrom(minimumSize: const Size(44, 44)),
                   onPressed: () => unawaited(openWhatIsCounted()),
                   child: Text('What’s shared', style: text.bodySmall!.copyWith(color: brand.fgSoft, fontWeight: FontWeight.w500)),
                 ),

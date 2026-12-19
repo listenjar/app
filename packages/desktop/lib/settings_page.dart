@@ -18,7 +18,7 @@ import 'package:share_plus/share_plus.dart';
 
 import 'android_calls.dart' if (dart.library.js_interop) 'android_calls_web.dart' show androidSdk;
 import 'cloud.dart' show AccountExits, AccountPanel, accountAvatar;
-import 'count_prompt.dart' show openWhatIsCounted;
+import 'count_prompt.dart' show openWhatIsCounted, whatIsCounted;
 import 'feeds.dart' show Feeds;
 import 'library.dart';
 import 'log.dart' show diagnosticLog;
@@ -453,8 +453,7 @@ final class SettingsPanePage extends StatelessWidget {
         _switch(
           context,
           'Share usage',
-          'Tells Listenjar that the app was opened and something played, never what. '
-          'Off, what this device shared is deleted.',
+          'Counts $whatIsCounted. Turning it off deletes what this device shared.',
           s.analytics.install != null,
           (v) => unawaited(_count(context, v)),
         ),

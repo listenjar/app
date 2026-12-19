@@ -20,7 +20,7 @@ void main() => uiTest(
     expect(opened.events.first.osVersion, isNotNull);
     expect(opened.events.first.osVersion, isNotEmpty);
     expect({for (final o in opened.online) (o.device, o.osVersion)}, {(duckfunnel.Device.desktop, opened.events.first.osVersion)});
-    expect(find.text('Help make Listenjar better'), findsNothing);
+    expect(find.text('Share usage?'), findsNothing);
 
     await ui.services.account.signInWithPassword(_email, 'correct horse');
     await ui.services.sync.sync();
