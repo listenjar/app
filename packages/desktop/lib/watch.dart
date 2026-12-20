@@ -234,11 +234,12 @@ final class Watch extends ChangeNotifier with WidgetsBindingObserver {
     return [...byName.values]..sort((a, b) => b.lines.compareTo(a.lines));
   }
 
-  /// Easier to decode comes first.
+  /// Easier to decode comes first, unless quicker to start partway here
+  /// (picture.dart's codecOrder).
   static int _rank(Rendition r) => switch (r.codec) {
     null => 0,
-    final c when _software.contains(c) => 10 + c.index,
-    final c => c.index,
+    final c when _software.contains(c) => 10 + codecOrder.indexOf(c),
+    final c => codecOrder.indexOf(c),
   };
 
   /// What it's doing, for `ext.listenjar.state`.

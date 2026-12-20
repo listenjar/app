@@ -9,7 +9,9 @@
 // streamRange). It writes with addStream, so the fetching pauses while
 // libmpv isn't reading: each open request holds at most a few ranges in
 // memory. The file's first bytes and the segment where playing starts, which
-// the file's segment index (sidx) names, are fetched before libmpv asks.
+// the file's segment index (sidx) names, are fetched before libmpv asks. In
+// Apple's browsers, whose player reads every fragment of an MP4 before
+// playing any, the file goes as an HLS playlist of those segments instead.
 //
 // A podcast's video file ([StreamServer.share]): the sound's player and the
 // picture's read the same file, a little apart, and this fetches it once.
@@ -89,11 +91,17 @@ final class StreamServer {
     final served = _Stream(_http, stream, length, contentType, token, renew);
     final ahead = served.ahead(from);
     ahead.ignore();
-    return _serve(served, switch (contentType) {
+    final extension = switch (contentType) {
       'audio/webm' || 'video/webm' => 'webm',
       'video/mp4' => 'mp4',
       _ => 'm4a',
-    });
+    };
+    if (kIsWeb && host.segmentsAsHls) {
+      if (await served.playlist('stream.$extension') case final playlist?) {
+        return _serveInPage(served, extension, playlist: playlist);
+      }
+    }
+    return _serve(served, extension);
   }
 
   /// A live stream that has ended, which YouTube hasn't processed yet
@@ -180,10 +188,15 @@ final class StreamServer {
 
   /// In a browser the page's service worker stands where the loopback
   /// listener does (web/stream_host.dart): the browser's player asks it for
-  /// ranges of a URL on the page's own origin, and it asks here.
-  Future<Uri> _serveInPage(_Served served, String extension) async {
+  /// ranges of a URL on the page's own origin, and it asks here. Given a
+  /// [playlist] of the file's segments, the URL is the playlist's, beside
+  /// the file.
+  Future<Uri> _serveInPage(_Served served, String extension, {String? playlist}) async {
     served.token.throwIfCancelled();
-    final (key, url) = await host.serveStream(extension, (method, range) async => _answer(served, method, range));
+    final (key, url) = await host.serveStream(
+      playlist == null ? 'stream.$extension' : 'stream.m3u8',
+      (file, method, range) async => playlist != null && file.endsWith('.m3u8') ? _list(playlist, method) : _answer(served, method, range),
+    );
     void close() {
       _served.remove(key);
       host.closeStream(key);
@@ -194,6 +207,19 @@ final class StreamServer {
     served.token.throwIfCancelled();
     CancellableCompleter<void>(served.token, onCancel: close).future.ignore();
     return url;
+  }
+
+  /// A request for [playlist], answered.
+  host.StreamAnswer _list(String playlist, String method) {
+    final bytes = utf8.encode(playlist);
+    return (
+      status: HttpStatus.ok,
+      headers: {
+        HttpHeaders.contentTypeHeader: 'application/vnd.apple.mpegurl',
+        HttpHeaders.contentLengthHeader: '${bytes.length}',
+      },
+      body: method == 'HEAD' ? null : Stream.value(bytes),
+    );
   }
 
   /// What a request for [range] of [served] is answered with.
@@ -302,6 +328,50 @@ final class _Stream extends _Served {
   /// How many cached range blocks to keep beside the file's header.
   static const _maxBlocks = 10;
 
+  /// The file's first bytes, through its segment index, once [ahead] asked.
+  Future<Uint8List>? _head;
+
+  /// The file's segments as an HLS playlist (RFC 8216), from its segment
+  /// index, each a range of [file]: for a player that reads all of a
+  /// fragmented MP4 before it plays it (StreamServer.serve). Null for a
+  /// file without such an index, or when its first bytes didn't come.
+  Future<String?> playlist(String file) async {
+    final (head, init, index) = (_head, _stream.format.init_range, _stream.format.index_range);
+    if (head == null || init == null || index == null || !contentType.endsWith('/mp4')) return null;
+    final Uint8List bytes;
+    try {
+      bytes = await head;
+    } catch (e) {
+      // The file as it is, which the player reads as best it can.
+      _log.info('No segment index for a playlist', e);
+      return null;
+    }
+    final sidx = _parseSidx(ByteData.sublistView(bytes, index.start, index.end + 1));
+    if (sidx == null) return null;
+    final longest = sidx.segments.fold(0, (most, s) => max(most, s.$2));
+    final lines = [
+      '#EXTM3U',
+      // Byte ranges, and a map of the init segment.
+      '#EXT-X-VERSION:7',
+      '#EXT-X-TARGETDURATION:${(longest / sidx.timescale).ceil()}',
+      '#EXT-X-PLAYLIST-TYPE:VOD',
+      // Each of YouTube's segments starts at a keyframe.
+      '#EXT-X-INDEPENDENT-SEGMENTS',
+      '#EXT-X-MAP:URI="$file",BYTERANGE="${init.end + 1}@${init.start}"',
+    ];
+    var offset = index.end + 1 + sidx.firstOffset;
+    for (final (size, duration) in sidx.segments) {
+      lines
+        ..add('#EXTINF:${(duration / sidx.timescale).toStringAsFixed(6)},')
+        ..add('#EXT-X-BYTERANGE:$size@$offset')
+        ..add(file);
+      offset += size;
+    }
+    if (offset > length) return null;
+    lines.add('#EXT-X-ENDLIST');
+    return '${lines.join('\n')}\n';
+  }
+
   void _block(int start, int end, Future<Uint8List> bytes) {
     bytes.ignore();
     _blocks.add((start: start, end: end, bytes: bytes));
@@ -327,6 +397,7 @@ final class _Stream extends _Served {
     final there = (rate * from.inSeconds).floor();
     if (_seeks && there < length) transfer.fetchRange(_http, _stream, there, there + 1, length, token).ignore();
     final (head, all) = transfer.fetchHead(_http, _stream, index.end + 1, fetched, length, token);
+    _head = head;
     _block(0, index.end + 1, head);
     if (fetched > index.end + 1) _block(index.end + 1, fetched, all.then((bytes) => Uint8List.sublistView(bytes, index.end + 1)));
     if (!_seeks || contentType.endsWith('webm')) return;
@@ -972,7 +1043,8 @@ final class _Hls extends _Entry {
     firstOffset = box.getUint32(at + 4);
     at += 8;
   } else {
-    firstOffset = box.getUint64(at + 8);
+    // In halves: dart2js, Safari's build, has no 64-bit reads.
+    firstOffset = box.getUint32(at + 8) * 0x100000000 + box.getUint32(at + 12);
     at += 16;
   }
   final count = box.getUint16(at + 2);

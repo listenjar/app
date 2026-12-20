@@ -4,8 +4,9 @@
 // the browser's files (a blob), and a YouTube picture from this page's
 // service worker (web/stream_host.dart), in ranges, as libmpv does over
 // loopback. YouTube's files are fragments with an index up front (DASH),
-// which a browser plays and seeks from a plain address, so nothing here feeds
-// the player by hand.
+// which Chrome plays and seeks from a plain address, Firefox only those in
+// WebM ([codecOrder]), and Apple's player as HLS (web/stream_host.dart's
+// segmentsAsHls), so nothing here feeds the player by hand.
 import 'dart:async';
 import 'dart:js_interop';
 import 'dart:js_interop_unsafe';
@@ -543,6 +544,15 @@ const drawsPictures = true;
 
 /// A browser's decoders are its own business.
 bool get appleDecoders => false;
+
+/// Firefox starts a fragmented MP4 (YouTube's H.264 and AV1) partway only
+/// once it has read every fragment before there, since it never reads the
+/// file's segment index: an hour's picture picked up halfway shows after
+/// hundreds of requests, minutes behind its sound (kaput #32). YouTube's VP9
+/// comes in WebM, whose Cues say where each part starts: one request.
+final codecOrder = web.window.navigator.userAgent.contains('Firefox/')
+  ? const [PictureCodec.vp9, PictureCodec.h264, PictureCodec.av1]
+  : PictureCodec.values;
 
 final _plays = <PictureCodec, bool>{};
 

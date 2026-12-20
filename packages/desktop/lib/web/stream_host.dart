@@ -2,7 +2,8 @@
 // YouTube stream, which only the tunnel reaches): the page's service worker
 // (web/sw.js) stands where the installed apps' loopback listener does. The
 // player asks for ranges of `/stream/<n>/stream.m4a` on the page's own
-// origin, the worker asks here, and stream_server.dart answers as it does
+// origin (or first for `/stream/<n>/stream.m3u8`, a playlist of its
+// segments), the worker asks here, and stream_server.dart answers as it does
 // libmpv, a chunk each time the browser wants one.
 import 'dart:async';
 import 'dart:collection';
@@ -19,7 +20,7 @@ final _log = Logger('stream');
 
 typedef StreamAnswer = ({int status, Map<String, String> headers, Stream<List<int>>? body});
 
-typedef _Handler = Future<StreamAnswer> Function(String method, String? range);
+typedef _Handler = Future<StreamAnswer> Function(String file, String method, String? range);
 
 extension type _Ask._(JSObject _) implements JSObject {
   external String get type;
@@ -89,18 +90,29 @@ Map<String, Object?> streamHostDiagnostics() {
   };
 }
 
+/// Whether the browser's player gets YouTube's fragmented MP4 (its AAC sound,
+/// its H.264 and AV1 pictures) as an HLS playlist of the file's segments,
+/// from its segment index: Apple's player (Safari's, and every browser's on an
+/// iPhone or iPad) reads every fragment of such a file before it plays any or
+/// says how long it is, which it then says is twice as long (kaput #42). It
+/// plays HLS itself, reading the segments it plays and no others.
+final segmentsAsHls =
+  web.window.navigator.vendor.startsWith('Apple') &&
+  web.HTMLVideoElement().canPlayType('application/vnd.apple.mpegurl').isNotEmpty;
+
 /// The stream [url] names, when it's one of this page's.
 int? streamKey(Uri url) => switch (_path.firstMatch(url.path)) {
   final match? when url.origin == Uri.base.origin => int.parse(match[1]!),
   _ => null,
 };
 
-/// A URL on this page's origin that [answer] answers, until [closeStream].
-Future<(int, Uri)> serveStream(String extension, Future<StreamAnswer> Function(String method, String? range) answer) async {
+/// A URL on this page's origin, of [file], that [answer] answers, with what
+/// it asks beside it (a playlist's segments), until [closeStream].
+Future<(int, Uri)> serveStream(String file, Future<StreamAnswer> Function(String file, String method, String? range) answer) async {
   await readyStreams();
   final key = ++_next;
   _handlers[key] = answer;
-  return (key, Uri.base.resolve('/stream/$key/stream.$extension'));
+  return (key, Uri.base.resolve('/stream/$key/$file'));
 }
 
 void closeStream(int key) => _handlers.remove(key);
@@ -145,7 +157,7 @@ Future<void> _serve(_Ask ask, web.MessagePort port) async {
   }
   StreamIterator<List<int>>? chunks;
   try {
-    final answer = await handler(ask.method, ask.range);
+    final answer = await handler(Uri.base.resolve(ask.path).pathSegments.last, ask.method, ask.range);
     recordPlaybackEvent('sw.req #$key ${ask.method} range=${ask.range ?? 'all'} status=${answer.status}');
     send({'type': 'head', 'status': answer.status, 'headers': answer.headers, 'body': answer.body != null});
     final body = answer.body;

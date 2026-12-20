@@ -73,5 +73,9 @@ bool get appleDecoders => impl.appleDecoders;
 /// does every one, a browser the ones it says it does.
 bool playsCodec(PictureCodec codec) => impl.playsCodec(codec);
 
+/// The order of YouTube's codecs, of pictures equally sharp: the easiest to
+/// decode first, unless the file one comes in is slow to start partway here.
+List<PictureCodec> get codecOrder => impl.codecOrder;
+
 /// Whether pictures draw on this platform at all (video.dart's showsPictures).
 bool get drawsPictures => impl.drawsPictures;

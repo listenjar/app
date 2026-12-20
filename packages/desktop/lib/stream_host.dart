@@ -7,7 +7,10 @@ typedef StreamAnswer = ({int status, Map<String, String> headers, Stream<List<in
 
 int? streamKey(Uri url) => null;
 
-Future<(int, Uri)> serveStream(String extension, Future<StreamAnswer> Function(String method, String? range) answer) =>
+/// libmpv reads YouTube's fragmented files as they are.
+const segmentsAsHls = false;
+
+Future<(int, Uri)> serveStream(String file, Future<StreamAnswer> Function(String file, String method, String? range) answer) =>
   throw UnsupportedError('Streams are served over loopback here');
 
 void closeStream(int key) {}

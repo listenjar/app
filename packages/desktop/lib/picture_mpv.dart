@@ -291,5 +291,8 @@ final drawsPictures = Abi.current() != Abi.windowsArm64;
 /// libmpv has a decoder for each.
 bool playsCodec(PictureCodec codec) => true;
 
+/// libmpv starts any of YouTube's files partway as fast as the next.
+const codecOrder = PictureCodec.values;
+
 /// Whether libmpv decodes these in hardware nowhere on this platform.
 bool get appleDecoders => Platform.isMacOS || Platform.isIOS;
