@@ -151,4 +151,12 @@ final class _KeepaliveClient extends http.BaseClient {
   }
 }
 
+/// Posts [text] to [address] with the browser's cookies for it: listenjar.com's,
+/// which is one site with the app's to the browser, so they go. True when it
+/// answered with a 2xx, which it does only to the app's own origin.
+Future<bool> postWithCookies(Uri address, String text) async {
+  final init = web.RequestInit(method: 'POST', body: text.toJS, credentials: 'include', referrerPolicy: 'no-referrer');
+  return (await web.window.fetch('$address'.toJS, init).toDart).ok;
+}
+
 Future<PackageInfo> packageInfo() => PackageInfo.fromPlatform(baseUrl: web.document.baseURI);

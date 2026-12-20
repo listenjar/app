@@ -190,6 +190,7 @@ final class _SignInMethodsState extends State<SignInMethodsSection> {
     'google:add',
     'Google wasn’t connected',
     (token) async {
+      var done = false;
       try {
         await connectGoogle(
           _account.api,
@@ -197,8 +198,9 @@ final class _SignInMethodsState extends State<SignInMethodsSection> {
           token,
           install: _account.install(),
         );
+        done = true;
       } finally {
-        closeGooglePage();
+        closeGooglePage(done: done);
       }
     },
     () => _googleConnected,

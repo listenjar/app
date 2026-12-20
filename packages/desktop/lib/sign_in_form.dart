@@ -70,9 +70,13 @@ Future<void> openGooglePage(Uri url, {required void Function() onCancelled}) asy
   if (!opened) throw StateError('open the browser');
 }
 
-/// Takes Google's page off the app, where it was over it.
-void closeGooglePage() {
-  if (Platform.isIOS) closeSignInPage();
+/// Takes Google's page off the app, where it was over it. Once Google's sign-in
+/// is [done], the page is on listenjar.com's last (signin.dart's
+/// _signedInPage), which joins this browser's visits to the app and takes the
+/// page off itself as it hands the listener back: it's given a few seconds to.
+void closeGooglePage({bool done = false}) {
+  if (!Platform.isIOS) return;
+  done ? leaveSignInPage(const Duration(seconds: 5)) : closeSignInPage();
 }
 
 /// Draws in the tone of the surface it's on ([brand.Surface]): paper on the
@@ -201,7 +205,7 @@ final class _SignInFormState extends State<SignInForm> {
     try {
       await _account.signInWithGoogle((url) => openGooglePage(url, onCancelled: () => _account.signingIn?.token.cancel()));
     } finally {
-      closeGooglePage();
+      closeGooglePage(done: _account.user != null);
     }
   }
 

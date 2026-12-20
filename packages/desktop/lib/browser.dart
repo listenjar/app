@@ -24,6 +24,10 @@ bool get pageHidden => false;
 /// Calls [shown] each time a browser's tab comes into sight; no-op outside web.
 void onPageShown(void Function() shown) {}
 
+/// Posts [text] to [address] with a browser's cookies for it; outside a browser
+/// there are none, and nothing goes.
+Future<bool> postWithCookies(Uri address, String text) async => false;
+
 /// HTTP client for kaput diagnostics reports.
 http.Client diagnosticsClient() => http.Client();
 

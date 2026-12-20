@@ -1,5 +1,7 @@
 // Signing in with Google on a phone: the person leaves its page for a code,
-// and the app sleeps meanwhile. Google still comes back to it.
+// and the app sleeps meanwhile. Google still comes back to it, and the browser
+// goes on to the website's page, which joins its visits to this install: on
+// every platform, an iPhone's sign-in page over the app too.
 import 'package:desktop/settings_page.dart' show SettingsPane;
 import 'dart:io';
 
@@ -10,6 +12,7 @@ import 'harness/sockets.dart';
 
 void main() => uiTest(
   'Google signs in though the app slept',
+  counted: (client: 'google', asks: false),
   (ui) async {
     void phone(List<AppLifecycleState> states) => states.forEach(ui.tester.binding.handleAppLifecycleStateChanged);
 
@@ -60,6 +63,7 @@ void main() => uiTest(
     expect(answer?.statusCode, HttpStatus.seeOther);
     final site = Uri.parse(answer!.headers.value(HttpHeaders.locationHeader)!);
     expect((site.path, site.queryParameters['app']), ('/auth/signed-in', 'listenjar-dev'));
+    expect(site.queryParameters['install'], allOf(isNotNull, ui.services.analytics.install));
     await signedIn;
     final name = find.byWidgetPredicate((w) => w is Text && googleEmail.hasMatch(w.data ?? ''));
     await ui.until('the account', () => name.evaluate().isNotEmpty);

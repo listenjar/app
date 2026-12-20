@@ -3,3 +3,5 @@
 bool openSignInPage(Uri url, {required void Function() onCancelled}) => false;
 
 void closeSignInPage() {}
+
+void leaveSignInPage(Duration wait) {}

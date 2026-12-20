@@ -52,6 +52,10 @@ final _log = Logger('analytics');
 /// The answer's key in the system credential store.
 const _answerKey = 'analytics';
 
+/// The key of the install listenjar.com was told of, in a browser
+/// ([Analytics._joinSite]).
+const _siteKey = 'analytics-site';
+
 const _callTimeout = Duration(seconds: 30);
 
 /// Windows come and go: not said again sooner than this.
@@ -202,6 +206,7 @@ final class Analytics extends ChangeNotifier {
     _seen();
     played();
     unawaited(_catchUp());
+    unawaited(_joinSite());
   }
 
   /// The listener's choice, kept. False when it couldn't be: nothing changed.
@@ -234,12 +239,31 @@ final class Analytics extends ChangeNotifier {
     if (yes) {
       _seen();
       played();
+      unawaited(_joinSite());
     } else {
       await _keepWaiting();
     }
     unawaited(_catchUp());
     return true;
   }
+
+  Future<void>? _joiningSite;
+
+  /// In a browser, tells listenjar.com this install, once (apps/web's
+  /// routes/j.ts), with the browser's cookies there: the website joins it to
+  /// this browser's visits, if it counts them. Only the install goes; the
+  /// joining is the website's. What doesn't get through goes at the next start.
+  Future<void> _joinSite() => _joiningSite ??= () async {
+    final install = this.install;
+    if (!kIsWeb || install == null) return;
+    try {
+      if (await readKept(_siteKey, secret: false) == install) return;
+      if (!await postWithCookies(currentConfig().web.replace(path: '/j'), install)) return;
+      if (this.install == install) await keep(_siteKey, install, secret: false);
+    } catch (e) {
+      _log.info('Couldn’t tell the website this install', e);
+    }
+  }().whenComplete(() => _joiningSite = null);
 
   /// The app is in front of the listener, or no longer. A browser's tab
   /// opened behind others says it's in front before it's ever been seen.

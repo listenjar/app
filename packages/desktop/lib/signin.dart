@@ -311,8 +311,9 @@ Uri _signedInPage(String? install) {
 
 /// Opens Google's page with [open] and waits for it to come back to the
 /// app's loopback address with a code. The browser then goes on to
-/// [_signedInPage], but on iOS, whose page is over the app and the app's own
-/// (sign_in_page.dart): it shares nothing with Safari.
+/// [_signedInPage]: on iOS too, whose page over the app (sign_in_page.dart) is
+/// the system's sign-in browser, with Safari's cookies, and which the page's
+/// link back to the app closes.
 Future<_GoogleCode> _googleCode(
   PublicApiClient api,
   Future<void> Function(Uri) open,
@@ -336,15 +337,13 @@ Future<_GoogleCode> _googleCode(
     } else {
       final value = query['code'] ?? '';
       final denied = query['error'] != null || value.isEmpty;
-      if (!denied && !Platform.isIOS) {
+      if (denied) {
+        response.headers.contentType = ContentType.html;
+        response.write(_callbackPage('Not signed in', 'You chose Cancel on Google’s page, so the app isn’t signed in. Sign in again from the app.'));
+      } else {
         response
           ..statusCode = HttpStatus.seeOther
           ..headers.set(HttpHeaders.locationHeader, '${_signedInPage(install)}');
-      } else {
-        response.headers.contentType = ContentType.html;
-        response.write(denied
-          ? _callbackPage('Not signed in', 'You chose Cancel on Google’s page, so the app isn’t signed in. Sign in again from the app.')
-          : _callbackPage('Back to Listenjar', 'The app is finishing signing you in. You can close this tab.'));
       }
       if (!code.isCompleted) denied ? code.completeError(const AccessDenied()) : code.complete(value);
     }
