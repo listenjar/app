@@ -113,7 +113,8 @@ final class UnknownPasskey extends SignInRefused {
   const UnknownPasskey();
 }
 
-/// The platform has no Listenjar passkey to offer.
+/// The platform has no Listenjar passkey to offer, and nothing it offered
+/// instead (another device's, a security key) worked.
 final class NoPasskey extends SignInRefused {
   const NoPasskey();
 }

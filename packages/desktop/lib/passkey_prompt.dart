@@ -47,11 +47,25 @@ String get passkeyName {
   return 'Listenjar';
 }
 
+/// The domain of the errors of Apple's prompt.
+const _apple = 'com.apple.AuthenticationServices.AuthorizationError';
+
+/// Whether Apple's prompt failed with nothing to say: its description is
+/// Foundation's stand-in, "The operation couldn’t be completed.
+/// (com.apple.AuthenticationServices.AuthorizationError error 1004.)", which
+/// names the domain only for an error with no words of its own, and its
+/// details (packages/passkeys_darwin's `told`) add none either. An iPhone with
+/// no passkey for listenjar.com offers another device's passkey, through a QR
+/// code, or a security key; when that doesn't work, this is all it says. Every
+/// fault of ours says what it is.
+bool _bare(PlatformException e) => '${e.message}'.contains(_apple) && e.details == '$_apple 1004: ${e.message}';
+
 /// What the prompt's refusal means.
 Object _refusal(PlatformException e) => switch (e.code) {
   // A build signed without its provisioning profile (tool/sign-macos.sh)
   // has no application identifier to match the Associated Domain to.
   'failed' when e.message?.contains('application identifier') ?? false => const PasskeysUnavailable(),
+  'failed' when _bare(e) => const NoPasskey(),
   'cancelled' || 'user-cancelled' => const CancelledException(),
   'android-no-credential' || 'no-credentials-available' || 'not-found' => const NoPasskey(),
   'exclude-credentials-match' => const PasskeyExists(),
