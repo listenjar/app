@@ -18,7 +18,21 @@
 
   <meta charset="UTF-8">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
-  <meta name="description" content="Podcasts and YouTube in one place: follow, download and listen.">
+  <meta name="description" content="Podcasts and YouTube in one place, right in your browser: follow shows, listen free and pick up where you left off. Apps for phones and computers too.">
+  <!--
+    The app is not a page to search for: listenjar.com is, and every result
+    leads here. What follows is for links to it shared in chats and posts.
+  -->
+  <meta name="robots" content="noindex">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Listenjar">
+  <meta property="og:title" content="Listenjar — Podcasts and YouTube in your browser">
+  <meta property="og:description" content="Podcasts and YouTube in one place, right in your browser: follow shows, listen free and pick up where you left off.">
+  <meta property="og:image" content="https://app.listenjar.com/icons/Icon-512.png">
+  <meta property="og:image:width" content="512">
+  <meta property="og:image:height" content="512">
+  <meta property="og:image:alt" content="The Listenjar app icon">
+  <meta name="twitter:card" content="summary">
   <meta name="theme-color" content="#F5F4F0">
 
   <!--
@@ -42,7 +56,7 @@
   <!-- Favicon -->
   <link rel="icon" type="image/png" href="favicon.png"/>
 
-  <title>Listenjar</title>
+  <title>Listenjar — Podcasts and YouTube in your browser</title>
   <link rel="manifest" href="manifest.json">
   <style>
     /* The app's paper (lib/theme.dart), from the first paint. */
@@ -66,13 +80,19 @@
     .elsewhere { max-width: 340px; padding: 24px; text-align: center; }
     .elsewhere h1 { margin: 0 0 6px; font-size: 17px; font-weight: 600; }
     .elsewhere p { margin: 0 0 20px; color: #5B5E69; }
-    .elsewhere button {
+    .elsewhere button, .elsewhere a {
       min-height: 44px; padding: 0 22px; border: 0; border-radius: 10px;
       background: #5165EE; color: #FFFFFF; font: inherit; font-weight: 600; cursor: pointer;
     }
-    .elsewhere button:hover { background: #4054E0; }
-    .elsewhere button:focus-visible { outline: 2px solid #5165EE; outline-offset: 2px; }
+    .elsewhere a { display: inline-flex; align-items: center; text-decoration: none; }
+    .elsewhere button:hover, .elsewhere a:hover { background: #4054E0; }
+    .elsewhere button:focus-visible, .elsewhere a:focus-visible { outline: 2px solid #5165EE; outline-offset: 2px; }
   </style>
+  <!-- Flutter sets the viewport when it starts; without JavaScript, this does. -->
+  <noscript>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <style>#boot .spinner { display: none; }</style>
+  </noscript>
 </head>
 <body>
   <div id="boot">
@@ -82,6 +102,13 @@
       <p>Your library opens in one tab at a time.</p>
       <button type="button">Use it here</button>
     </div>
+    <noscript>
+      <div class="elsewhere">
+        <h1>Listenjar needs JavaScript</h1>
+        <p>Turn it on to use Listenjar in this browser, or get the app for your phone or computer.</p>
+        <a href="https://listenjar.com/download">Get the app</a>
+      </div>
+    </noscript>
   </div>
   <script>
     // While the app loads, a spinner, until its first frame. And when another
