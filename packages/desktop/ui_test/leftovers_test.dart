@@ -1,13 +1,17 @@
 // Audio this device downloads for the listener's Cloud stays on it only
 // while it's on its way there. What a feed that left the Cloud, a download
 // nothing wrote to for a day, or a rewrite that a quit cut short left behind
-// is gone once the next sync starts; what is on its way stays. None of it,
+// is gone once the next sync starts; what is on its way stays, with its
+// rewrite, which another engine may be uploading (Android's background job
+// beside the app). The system emptying the caches they're in leaves the next
+// sync to make their folder again. None of it,
 // nor the episodes kept to play offline, goes into the system's backups: on an
 // iPhone, iCloud backed up a gigabyte and a half of it. The partial downloads
 // are in the system's caches, and those of earlier versions, in the support
 // folder, are gone.
 import 'dart:io';
 
+import 'package:desktop/faststart.dart' show rewriteOf;
 import 'package:desktop/links.dart' show youTubeVideoUrl;
 import 'package:desktop/settings_page.dart' show SettingsPane;
 import 'package:desktop/sync.dart' show cloudPartials;
@@ -22,6 +26,7 @@ const _password = 'correct horse';
 const _title = 'Leftovers';
 final _playlist = 'PLleftovers'.padRight(18, 'a');
 const _video = 'aleftover00';
+const _later = 'aleftover01';
 
 final _feed = Feed(
   id: episodeIdOf('https://www.youtube.com/playlist?list=$_playlist'),
@@ -64,6 +69,7 @@ void main() => uiTest(
     }
     journal.file(_stale).setLastModifiedSync(DateTime.now().subtract(const Duration(days: 2)));
     File('${journal.directory.path}/${_feed.id}-cut-short.part.m4a').writeAsBytesSync(List.filled(1000, 2));
+    rewriteOf(journal.file(_underway)).writeAsBytesSync(List.filled(1000, 3));
     journal.close();
 
     final field = find.byType(TextField).hitTestable();
@@ -82,7 +88,13 @@ void main() => uiTest(
     });
 
     final left = journal.directory.listSync().map((f) => f.uri.pathSegments.last).toSet();
-    expect(left, {journal.file(_underway).uri.pathSegments.last});
+    expect(left, {journal.file(_underway).uri.pathSegments.last, rewriteOf(journal.file(_underway)).uri.pathSegments.last});
+
+    await journal.directory.delete(recursive: true);
+    await const YouTube().playlist(_playlist, [(id: _later, title: 'Two more seconds'), (id: _video, title: 'Two seconds')]);
+    await feeds.sync();
+    final again = feeds.statusOf(_feed)!;
+    expect((again.added, again.failed), (1, 0), reason: '${again.error}');
 
     // The folder's own mark, which iCloud's backup reads as Time Machine
     // does: tmutil would say a temporary folder's are left out anyway.

@@ -952,7 +952,7 @@ final class SyncEngine {
                 token: token,
               );
             } finally {
-              await rewritten?.delete();
+              if (rewritten != null) await deleteIfThere(rewritten);
             }
           });
         }

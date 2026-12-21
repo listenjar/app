@@ -14,6 +14,7 @@ import 'db.dart';
 import 'package:youtubei/youtubei.dart' show InnertubeError;
 
 import 'backups.dart' if (dart.library.js_interop) 'backups_web.dart';
+import 'faststart.dart' show rewriteOf;
 import 'log.dart';
 import 'migrations.dart';
 import 'net.dart' as net;
@@ -42,6 +43,16 @@ bool passing(Object e) => switch (e) {
   InnertubeError(:final cause?) => passing(cause),
   _ => false,
 };
+
+/// Deletes [file], unless something deleted it first: the system emptying
+/// the caches it was in, say.
+Future<void> deleteIfThere(File file) async {
+  try {
+    await file.delete();
+  } on PathNotFoundException {
+    // Gone already.
+  }
+}
 
 /// Progress of one transfer, in bytes.
 typedef Progress = void Function(int done, int total);
@@ -95,28 +106,32 @@ final class Journal {
   /// Forgets [key]'s download and deletes its file.
   Future<void> forget(String key) async {
     _db.execute('delete from downloads where key = ?', [key]);
-    final f = file(key);
-    if (await f.exists()) await f.delete();
+    await deleteIfThere(file(key));
   }
 
   /// Forgets the downloads [keep] lets go of, and those nothing has written
   /// to for [idle], with their files, and deletes the files no download owns,
   /// such as a rewrite that a quit cut short: what nothing would resume stays
-  /// no longer. Only while none of them runs.
+  /// no longer. A download owns its rewrite ([rewriteOf]) too: on Android, the
+  /// background job's engine may be uploading one beside the app's. Only
+  /// while none of this engine's downloads runs.
   Future<void> tidy(bool Function(String key) keep, Duration idle) async {
+    // The system empties the caches it's in when it likes (backups.dart's
+    // scratch): the downloads start over in it, made again.
+    await directory.create(recursive: true);
     final owned = <String>{};
     for (final row in _db.select('select key from downloads')) {
       final key = row['key'] as String;
       final f = file(key);
       final written = await f.exists() ? await f.lastModified() : null;
       if (keep(key) && written != null && DateTime.now().difference(written) < idle) {
-        owned.add(f.path);
+        owned.addAll([f.path, rewriteOf(f).path]);
       } else {
         await forget(key);
       }
     }
     await for (final entity in directory.list()) {
-      if (entity is File && !owned.contains(entity.path)) await entity.delete();
+      if (entity is File && !owned.contains(entity.path)) await deleteIfThere(entity);
     }
   }
 
@@ -175,6 +190,9 @@ Future<File> download(
   final revision = validator ?? stream.url.queryParameters['lmt'] ?? '';
   journal.begin(key, '${stream.identity}:$total:$revision');
   final file = journal.file(key);
+  // Gone if the system emptied the caches it's in since the pass's tidy, or
+  // with no tidy at all: a round asked for mid-pass runs without one.
+  await file.parent.create(recursive: true);
   final raf = await file.open(mode: FileMode.append);
   try {
     await raf.truncate(total);
