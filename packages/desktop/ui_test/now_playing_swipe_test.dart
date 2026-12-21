@@ -1,5 +1,6 @@
-// Swiping the mini player up and back down to rest, or swiping Now Playing all
-// the way down, settles cleanly without driving a disposed route controller.
+// Swiping the mini player up and back down to rest, or a hair above it, or
+// swiping Now Playing all the way down, settles cleanly without driving a
+// disposed route controller.
 import 'package:cancellation_token/cancellation_token.dart';
 import 'package:desktop/now_playing.dart' show MiniPlayer, NowPlaying;
 
@@ -26,6 +27,20 @@ void main() => uiTest('swiping the mini player back to rest does not crash', (ui
   await backToRest.moveBy(const Offset(0, 80));
   await ui.tester.pump();
   await backToRest.up();
+  await ui.tester.pumpAndSettle();
+  expect(find.byType(NowPlaying), findsNothing);
+
+  // Lift it, bring it back to a hair above rest, and let go: the way down
+  // from there takes no time. The first move only starts the drag.
+  final nearRest = await ui.tester.startGesture(ui.tester.getCenter(mini));
+  await nearRest.moveBy(const Offset(0, -40));
+  await ui.tester.pump();
+  await nearRest.moveBy(const Offset(0, -40));
+  await ui.tester.pump();
+  expect(find.byType(NowPlaying), findsOneWidget);
+  await nearRest.moveBy(const Offset(0, 39.9995));
+  await ui.tester.pump();
+  await nearRest.up();
   await ui.tester.pumpAndSettle();
   expect(find.byType(NowPlaying), findsNothing);
 

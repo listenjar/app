@@ -142,11 +142,11 @@ final class _NowPlayingRoute extends PageRoute<void> {
     final down = velocity > flick || (velocity > -flick && c.value < (_lifted ? 1 / 3 : 2 / 3));
     _lifted = false;
     if (down) {
-      // nav.pop() disposes `c` synchronously when `c` is already at 0 and the
-      // route hasn't built yet (e.g. from _letGo); there is nothing to animate.
-      final settled = c.value == 0;
       nav.pop();
-      if (settled) return nav.didStopUserGesture();
+      // At or a hair above the bottom (from _letGo too), the pop's own way
+      // down takes no time: it lands at once and disposes `c`, and there is
+      // nothing to animate.
+      if (c.isDismissed) return nav.didStopUserGesture();
       c.animateBack(0, duration: _settle(c.value * height, velocity), curve: Curves.easeOutCubic);
     } else {
       c.animateTo(1, duration: _settle((1 - c.value) * height, -velocity), curve: Curves.easeOutCubic);
