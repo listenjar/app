@@ -44,7 +44,7 @@ final _log = Logger('faststart');
 /// the copy. Throws [NotRewritable] when [file] isn't a fragmented MP4 this
 /// can rewrite.
 Future<File> faststart(File file, CancellationToken token, {List<Chapter> chapters = const []}) async {
-  final output = File('${file.path}.m4a');
+  final output = rewriteOf(file);
   try {
     final stopwatch = Stopwatch()..start();
     await _rewrite(file, output, token, chapters);
@@ -61,6 +61,9 @@ Future<File> faststart(File file, CancellationToken token, {List<Chapter> chapte
     throw NotRewritable('$e');
   }
 }
+
+/// Where [faststart] rewrites [file] to.
+File rewriteOf(File file) => File('${file.path}.m4a');
 
 /// YouTube sent audio that [faststart] can't make a regular M4A of.
 final class NotRewritable implements Exception {
@@ -97,12 +100,14 @@ Future<void> _rewrite(File input, File output, CancellationToken token, List<Cha
       token.throwIfCancelled();
       await raf.setPosition(at);
       final head = ByteData.sublistView(await raf.read(16));
-      if (head.lengthInBytes < 8) throw const FormatException('truncated box header');
+      // Fewer bytes than a box's header after the last box: padding, none
+      // of the audio, which is all in the boxes before.
+      if (head.lengthInBytes < 8) break;
       var size = head.getUint32(0);
       final type = _type(head, 4);
       var header = 8;
       if (size == 1) {
-        size = head.getUint64(8);
+        size = head.getU64(8);
         header = 16;
       } else if (size == 0) {
         size = length - at;
@@ -143,7 +148,7 @@ Future<void> _rewrite(File input, File output, CancellationToken token, List<Cha
       ? (ByteData(16)
           ..setUint32(0, 1)
           ..setUint32(4, 0x6d646174 /* mdat */)
-          ..setUint64(8, samples + 16))
+          ..setU64(8, samples + 16))
       : (ByteData(8)
           ..setUint32(0, samples + 8)
           ..setUint32(4, 0x6d646174 /* mdat */));
@@ -257,7 +262,7 @@ final class _Track {
     int field32() => tfhd.getUint32((at += 4) - 4);
     // Without a base-data-offset, the data is relative to the moof: the
     // only traf is the first, so default-base-is-moof changes nothing.
-    final base = tfhdFlags & 0x1 != 0 ? tfhd.getUint64((at += 8) - 8) : moofOffset;
+    final base = tfhdFlags & 0x1 != 0 ? tfhd.getU64((at += 8) - 8) : moofOffset;
     final description = tfhdFlags & 0x2 != 0 ? field32() : _defaultDescription;
     final defaultDuration = tfhdFlags & 0x8 != 0 ? field32() : _defaultDuration;
     final defaultSize = tfhdFlags & 0x10 != 0 ? field32() : _defaultSize;
@@ -266,7 +271,7 @@ final class _Track {
 
     // tfdt: when the fragment starts; without one, where the last one ended.
     final tfdt = traf.where((b) => b.type == 'tfdt').firstOrNull?.data;
-    if (tfdt != null) _reach(tfdt.getUint8(0) == 1 ? tfdt.getUint64(4) : tfdt.getUint32(4));
+    if (tfdt != null) _reach(tfdt.getUint8(0) == 1 ? tfdt.getU64(4) : tfdt.getUint32(4));
 
     var next = base;
     for (final trun in traf.where((b) => b.type == 'trun').map((b) => b.data)) {
@@ -433,7 +438,7 @@ final class _Track {
     final stco = ByteData(8 + runs.length * width)..setUint32(4, runs.length);
     var offset = dataStart;
     for (var i = 0; i < runs.length; i++) {
-      wide ? stco.setUint64(8 + i * 8, offset) : stco.setUint32(8 + i * 4, offset);
+      wide ? stco.setU64(8 + i * 8, offset) : stco.setUint32(8 + i * 4, offset);
       offset += runs[i].length;
     }
 
@@ -459,7 +464,7 @@ List<_Box> _children(ByteData data) {
     var size = data.getUint32(at);
     var header = 8;
     if (size == 1) {
-      size = data.getUint64(at + 8);
+      size = data.getU64(at + 8);
       header = 16;
     } else if (size == 0) {
       size = data.lengthInBytes - at;
@@ -491,7 +496,7 @@ Uint8List _withDuration(_Box box, int mid, int duration) {
   final version = data.getUint8(0);
   if (version > 1) throw FormatException('${box.type} version $version');
   final t = version == 1 ? 8 : 4;
-  int time(int at) => t == 8 ? data.getUint64(at) : data.getUint32(at);
+  int time(int at) => t == 8 ? data.getU64(at) : data.getUint32(at);
   final midAt = 4 + 2 * t;
   final restAt = midAt + mid + t;
   final wide = version == 1 || duration > 0xffffffff;
@@ -500,9 +505,9 @@ Uint8List _withDuration(_Box box, int mid, int duration) {
   final durationBytes = ByteData(w);
   if (wide) {
     head
-      ..setUint64(4, time(4))
-      ..setUint64(12, time(4 + t));
-    durationBytes.setUint64(0, duration);
+      ..setU64(4, time(4))
+      ..setU64(12, time(4 + t));
+    durationBytes.setU64(0, duration);
   } else {
     head
       ..setUint32(4, time(4))
@@ -525,7 +530,7 @@ List<_Edit> _editList(ByteData elst) {
   final edits = <_Edit>[];
   for (var i = 0, at = 8; i < elst.getUint32(4); i++, at += 2 * w + 4) {
     final edit = w == 8
-      ? (duration: elst.getUint64(at), start: elst.getInt64(at + w))
+      ? (duration: elst.getU64(at), start: elst.getI64(at + w))
       : (duration: elst.getUint32(at), start: elst.getInt32(at + w));
     if (edit.duration < 0 || edit.start < -1 || elst.getUint32(at + 2 * w) != 0x10000) throw const FormatException('unusual edit');
     edits.add(edit);
@@ -539,8 +544,8 @@ Uint8List _elst(List<_Edit> edits) {
     ..setUint32(4, edits.length);
   for (final (i, edit) in edits.indexed) {
     elst
-      ..setUint64(8 + i * 20, edit.duration)
-      ..setInt64(16 + i * 20, edit.start)
+      ..setU64(8 + i * 20, edit.duration)
+      ..setI64(16 + i * 20, edit.start)
       ..setUint32(24 + i * 20, 0x10000);
   }
   return _box('elst', [Uint8List.sublistView(elst)]);
@@ -604,7 +609,7 @@ ByteData _decoderConfig(ByteData esds) {
 
 /// The duration of [mdhd]; 0 when it's unknown (all ones).
 int _durationOf(ByteData mdhd) {
-  if (mdhd.getUint8(0) == 1) return max(mdhd.getInt64(24), 0);
+  if (mdhd.getUint8(0) == 1) return max(mdhd.getI64(24), 0);
   final duration = mdhd.getUint32(16);
   return duration == 0xffffffff ? 0 : duration;
 }
@@ -635,6 +640,30 @@ Uint8List _u16(int value) => Uint8List.sublistView(ByteData(2)..setUint16(0, val
 Uint8List _hex(String hex) => Uint8List.fromList([for (var i = 0; i < hex.length; i += 2) int.parse(hex.substring(i, i + 2), radix: 16)]);
 
 Uint8List _u32(int value) => Uint8List.sublistView(ByteData(4)..setUint32(0, value));
+
+/// A box's 64-bit fields, as two 32-bit halves: a browser's JavaScript build
+/// has no 64-bit accessors (dart2js throws), and its ints are exact up to
+/// 2^53, which no size, offset or time of an audio file comes near.
+extension on ByteData {
+  static const _half = 0x100000000;
+
+  int getU64(int at) => getUint32(at) * _half + getUint32(at + 4);
+
+  int getI64(int at) => getInt32(at) * _half + getUint32(at + 4);
+
+  void setU64(int at, int value) {
+    setUint32(at, value ~/ _half);
+    setUint32(at + 4, value % _half);
+  }
+
+  void setI64(int at, int value) {
+    // Dart's % is never negative, so what's left is the high half, a
+    // negative value's too.
+    final low = value % _half;
+    setInt32(at, (value - low) ~/ _half);
+    setUint32(at + 4, low);
+  }
+}
 
 Uint8List _fourcc(String code) => Uint8List.fromList(code.codeUnits);
 
@@ -690,7 +719,7 @@ Uint8List _chpl(List<_Mark> marks) => _box('chpl', [
   _hex('0100000000000000'),
   Uint8List.fromList([marks.length]),
   for (final mark in marks) ...[
-    Uint8List.sublistView(ByteData(8)..setUint64(0, mark.start * 10000)),
+    Uint8List.sublistView(ByteData(8)..setU64(0, mark.start * 10000)),
     Uint8List.fromList([mark.title.length]),
     mark.title,
   ],
@@ -728,7 +757,7 @@ Uint8List _chapterTrak(List<_Mark> marks, {required int id, required int movieDu
   final chunk = wide
     ? (ByteData(16)
         ..setUint32(4, 1)
-        ..setUint64(8, dataStart))
+        ..setU64(8, dataStart))
     : (ByteData(12)
         ..setUint32(4, 1)
         ..setUint32(8, dataStart));

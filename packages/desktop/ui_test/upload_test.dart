@@ -1,8 +1,9 @@
 // What this device uploads of a YouTube video is a regular M4A. YouTube's own
 // is fragments, which AVPlayer and Apple Podcasts may play at twice the
 // length, the second half silent; these start with an edit list, as YouTube's
-// do at times. However YouTube's fragments follow one another, the M4A plays
-// as they do, or isn't uploaded: what lands first stays, for everyone.
+// do at times. However YouTube's fragments follow one another, and whatever
+// few bytes come after the last, the M4A plays as they do, or isn't uploaded:
+// what lands first stays, for everyone.
 import 'dart:io';
 
 import 'package:desktop/faststart.dart' show NotRewritable;
@@ -25,6 +26,7 @@ const List<_Shape> _shapes = [
   (name: 'rounded', audio: 'audio/rounded-fragment-times.mp4', seconds: 1.977),
   (name: 'gap', audio: 'audio/fragment-gap.mp4', seconds: 2.468),
   (name: 'unfamiliar', audio: 'audio/unfamiliar-boxes.mp4', seconds: 1.977),
+  (name: 'trailing', audio: 'audio/trailing-bytes.mp4', seconds: 1.977),
   (name: 'overlap', audio: 'audio/fragment-overlap.mp4', seconds: null),
 ];
 
