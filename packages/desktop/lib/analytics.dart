@@ -393,7 +393,8 @@ final class Analytics extends ChangeNotifier {
   /// Sends [events], or throws for them all to wait. Ones refused for what
   /// they are go again in halves, until each refused one is alone and is
   /// dropped. Ones dropped when this very answer showed this device's clock
-  /// is off go again, by the server's; others dropped are reported.
+  /// is off go again, by the server's; others dropped are reported, unless
+  /// every one sent was.
   Future<void> _send(List<NewEvent> events, {bool again = false}) async {
     final skew = _skew;
     final Stored stored;
@@ -419,7 +420,10 @@ final class Analytics extends ChangeNotifier {
     }
     if (stored.dropped == 0) return;
     if (!again && (_skew - skew).abs() >= _offClock) return _send(events, again: true);
-    _log.warning('Events dropped', AnalyticsDropped(stored.dropped));
+    // All of them: duckfunnel leaves out whatever a device it takes for an
+    // app reviewer's or a bot's sends, on purpose, as for Apple's review.
+    final level = stored.dropped == events.length ? Level.INFO : Level.WARNING;
+    _log.log(level, 'Events dropped', AnalyticsDropped(stored.dropped));
   }
 
   /// [event] as the server's clock stamps it: [skew] from this device's, and
