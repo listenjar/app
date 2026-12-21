@@ -1329,6 +1329,12 @@ final class YouTube {
       if (page.page.alerts.isNotEmpty) canRemove = false;
       final before = videos.length;
       for (final item in page.items) {
+        // YouTube's word in place of videos, as when it says an emptied
+        // playlist has none: no video, nor sure enough to take one away for.
+        if (item.type == 'Message') {
+          canRemove = false;
+          continue;
+        }
         final Video video;
         try {
           video = _playlistVideo(item);

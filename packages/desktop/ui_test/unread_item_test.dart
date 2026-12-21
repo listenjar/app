@@ -1,6 +1,8 @@
 // A playlist with something in it the app can't read yet still follows and
 // refreshes, with the rest of its videos, and the report says what that was;
-// a show unfollowed while YouTube answers lets go of the answer. What's
+// one YouTube lists a message for in place of videos follows and refreshes
+// empty, and that's no fault, nor is YouTube's server failing for a moment; a
+// show unfollowed while YouTube answers lets go of the answer. What's
 // reported says each thing once, and one YouTube refusal wherever it's met.
 import 'dart:convert';
 
@@ -22,6 +24,7 @@ const _email = 'unread@example.com';
 const _password = 'correct horse';
 const _one = 'PLunreadoneaaaaaa';
 const _two = 'PLunreadtwoaaaaaa';
+const _emptied = 'PLunreademptiedaa';
 
 List<Map<String, Object?>> _videos(String n) => [
   {'id': 'unread${n}0003', 'title': 'After it $n', 'duration_seconds': 600},
@@ -34,6 +37,7 @@ void main() => uiTest(
   before: (backend) async {
     await const YouTube().listing(_one, _videos('1'));
     await const YouTube().listing(_two, _videos('2'));
+    await const YouTube().listing(_emptied, [{'id': 'unreadmessage', 'message': true}]);
     await backend.account(email: _email, password: _password, plan: Plan.paid);
   },
   (ui) async {
@@ -57,6 +61,10 @@ void main() => uiTest(
       expect(library.podcast(show.id)!.refreshError, isNull);
       expect({for (final e in library.episodes(show.id)) e.title}, {'After it $n', 'Before it $n'});
     }
+    final emptied = await podcasts.followYouTube(parseYouTubeLink('https://www.youtube.com/playlist?list=$_emptied')!, CancellationToken());
+    await ui.until('it refreshed', () => library.podcast(emptied.id)?.refreshedAt != null || library.podcast(emptied.id)?.refreshError != null);
+    expect(library.podcast(emptied.id)!.refreshError, isNull);
+    expect(library.episodes(emptied.id), isEmpty);
 
     final reported = <Map<String, Object?>>[];
     Diagnostics(
@@ -68,10 +76,13 @@ void main() => uiTest(
       allowed: () => true,
     ).start();
 
-    for (final show in shows) {
+    for (final show in [...shows, emptied.id]) {
       await podcasts.refresh(library.podcast(show)!);
       expect(library.podcast(show)!.refreshError, isNull);
     }
+    await const YouTube().listing(_one, _videos('1'), failPage: 0);
+    await podcasts.refresh(library.podcast(shows.first)!);
+    expect(library.podcast(shows.first)!.refreshError, contains('503'));
     Logger('player').warning('Playback failed', const MediaUnavailable(), StackTrace.current);
     Logger('stream').warning('Fetching a stream failed', const MediaUnavailable(), StackTrace.current);
     Logger('sound').warning('Load failed', const SoundException('interrupted'), StackTrace.current);

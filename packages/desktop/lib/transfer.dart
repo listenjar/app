@@ -41,8 +41,13 @@ bool passing(Object e) => switch (e) {
   _ when net.unreachable(e) => true,
   TransferStatusException(:final statusCode) => statusCode >= 500,
   InnertubeError(:final cause?) => passing(cause),
+  InnertubeError(:final message) => _youTubeServerError.hasMatch(message),
   _ => false,
 };
+
+/// YouTube.js's word for a 5xx from YouTube (HTTPClient.ts): its servers
+/// failing for a moment, as the next refresh finds.
+final _youTubeServerError = RegExp(r'^Request to \S+ failed with status code 5\d\d\b');
 
 /// Deletes [file], unless something deleted it first: the system emptying
 /// the caches it was in, say.
