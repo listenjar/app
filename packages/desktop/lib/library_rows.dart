@@ -30,6 +30,10 @@ Podcast _podcast(Row r) => Podcast(
   unplayed: r['unplayed'] as int? ?? 0,
   latestAt: _time(r['latest_at']),
   serial: r['serial'] == 1,
+  oldestFirst: switch (r['oldest_first']) {
+    final int v => v == 1,
+    _ => null,
+  },
   appleId: r['apple_id'] as int?,
   appleCheckedAt: _time(r['apple_checked_at']),
   watch: r['watch'] != 0,

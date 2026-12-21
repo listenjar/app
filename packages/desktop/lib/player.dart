@@ -570,9 +570,11 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
 
   /// Plays [episode] from [startAt] if given, else where the listener stopped
   /// in it (or the start if finished). Started on its show's page, listed
-  /// [oldestFirst] or not, it plays on into the show's next ([following]).
+  /// [oldestFirst] or not, it plays on into the show's next ([following]),
+  /// and the show keeps that order ([Podcast.inOrder]).
   Future<void> playEpisode(PodcastEpisode episode, {bool start = true, bool? oldestFirst, Duration? startAt}) async {
     final target = startAt != null && startAt > Duration.zero ? startAt : null;
+    if (oldestFirst != null) _library.setPlayOrder(episode.podcastId, oldestFirst: oldestFirst);
     // Loaded or loading already: one load, one playback.
     if (_current?.id == episode.id && (_prepared || _preparing != null)) {
       if (oldestFirst != null) _showOrder = oldestFirst;
@@ -614,7 +616,8 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
 
   /// The order of the show page the episode was started on (oldest first or
   /// not); null when it was started anywhere else, and then only Up Next
-  /// plays after it. Kept until the app closes.
+  /// plays after it, unless the listener goes through its show in order.
+  /// Kept until the app closes.
   bool? _showOrder;
 
   /// Whether an episode's show plays on after it (podcasts.dart's
@@ -622,11 +625,14 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
   bool Function(PodcastEpisode episode) playsOn = (_) => true;
 
   /// What plays when the episode ends with Up Next empty: the next
-  /// unplayed episode of its show, in the order its page listed them.
+  /// unplayed episode of its show, in the order its page listed them; or,
+  /// started anywhere else, the next part of a show the listener goes
+  /// through in order, as a series app plays the next episode.
   PodcastEpisode? get following {
     final current = _current;
-    final oldestFirst = _showOrder;
-    if (current == null || oldestFirst == null || !playsOn(current)) return null;
+    if (current == null || !playsOn(current)) return null;
+    final oldestFirst = _showOrder ?? ((_library.podcast(current.podcastId)?.inOrder ?? false) ? true : null);
+    if (oldestFirst == null) return null;
     final list = _library.episodes(current.podcastId, oldestFirst: oldestFirst);
     final at = list.indexWhere((e) => e.id == current.id);
     if (at < 0) return null;

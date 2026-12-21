@@ -74,6 +74,7 @@ final class Podcast {
     required this.unplayed,
     required this.latestAt,
     required this.serial,
+    required this.oldestFirst,
     required this.appleId,
     required this.appleCheckedAt,
     required this.watch,
@@ -114,6 +115,16 @@ final class Podcast {
   /// Its episodes go in order of their numbers, not their dates: a YouTube
   /// playlist's, in the playlist's order.
   final bool serial;
+
+  /// The order the listener last played it in from its page: from its first
+  /// (or oldest) episode, or from its newest; null until they did.
+  final bool? oldestFirst;
+
+  /// The listener goes through it from its first episode on: they played it
+  /// that way from its page, or it's serial and they haven't said otherwise.
+  /// Its Continue listening card moves on to the next part, and the next
+  /// part plays on, wherever the last one was started.
+  bool get inOrder => oldestFirst ?? serial;
 
   /// The show's id in Apple's podcast directory, whose copies of its
   /// episodes' artwork the rows show ([PodcastEpisode.appleArtworkUrl]):
@@ -447,6 +458,12 @@ const _same = Object();
 /// downloaded.
 typedef StoredDownload = ({PodcastEpisode episode, DateTime? playedAt, DateTime lastUsed});
 
+/// A card of Listen Now's Continue listening: what the listener plays next
+/// of a [show] they're in the middle of. Of a show they go through in order,
+/// which [part] of how many it is, and whether it came out after they last
+/// played the show ([isNew]).
+typedef ContinueCard = ({PodcastEpisode episode, Podcast show, (int, int)? part, bool isNew});
+
 /// How a show's episodes are listed.
 enum EpisodeFilter { all, unplayed, downloaded }
 
@@ -620,6 +637,11 @@ final class Library extends ChangeNotifier {
       podcast,
       for (final w in words) ...List.filled(2, '%${w.replaceAllMapped(RegExp(r'[\\%_]'), (m) => '\\${m[0]}')}%'),
     ];
+    return _episodes(where, args, _episodeOrder(oldestFirst: oldestFirst));
+  }
+
+  /// The order of a show's episodes `e` (of the show `p`) on its page.
+  static String _episodeOrder({required bool oldestFirst}) {
     // A serial show's by number, those without one last.
     const number = 'case when p.serial = 1 then coalesce(e.number, 9223372036854775807) end';
     // A playlist's or channel's videos by their place in its listing, after
@@ -627,13 +649,9 @@ final class Library extends ChangeNotifier {
     // doesn't move for it. Hosted by Listenjar their dates come first.
     const listed = "case when p.kind = 'youtubeFeed' then e.place is not null end";
     const place = "case when p.kind = 'youtubeFeed' then e.place end";
-    return _episodes(
-      where,
-      args,
-      oldestFirst
-        ? '$number asc, $listed desc, $place desc, e.published_at asc, e.place desc, e.id asc'
-        : '$number desc, $listed asc, $place asc, e.published_at desc, e.place asc, e.id desc',
-    );
+    return oldestFirst
+      ? '$number asc, $listed desc, $place desc, e.published_at asc, e.place desc, e.id asc'
+      : '$number desc, $listed asc, $place asc, e.published_at desc, e.place asc, e.id desc';
   }
 
   PodcastEpisode? episode(int id) => _episodes('e.id = ?', [id]).firstOrNull;
@@ -674,20 +692,120 @@ final class Library extends ChangeNotifier {
   /// The ids of every episode in the library.
   Set<int> episodeIds() => {for (final r in _db.select('select id from episodes')) r['id'] as int};
 
-  /// Unplayed episodes of the shows the listener follows, newest first:
-  /// what's new.
-  List<PodcastEpisode> latest({int limit = 100}) =>
-    _episodes('e.played is 0 and p.followed is 1 and e.live is null', const [], 'e.published_at desc, e.id desc', limit);
+  /// Unplayed episodes of the shows the listener follows, newest first,
+  /// those out [since] a time if given: what's new.
+  List<PodcastEpisode> latest({int limit = 100, DateTime? since}) => _episodes(
+    'e.played is 0 and p.followed is 1 and e.live is null${since == null ? '' : ' and e.published_at >= ?'}',
+    [?since?.millisecondsSinceEpoch],
+    'e.published_at desc, e.id desc',
+    limit,
+  );
 
-  /// Episodes of the shows the listener follows that they stopped partway
-  /// through, most recent first; a video in several, once. Not a video or a
-  /// show they only looked at.
-  List<PodcastEpisode> inProgress({int limit = 20}) {
+  /// How long a half-heard episode of a show the listener doesn't go
+  /// through in order stays in Continue listening after they last played it.
+  static const continueFor = Duration(days: 14);
+
+  /// Listen Now's Continue listening: for each show the listener follows
+  /// and is in the middle of, what they'd play next of it, the show they
+  /// played last first. A show they go through in order ([Podcast.inOrder])
+  /// has the part they're partway through, else the next one after the last
+  /// they finished, for as long as there is one; any other show, its latest
+  /// half-heard episode, until [continueFor] after they last played it. A
+  /// show they removed ([removeFromContinue]) is back once they play it
+  /// again; a video in several shows is there once.
+  List<ContinueCard> continueListening({int limit = 20}) {
+    final recent = DateTime.now().subtract(continueFor).millisecondsSinceEpoch;
+    final shows = _db.select('''
+      select s.id, s.last_at from (
+        select p.id, p.continue_removed_at,
+          coalesce(p.oldest_first, p.serial) = 1 as in_order,
+          (select max(e.played_at) from episodes e where e.podcast_id = p.id) as last_at
+        from podcasts p where p.followed = 1
+      ) s
+      where s.last_at is not null and (s.continue_removed_at is null or s.last_at > s.continue_removed_at)
+        and (s.in_order or exists (
+          select 1 from episodes e where e.podcast_id = s.id and e.played = 0 and e.position_ms > 0 and e.played_at >= ?
+        ))
+      order by s.last_at desc, s.in_order desc, s.id desc
+    ''', [recent]);
+    final cards = <ContinueCard>[];
     final seen = <String>{};
-    return [
-      for (final e in _episodes('e.played is 0 and e.position_ms > 0 and p.followed is 1', const [], 'e.played_at desc, e.id desc', limit * 2))
-        if (e.sourceUrl == null || seen.add(e.sourceUrl!)) e,
-    ].take(limit).toList();
+    for (final row in shows) {
+      if (cards.length >= limit) break;
+      final show = podcast(row['id'] as int);
+      if (show == null) continue;
+      final card = show.inOrder ? _nextPart(show, row['last_at'] as int) : _halfHeard(show, recent);
+      if (card == null) continue;
+      if (card.episode.sourceUrl case final url? when !seen.add(url)) continue;
+      cards.add(card);
+    }
+    return cards;
+  }
+
+  /// What the listener plays next of [show], which they go through in
+  /// order and last played at [lastAt]: the part they're partway through,
+  /// else the first unplayed one after the last they played, else (the last
+  /// marked unplayed again) the first unplayed of all; null once there's
+  /// none.
+  ContinueCard? _nextPart(Podcast show, int lastAt) {
+    final last = _db.select(
+      'select id, played, position_ms from episodes where podcast_id = ? and played_at is not null order by played_at desc, id desc limit 1',
+      [show.id],
+    ).firstOrNull;
+    if (last == null) return null;
+    final ordered = '''
+      with o as (
+        select e.id, e.played, row_number() over (order by ${_episodeOrder(oldestFirst: true)}) as n, count(*) over () as total
+        from episodes e join podcasts p on p.id = e.podcast_id
+        where e.podcast_id = ? and (e.live is null or p.kind in ('youtube', 'own'))
+      )
+    ''';
+    final started = last['played'] == 0 && (last['position_ms'] as int) > 0;
+    final row = started
+      ? _db.select('$ordered select id, n, total from o where id = ?', [show.id, last['id']]).firstOrNull
+      : _db.select(
+          '$ordered select id, n, total from o where played = 0 and n > coalesce((select n from o where id = ? and played = 1), 0) order by n limit 1',
+          [show.id, last['id']],
+        ).firstOrNull;
+    if (row == null) return null;
+    final episode = this.episode(row['id'] as int);
+    if (episode == null) return null;
+    return (
+      episode: episode,
+      show: show,
+      part: (row['n'] as int, row['total'] as int),
+      isNew: !started && (episode.publishedAt?.millisecondsSinceEpoch ?? 0) > lastAt,
+    );
+  }
+
+  /// The episode of [show] the listener played last and stopped partway
+  /// through, if that was after [since] (in milliseconds).
+  ContinueCard? _halfHeard(Podcast show, int since) {
+    final episode = _episodes(
+      'e.podcast_id = ? and e.played = 0 and e.position_ms > 0 and e.played_at >= ?',
+      [show.id, since],
+      'e.played_at desc, e.id desc',
+      1,
+    ).firstOrNull;
+    return episode == null ? null : (episode: episode, show: show, part: null, isNew: false);
+  }
+
+  /// Takes [podcast] out of Continue listening until the listener plays it
+  /// again.
+  void removeFromContinue(int podcast) {
+    _db.execute(
+      'update podcasts set continue_removed_at = max(?, coalesce((select max(played_at) from episodes where podcast_id = ?), 0)) where id = ?',
+      [DateTime.now().millisecondsSinceEpoch, podcast, podcast],
+    );
+    _changed();
+  }
+
+  /// Keeps the order the listener played [podcast] in from its page.
+  void setPlayOrder(int podcast, {required bool oldestFirst}) {
+    final value = oldestFirst ? 1 : 0;
+    if (_db.select('select 1 from podcasts where id = ? and oldest_first is ?', [podcast, value]).isNotEmpty) return;
+    _db.execute('update podcasts set oldest_first = ? where id = ?', [value, podcast]);
+    _changed();
   }
 
   /// Every download, finished or not, newest first.

@@ -94,10 +94,11 @@ final class ShowPage extends StatefulWidget {
 
 final class _ShowPageState extends State<ShowPage> {
   EpisodeFilter _filter = EpisodeFilter.all;
-  /// Until the listener picks: a serial show from its first episode (a
-  /// YouTube playlist from its top), any other from the newest.
+  /// Until the listener picks: the order they last played it in, else a
+  /// serial show from its first episode (a YouTube playlist from its top),
+  /// any other from the newest.
   bool? _oldestFirst;
-  bool _firstFirst(Podcast show) => _oldestFirst ?? show.serial;
+  bool _firstFirst(Podcast show) => _oldestFirst ?? show.inOrder;
   bool _aboutOpen = false;
   final _query = TextEditingController();
   final _queryFocus = FocusNode();
@@ -584,13 +585,13 @@ final class _ShowPageState extends State<ShowPage> {
     final text = Theme.of(context).textTheme;
     final wide = MediaQuery.sizeOf(context).width >= wideWidth;
     final about = (show?.description ?? '').replaceAll(RegExp(r'<[^>]+>'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
-    // A serial show plays on from its first unplayed episode.
+    // A show gone through in order plays on from its first unplayed episode.
     final newest = listed != null
       ? listed.where((e) => !e.played).firstOrNull ?? listed.firstOrNull
       : show == null
       ? null
-      : s.library.episodes(show.id, filter: EpisodeFilter.unplayed, oldestFirst: show.serial).firstOrNull ??
-        s.library.episodes(show.id, oldestFirst: show.serial).firstOrNull;
+      : s.library.episodes(show.id, filter: EpisodeFilter.unplayed, oldestFirst: show.inOrder).firstOrNull ??
+        s.library.episodes(show.id, oldestFirst: show.inOrder).firstOrNull;
     final refreshing = show != null && s.podcasts.refreshing.contains(show.id);
     // Signed out, a podcast of the listener's own stays and plays, but its
     // feed isn't there to manage.

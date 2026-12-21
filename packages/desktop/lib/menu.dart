@@ -59,8 +59,19 @@ final class Dropdown extends StatelessWidget {
           textDirection: flipped,
           child: MenuAnchor(
             alignmentOffset: const Offset(0, 6),
+            // Each row as wide as the widest, and no wider than the panel:
+            // the panel lays its rows out at their natural width and cuts
+            // off what passes its edge, so a long one ("Go to" a show with a
+            // long name) would hide the start of every row in a menu that
+            // opens leftwards. Capped, its label ends in an ellipsis.
             menuChildren: [
-              for (final item in items) restore(SizedBox(width: double.infinity, child: item)),
+              for (final item in items)
+                restore(
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: _widest - 2 * _inset),
+                    child: SizedBox(width: double.infinity, child: item),
+                  ),
+                ),
             ],
             builder: (context, menu, _) => restore(builder(context, menu)),
           ),
@@ -120,6 +131,10 @@ _Palette _palette(MenuTone tone) => switch (tone) {
 
 /// [base] with the menu panel and rows of [tone]; theme() installs the
 /// paper one app-wide, and [Dropdown] the one it opens with.
+/// How wide a menu's panel gets at most, and the padding inside it.
+const _widest = 340.0;
+const _inset = 6.0;
+
 ThemeData menuTheme(ThemeData base, MenuTone tone) {
   final p = _palette(tone);
   // The Opaque Fade Rule: rows fade from the hover colour at alpha 0.
@@ -138,9 +153,9 @@ ThemeData menuTheme(ThemeData base, MenuTone tone) {
           borderRadius: BorderRadius.circular(14),
           side: tone == MenuTone.ink ? BorderSide(color: p.line) : BorderSide.none,
         )),
-        padding: const WidgetStatePropertyAll(EdgeInsets.all(6)),
+        padding: const WidgetStatePropertyAll(EdgeInsets.all(_inset)),
         minimumSize: const WidgetStatePropertyAll(Size(200, 0)),
-        maximumSize: const WidgetStatePropertyAll(Size(340, double.infinity)),
+        maximumSize: const WidgetStatePropertyAll(Size(_widest, double.infinity)),
       ),
     ),
     menuButtonTheme: MenuButtonThemeData(style: _row(p, rest)),
