@@ -55,9 +55,26 @@ Everything plays through libmpv, on every platform, from media_kit's packages: p
 iOS, Android and Windows, the system's on Linux.
 
 Video is two players. Turning a picture on or off in one libmpv stops its sound for up to seconds, so
-the sound has one that never hears of the picture, and the picture another, with no sound, that
-`Watch` keeps in step: it nudges its speed up to 20% when it's off by a little, and seeks when it's off by
-more. The picture exists only while someone can see it. With the window closed or minimized, the
+the sound has one, and the picture another, with no sound, that `Watch` keeps in step: it plays up to
+15% slower or 40% faster when it's off by a little, and is sought when it's off by more. The sound never
+waits for it but where the listener jumps: both go to the same moment at once, and the sound plays on as
+the picture gets there, or after a second and a half without it. A jump asks the stream server for what's
+there before libmpv can, which waits for what it asked for last. What makes a jump slow is mostly a new
+connection, so the stream server keeps those it has ([its header](packages/desktop/lib/stream_server.dart)
+says how).
+
+After a jump in an HLS stream, the FFmpeg libmpv is built with (6.0) loses the times of the sound it
+fetches there, which then plays from up to a segment too soon, and reads MP4 segments on to the stream's
+end. So the sound's player has it pass packets on whole (`_wholePackets` in
+[sound_mpv.dart](packages/desktop/lib/sound_mpv.dart)), and the stream server gives it MP4 segments as a
+timeline of files. No test plays through libmpv: with another build of it, jump around a podcast's HLS
+video in the app, and see whether these can go.
+
+What the sound, the picture and the pace between them are doing is a sealed class each (`_File`, `_Turn`,
+`_Trip`, `_Film`, `_Pace`): what only one state has is a field of it, and a new state doesn't compile until
+every switch has it.
+
+The picture exists only while someone can see it. With the window closed or minimized, the
 phone locked, or on the Audio tab, nothing of it is fetched or decoded. The Video and Audio tabs
 are remembered per show. Offline, only a downloaded picture counts.
 

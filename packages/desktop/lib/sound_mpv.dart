@@ -118,6 +118,184 @@ final class MpvClock {
   }
 }
 
+/// Has FFmpeg open an HLS stream's segments one after another. It would open
+/// the next beside the one it plays, and read neither until both answer: after
+/// a jump, that's twice the wait. StreamServer fetches it meanwhile.
+const mpvOneSegment = ['change-list', 'demuxer-lavf-o', 'append', 'http_multiple=0'];
+
+/// Has FFmpeg hand over an HLS stream's sound as its packets come, each with
+/// its time, for the decoder to split into frames. It would split them itself,
+/// and after a jump to a segment it fetches, leave all but the first frame of
+/// the first packet without a time. libmpv drops what comes before where it
+/// was sent by those times, so it would play from the segment's start instead.
+const _wholePackets = ['change-list', 'demuxer-lavf-o', 'append', 'seg_format_options=fflags=+noparse'];
+
+/// Where libmpv is with the seek it was last told to make ([MpvSeek]).
+sealed class _Trip {
+  const _Trip();
+}
+
+/// With none: it's where it says it is.
+final class _Settled extends _Trip {
+  const _Settled();
+}
+
+/// With one of its own: to where a file was opened at.
+final class _Opens extends _Trip {
+  const _Opens();
+}
+
+/// With one it was told to make, [to] somewhere.
+sealed class _Sent extends _Trip {
+  _Sent(this.to, this.at, [this.rest]);
+  final Duration to;
+
+  /// Where it has said it is since; null until it does.
+  Duration? at;
+
+  /// Until that's taken for as near as it gets.
+  final Timer? rest;
+
+  bool get near => switch (at) {
+    final at? => (at - to).abs() <= MpvSeek._near,
+    null => false,
+  };
+}
+
+/// It hasn't left yet: it may finish the seek before this one first.
+final class _Told extends _Sent {
+  _Told(super.to, super.at, [super.rest]);
+}
+
+/// On its way.
+final class _Away extends _Sent {
+  _Away(super.to, super.at);
+}
+
+/// It plays again, but doesn't say it's there.
+final class _Arrived extends _Sent {
+  _Arrived(super.to, super.at, super.rest);
+}
+
+/// Whether libmpv has got where it was last told to go, by the events it
+/// sends as it leaves and as it plays again: its `seeking` property is over
+/// before anyone hears of it when what's there was fetched already.
+///
+/// An arrival may be the seek's before, which it finishes first when the next
+/// comes within 0.3 s. So it's there once it has left since it was told to,
+/// has arrived, and is where it was told to go. Where it says it is doesn't
+/// do alone: that's where it's going from the moment it leaves.
+final class MpvSeek {
+  MpvSeek(this._landed);
+
+  /// Hears each time it gets there.
+  final void Function() _landed;
+  _Trip _trip = const _Settled();
+
+  /// A frame may be a little off what was asked for.
+  static const _near = Duration(seconds: 1);
+
+  /// Arrived for this long, it's as near as it gets: a picture whose frames
+  /// are far apart, or that ends sooner than the sound.
+  static const _rest = Duration(milliseconds: 400);
+
+  bool get going => _trip is! _Settled;
+
+  static Future<void> observe(mk.NativePlayer native, MpvSeek seek) async {
+    await native.observeEvent(mpv.mpv_event_id.MPV_EVENT_SEEK, (_) async => seek._leaves());
+    await native.observeEvent(mpv.mpv_event_id.MPV_EVENT_PLAYBACK_RESTART, (_) async => seek._arrives());
+  }
+
+  void start(Duration to) => _enter(_Told(to, null));
+  void cancel() => _enter(const _Settled());
+
+  void _enter(_Trip next) {
+    if (_trip case _Sent(:final rest?)) rest.cancel();
+    _trip = next;
+  }
+
+  void _leaves() => _enter(switch (_trip) {
+    _Settled() || _Opens() => const _Opens(),
+    _Sent(:final to, :final at) => _Away(to, at),
+  });
+
+  void _arrives() {
+    switch (_trip) {
+      case _Settled() || _Opens():
+        _land();
+      case _Away(near: true):
+        _land();
+      case _Away(:final to, :final at):
+        _enter(_Arrived(to, at, Timer(_rest, _land)));
+      case _Told(:final to, :final at, rest: null):
+        _enter(_Told(to, at, Timer(_rest, _land)));
+      case _Told() || _Arrived():
+        break;
+    }
+  }
+
+  /// Hears libmpv's `time-pos`; whether that's where it was told to go, or
+  /// it's going nowhere.
+  bool at(Duration at) {
+    switch (_trip) {
+      case _Settled() || _Opens():
+        return true;
+      case final _Sent sent:
+        sent.at = at;
+        if (!sent.near) return false;
+        if (sent is _Arrived) _land();
+        return true;
+    }
+  }
+
+  void _land() {
+    _enter(const _Settled());
+    _landed();
+  }
+}
+
+/// What [MpvSound] has loaded.
+sealed class _File {
+  const _File();
+}
+
+final class _NoFile extends _File {
+  const _NoFile();
+}
+
+/// libmpv is opening it: [done] once it has.
+final class _Opening extends _File {
+  _Opening() {
+    done.future.ignore();
+  }
+  final done = Completer<void>();
+}
+
+final class _Open extends _File {
+  _Turn turn = const _Stands();
+
+  /// It played to its end, and hasn't been sent anywhere since.
+  bool ended = false;
+}
+
+/// Whether libmpv is let play the file.
+sealed class _Turn {
+  const _Turn();
+}
+
+final class _Runs extends _Turn {
+  const _Runs();
+}
+
+/// Paused.
+final class _Stands extends _Turn {
+  const _Stands();
+}
+
+/// Paused until the picture is where the listener jumped, whether or not the
+/// listener wants it playing.
+final class _Waits extends _Turn {}
+
 final class MpvSound implements Sound {
   MpvSound() {
     _ready = _start();
@@ -150,20 +328,21 @@ final class MpvSound implements Sound {
   /// How many times libmpv has said where it is.
   int _moves = 0;
 
+  /// Whether the listener wants it playing, whatever there is to play.
   bool _wanted = false;
-  bool _waiting = false;
-  bool _seeking = false;
+  _File _file = const _NoFile();
+
+  /// What was fetched has run out, libmpv says.
+  bool _starved = false;
+  late final _seek = MpvSeek(() {
+    _settle();
+    _positions.add(position);
+  });
+
   double _speed = 1;
   SoundState _state = SoundState.idle;
   Duration _buffered = Duration.zero;
   Duration? _duration;
-
-  /// The load in flight: done when libmpv has opened its file.
-  Completer<void>? _loading;
-
-  /// Loads so far. libmpv ends the file before with an event of its own,
-  /// which must not end this one.
-  int _loads = 0;
 
   /// The audio session's interruption paused it, so its end plays it on.
   bool _interrupted = false;
@@ -180,19 +359,24 @@ final class MpvSound implements Sound {
     ]) {
       await _native.setProperty(name, value);
     }
-    await observeMpvProperties(_native, const {'seeking': mpv.mpv_format.MPV_FORMAT_FLAG}, (name, format, data) {
+    await _native.command(mpvOneSegment);
+    await _native.command(_wholePackets);
+    await MpvSeek.observe(_native, _seek);
+    await observeMpvProperties(_native, const {}, (name, format, data) {
       switch (name) {
         case 'time-pos':
           final at = mpvDurationData(format, data);
-          if (at == null || _loading != null) return;
+          if (at == null || _file is! _Open) return;
           _moves++;
+          // Where it was, or was going, before the last seek.
+          if (!_seek.at(at)) return;
           _clock.set(at);
           // While advancing, [_positionTimer] drives UI listeners at 5 Hz
           // rather than on every audio frame (~40 Hz).
           if (!_advancing) _positions.add(position);
         case 'duration':
           final d = mpvDurationData(format, data);
-          if (d == null || d <= Duration.zero || _loading != null || d == _duration) return;
+          if (d == null || d <= Duration.zero || _file is! _Open || d == _duration) return;
           _duration = d;
           _durations.add(d);
           _changed();
@@ -202,26 +386,27 @@ final class MpvSound implements Sound {
           _buffered = b;
           _buffers.add(_buffered);
         case 'paused-for-cache':
-          _waiting = mpvFlagData(format, data);
+          _starved = mpvFlagData(format, data);
           _settle();
-        case 'seeking':
-          final was = _seeking;
-          _seeking = mpvFlagData(format, data);
-          _settle();
-          if (was && !_seeking) _positions.add(position);
         case 'eof-reached':
-          if (!mpvFlagData(format, data) || _loading != null || _state == SoundState.idle) return;
-          _to(SoundState.completed);
+          if (_file case final _Open file when mpvFlagData(format, data)) {
+            file.ended = true;
+            _settle();
+          }
       }
     });
     await _native.observeEvent(mpv.mpv_event_id.MPV_EVENT_FILE_LOADED, (_) async {
-      final loading = _loading;
-      _loading = null;
+      final opening = _file;
+      if (opening is! _Opening) return;
+      final file = _file = _Open();
       // Paused, or not, while it was opening.
-      unawaited(_native.command(['set', 'pause', _wanted ? 'no' : 'yes']));
-      _to(SoundState.buffering);
+      if (_wanted) {
+        _playOn(file);
+      } else {
+        unawaited(_pause(true));
+      }
       _settle();
-      if (loading != null && !loading.isCompleted) loading.complete();
+      opening.done.complete();
     });
     await _native.observeEvent(mpv.mpv_event_id.MPV_EVENT_END_FILE, (event) async {
       final end = event.ref.data.cast<mpv.mpv_event_end_file>().ref;
@@ -230,11 +415,11 @@ final class MpvSound implements Sound {
       final said = _native.mpv.mpv_error_string(end.error).cast<Utf8>().toDartString();
       final failure = SoundException(said, transient: end.error == mpv.mpv_error.MPV_ERROR_LOADING_FAILED);
       _log.info('libmpv: $said (${end.error})');
-      final loading = _loading;
-      _loading = null;
-      _to(SoundState.idle);
-      if (loading != null && !loading.isCompleted) {
-        loading.completeError(failure);
+      final file = _file;
+      _file = const _NoFile();
+      _settle();
+      if (file is _Opening) {
+        file.done.completeError(failure);
       } else {
         _errors.add(failure);
       }
@@ -249,21 +434,55 @@ final class MpvSound implements Sound {
 
   void _changed() => _changes.add(null);
 
-  void _to(SoundState state) {
-    if (_state == state) return;
+  /// Has [state] be what [_file] and libmpv make it, and says so if it's
+  /// another.
+  void _settle() {
+    final now = switch (_file) {
+      _NoFile() => SoundState.idle,
+      _Opening() => SoundState.loading,
+      _Open(ended: true) => SoundState.completed,
+      _Open(turn: _Waits()) => SoundState.buffering,
+      _Open() => _starved || _seek.going ? SoundState.buffering : SoundState.ready,
+    };
+    if (_state == now) return;
     // The clock stops where it is.
     final at = position;
-    _state = state;
-    if (state != SoundState.loading) _clock.set(at);
-    _states.add(state);
+    _state = now;
+    if (now != SoundState.loading) _clock.set(at);
+    _states.add(now);
     _changed();
   }
 
-  /// [_state] as what libmpv last said has it, once a file is loaded.
-  void _settle() {
-    if (_loading != null || _state == SoundState.idle) return;
-    if (_state == SoundState.completed && !_seeking) return;
-    _to(_waiting || _seeking ? SoundState.buffering : SoundState.ready);
+  Future<void> _pause(bool paused) => _native.command(['set', 'pause', paused ? 'yes' : 'no']);
+
+  /// Has libmpv go [to] somewhere in [file].
+  Future<void> _send(_Open file, Duration to) {
+    file.ended = false;
+    _seek.start(to);
+    _clock.set(to);
+    _settle();
+    return _native.command(['seek', mpvSeconds(to), 'absolute+exact']);
+  }
+
+  /// Plays [file] on, unless it does, or waits for the picture.
+  void _playOn(_Open file) {
+    switch (file.turn) {
+      case _Stands():
+        file.turn = const _Runs();
+        unawaited(_pause(false));
+      case _Runs() || _Waits():
+        break;
+    }
+  }
+
+  /// Puts [next] in the place of what's loaded; a load it interrupts fails.
+  void _replace(_File next) {
+    if (_file case _Opening(:final done)) done.completeError(const SoundException('interrupted'));
+    _file = next;
+    _seek.cancel();
+    _starved = false;
+    _duration = null;
+    _buffered = Duration.zero;
   }
 
   /// Pauses when a call or another app takes the sound, and plays on after
@@ -302,7 +521,7 @@ final class MpvSound implements Sound {
   Duration? get duration => _duration;
   @override
   Duration get position {
-    final at = _clock.at(running: _advancing && !_seeking, speed: _speed);
+    final at = _clock.at(running: _advancing && !_seek.going, speed: _speed);
     return switch (_duration) {
       final d? when at > d => d,
       _ => at,
@@ -326,25 +545,15 @@ final class MpvSound implements Sound {
 
   @override
   Future<void> load(Uri url, {required Duration from}) async {
-    final number = ++_loads;
-    _interrupt();
-    await _ready;
-    if (number != _loads) throw const SoundException('interrupted');
-    final loading = _loading = Completer();
-    _duration = null;
-    _buffered = Duration.zero;
-    _waiting = _seeking = false;
+    final opening = _Opening();
+    _replace(opening);
     _clock.set(from);
-    _to(SoundState.loading);
-    await _native.setProperty('network-timeout', mpvTimeout(url));
-    await _player.open(mk.Media(mpvUrl(url), start: from), play: _wanted);
-    await loading.future;
-  }
-
-  void _interrupt() {
-    final loading = _loading;
-    _loading = null;
-    if (loading != null && !loading.isCompleted) loading.completeError(const SoundException('interrupted'));
+    _settle();
+    await _ready;
+    // Another load's, or none, by now: that's its error.
+    if (identical(_file, opening)) await _native.setProperty('network-timeout', mpvTimeout(url));
+    if (identical(_file, opening)) await _player.open(mk.Media(mpvUrl(url), start: from), play: _wanted);
+    await opening.done.future;
   }
 
   /// Takes the sound from other apps; false when the system won't give it,
@@ -365,7 +574,15 @@ final class MpvSound implements Sound {
     if (!await _activate()) return;
     _want(true);
     await _ready;
-    if (_wanted && _state != SoundState.idle) await _native.command(['set', 'pause', 'no']);
+    if (!_wanted) return;
+    switch (_file) {
+      case _NoFile():
+        break;
+      case _Opening():
+        await _pause(false);
+      case final _Open file:
+        _playOn(file);
+    }
   }
 
   @override
@@ -375,7 +592,16 @@ final class MpvSound implements Sound {
     _want(false);
     _positions.add(position);
     await _ready;
-    if (!_wanted) await _native.command(['set', 'pause', 'yes']);
+    if (_wanted) return;
+    switch (_file) {
+      case _NoFile() || _Open(turn: _Stands() || _Waits()):
+        break;
+      case _Opening():
+        await _pause(true);
+      case final _Open file:
+        file.turn = const _Stands();
+        await _pause(true);
+    }
   }
 
   void _want(bool playing) {
@@ -388,25 +614,37 @@ final class MpvSound implements Sound {
 
   @override
   Future<void> stop() async {
-    _loads++;
-    _interrupt();
     if (_wanted) _want(false);
-    _duration = null;
-    _buffered = Duration.zero;
-    _to(SoundState.idle);
+    _replace(const _NoFile());
+    _settle();
     _clock.set(Duration.zero);
     await _ready;
     await _player.stop();
   }
 
   @override
-  Future<void> seek(Duration position) async {
-    if (_state == SoundState.idle || _loading != null) return;
-    _seeking = true;
-    _clock.set(position);
-    _settle();
+  Future<void> seek(Duration position, {Future<void>? until}) async {
+    final file = _file;
+    if (file is! _Open) return;
+    if (until != null) {
+      if (file.turn is _Runs) unawaited(_pause(true));
+      final waits = file.turn = _Waits();
+      void go() {
+        // Another seek's, or load's, by now.
+        if (!identical(file.turn, waits) || !identical(_file, file)) return;
+        file.turn = const _Stands();
+        if (_wanted) _playOn(file);
+        _settle();
+      }
+
+      unawaited(until.then((_) => go(), onError: (Object _) => go()));
+    } else if (file.turn is _Waits) {
+      file.turn = const _Stands();
+      if (_wanted) _playOn(file);
+    }
+    final sent = _send(file, position);
     _positions.add(position);
-    await _native.command(['seek', mpvSeconds(position), 'absolute+exact']);
+    await sent;
   }
 
   @override
@@ -444,14 +682,13 @@ final class MpvSound implements Sound {
     await Future<void>.delayed(_stuck);
     if (!_advancing || _moves != moves) return;
     _log.info('The sound stands still after the app was away; starting it again');
-    await _native.command(['set', 'pause', 'yes']);
-    if (_wanted) await _native.command(['set', 'pause', 'no']);
+    await _pause(true);
+    if (_file case _Open(turn: _Runs())) await _pause(false);
   }
 
   @override
   Future<void> dispose() async {
-    _loads++;
-    _interrupt();
+    _replace(const _NoFile());
     _positionTimer?.cancel();
     for (final s in _subscriptions) {
       await s.cancel();

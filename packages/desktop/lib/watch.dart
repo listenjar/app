@@ -1,8 +1,10 @@
 // Watching: keeps the picture of the episode playing in step with its sound,
 // as sharp as the window and the network allow, and only while someone can
-// see it. The sound never waits for it and never hears of it: closed,
-// minimized, locked or on the Audio tab, there is no picture, and nothing of
-// it is fetched or decoded. Widgets that show it are in watch_view.dart.
+// see it: closed, minimized, locked or on the Audio tab, there is no picture,
+// and nothing of it is fetched or decoded. The picture follows the sound,
+// which never waits for it but where the listener jumps: there both go to the
+// same moment at once and move on together ([Watch._jump]). Widgets that show
+// it are in watch_view.dart.
 import 'dart:async';
 import 'dart:math';
 
@@ -24,6 +26,24 @@ import 'youtube.dart';
 final _log = Logger('watch');
 
 const _tick = Duration(milliseconds: 100);
+
+/// How long the sound waits for the picture where the listener jumps. Most take
+/// a fifth of this; one the network is slower to bring meets the sound later.
+const _patience = Duration(milliseconds: 1500);
+
+/// How far behind the sound a picture may come in, in seconds: it runs a
+/// little faster until it has caught up, which nobody notices, where another
+/// seek would hold it still.
+const _late = 0.6;
+
+/// How long a seek within what's fetched already takes, at most, in seconds.
+const _hop = 0.3;
+
+/// How far behind the sound, in seconds, a picture may be for it to wait for
+/// what's between them to be fetched, and how long: with any more, starting
+/// afresh a little ahead of the sound is sooner.
+const _reach = 8.0;
+const _lagging = Duration(seconds: 3);
 
 /// How long after the last viewer goes its picture stays, for the next: Now
 /// Playing closing into the mini player.
@@ -48,6 +68,48 @@ const _unmeasured = 720;
 /// Sharper than this needs a decoder in the hardware.
 const _softwareLines = 1080;
 
+/// How a picture goes with the sound ([_Shown.pace]).
+sealed class _Pace {
+  const _Pace();
+}
+
+/// Still, at a frame: the sound is paused, or gets there in [lead] seconds.
+final class _Stands extends _Pace {
+  const _Stands({this.lead = 0, this.misses = 0, this.sent});
+  final double lead;
+
+  /// When it was sent there, if it was.
+  final DateTime? sent;
+
+  /// Seeks in a row that came in too late for a sound that played on.
+  final int misses;
+}
+
+/// On its way to where it was sent, [lead] seconds ahead of the sound.
+final class _Seeks extends _Pace {
+  _Seeks({this.lead = 0, this.misses = 0, this.landing});
+  final since = DateTime.now();
+  final double lead;
+  final int misses;
+
+  /// What the sound waits for, where the listener jumped.
+  final Completer<void>? landing;
+}
+
+/// Still, behind a sound that plays on: once what's between them is fetched,
+/// it hops to the sound.
+final class _Lags extends _Pace {
+  _Lags(this.misses);
+  final since = DateTime.now();
+  final int misses;
+}
+
+/// Playing, as the sound does, from where it was [sent], if it was.
+final class _Runs extends _Pace {
+  const _Runs(this.sent);
+  final DateTime? sent;
+}
+
 /// A picture and how it follows.
 final class _Shown {
   _Shown(this.rendition, this.picture);
@@ -57,21 +119,44 @@ final class _Shown {
 
   /// What it plays, once that's known.
   Uri? url;
-  bool running = false;
-  bool paused = false;
-  int seeks = 0;
+  _Pace _pace = const _Stands();
   double speed = 0;
-  DateTime? soughtAt;
-  bool wasSeeking = false;
-  /// Measured time a seek takes, in seconds, used to size the next lead.
-  double seekTime = 0.8;
-  /// Seconds ahead of the sound the last seek targeted.
-  double lead = 0;
+
+  /// How long a seek takes here, in seconds, as the last ones did: how far
+  /// ahead of a sound that plays on it's sought ([Watch._follow]).
+  double seekTime = kIsWeb ? 0.8 : 0.25;
   DateTime? startedAt;
   final since = DateTime.now();
 
+  _Pace get pace => _pace;
+
+  /// Whatever it does next, a sound that waited for its seek goes on.
+  set pace(_Pace next) {
+    final before = _pace;
+    _pace = next;
+    if (before case _Seeks(:final landing?)) landing.complete();
+  }
+
+  bool get running => _pace is _Runs;
+  int get misses => switch (_pace) {
+    _Stands(:final misses) || _Seeks(:final misses) || _Lags(:final misses) => misses,
+    _Runs() => 0,
+  };
+
+  /// Pauses it at the frame it's at, to meet the sound there or go elsewhere.
+  void stand() {
+    if (running) unawaited(picture.pause());
+    pace = const _Stands();
+  }
+
+  void seek(Duration to, _Seeks pace) {
+    this.pace = pace;
+    unawaited(picture.seek(to));
+  }
+
   Future<void> dispose() {
     token.cancel();
+    pace = const _Stands();
     return picture.dispose();
   }
 }
@@ -80,6 +165,7 @@ final class Watch extends ChangeNotifier with WidgetsBindingObserver {
   Watch(this._player, this._library) {
     WidgetsBinding.instance.addObserver(this);
     _player.addListener(_update);
+    _player.alongside = _jump;
     _library.addListener(_update);
     if (kIsWeb) playbackVideoSnapshot = _videoDiagnostics;
   }
@@ -145,7 +231,7 @@ final class Watch extends ChangeNotifier with WidgetsBindingObserver {
       'failures': _failures,
       if (s != null) ...{
         'running': s.running,
-        'seeks': s.seeks,
+        'seeks': s.misses,
         'quality': s.rendition.name,
         if (s.rendition.codec != null) 'codec': s.rendition.codec!.name,
         if (s.rendition.bitrate > 0) 'bitrate': s.rendition.bitrate,
@@ -252,7 +338,7 @@ final class Watch extends ChangeNotifier with WidgetsBindingObserver {
       'ready': s.picture.ready,
       'loaded': s.picture.loaded,
       'seeking': s.picture.seeking,
-      'seeks': s.seeks,
+      'seeks': s.misses,
       'running': s.running,
       'behindMs': (_player.position - s.picture.position).inMilliseconds,
       'ahead': '${s.picture.ahead}',
@@ -358,8 +444,7 @@ final class Watch extends ChangeNotifier with WidgetsBindingObserver {
     if (state == AppLifecycleState.inactive && Platform.isIOS) {
       // A call, or the app switcher: it may be back at once.
       for (final s in [_current, _incoming]) {
-        s?.running = false;
-        unawaited(s?.picture.pause());
+        if (s != null && s.running) s.stand();
       }
       return;
     }
@@ -394,6 +479,8 @@ final class Watch extends ChangeNotifier with WidgetsBindingObserver {
       } else if (_current == null && _incoming == null) {
         _choose();
       }
+      // Paused, or on again: with the sound, not at the next tick.
+      if (_current case final s?) _follow(s);
     }
     notifyListeners();
   }
@@ -491,7 +578,7 @@ final class Watch extends ChangeNotifier with WidgetsBindingObserver {
       ? 0
       : (shown.rendition.local || at < const Duration(seconds: 2) ? 400 : 1500) * _player.speed ~/ 1;
     final from = _clampTarget(at + Duration(milliseconds: leadMs));
-    shown.lead = (from - at).inMicroseconds / Duration.microsecondsPerSecond;
+    shown.pace = _Stands(lead: (from - at).inMicroseconds / Duration.microsecondsPerSecond);
     try {
       final url = await shown.rendition.open(shown.token, from);
       if (shown.token.isCancelled) return;
@@ -510,9 +597,23 @@ final class Watch extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
   }
 
+  /// The listener jumps [to] a moment: the picture goes there as the sound
+  /// does, and the sound waits for it, up to [_patience].
+  Future<void>? _jump(Duration to) {
+    final current = _current;
+    final landing = _on && current != null && current.picture.ready && _player.playing ? Completer<void>() : null;
+    for (final s in [current, _incoming]) {
+      if (s == null || !s.picture.loaded) continue;
+      s.stand();
+      if (s.url case final url?) _player.streams.jump(url, to);
+      s.seek(_clampTarget(to), _Seeks(landing: identical(s, current) ? landing : null));
+    }
+    return landing?.future.timeout(_patience, onTimeout: () {});
+  }
+
   void _pictureChanged() {
     final incoming = _incoming;
-    if (incoming != null && incoming.picture.ready && (incoming.running || !_player.advancing)) {
+    if (incoming != null && incoming.picture.ready && !incoming.picture.seeking && (incoming.running || !_player.advancing)) {
       final old = _current;
       _current = incoming;
       _incoming = null;
@@ -524,7 +625,10 @@ final class Watch extends ChangeNotifier with WidgetsBindingObserver {
       notifyListeners();
     }
     final current = _current;
-    if (current == null || current.picture.hardware != false) return;
+    if (current == null) return;
+    // There: the sound goes on now, and the picture as it does ([_update]).
+    if (!current.picture.seeking) _follow(current);
+    if (current.picture.hardware != false) return;
     final codec = current.rendition.codec;
     if (codec == null || current.rendition.lines <= _softwareLines || !_software.add(codec)) return;
     _log.info('${codec.name} is decoded in software here');
@@ -675,106 +779,104 @@ final class Watch extends ChangeNotifier with WidgetsBindingObserver {
     if (incoming.picture.ready && incoming.running) _pictureChanged();
   }
 
-  /// Keeps [s] in step with the sound: never the other way around.
+  /// Keeps [s] in step with the sound. Where the listener jumps is [_jump]'s;
+  /// this is for a picture that comes on partway, or that the network held
+  /// up: the sound plays on, so it's sought a little ahead, to be there as
+  /// the sound is.
   void _follow(_Shown s) {
     final p = s.picture;
-    if (!p.loaded) return;
-    if (p.seeking) {
-      s.wasSeeking = true;
-      return;
+    if (!p.loaded || p.seeking || (_lifecycle == AppLifecycleState.inactive && Platform.isIOS)) return;
+    if (s.pace case _Seeks(:final since, :final lead, :final misses)) {
+      final took = DateTime.now().difference(since).inMicroseconds / Duration.microsecondsPerSecond;
+      s.seekTime = max(took, s.seekTime * 0.5).clamp(0.1, 8.0);
+      s.pace = _Stands(lead: lead, misses: misses, sent: since);
     }
-    if (s.wasSeeking) {
-      s.wasSeeking = false;
-      if (s.soughtAt case final started?) {
-        final took = DateTime.now().difference(started).inMicroseconds / Duration.microsecondsPerSecond;
-        s.seekTime = max(took, s.seekTime * 0.5).clamp(0.3, 8.0);
-      }
-    }
-    final running = _player.advancing;
+    final speed = _player.speed;
     final at = _player.position;
     final behind = (at - p.position).inMicroseconds / Duration.microsecondsPerSecond;
-    void seek(Duration to, {double lead = 0}) {
-      s.lead = lead;
-      s.soughtAt = DateTime.now();
-      unawaited(p.seek(_clampTarget(to)));
-    }
 
-    void seekAhead() {
-      s.seeks++;
-      // Lead by measured seek latency plus margin, growing on repeated misses
-      // so slow hosts never deadlock in an endless seek loop.
-      final secs = max(s.seekTime * 1.2 + 0.35, 0.5 + s.seeks * 0.7).clamp(0.5, 10.0);
-      final target = _clampTarget(at + Duration(milliseconds: (secs * _player.speed * 1000).round()));
-      if (s.seeks == 1 || s.seeks % 3 == 0) {
+    /// Meets the sound [secs] from now.
+    void meet(double secs, int misses) {
+      final target = _clampTarget(at + Duration(milliseconds: (secs * speed * 1000).round()));
+      if (misses % 3 == 0) {
         recordPlaybackEvent(
-          'watch.seekAhead to=${(target.inMilliseconds / 1000).toStringAsFixed(1)}s '
-          'behind=${behind.toStringAsFixed(1)}s seeks=${s.seeks}',
+          'watch.meet to=${(target.inMilliseconds / 1000).toStringAsFixed(1)}s '
+          'behind=${behind.toStringAsFixed(1)}s misses=$misses',
         );
       }
-      seek(target, lead: (target - at).inMicroseconds / Duration.microsecondsPerSecond);
+      s.seek(target, _Seeks(lead: (target - at).inMicroseconds / Duration.microsecondsPerSecond, misses: misses + 1));
     }
 
-    if (!running || !s.running) {
-      if (s.running) {
-        s.running = false;
-        unawaited(p.pause());
-        return;
-      }
-      if (!running) {
-        if (_player.playing) {
-          // Sound is seeking or buffering and will resume here: lead slightly
-          // on a jump, and don't pull back while already waiting ahead.
-          if (behind > 0.5 || behind < -max(2.0, s.lead + 1.0)) {
-            final target = _clampTarget(at + Duration(milliseconds: (1000 * _player.speed).round()));
-            seek(target, lead: (target - at).inMicroseconds / Duration.microsecondsPerSecond);
-          }
-        } else if (behind.abs() > 0.15 && !(p.ended && behind > 0)) {
-          // Paused: the frame there.
-          seek(at);
+    /// Where it isn't fetched: further each time it comes in too late, so that
+    /// a slow host's does.
+    void seekAhead(int misses) => meet(((s.seekTime * 1.2 + 0.1) * (1 + misses * 0.5)).clamp(0.2, 10.0), misses);
+
+    /// Whether it gets to the sound within what's fetched, and has set off.
+    bool hop(int misses) {
+      final secs = _hop * (1 + misses);
+      if (behind + secs * speed > p.ahead.inMicroseconds / Duration.microsecondsPerSecond) return false;
+      meet(secs, misses);
+      return true;
+    }
+
+    /// Behind, with the sound playing on.
+    void catchUp(int misses) {
+      if (hop(misses)) return;
+      // A file here is read as it's needed, wherever that is.
+      if (behind > _reach || s.rendition.local) return seekAhead(misses);
+      s.pace = _Lags(misses);
+    }
+
+    switch (s.pace) {
+      case _Runs() when !_player.advancing:
+        s.stand();
+      // Paused, or waiting for the network: the frame there. Of a sound that
+      // waits, one a little on does, which is where it was to meet it.
+      case _Stands(:final lead, :final sent) when !_player.advancing:
+        final off = _player.playing ? behind > 0.5 || behind < -max(2.0, lead + 1.0) : behind.abs() > 0.15;
+        if (off && !(p.ended && behind > 0)) {
+          s.seek(_clampTarget(at), _Seeks());
+        } else {
+          s.pace = _Stands(lead: lead, sent: sent);
         }
-        s.seeks = 0;
-        return;
-      }
+      case _Stands(:final misses) when p.ended:
+        if (behind < -1) s.seek(_clampTarget(at), _Seeks(misses: misses));
       // Waiting, at a frame a little on, for the sound to get there.
-      if (p.ended) {
-        if (behind < -1) seek(at);
-      } else if (behind < -max(5.0, s.lead + 2.0) || behind > 3.5 || (s.seeks == 0 && behind > 2.2)) {
-        seekAhead();
-      } else if (behind >= -0.02) {
-        s.running = true;
-        s.seeks = 0;
-        s.lead = 0;
-        s.startedAt ??= DateTime.now();
+      case _Stands(:final lead, :final misses, :final sent):
+        if (behind < -max(2.0, lead + 1.0)) {
+          seekAhead(misses);
+        } else if (behind > (_late + misses * 0.4) * max(1.0, speed)) {
+          catchUp(misses);
+        } else if (behind >= -0.02) {
+          s.pace = _Runs(sent);
+          s.startedAt ??= DateTime.now();
+          _syncSpeed(s, behind);
+          unawaited(p.play());
+        }
+      case _Lags() when !_player.advancing || p.ended || behind <= _late:
+        s.pace = const _Stands();
+      case _Lags(:final since, :final misses):
+        if (!hop(misses) && (behind > _reach || DateTime.now().difference(since) > _lagging)) seekAhead(misses);
+      case _Runs() when p.ended:
+        if (behind < -1) {
+          s.stand();
+          s.seek(_clampTarget(at), _Seeks());
+        }
+      // Ahead, as the sound paused to buffer: the sound catches up if it's
+      // close.
+      case _Runs() when behind < -0.7:
+        s.stand();
+        if (behind <= -4.0) seekAhead(0);
+      // Out of data.
+      case _Runs(:final sent) when behind > 3.5 || (behind > 1.5 && p.ahead == Duration.zero):
+        if (sent != null && DateTime.now().difference(sent) < const Duration(seconds: 1) && behind <= 4.0) return;
+        s.stand();
+        catchUp(0);
+      case _Runs():
         _syncSpeed(s, behind);
-        unawaited(p.play());
-      }
-      return;
+      case _Seeks():
+        break;
     }
-    if (p.ended) {
-      if (behind < -1) {
-        s.running = false;
-        unawaited(p.pause());
-        seek(at);
-      }
-      return;
-    }
-    if (behind < -0.7) {
-      // Picture ran ahead (sound paused to buffer, or rewound): pause and let
-      // the sound catch up if close, else seek back.
-      s.running = false;
-      unawaited(p.pause());
-      if (behind <= -4.0) seekAhead();
-      return;
-    }
-    if (behind > 3.5 || (behind > 1.5 && p.ahead == Duration.zero)) {
-      // Out of data, or a seek: meets the sound a little on.
-      if (s.soughtAt != null && DateTime.now().difference(s.soughtAt!) < const Duration(seconds: 1) && behind <= 4.0) return;
-      s.running = false;
-      unawaited(p.pause());
-      seekAhead();
-      return;
-    }
-    _syncSpeed(s, behind);
   }
 
   void _syncSpeed(_Shown s, double behind) {
@@ -786,7 +888,7 @@ final class Watch extends ChangeNotifier with WidgetsBindingObserver {
       _speed(s, base);
       return;
     }
-    _speed(s, base * (1 + (behind * 0.5).clamp(-0.15, 0.25)));
+    _speed(s, base * (1 + (behind * 0.8).clamp(-0.15, 0.4)));
   }
 
   void _speed(_Shown s, double speed) {
@@ -846,6 +948,7 @@ final class Watch extends ChangeNotifier with WidgetsBindingObserver {
     if (identical(playbackVideoSnapshot, _videoDiagnostics)) playbackVideoSnapshot = null;
     WidgetsBinding.instance.removeObserver(this);
     _player.removeListener(_update);
+    if (_player.alongside == _jump) _player.alongside = (_) => null;
     _library.removeListener(_update);
     _timer?.cancel();
     _leaving?.cancel();

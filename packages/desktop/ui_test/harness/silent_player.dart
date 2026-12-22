@@ -112,10 +112,19 @@ final class SilentSound implements Sound {
   }
 
   @override
-  Future<void> seek(Duration position) async {
+  Future<void> seek(Duration position, {Future<void>? until}) async {
+    final waiting = _held = until == null ? null : Object();
+    if (state == SoundState.ready || state == SoundState.buffering) _to(waiting == null ? SoundState.ready : SoundState.buffering);
     this.position = position;
     _positions.add(position);
+    if (until == null) return;
+    unawaited(until.then((_) {
+      if (identical(_held, waiting) && state == SoundState.buffering) _to(SoundState.ready);
+    }));
   }
+
+  /// The wait the last seek came with.
+  Object? _held;
 
   @override
   Future<void> setSpeed(double speed) async {

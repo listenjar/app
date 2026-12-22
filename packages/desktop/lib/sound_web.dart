@@ -59,6 +59,45 @@ Future<Uri?> _landing(Uri url) async {
 
 Duration _duration(num seconds) => Duration(microseconds: (seconds * Duration.microsecondsPerSecond).round());
 
+/// What [_BrowserSound] has loaded.
+sealed class _File {
+  const _File();
+}
+
+final class _NoFile extends _File {
+  const _NoFile();
+}
+
+/// The browser is opening it: [done] once it has, and can seek.
+final class _Opening extends _File {
+  _Opening(this.from, {required this.asked});
+
+  /// Where it starts.
+  Duration from;
+
+  /// What it was asked to play, when that's on the network, until the end of
+  /// its redirects is tried in its place.
+  Uri? asked;
+  final since = DateTime.now();
+  final done = Completer<void>();
+}
+
+final class _Open extends _File {
+  _Turn turn = const _Goes();
+}
+
+/// Whether an open file plays as the listener wants it to.
+sealed class _Turn {
+  const _Turn();
+}
+
+final class _Goes extends _Turn {
+  const _Goes();
+}
+
+/// Paused until the picture is where the listener jumped.
+final class _Waits extends _Turn {}
+
 final class _BrowserSound implements Sound {
   _BrowserSound() {
     playbackAudioSnapshot = _diagnostics;
@@ -103,7 +142,8 @@ final class _BrowserSound implements Sound {
     on('pause', () {
       _recordAudio('pause');
       _resetWatchdog();
-      if (_wanted && !_audio.ended && _state != SoundState.loading) _want(false);
+      // Heard once it plays again, or waits for the picture: this did it.
+      if (_wanted && _audio.paused && !_audio.ended && !_opening && !_waits) _want(false);
     });
     on('play', () {
       _recordAudio('play');
@@ -122,25 +162,19 @@ final class _BrowserSound implements Sound {
   final _errors = StreamController<Object>.broadcast();
 
   bool _wanted = false;
+  _File _file = const _NoFile();
+  bool get _opening => _file is _Opening;
+  bool get _waits => switch (_file) {
+    _Open(turn: _Waits()) => true,
+    _Open(turn: _Goes()) || _Opening() || _NoFile() => false,
+  };
   double _speed = 1;
   SoundState _state = SoundState.idle;
   Duration _buffered = Duration.zero;
   Duration? _length;
 
-  /// Where a load starts, until the browser has opened it and can seek.
-  Duration _from = Duration.zero;
-
-  /// The load in flight: done when the browser has opened it.
-  Completer<void>? _loading;
-
-  /// What the load in flight was asked to play, when it's on the network, and
-  /// whether the end of its redirects has been tried in its place.
-  Uri? _asked;
-  bool _landed = false;
-
   /// Diagnostic and watchdog state.
   String? _sourceKind;
-  DateTime? _loadStartedAt;
   int? _lastErrorCode;
   String? _lastErrorMessage;
   String? _lastPlayError;
@@ -228,13 +262,10 @@ final class _BrowserSound implements Sound {
 
   void _checkHealth() {
     final now = DateTime.now();
-    if (_loading != null && _state == SoundState.loading) {
-      if (!_reportedStalled &&
-          isBrowserOnline &&
-          _loadStartedAt != null &&
-          now.difference(_loadStartedAt!) >= const Duration(seconds: 20)) {
+    if (_file case _Opening(:final since)) {
+      if (!_reportedStalled && isBrowserOnline && now.difference(since) >= const Duration(seconds: 20)) {
         _reportedStalled = true;
-        final waited = now.difference(_loadStartedAt!).inMilliseconds;
+        final waited = now.difference(since).inMilliseconds;
         recordPlaybackEvent('watchdog.load_hung ${waited}ms');
         _log.warning(
           'Audio load hung',
@@ -382,18 +413,18 @@ final class _BrowserSound implements Sound {
   }
 
   void _settle({required bool waiting}) {
-    if (_loading != null || _state == SoundState.idle) return;
+    if (_file is! _Open) return;
     if (_state == SoundState.completed && !_audio.seeking) return;
-    _to(waiting ? SoundState.buffering : SoundState.ready);
+    _to(waiting || _waits ? SoundState.buffering : SoundState.ready);
   }
 
   void _opened() {
-    final loading = _loading;
-    if (loading == null) return;
-    _loading = null;
-    _loadStartedAt = null;
+    final opening = _file;
+    if (opening is! _Opening) return;
+    _file = _Open();
     _resetWatchdog(clearReported: true);
-    if (_from > Duration.zero) _audio.currentTime = _from.inMicroseconds / Duration.microsecondsPerSecond;
+    final from = opening.from;
+    if (from > Duration.zero) _audio.currentTime = from.inMicroseconds / Duration.microsecondsPerSecond;
     _durationChanged();
     recordPlaybackEvent(
       'sound.loadedmetadata dur=${_audio.duration.isFinite ? _audio.duration.toStringAsFixed(1) : '?'}s '
@@ -401,7 +432,7 @@ final class _BrowserSound implements Sound {
     );
     _to(_audio.readyState >= 3 ? SoundState.ready : SoundState.buffering);
     if (_wanted) _start();
-    loading.complete();
+    opening.done.complete();
   }
 
   void _durationChanged() {
@@ -429,7 +460,7 @@ final class _BrowserSound implements Sound {
   }
 
   void _ended() {
-    if (_loading != null || _state == SoundState.idle) return;
+    if (_file is! _Open) return;
     _recordAudio('ended');
     _resetWatchdog();
     _to(SoundState.completed);
@@ -438,7 +469,8 @@ final class _BrowserSound implements Sound {
   void _failed() {
     final said = _audio.error;
     // An emptied element says so too.
-    if (said == null || _state == SoundState.idle) return;
+    final file = _file;
+    if (said == null || file is _NoFile) return;
     _lastErrorCode = said.code;
     _lastErrorMessage = said.message;
     recordPlaybackEvent('sound.error code=${said.code} ${said.message}');
@@ -447,21 +479,18 @@ final class _BrowserSound implements Sound {
       transient: said.code == web.MediaError.MEDIA_ERR_NETWORK,
     );
     _log.info('The browser gave up: code ${said.code}, ${said.message}');
-    final loading = _loading;
     // It couldn't open what it was given. A podcast's file often sits behind
     // a chain of redirects through hosts that count downloads, and content
     // blockers refuse those hosts: once, the app asks where the chain ends
     // and hands the player that address instead.
-    final asked = _asked;
-    if (loading != null && asked != null && !_landed && said.code != web.MediaError.MEDIA_ERR_DECODE) {
-      _landed = true;
+    if (file case _Opening(:final asked?, :final done) when said.code != web.MediaError.MEDIA_ERR_DECODE) {
+      file.asked = null;
       unawaited(_landing(asked).then((landing) {
-        if (!identical(_loading, loading)) return;
+        if (!identical(_file, file)) return;
         if (landing == null || landing == asked) {
-          _loading = null;
-          _loadStartedAt = null;
+          _file = const _NoFile();
           _to(SoundState.idle);
-          return loading.completeError(failure);
+          return done.completeError(failure);
         }
         recordPlaybackEvent('sound.redirect_retry');
         _log.info('Playing from where its redirects end, ${landing.host}');
@@ -472,11 +501,10 @@ final class _BrowserSound implements Sound {
       }));
       return;
     }
-    _loading = null;
-    _loadStartedAt = null;
+    _file = const _NoFile();
     _to(SoundState.idle);
-    if (loading != null && !loading.isCompleted) {
-      loading.completeError(failure);
+    if (file is _Opening) {
+      file.done.completeError(failure);
     } else {
       _errors.add(failure);
     }
@@ -495,10 +523,12 @@ final class _BrowserSound implements Sound {
     }));
   }
 
-  void _interrupt() {
-    final loading = _loading;
-    _loading = null;
-    if (loading != null && !loading.isCompleted) loading.completeError(const SoundException('interrupted'));
+  /// Puts [next] in the place of what's loaded; a load it interrupts fails.
+  void _replace(_File next) {
+    if (_file case _Opening(:final done)) done.completeError(const SoundException('interrupted'));
+    _file = next;
+    _length = null;
+    _buffered = Duration.zero;
   }
 
   @override
@@ -512,10 +542,10 @@ final class _BrowserSound implements Sound {
   @override
   Duration? get duration => _length;
   @override
-  Duration get position => switch (_state) {
-    SoundState.idle => Duration.zero,
-    SoundState.loading => _from,
-    _ => _duration(_audio.currentTime),
+  Duration get position => switch (_file) {
+    _NoFile() => Duration.zero,
+    _Opening(:final from) => from,
+    _Open() => _duration(_audio.currentTime),
   };
 
   @override
@@ -535,15 +565,9 @@ final class _BrowserSound implements Sound {
 
   @override
   Future<void> load(Uri url, {required Duration from}) {
-    _interrupt();
-    final loading = _loading = Completer();
-    _length = null;
-    _buffered = Duration.zero;
-    _from = from;
-    _asked = url.isScheme('http') || url.isScheme('https') ? url : null;
-    _landed = false;
+    final opening = _Opening(from, asked: url.isScheme('http') || url.isScheme('https') ? url : null);
+    _replace(opening);
     _sourceKind = sourceKindOf(url);
-    _loadStartedAt = DateTime.now();
     _lastErrorCode = null;
     _lastErrorMessage = null;
     _lastPlayError = null;
@@ -556,7 +580,7 @@ final class _BrowserSound implements Sound {
       ..src = '$url'
       ..playbackRate = _speed
       ..load();
-    return loading.future;
+    return opening.done.future;
   }
 
   @override
@@ -564,9 +588,14 @@ final class _BrowserSound implements Sound {
     if (_wanted) return;
     _want(true);
     _resetWatchdog();
-    if (_state != SoundState.idle && _loading == null) {
+    if (_file case _Open(:final turn)) {
       _startHealthWatch();
-      _start();
+      switch (turn) {
+        case _Goes():
+          _start();
+        case _Waits():
+          break;
+      }
     }
   }
 
@@ -580,26 +609,40 @@ final class _BrowserSound implements Sound {
 
   @override
   Future<void> stop() async {
-    _interrupt();
+    _replace(const _NoFile());
     _stopHealthWatch();
     if (_wanted) _want(false);
-    _loadStartedAt = null;
     _to(SoundState.idle);
     _audio
       ..pause()
       ..removeAttribute('src')
       ..load();
-    _length = null;
-    _buffered = Duration.zero;
   }
 
   @override
-  Future<void> seek(Duration position) async {
-    if (_state == SoundState.idle) return;
+  Future<void> seek(Duration position, {Future<void>? until}) async {
+    final file = _file;
+    if (file is _NoFile) return;
     _resetWatchdog();
-    if (_loading != null) {
-      _from = position;
+    if (file is _Opening) {
+      file.from = position;
       return;
+    }
+    file as _Open;
+    final waited = file.turn is _Waits;
+    if (until != null && _wanted) {
+      final waits = file.turn = _Waits();
+      _audio.pause();
+      unawaited(until.then<void>((_) {}, onError: (Object _) {}).then((_) {
+        // Another seek's, or load's, by now.
+        if (!identical(file.turn, waits) || !identical(_file, file)) return;
+        file.turn = const _Goes();
+        if (_wanted) _start();
+        _settle(waiting: _audio.seeking || _audio.readyState < 3);
+      }));
+    } else {
+      file.turn = const _Goes();
+      if (waited && _wanted) _start();
     }
     _audio.currentTime = position.inMicroseconds / Duration.microsecondsPerSecond;
     _positions.add(position);

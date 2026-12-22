@@ -4,9 +4,9 @@
 // Linux; Windows' media overlay through windows_media.dart). It plays one
 // episode at a time and Up Next after it, resumes where the listener
 // stopped, remembers the speed, and keeps the sleep timer. The picture, if
-// the episode has one, is watch.dart's: it follows the sound. Headphone and
-// keyboard next/previous skip within the episode by default, like most
-// podcast players. No widgets here.
+// the episode has one, is watch.dart's: it follows the sound, and jumps with
+// it. Headphone and keyboard next/previous skip within the episode by
+// default, like most podcast players. No widgets here.
 import 'dart:async';
 import 'dart:io' hide Platform;
 
@@ -305,6 +305,11 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
 
   /// Whether [episode] shows its picture: its show's tab in Now Playing.
   bool watches(PodcastEpisode episode) => episode.hasVideo && (_library.podcast(episode.podcastId)?.watch ?? true);
+
+  /// What the sound waits for as it jumps somewhere: the picture on screen,
+  /// told to go there too; null where there is none. Set where that's known
+  /// (watch.dart).
+  Future<void>? Function(Duration to) alongside = (_) => null;
 
   /// Whether the device is offline. Set where that's known.
   bool Function() offline = () => false;
@@ -1169,7 +1174,8 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
     final clamped = within();
     // There, if getting there fails.
     _at = clamped;
-    await _sound.seek(clamped);
+    if (_source case final source?) _streams.jump(source.sound, clamped);
+    await _sound.seek(clamped, until: alongside(clamped));
     _savePosition();
   }
 

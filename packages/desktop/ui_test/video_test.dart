@@ -1,5 +1,8 @@
 // A podcast with video: Now Playing shows it unless the listener would rather
-// listen, which each show remembers, and out of sight it's audio.
+// listen, which each show remembers, and out of sight it's audio. Where the
+// listener jumps, picture and sound go together.
+import 'dart:async';
+
 import 'package:cancellation_token/cancellation_token.dart';
 import 'package:desktop/now_playing.dart' show NowPlaying, Scrubber;
 import 'package:desktop/shell.dart' show Section;
@@ -35,6 +38,33 @@ void main() => uiTest('a podcast’s video plays while it’s seen, and its audi
   await picture('in Now Playing');
   expect(watch.choices.map((c) => c.lines), [1080, 360]);
   expect(SilentSound.loaded.last, isNot(ui.podcast.audio), reason: 'the sound is the video’s own');
+
+  // Three quick jumps: the picture goes where the sound does, not ahead of it
+  // to wait there, and the sound waits for it.
+  final arrives = Completer<void>();
+  SilentPicture.arrival = arrives.future;
+  addTearDown(() => SilentPicture.arrival = null);
+  final jumped = player.position + ui.services.library.settings.skipForward * 3;
+  for (var i = 0; i < 3; i++) {
+    await ui.press(LogicalKeyboardKey.arrowRight);
+  }
+  expect(player.position, jumped);
+  expect(watch.picture!.position, jumped, reason: 'the picture goes to the same moment');
+  expect(player.playing, isTrue);
+  expect(player.advancing, isFalse, reason: 'the sound waits for the picture');
+  arrives.complete();
+  await ui.until('both playing on', () => player.advancing);
+  expect(watch.picture!.position, jumped);
+
+  // A picture the network doesn't bring: the sound plays on without it.
+  SilentPicture.arrival = Completer<void>().future;
+  await ui.press(LogicalKeyboardKey.arrowRight);
+  final held = Stopwatch()..start();
+  await ui.until('the sound playing on by itself', () => player.advancing);
+  expect(held.elapsed, lessThan(const Duration(seconds: 4)));
+  SilentPicture.arrival = null;
+  await ui.press(LogicalKeyboardKey.arrowLeft);
+  await ui.until('both playing on again', () => player.advancing);
 
   await ui.press(LogicalKeyboardKey.keyF);
   expect(find.byType(NowPlaying).hitTestable(), findsNothing, reason: 'F fills the screen');

@@ -38,13 +38,15 @@ const _atOnce = Duration(milliseconds: 1);
 
 /// Asks [http] for [url]; a redirect is the answer unless it [followRedirects].
 /// A server that doesn't answer within [silence] throws a TimeoutException;
-/// read what it answers with [audible].
+/// read what it answers with [audible]. Cancelled while its connection opens,
+/// it [keeps] that for the next request, by asking for a byte.
 Future<HttpClientResponse> get(
   HttpClient http,
   Uri url,
   Map<String, String> headers,
   CancellationToken token, {
   bool followRedirects = true,
+  bool keeps = false,
   Duration? timeout,
 }) async {
   final opening = http.getUrl(url);
@@ -53,8 +55,8 @@ Future<HttpClientResponse> get(
     // Its own timeout is for connecting, a proxy's answer not included.
     request = await opening.timeout(timeout ?? silence * 2).asCancellable(token);
   } catch (e) {
-    // Nobody's when it opens: it would keep its connection.
-    unawaited(opening.then(_abort, onError: (_) {}));
+    // Nobody's when it opens: it would keep its connection from the others.
+    unawaited(opening.then(keeps && e is CancelledException ? (request) => _spend(request, headers) : _abort, onError: (_) {}));
     if (e is TimeoutException) closeIdle(http);
     rethrow;
   }
@@ -69,6 +71,12 @@ Future<HttpClientResponse> get(
     if (e is TimeoutException) closeIdle(http);
     rethrow;
   }
+}
+
+void _spend(HttpClientRequest request, Map<String, String> headers) {
+  headers.forEach(request.headers.set);
+  request.headers.set(HttpHeaders.rangeHeader, 'bytes=0-0');
+  request.close().then((response) => response.drain<void>()).timeout(silence, onTimeout: request.abort).ignore();
 }
 
 void _abort(HttpClientRequest request) {

@@ -4,7 +4,6 @@
 // range's SHA-256 journaled once it is on disk, so a resumed download fetches
 // only what is missing.
 import 'dart:async';
-import 'dart:collection';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -260,71 +259,19 @@ Future<File> download(
 Future<int> mediaLength(HttpClient http, RemoteStream stream, CancellationToken token) async =>
   stream.format.content_length ?? (await _probe(http, stream, token)).$1;
 
-/// The bytes of [stream] from [start] up to [end], in one request: for a
-/// small range, such as the segment index.
-Future<Uint8List> fetchRange(HttpClient http, RemoteStream stream, int start, int end, int total, CancellationToken token) =>
-  _range(http, stream, start, end - 1, total, null, (_) {}, token);
-
-/// The first [end] bytes of [stream] in one request, and the first [first] of
-/// them as soon as they're here; a failure of either may go unread.
-(Future<Uint8List> first, Future<Uint8List> all) fetchHead(
+/// The bytes of [stream] from [start] up to [end], in one request, and to
+/// [received] as they arrive. The media servers send a request for more than
+/// about 10 MB at a trickle (~32 KB/s): playing asks for [rangeBytes] at most
+/// at a time, like [download].
+Future<Uint8List> fetchRange(
   HttpClient http,
   RemoteStream stream,
-  int first,
+  int start,
   int end,
   int total,
-  CancellationToken token,
-) {
-  final head = Completer<Uint8List>();
-  final bytes = BytesBuilder(copy: false);
-  final all = _range(http, stream, 0, end - 1, total, null, (chunk) {
-    if (head.isCompleted) return;
-    bytes.add(chunk);
-    if (bytes.length >= first) head.complete(Uint8List.sublistView(bytes.takeBytes(), 0, first));
-  }, token);
-  all.then<void>((_) {}, onError: (Object e, StackTrace stack) {
-    if (!head.isCompleted) head.completeError(e, stack);
-  });
-  return (head.future, all);
-}
-
-/// Less than this, a range the player no longer reads is let finish: that's
-/// sooner than a TLS handshake, which its connection saves the next range.
-const _finishBytes = 256 << 10;
-
-/// The bytes of [stream] from [start] up to [end], in order, for playing
-/// as they arrive. The media servers send a request for more than about
-/// 10 MB at a trickle (~32 KB/s), so like [download] this asks for
-/// [rangeBytes] at a time: the first alone, so nothing slows the bytes the
-/// player waits for, and once it's here four in flight.
-Stream<List<int>> streamRange(HttpClient http, RemoteStream stream, int start, int end, int total, CancellationToken token) async* {
-  // Ending the stream (the player seeked or stopped) cancels the ranges
-  // still in flight.
-  final ended = CancellationToken();
-  final merged = end - start > _finishBytes ? token.merge(ended) : token;
-  final pending = Queue<Stream<List<int>>>();
-  var next = start;
-  void fill(int most) {
-    while (pending.length < most && next < end) {
-      final last = (next + rangeBytes < end ? next + rangeBytes : end) - 1;
-      // Holds the range's bytes until its turn.
-      final range = StreamController<List<int>>();
-      unawaited(_range(http, stream, next, last, total, null, range.add, merged).then<void>((_) {}, onError: range.addError).whenComplete(range.close));
-      pending.add(range.stream);
-      next = last + 1;
-    }
-  }
-
-  try {
-    fill(1);
-    while (pending.isNotEmpty) {
-      yield* pending.removeFirst();
-      fill(_rangeWorkers);
-    }
-  } finally {
-    ended.cancel();
-  }
-}
+  CancellationToken token, {
+  void Function(List<int> chunk)? received,
+}) => _range(http, stream, start, end - 1, total, null, received ?? (_) {}, token);
 
 /// What YouTube's media servers expect with a request for [stream].
 Map<String, String> mediaHeaders(RemoteStream stream) => {
@@ -380,6 +327,12 @@ final class NetworkMeter {
   double? get bitsPerSecond => _bits;
   double? _bits;
 
+  /// How long [bytes] take, in seconds.
+  double takes(int bytes) => switch (_bits) {
+    final bits? => bytes * 8 / bits,
+    null => double.infinity,
+  };
+
   /// Enough to tell: less says more of the wait for it than of the network.
   static const _enoughBytes = 192 << 10;
   static const _enoughTime = Duration(milliseconds: 1500);
@@ -418,32 +371,11 @@ Future<Uint8List> _range(
   void Function(List<int> chunk) received,
   CancellationToken token,
 ) async {
-  network.begin();
-  try {
-    return await _fetch(http, stream, start, end, total, validator, (chunk) {
-      network.received(chunk.length);
-      received(chunk);
-    }, token);
-  } finally {
-    network.end();
-  }
-}
-
-Future<Uint8List> _fetch(
-  HttpClient http,
-  RemoteStream stream,
-  int start,
-  int end,
-  int total,
-  String? validator,
-  void Function(List<int> chunk) received,
-  CancellationToken token,
-) async {
   final response = await net.get(http, stream.url, {
     ...mediaHeaders(stream),
     HttpHeaders.rangeHeader: 'bytes=$start-$end',
     HttpHeaders.ifRangeHeader: ?validator,
-  }, token);
+  }, token, keeps: true);
   if (response.statusCode != HttpStatus.partialContent) {
     // A link works from the address that asked for it: an IPv4 link refused
     // over IPv6 says which went where.
@@ -470,15 +402,19 @@ Future<Uint8List> _fetch(
         return;
       }
       bytes.add(chunk);
+      network.received(chunk.length);
       received(chunk);
     },
     onError: done.completeError,
     onDone: () => done.isCompleted ? null : done.complete(),
     cancelOnError: true,
   );
+  // From here: opening a connection says nothing of how fast it brings.
+  network.begin();
   try {
     await done.future.asCancellable(token);
   } finally {
+    network.end();
     await subscription.cancel();
   }
   if (bytes.length != length) throw const HttpException('media range was truncated');

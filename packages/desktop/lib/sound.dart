@@ -1,8 +1,9 @@
 // What plays an episode's sound, with no picture. Nothing else touches it:
 // the picture has a player of its own (picture.dart) that follows this one's
-// clock. [Player] (player.dart) drives it; UI tests put a silent one in its
-// place. libmpv plays it in the installed apps (sound_mpv.dart), the browser's
-// own player on the web (sound_web.dart).
+// clock, and that a jump waits for ([Sound.seek]). [Player] (player.dart)
+// drives it; UI tests put a silent one in its place. libmpv plays it in the
+// installed apps (sound_mpv.dart), the browser's own player on the web
+// (sound_web.dart).
 import 'dart:async';
 
 import 'sound_mpv.dart' if (dart.library.js_interop) 'sound_web.dart' as impl;
@@ -46,7 +47,11 @@ abstract class Sound {
   Future<void> play();
   Future<void> pause();
   Future<void> stop();
-  Future<void> seek(Duration position);
+
+  /// Goes to [position], and plays on from there once [until] is done too:
+  /// the picture, on its way to the same place. It's [SoundState.buffering]
+  /// meanwhile; a newer seek, or a load, forgets the wait.
+  Future<void> seek(Duration position, {Future<void>? until});
   Future<void> setSpeed(double speed);
   Future<void> setVolume(double volume);
 
@@ -101,7 +106,7 @@ final class NoSound implements Sound {
   @override
   Future<void> stop() async {}
   @override
-  Future<void> seek(Duration position) async {}
+  Future<void> seek(Duration position, {Future<void>? until}) async {}
   @override
   Future<void> setSpeed(double speed) async => this.speed = speed;
   @override

@@ -23,6 +23,34 @@ final class _Changes extends ChangeNotifier {
   void changed() => notifyListeners();
 }
 
+/// What [MpvPicture] has loaded.
+sealed class _Film {
+  const _Film();
+}
+
+final class _NoFilm extends _Film {
+  const _NoFilm();
+}
+
+/// libmpv is opening it: [done] once it has.
+final class _Opening extends _Film {
+  _Opening() {
+    done.future.ignore();
+  }
+  final done = Completer<void>();
+}
+
+final class _Open extends _Film {
+  /// Its first frame is drawn.
+  bool drawn = false;
+  bool ended = false;
+}
+
+/// Disposed, for good.
+final class _Gone extends _Film {
+  const _Gone();
+}
+
 final class MpvPicture implements Picture {
   MpvPicture() {
     _started = _start();
@@ -38,21 +66,27 @@ final class MpvPicture implements Picture {
 
   final _changes = _Changes();
   final _clock = MpvClock();
-  bool _disposed = false;
+  _Film _film = const _NoFilm();
   bool _running = false;
   double _speed = 1;
-  Completer<void>? _loading;
 
   @override
   Listenable get changes => _changes;
   @override
-  bool ready = false;
+  bool get ready => switch (_film) {
+    _Open(:final drawn) => drawn,
+    _NoFilm() || _Opening() || _Gone() => false,
+  };
   @override
-  bool loaded = false;
+  bool get loaded => _film is _Open;
   @override
-  bool seeking = false;
+  bool get seeking => _seek.going;
+  late final _seek = MpvSeek(_changed);
   @override
-  bool ended = false;
+  bool get ended => switch (_film) {
+    _Open(:final ended) => ended,
+    _NoFilm() || _Opening() || _Gone() => false,
+  };
   @override
   Size? size;
   @override
@@ -76,7 +110,14 @@ final class MpvPicture implements Picture {
   Duration get position => _clock.at(running: _running && loaded && !seeking && !ended, speed: _speed);
 
   void _changed() {
-    if (!_disposed) _changes.changed();
+    if (_film is! _Gone) _changes.changed();
+  }
+
+  /// Puts [next] in the place of what's loaded; a load it interrupts fails.
+  void _replace(_Film next) {
+    if (_film case _Opening(:final done)) done.completeError(const SoundException('interrupted'));
+    _film = next;
+    _seek.cancel();
   }
 
   Future<void> _start() async {
@@ -100,29 +141,24 @@ final class MpvPicture implements Picture {
     ]) {
       await _native.setProperty(name, value);
     }
+    await _native.command(mpvOneSegment);
+    await MpvSeek.observe(_native, _seek);
     await observeMpvProperties(_native, const {
-      'seeking': mpv.mpv_format.MPV_FORMAT_FLAG,
       'hwdec-current': mpv.mpv_format.MPV_FORMAT_STRING,
       'demuxer-cache-duration': mpv.mpv_format.MPV_FORMAT_DOUBLE,
       'demuxer-cache-idle': mpv.mpv_format.MPV_FORMAT_FLAG,
       'cache-speed': mpv.mpv_format.MPV_FORMAT_INT64,
       'frame-drop-count': mpv.mpv_format.MPV_FORMAT_INT64,
     }, (name, format, data) {
-      if (_disposed) return;
+      if (_film is _Gone) return;
       switch (name) {
         case 'time-pos':
           final at = mpvDurationData(format, data);
-          if (at != null && _loading == null) _clock.set(at);
-        case 'seeking':
-          final now = mpvFlagData(format, data);
-          if (now != seeking) {
-            seeking = now;
-            _changed();
-          }
+          if (at != null && loaded && _seek.at(at)) _clock.set(at);
         case 'eof-reached':
           final now = mpvFlagData(format, data);
-          if (now != ended) {
-            ended = now;
+          if (_film case final _Open film when film.ended != now) {
+            film.ended = now;
             _changed();
           }
         case 'hwdec-current':
@@ -148,20 +184,21 @@ final class MpvPicture implements Picture {
     _player.stream.width.listen((_) => _sized());
     _player.stream.height.listen((_) => _sized());
     await _native.observeEvent(mpv.mpv_event_id.MPV_EVENT_FILE_LOADED, (_) async {
-      final loading = _loading;
-      _loading = null;
-      if (_disposed) return;
-      loaded = true;
+      final opening = _film;
+      if (opening is! _Opening) return;
+      _film = _Open();
       _changed();
-      if (loading != null && !loading.isCompleted) loading.complete();
+      opening.done.complete();
     });
     await _native.observeEvent(mpv.mpv_event_id.MPV_EVENT_END_FILE, (event) async {
       final end = event.ref.data.cast<mpv.mpv_event_end_file>().ref;
       if (end.reason != mpv.mpv_end_file_reason.MPV_END_FILE_REASON_ERROR) return;
-      final loading = _loading;
-      _loading = null;
-      final failure = SoundException('libmpv ${end.error}', transient: end.error == mpv.mpv_error.MPV_ERROR_LOADING_FAILED);
-      if (loading != null && !loading.isCompleted) loading.completeError(failure);
+      final opening = _film;
+      if (opening is! _Opening) return;
+      _film = const _NoFilm();
+      opening.done.completeError(
+        SoundException('libmpv ${end.error}', transient: end.error == mpv.mpv_error.MPV_ERROR_LOADING_FAILED),
+      );
     });
   }
 
@@ -175,13 +212,13 @@ final class MpvPicture implements Picture {
   @override
   Future<void> load(Uri url, {required Duration from}) async {
     await _started;
-    if (_disposed) return;
-    final loading = _loading = Completer();
-    loaded = ready = ended = false;
+    if (_film is _Gone) return;
+    final opening = _Opening();
+    _replace(opening);
     _clock.set(from);
     await _native.setProperty('network-timeout', mpvTimeout(url));
-    await _player.open(mk.Media(mpvUrl(url), start: from), play: false);
-    await loading.future;
+    if (identical(_film, opening)) await _player.open(mk.Media(mpvUrl(url), start: from), play: false);
+    await opening.done.future;
     unawaited(_firstFrame());
   }
 
@@ -192,13 +229,14 @@ final class MpvPicture implements Picture {
       _log.warning('No picture', e, stack);
       return;
     }
-    if (_disposed) return;
-    ready = true;
-    _changed();
+    if (_film case final _Open film) {
+      film.drawn = true;
+      _changed();
+    }
   }
 
   Future<void> _set(String name, String value) async {
-    if (!_disposed) await _native.command(['set', name, value]);
+    if (_film is! _Gone) await _native.command(['set', name, value]);
   }
 
   @override
@@ -218,8 +256,8 @@ final class MpvPicture implements Picture {
 
   @override
   Future<void> seek(Duration position) async {
-    if (_disposed || !loaded) return;
-    seeking = true;
+    if (!loaded) return;
+    _seek.start(position);
     _clock.set(position);
     await _native.command(['seek', mpvSeconds(position), 'absolute+exact']);
   }
@@ -244,14 +282,8 @@ final class MpvPicture implements Picture {
 
   @override
   Future<void> dispose() async {
-    if (_disposed) return;
-    _disposed = true;
-    final loading = _loading;
-    _loading = null;
-    if (loading != null && !loading.isCompleted) {
-      loading.future.ignore();
-      loading.completeError(const SoundException('interrupted'));
-    }
+    if (_film is _Gone) return;
+    _replace(const _Gone());
     await _started.then<void>((_) {}, onError: (_) {});
     await _native.command(['set', 'pause', 'yes']);
     await _unseen();

@@ -1,11 +1,16 @@
 // What draws a picture, for UI tests: it loads anything at once, as 1080p,
 // and draws nothing. The ones there are now are in [shown].
+import 'dart:async';
+
 import 'package:desktop/picture.dart';
 import 'package:flutter/widgets.dart';
 
 final class SilentPicture extends ChangeNotifier implements Picture {
   /// Those loaded and not gone yet.
   static final shown = <SilentPicture>[];
+
+  /// What a seek takes to get there; at once if null.
+  static Future<void>? arrival;
 
   /// What it was told to load.
   Uri? url;
@@ -17,7 +22,8 @@ final class SilentPicture extends ChangeNotifier implements Picture {
   @override
   bool loaded = false;
   @override
-  bool get seeking => false;
+  bool get seeking => _seek != null;
+  Object? _seek;
   @override
   bool get ended => false;
   @override
@@ -56,7 +62,17 @@ final class SilentPicture extends ChangeNotifier implements Picture {
   @override
   Future<void> pause() async {}
   @override
-  Future<void> seek(Duration position) async => this.position = position;
+  Future<void> seek(Duration position) async {
+    this.position = position;
+    final arrival = SilentPicture.arrival;
+    if (arrival == null) return;
+    final seek = _seek = Object();
+    unawaited(arrival.then((_) {
+      if (_gone || !identical(_seek, seek)) return;
+      _seek = null;
+      notifyListeners();
+    }));
+  }
   @override
   Future<void> setSpeed(double speed) async {}
   @override

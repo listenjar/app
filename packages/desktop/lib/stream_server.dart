@@ -5,13 +5,21 @@
 //
 // A YouTube stream, sound or picture ([StreamServer.serve]): libmpv asks for
 // the rest of the file in one request, which YouTube's media servers send at
-// a trickle; this answers it from short ranges fetched ahead (transfer.dart's
-// streamRange). It writes with addStream, so the fetching pauses while
-// libmpv isn't reading: each open request holds at most a few ranges in
-// memory. The file's first bytes and the segment where playing starts, which
-// the file's segment index (sidx) names, are fetched before libmpv asks. In
-// Apple's browsers, whose player reads every fragment of an MP4 before
-// playing any, the file goes as an HLS playlist of those segments instead.
+// a trickle; this answers it from short ranges fetched ahead, each a [_Block]
+// that whoever needs it reads as it comes. It writes with addStream, so the
+// fetching pauses while libmpv isn't reading: each open request holds at most
+// a few ranges in memory. The file's first bytes and the segment where playing
+// starts, which the file's index (an MP4's sidx, a WebM's Cues) names, are
+// fetched before libmpv asks. In Apple's browsers, whose player reads every
+// fragment of an MP4 before playing any, the file goes as an HLS playlist of
+// those segments instead.
+//
+// Where the listener jumps ([StreamServer.jump]), the segment there is asked
+// for at once: libmpv can't, while it waits for the one it was sent to before.
+// Connections outlast it. The media servers speak only HTTP/1.1 to Dart, where
+// giving up on an answer costs its connection, and the next a TLS handshake,
+// which some networks take seconds over: so what's nearly here is let come,
+// and while a picture shows a few are kept to spare.
 //
 // A podcast's video file ([StreamServer.share]): the sound's player and the
 // picture's read the same file, a little apart, and this fetches it once.
@@ -19,8 +27,9 @@
 // An HLS stream ([StreamServer.serveHls]): libmpv's FFmpeg HLS client drops its
 // TLS socket on every cross-host redirect (such as Flightcast's 302 per chunk),
 // paying two cold TLS handshakes per segment. Proxying through Dart's
-// [HttpClient] reuses pooled TLS connections across both hosts and prefetches
-// upcoming segments ahead of libmpv.
+// [HttpClient] reuses pooled TLS connections across both hosts, and fetches the
+// segments that follow before libmpv asks. The one it waits for comes alone,
+// and goes to it as it comes.
 //
 // Where the network fails on the way, this asks again from where it was.
 // libmpv can't: it would hear only that its own connection, to here, ended.
@@ -91,6 +100,7 @@ final class StreamServer {
     final served = _Stream(_http, stream, length, contentType, token, renew);
     final ahead = served.ahead(from);
     ahead.ignore();
+    if (served._pictured) ahead.whenComplete(served.keepSpares).ignore();
     final extension = switch (contentType) {
       'audio/webm' || 'video/webm' => 'webm',
       'video/mp4' => 'mp4',
@@ -138,8 +148,13 @@ final class StreamServer {
     if (kIsWeb) return url;
     final hls = _Hls(_http, url, token);
     await hls.open(from);
-    return _bind(hls, '/playlist.m3u8', hls.handle);
+    return _bind(hls, hls.timed ? '/timeline.edl' : '/playlist.m3u8', hls.handle);
   }
+
+  /// The listener jumps [to] a moment of what's served at [url]: that's
+  /// fetched before libmpv asks, and what only led on from where they were
+  /// no longer.
+  void jump(Uri url, Duration to) => _served[_key(url)]?.jump(to);
 
   /// Why what's served at [url] couldn't be fetched, however often it was
   /// asked for; null when it could, or isn't from here.
@@ -289,6 +304,9 @@ abstract base class _Entry {
 
   /// Why the last of it asked for couldn't be fetched; null once more comes.
   Object? failure;
+
+  /// [StreamServer.jump].
+  void jump(Duration to) {}
 }
 
 abstract base class _Served extends _Entry {
@@ -297,8 +315,134 @@ abstract base class _Served extends _Entry {
   Stream<List<int>> bytes(int start, int end);
 }
 
-/// Bytes fetched before libmpv asks for them.
-typedef _Block = ({int start, int end, Future<Uint8List> bytes});
+/// Part of a YouTube stream, from [start] on: on its way or here, for whoever
+/// needs it to read as it comes.
+final class _Block {
+  _Block(this.start, this.end, this._fetch) {
+    _ask();
+  }
+
+  final int start;
+  final int end;
+
+  /// Fetches it, giving what comes as it comes.
+  final Future<void> Function(void Function(List<int> chunk) received, CancellationToken token) _fetch;
+
+  final _chunks = <Uint8List>[];
+  int _got = 0;
+  int get left => end - start - _got;
+  bool get done => left == 0;
+
+  (Object, StackTrace)? _failure;
+  final _over = Completer<void>();
+
+  /// Done once it's all here; fails when it won't be.
+  Future<void> get over => _over.future;
+
+  /// Done when there's more of it to read, or it failed.
+  var _more = Completer<void>();
+
+  /// The requests for it: the first to bring anything goes on alone.
+  final _asked = <CancellationToken>[];
+  CancellationToken? _bringing;
+
+  /// Nothing of it for this long, or its connection reset, it's asked for
+  /// once more: on another, where the first is slow to open or died
+  /// unnoticed.
+  static const _late = Duration(milliseconds: 400);
+  final _since = Stopwatch()..start();
+  bool _again = false;
+
+  void _ask() {
+    final own = CancellationToken();
+    _asked.add(own);
+    unawaited(_fetch((chunk) {
+      if (_bringing == null) {
+        _bringing = own;
+        for (final other in _asked) {
+          if (!identical(other, own)) other.cancel();
+        }
+      }
+      if (!identical(_bringing, own)) return;
+      _chunks.add(chunk is Uint8List ? chunk : Uint8List.fromList(chunk));
+      _got += chunk.length;
+      if (done && !_over.isCompleted) _over.complete();
+      _wake();
+    }, own).then((_) {}, onError: (Object e, StackTrace stack) {
+      _asked.remove(own);
+      if (done || _failure != null || (_asked.isNotEmpty && !identical(_bringing, own))) return;
+      if (_bringing == null && !_again && transfer.passing(e)) {
+        _again = true;
+        return _ask();
+      }
+      _failure = (e, stack);
+      if (!_over.isCompleted) _over.completeError(e, stack);
+      _wake();
+    }));
+  }
+
+  void _wake() {
+    final more = _more;
+    _more = Completer();
+    more.complete();
+  }
+
+  void cancel() {
+    for (final own in [..._asked]) {
+      own.cancel();
+    }
+  }
+
+  /// What's in it from [at] on.
+  Stream<Uint8List> read(int at) async* {
+    var offset = start;
+    for (var i = 0; offset < end; i++) {
+      while (i == _chunks.length) {
+        if (_failure case (final e, final stack)?) Error.throwWithStackTrace(e, stack);
+        if (_bringing != null || _again) {
+          await _more.future;
+          continue;
+        }
+        final late = _late - _since.elapsed;
+        await _more.future.timeout(late.isNegative ? Duration.zero : late, onTimeout: () {
+          if (_bringing != null || _again || _failure != null) return;
+          _again = true;
+          _ask();
+        });
+      }
+      final chunk = _chunks[i];
+      final next = offset + chunk.length;
+      if (next > at) yield at > offset ? Uint8List.sublistView(chunk, at - offset) : chunk;
+      offset = next;
+    }
+  }
+
+  /// Its first [length] bytes.
+  Future<Uint8List> first(int length) async {
+    final bytes = BytesBuilder(copy: false);
+    await for (final chunk in read(start)) {
+      bytes.add(chunk);
+      if (bytes.length >= length) break;
+    }
+    return Uint8List.sublistView(bytes.takeBytes(), 0, length);
+  }
+}
+
+/// A request being answered.
+final class _Reader {
+  _Reader(this.start) : at = start;
+  final int start;
+
+  /// Up to where it was given what it asked for, and what it reads now.
+  int at;
+  _Block? block;
+
+  /// The listener jumped somewhere else: only what it waits for is fetched.
+  bool behind = false;
+
+  /// libmpv asked for another part since, so it hung up on this one.
+  bool left = false;
+}
 
 /// A YouTube stream.
 final class _Stream extends _Served {
@@ -315,7 +459,13 @@ final class _Stream extends _Served {
   @override
   final CancellationToken token;
 
+  /// What's here or on its way, as it was asked for.
   final _blocks = <_Block>[];
+  final _readers = <_Reader>[];
+
+  /// What was asked for before libmpv did, where playing starts or the
+  /// listener last jumped to.
+  var _target = <_Block>[];
 
   /// Playing starts here, past the first segment: libmpv reads the file's
   /// start and then seeks.
@@ -325,11 +475,30 @@ final class _Stream extends _Served {
   /// file's first bytes.
   static const _seekWait = Duration(milliseconds: 250);
 
-  /// How many cached range blocks to keep beside the file's header.
-  static const _maxBlocks = 10;
+  /// How much to keep beside the file's header.
+  static const _keeps = 10 << 20;
 
-  /// The file's first bytes, through its segment index, once [ahead] asked.
+  /// How many are on their way at once, for libmpv to read on.
+  static const _most = 4;
+
+  /// A quarter of a second's worth: that much on its way at once keeps the
+  /// network busy between an answer and the next, and is little for a jump to
+  /// wait for or give up on.
+  double get _enough => (transfer.network.bitsPerSecond ?? 0) / 8 / 4;
+
+  /// How much [reader] is fetched at a time: less right after a jump, when
+  /// the next often comes.
+  int _size(_Reader reader) => min(_enough / _most, (reader.at - reader.start) / 2).round().clamp(128 << 10, transfer.rangeBytes);
+
+  /// How long, in seconds, what nobody needs may still take to come: any
+  /// more, and it's worth losing its connection.
+  static const _nearly = 0.1;
+
+  /// The file's first bytes, through its index, once [ahead] asked.
   Future<Uint8List>? _head;
+
+  /// Its segments, once the index is here ([_indexed]).
+  List<_Segment>? _index;
 
   /// The file's segments as an HLS playlist (RFC 8216), from its segment
   /// index, each a range of [file]: for a player that reads all of a
@@ -346,41 +515,52 @@ final class _Stream extends _Served {
       _log.info('No segment index for a playlist', e);
       return null;
     }
-    final sidx = _parseSidx(ByteData.sublistView(bytes, index.start, index.end + 1));
-    if (sidx == null) return null;
-    final longest = sidx.segments.fold(0, (most, s) => max(most, s.$2));
+    final segments = _sidxSegments(bytes, index.start, index.end + 1);
+    if (segments == null || segments.last.end > length) return null;
+    final longest = segments.fold(0.0, (most, s) => max(most, s.seconds));
     final lines = [
       '#EXTM3U',
       // Byte ranges, and a map of the init segment.
       '#EXT-X-VERSION:7',
-      '#EXT-X-TARGETDURATION:${(longest / sidx.timescale).ceil()}',
+      '#EXT-X-TARGETDURATION:${longest.ceil()}',
       '#EXT-X-PLAYLIST-TYPE:VOD',
       // Each of YouTube's segments starts at a keyframe.
       '#EXT-X-INDEPENDENT-SEGMENTS',
       '#EXT-X-MAP:URI="$file",BYTERANGE="${init.end + 1}@${init.start}"',
+      for (final s in segments) ...[
+        '#EXTINF:${s.seconds.toStringAsFixed(6)},',
+        '#EXT-X-BYTERANGE:${s.end - s.start}@${s.start}',
+        file,
+      ],
+      '#EXT-X-ENDLIST',
     ];
-    var offset = index.end + 1 + sidx.firstOffset;
-    for (final (size, duration) in sidx.segments) {
-      lines
-        ..add('#EXTINF:${(duration / sidx.timescale).toStringAsFixed(6)},')
-        ..add('#EXT-X-BYTERANGE:$size@$offset')
-        ..add(file);
-      offset += size;
-    }
-    if (offset > length) return null;
-    lines.add('#EXT-X-ENDLIST');
     return '${lines.join('\n')}\n';
   }
 
-  void _block(int start, int end, Future<Uint8List> bytes) {
-    bytes.ignore();
-    _blocks.add((start: start, end: end, bytes: bytes));
-    while (_blocks.length > _maxBlocks) {
-      final drop = _blocks.indexWhere((b) => b.start > 0);
-      if (drop < 0) break;
-      _blocks.removeAt(drop);
-    }
+  /// Asks for what's from [start] on, up to [end] at most.
+  _Block _ask(int start, int end) {
+    final next = _blocks.where((b) => b.start > start).fold(end, (least, b) => min(least, b.start));
+    late final _Block block;
+    block = _Block(start, next, (received, own) => transfer.fetchRange(_http, _stream, start, next, length, token.merge(own), received: received));
+    _blocks.add(block);
+    // Asked for again by whoever needs it.
+    block.over.then<void>((_) {}, onError: (Object _) {
+      _blocks.remove(block);
+    });
+    var kept = _blocks.fold(0, (sum, b) => sum + b.end - b.start);
+    _blocks.removeWhere((b) {
+      final drop = kept > _keeps && b.start > 0 && b.done;
+      if (drop) kept -= b.end - b.start;
+      return drop;
+    });
+    return block;
   }
+
+  _Block? _blockAt(int at) => _blocks.where((b) => b.start <= at && at < b.end).firstOrNull;
+
+  /// The segment at [at], as much of it as one request brings.
+  _Block? _askSegment(_Segment segment) =>
+    segment.end > length ? null : _blockAt(segment.start) ?? _ask(segment.start, min(segment.end, segment.start + transfer.rangeBytes));
 
   /// Fetches the file's start, and its segments at [from].
   Future<void> ahead(Duration from) async {
@@ -391,90 +571,143 @@ final class _Stream extends _Served {
     // the media server takes as long to find that part as to answer the
     // first request, so it's told at once, with a byte about there: the
     // bytes run evenly enough with the time.
-    final rate = (_stream.format.average_bitrate ?? _stream.format.bitrate) / 8;
     _seeks = from >= _segment;
-    final fetched = _seeks ? index.end + 1 : min(index.end + 1 + (rate * _segment.inMilliseconds / 1000).ceil(), length);
-    final there = (rate * from.inSeconds).floor();
+    final fetched = _seeks ? index.end + 1 : min(index.end + 1 + (_bytesPerSecond * _segment.inMilliseconds / 1000).ceil(), length);
+    final there = (_bytesPerSecond * from.inSeconds).floor();
     if (_seeks && there < length) transfer.fetchRange(_http, _stream, there, there + 1, length, token).ignore();
-    final (head, all) = transfer.fetchHead(_http, _stream, index.end + 1, fetched, length, token);
-    _head = head;
-    _block(0, index.end + 1, head);
-    if (fetched > index.end + 1) _block(index.end + 1, fetched, all.then((bytes) => Uint8List.sublistView(bytes, index.end + 1)));
-    if (!_seeks || contentType.endsWith('webm')) return;
-    final sidx = _parseSidx(ByteData.sublistView(await traced(_log, 'segment index', () => head), index.start, index.end + 1));
-    if (sidx == null) return;
-    var offset = index.end + 1 + sidx.firstOffset;
-    var at = 0.0;
-    for (var i = 0; i < sidx.segments.length; i++) {
-      final (size, duration) = sidx.segments[i];
-      at += duration / sidx.timescale;
-      if (at * 1000 > from.inMilliseconds) {
-        if (offset + size <= length) {
-          _block(offset, offset + size, transfer.fetchRange(_http, _stream, offset, offset + size, length, token));
-        }
-        // Prefetch the following segment too so the first seek doesn't wait
-        // again if playback advances across the segment boundary while opening.
-        if (i + 1 < sidx.segments.length) {
-          final nextOffset = offset + size;
-          final nextSize = sidx.segments[i + 1].$1;
-          if (nextOffset + nextSize <= length) {
-            _block(nextOffset, nextOffset + nextSize, transfer.fetchRange(_http, _stream, nextOffset, nextOffset + nextSize, length, token));
-          }
-        }
-        return;
-      }
-      offset += size;
+    final start = _ask(0, fetched);
+    _target = [start];
+    final head = _head = start.first(index.end + 1);
+    final bytes = await traced(_log, 'segment index', () => head);
+    final segments = _index = contentType.endsWith('webm')
+      ? _cuesSegments(bytes, index.start, index.end + 1, length)
+      : _sidxSegments(bytes, index.start, index.end + 1);
+    if (!_seeks || segments == null) return;
+    // The next one too, so that playing on across them while it opens
+    // doesn't wait again.
+    final at = _segmentAt(segments, from);
+    _target = [start, for (final s in segments.skip(at).take(2)) ?_askSegment(s)];
+  }
+
+  /// Keeps connections to spare until [token] is cancelled.
+  void keepSpares() {
+    final timer = Timer.periodic(_spareEvery, (_) => _spare());
+    CancellableCompleter<void>(token, onCancel: timer.cancel).future.ignore();
+    _spare();
+  }
+
+  bool get _pictured => contentType.startsWith('video/');
+
+  double get _bytesPerSecond => (_stream.format.average_bitrate ?? _stream.format.bitrate) / 8;
+
+  @override
+  void jump(Duration to) {
+    final segments = _index;
+    if (segments == null) return;
+    final segment = segments[_segmentAt(segments, to)];
+    // Given to libmpv already, which keeps it a while: it reads on.
+    var has = false;
+    for (final r in _readers) {
+      r.behind = r.left || segment.start < r.start || segment.start >= r.at;
+      if (!r.behind) has = true;
+    }
+    _target = [if (!has) ?_askSegment(segment)];
+    _tidy();
+  }
+
+  /// Connections kept open while a picture shows, for the next jumps: each
+  /// takes one for the sound and one for the picture.
+  static const _spares = 6;
+
+  /// Sooner than the client, or the media server, closes one that waits.
+  static const _spareEvery = Duration(seconds: 40);
+
+  void _spare() {
+    if (kIsWeb || token.isCancelled) return;
+    for (var i = 0; i < _spares; i++) {
+      transfer.fetchRange(_http, _stream, 0, 1, length, token).ignore();
+    }
+  }
+
+  /// Gives up on what nobody needs any more, unless it's nearly here: that
+  /// costs less than its connection.
+  void _tidy() {
+    bool needed(_Block b) => b.done || _target.contains(b)
+      || _readers.any((r) => !r.left && (identical(r.block, b) || (!r.behind && b.end > r.at && b.start < r.at + _most * transfer.rangeBytes)));
+    var left = 0;
+    var gaveUp = false;
+    for (final b in [..._blocks]) {
+      if (needed(b) || transfer.network.takes(left += b.left) < _nearly) continue;
+      _blocks.remove(b);
+      b.cancel();
+      gaveUp = true;
+    }
+    // Others for theirs, before the next jump.
+    if (gaveUp && _pictured) _spare();
+  }
+
+  /// Asks for what [reader] reads after [block], up to [end].
+  void _readOn(_Reader reader, _Block block, int end) {
+    if (reader.behind || reader.left) return;
+    // The first alone, so that nothing slows the bytes the player waits for,
+    // unless they're here in no time; two until it has something to play for
+    // a while.
+    final size = _size(reader);
+    if (reader.at == reader.start && transfer.network.takes(block.left + size) > _nearly) return;
+    final most = reader.at - reader.start > _bytesPerSecond * 10 ? (_enough / size).ceil().clamp(2, _most) : 2;
+    var at = block.end;
+    for (var i = 1; i < most && at < end; i++) {
+      at = (_blockAt(at) ?? _ask(at, min(end, at + size))).end;
     }
   }
 
   @override
   Stream<List<int>> bytes(int start, int end) async* {
+    final reader = _Reader(start);
+    // libmpv reads one part at a time; a browser may read several.
+    if (!kIsWeb) {
+      for (final r in _readers) {
+        r.left = true;
+      }
+    }
+    _readers.add(reader);
+    _tidy();
     final tries = _Tries(token);
-    var at = start;
-    while (at < end) {
-      if (_blocks.where((b) => b.start <= at && at < b.end).firstOrNull case final block?) {
-        final Uint8List? bytes = await block.bytes.then((bytes) => bytes, onError: (_) => null);
-        if (bytes != null) {
-          final until = min(end, block.end);
-          yield Uint8List.sublistView(bytes, at - block.start, until - block.start);
-          at = until;
+    try {
+      while (reader.at < end && !reader.left) {
+        if (_seeks && start == 0 && _blockAt(reader.at) == null) {
+          _seeks = false;
+          await Future<void>.delayed(_seekWait);
           continue;
         }
-        // Failed: asked for again, below.
-        _blocks.remove(block);
-      }
-      if (_seeks && start == 0) {
-        _seeks = false;
-        await Future<void>.delayed(_seekWait);
-      }
-      final until = _blocks.where((b) => b.start > at && b.start < end).fold(end, (least, b) => min(least, b.start));
-      final stream = _stream;
-      var chunkStart = at;
-      final cached = BytesBuilder(copy: false);
-      try {
-        await for (final chunk in transfer.streamRange(_http, stream, at, until, length, token)) {
-          at += chunk.length;
-          tries.got();
-          _relink.got();
-          cached.add(chunk);
-          if (cached.length >= transfer.rangeBytes) {
-            _block(chunkStart, at, Future.value(cached.takeBytes()));
-            chunkStart = at;
-          }
-          yield chunk;
-        }
-        if (cached.isNotEmpty) _block(chunkStart, at, Future.value(cached.takeBytes()));
-      } on MediaUnavailable {
-        if (cached.isNotEmpty) _block(chunkStart, at, Future.value(cached.takeBytes()));
+        final block = reader.block = _blockAt(reader.at) ?? _ask(reader.at, min(end, reader.at + _size(reader)));
+        if (!_seeks || start > 0) _readOn(reader, block, end);
+        final fresh = !block.done;
+        final stream = _stream;
         try {
-          await _relink.renew(stream);
+          await for (final chunk in block.read(reader.at)) {
+            final wanted = reader.at + chunk.length > end ? Uint8List.sublistView(chunk, 0, end - reader.at) : chunk;
+            reader.at += wanted.length;
+            if (fresh) {
+              tries.got();
+              _relink.got();
+            }
+            yield wanted;
+            if (reader.at == end || reader.left) break;
+          }
+        } on MediaUnavailable {
+          try {
+            await _relink.renew(stream);
+          } catch (e, stack) {
+            await tries.again(e, stack, 'Renewing the stream');
+          }
         } catch (e, stack) {
-          await tries.again(e, stack, 'Renewing the stream');
+          if (token.isCancelled || e is! CancelledException) await tries.again(e, stack, 'Fetching from ${reader.at}');
         }
-      } catch (e, stack) {
-        if (cached.isNotEmpty) _block(chunkStart, at, Future.value(cached.takeBytes()));
-        await tries.again(e, stack, 'Fetching from $at');
       }
+    } finally {
+      _readers.remove(reader);
+      _tidy();
     }
   }
 }
@@ -628,7 +861,92 @@ final class _Shared extends _Served {
   }
 }
 
-typedef _Segment = ({Uint8List bytes, String contentType});
+/// A segment of an HLS stream, or a file it names: on its way or here, for
+/// whoever plays it to read as it comes.
+final class _Part {
+  final own = CancellationToken();
+
+  /// How many read it now.
+  int readers = 0;
+
+  final _chunks = <Uint8List>[];
+  int got = 0;
+
+  /// How long it is, once its server answered, if that says.
+  int? length;
+
+  final _answer = Completer<({String contentType, int? length})>();
+  final _over = Completer<void>();
+  (Object, StackTrace)? _failure;
+  var _more = Completer<void>();
+
+  /// What its server says it is, once it answers.
+  Future<({String contentType, int? length})> get answer => _answer.future;
+
+  /// Done once it's all here; fails when it won't be.
+  Future<void> get over => _over.future;
+  bool get done => _over.isCompleted;
+
+  void answered(String contentType, int length) {
+    if (_answer.isCompleted) return;
+    if (length >= 0) this.length = length;
+    _answer.complete((contentType: contentType, length: this.length));
+  }
+
+  void add(Uint8List chunk) {
+    _chunks.add(chunk);
+    got += chunk.length;
+    _wake();
+  }
+
+  void finish() {
+    _over.complete();
+    _wake();
+  }
+
+  void fail(Object e, StackTrace stack) {
+    _failure = (e, stack);
+    if (!_answer.isCompleted) _answer.completeError(e, stack);
+    _over.completeError(e, stack);
+    _wake();
+  }
+
+  void _wake() {
+    final more = _more;
+    _more = Completer();
+    more.complete();
+  }
+
+  /// What's in it from [start] on, up to [end] if given.
+  Stream<Uint8List> read(int start, int? end) async* {
+    var at = 0;
+    for (var i = 0; end == null || at < end; i++) {
+      while (i == _chunks.length) {
+        if (_failure case (final e, final stack)?) {
+          // Not thrown: nobody would catch it once the reader has left.
+          yield* Stream.error(e, stack);
+          return;
+        }
+        if (done) return;
+        await _more.future;
+      }
+      final chunk = _chunks[i];
+      final (from, to) = (max(0, start - at), end == null ? chunk.length : min(chunk.length, end - at));
+      if (from < to) yield Uint8List.sublistView(chunk, from, to);
+      at += chunk.length;
+    }
+  }
+
+  Future<Uint8List> whole() async {
+    await over;
+    final bytes = BytesBuilder(copy: false);
+    _chunks.forEach(bytes.add);
+    return bytes.takeBytes();
+  }
+}
+
+/// Something of an HLS stream: what's at [url], or those [bytes] of it.
+typedef _Piece = ({Uri url, ({int start, int end})? bytes});
 
 /// An HLS media playlist, or the segments of a YouTube live stream that has
 /// ended ([_Hls.live]), proxied over loopback so Dart's [HttpClient] reuses
@@ -641,19 +959,29 @@ final class _Hls extends _Entry {
   /// [head]'s last: each is a whole MP4 of about 5 s (its own `ftyp` and
   /// `moov`, then `moof` and `mdat`), timed from the stream's start.
   ///
-  /// libmpv plays them as an mpv EDL timeline in DASH mode, which opens each
-  /// segment as a file of its own and seeks by opening the one at that time.
-  /// Not as HLS: after a seek, the FFmpeg it's built with (6.0) carries on
-  /// reading MP4 segments where the last one left off, and stalls.
+  /// libmpv plays them as a [_timeline].
   _Hls.live(this._http, this.token, _Relink this._relink, ({int last, Duration at}) head) : _url = null {
     _durations = List.filled(head.last + 1, head.at.inMicroseconds / head.last / Duration.microsecondsPerSecond);
     _ended = true;
     _relinked();
   }
 
-  /// The timeline of a live stream's segments, at this server's [origin].
+  /// MP4 segments as an mpv EDL timeline in DASH mode, at this server's
+  /// [origin]: libmpv opens each as a file of its own, after what [_map] has
+  /// if they have one, and seeks by opening the one at that time. Not as HLS:
+  /// after a seek, the FFmpeg it's built with (6.0) carries on reading MP4
+  /// segments where the last one left off, to the stream's end.
+  ///
+  /// A timeline starts at 0 whatever time its first segment says it's at, and
+  /// leaves theirs as they are: of a stream that starts at 10 s, as Apple's
+  /// tools make them, every position is 10 s on.
   Uint8List _timeline(String origin) {
-    final text = StringBuffer('# mpv EDL v0\n!mp4_dash\n');
+    final text = StringBuffer('# mpv EDL v0\n!mp4_dash');
+    if (_map case final map?) {
+      final url = '$origin/res/$map';
+      text.write(',init=%${url.length}%$url');
+    }
+    text.writeln();
     for (final (i, length) in _durations.indexed) {
       final url = '$origin/seg/$i.mp4';
       text.writeln('%${url.length}%$url,length=${length.toStringAsFixed(6)}');
@@ -672,42 +1000,86 @@ final class _Hls extends _Entry {
   final _Relink? _relink;
 
   static final _uriAttr = RegExp(r'URI="([^"]+)"');
+  static final _bytesAttr = RegExp(r',BYTERANGE="?([0-9@]+)"?');
   static final _extPattern = RegExp(r'\.([a-zA-Z0-9]{1,5})$');
   static const _maxCacheBytes = 24 << 20;
   static const _maxCacheEntries = 16;
 
   Uint8List _playlist = Uint8List(0);
-  List<Uri> _segments = const [];
+  List<_Piece> _segments = const [];
   List<double> _durations = const [];
-  List<Uri> _resources = const [];
-  bool _byteRange = false;
+  List<_Piece> _resources = const [];
   bool _ended = false;
+
+  /// Which of [_resources] starts every segment, for MP4s that one
+  /// [_timeline] can hold; null for any others.
+  int? _map;
+
+  /// Whether libmpv is given a [_timeline].
+  bool get timed => _relink != null || _map != null;
   Duration _from = Duration.zero;
 
-  final _cache = <int, Future<_Segment>>{};
-  final _sizes = <int, int>{};
-  int _cachedBytes = 0;
-  final _resourceCache = <int, Future<_Segment>>{};
+  /// The segments here or on their way, the last asked for last.
+  final _cache = <int, _Part>{};
+  final _resourceCache = <int, _Part>{};
+
+  /// The segment last asked for, which those that follow are fetched after.
+  int _at = 0;
+
+  /// The one where the listener last jumped, until libmpv asks for it.
+  int? _target;
+
+  /// How long, in seconds, a segment nobody needs may still take to come: any
+  /// more, and it's worth losing its connection.
+  static const _nearly = 0.5;
 
   Future<void> open(Duration from) async {
     _from = from;
     if (_url != null) await _refresh();
-    if (!_byteRange && _segments.isNotEmpty) {
-      var at = 0.0;
-      var start = 0;
-      final target = from.inMicroseconds / Duration.microsecondsPerSecond;
-      for (var i = 0; i < _durations.length; i++) {
-        if (at + _durations[i] > target) {
-          start = i;
-          break;
-        }
-        at += _durations[i];
-        start = i;
-      }
-      _getSegment(start).ignore();
-      if (start + 1 < _segments.length) _getSegment(start + 1).ignore();
+    jump(from);
+    if (_resources.isNotEmpty) _getResource(0);
+  }
+
+  @override
+  void jump(Duration to) {
+    if (_segments.isEmpty) return;
+    var at = 0.0;
+    var start = 0;
+    final target = to.inMicroseconds / Duration.microsecondsPerSecond;
+    for (var i = 0; i < _durations.length; i++) {
+      start = i;
+      if (at + _durations[i] > target) break;
+      at += _durations[i];
     }
-    if (_resources.isNotEmpty) _getResource(0).ignore();
+    _target = start;
+    _readOn(start);
+  }
+
+  /// Fetches the segment at [index], and the two that follow once it's here:
+  /// until then the player waits for it, and they would slow it.
+  _Part _readOn(int index) {
+    _at = index;
+    final part = _getSegment(index);
+    _tidy();
+    part.over.then<void>((_) {
+      if (_at != index || token.isCancelled) return;
+      for (var i = index + 1; i <= index + 2 && i < _segments.length; i++) {
+        _getSegment(i);
+      }
+    }, onError: (Object _) {});
+    return part;
+  }
+
+  /// Gives up on what nobody needs since the listener jumped, unless it's
+  /// nearly here.
+  void _tidy() {
+    for (final MapEntry(key: index, value: part) in [..._cache.entries]) {
+      if (part.done || part.readers > 0 || index == _target || (index >= _at && index <= _at + 2)) continue;
+      final length = part.length;
+      if (length != null && transfer.network.takes(length - part.got) < _nearly) continue;
+      _cache.remove(index);
+      part.own.cancel();
+    }
   }
 
   Future<void> _refresh() async {
@@ -733,11 +1105,14 @@ final class _Hls extends _Entry {
   }
 
   void _rewrite(String text, Uri base) {
-    final segments = <Uri>[];
+    final segments = <_Piece>[];
     final durations = <double>[];
-    final resources = <Uri>[];
-    var byteRange = false;
+    final resources = <_Piece>[];
+    final maps = <int>[];
     var ended = false;
+    // Encrypted, or with times that start again: not for a timeline.
+    var plain = true;
+    ({int length, int? start})? pendingBytes;
     var pendingDuration = 0.0;
     final out = StringBuffer();
     for (final raw in const LineSplitter().convert(text)) {
@@ -749,7 +1124,11 @@ final class _Hls extends _Entry {
       if (!line.startsWith('#')) {
         final target = base.resolve(line);
         final i = segments.length;
-        segments.add(target);
+        // With no start of its own, it follows the one before.
+        final start = pendingBytes?.start ?? (i > 0 && segments[i - 1].url == target ? segments[i - 1].bytes?.end : null) ?? 0;
+        segments.add((url: target, bytes: pendingBytes == null ? null : (start: start, end: start + pendingBytes.length)));
+        pendingBytes = null;
+        if (maps.isEmpty) plain = false;
         durations.add(pendingDuration);
         pendingDuration = 0.0;
         final ext = _extPattern.firstMatch(target.path)?[0] ?? '.ts';
@@ -760,108 +1139,138 @@ final class _Hls extends _Entry {
         pendingDuration = double.tryParse(line.substring(8).split(',').first.trim()) ?? 0.0;
         out.writeln(line);
       } else if (line.startsWith('#EXT-X-BYTERANGE:')) {
-        byteRange = true;
-        out.writeln(line);
+        // Served as a file of its own.
+        pendingBytes = _bytes(line.substring('#EXT-X-BYTERANGE:'.length));
       } else if (line == '#EXT-X-ENDLIST') {
         ended = true;
         out.writeln(line);
       } else if (line.contains('URI="')) {
-        out.writeln(line.replaceAllMapped(_uriAttr, (m) {
+        final bytes = switch (_bytesAttr.firstMatch(line)?[1]) {
+          final said? => _bytes(said),
+          null => null,
+        };
+        if (line.startsWith('#EXT-X-MAP:')) maps.add(resources.length);
+        if (line.startsWith('#EXT-X-KEY:')) plain = false;
+        out.writeln(line.replaceFirst(_bytesAttr, '').replaceAllMapped(_uriAttr, (m) {
           final r = resources.length;
-          resources.add(base.resolve(m[1]!));
+          final start = bytes?.start ?? 0;
+          resources.add((url: base.resolve(m[1]!), bytes: bytes == null ? null : (start: start, end: start + bytes.length)));
           return 'URI="/res/$r"';
         }));
       } else {
+        if (line == '#EXT-X-DISCONTINUITY') plain = false;
         out.writeln(line);
       }
     }
     _segments = segments;
     _durations = durations;
     _resources = resources;
-    _byteRange = byteRange;
     _ended = ended;
+    _map = plain && ended && maps.length == 1 ? maps.single : null;
     _playlist = Uint8List.fromList(utf8.encode(out.toString()));
+  }
+
+  /// An HLS byte range, `length` or `length@start`.
+  static ({int length, int? start})? _bytes(String said) {
+    final [length, ...start] = said.trim().split('@');
+    return switch (int.tryParse(length)) {
+      final length? => (length: length, start: start.isEmpty ? null : int.tryParse(start.first)),
+      null => null,
+    };
   }
 
   /// A live stream's segments at its link as last looked up.
   void _relinked() {
     final url = _relink!.stream.url;
     _segments = [
-      for (var i = 0; i < _durations.length; i++) url.replace(queryParameters: {...url.queryParametersAll, 'sq': '$i'}),
+      for (var i = 0; i < _durations.length; i++)
+        (url: url.replace(queryParameters: {...url.queryParametersAll, 'sq': '$i'}), bytes: null),
     ];
   }
 
-  Future<_Segment> _getSegment(int index) {
+  _Part _getSegment(int index) {
     if (_cache.remove(index) case final kept?) return _cache[index] = kept;
-    final pending = _fetch(() => _segments[index], 'HLS segment $index', meter: true);
-    _cache[index] = pending;
-    pending.then(
-      (seg) {
-        if (!identical(_cache[index], pending)) return;
-        _sizes[index] = seg.bytes.length;
-        _cachedBytes += seg.bytes.length;
-        _evict();
-      },
-      onError: (Object _) {
-        if (identical(_cache[index], pending)) _cache.remove(index);
-      },
-    );
+    final part = _cache[index] = _fetch(() => _segments[index], 'HLS segment $index', meter: true);
+    part.over.then<void>((_) => _evict(), onError: (Object _) {
+      if (identical(_cache[index], part)) _cache.remove(index);
+    });
     _evict();
-    return pending;
+    return part;
   }
 
   void _evict() {
-    while (_cache.length > _maxCacheEntries || (_cachedBytes > _maxCacheBytes && _cache.length > 2)) {
-      final oldest = _cache.keys.first;
-      _cache.remove(oldest);
-      _cachedBytes -= _sizes.remove(oldest) ?? 0;
+    var bytes = _cache.values.fold(0, (sum, part) => sum + part.got);
+    while (_cache.length > _maxCacheEntries || (bytes > _maxCacheBytes && _cache.length > 2)) {
+      bytes -= _cache.remove(_cache.keys.first)!.got;
     }
   }
 
-  Future<_Segment> _getResource(int index) =>
-    _resourceCache[index] ??= _fetch(() => _resources[index], 'HLS resource $index', meter: false)..then<void>((_) {}, onError: (Object _) {
+  _Part _getResource(int index) {
+    if (_resourceCache[index] case final kept?) return kept;
+    final part = _resourceCache[index] = _fetch(() => _resources[index], 'HLS resource $index', meter: false);
+    part.over.then<void>((_) {}, onError: (Object _) {
       _resourceCache.remove(index);
     });
+    return part;
+  }
 
-  Future<_Segment> _fetch(Uri Function() url, String what, {required bool meter}) async {
+  _Part _fetch(_Piece Function() piece, String what, {required bool meter}) {
+    final part = _Part();
+    part.answer.ignore();
+    _bring(part, piece, what, token.merge(part.own), meter: meter).then((_) => part.finish(), onError: part.fail);
+    return part;
+  }
+
+  Future<void> _bring(_Part part, _Piece Function() piece, String what, CancellationToken token, {required bool meter}) async {
     final tries = _Tries(token);
     while (true) {
-      if (meter) transfer.network.begin();
       final live = _relink?.stream;
+      final (:url, :bytes) = piece();
       try {
         final response = await net.get(
           _http,
-          url(),
-          live == null ? const {HttpHeaders.userAgentHeader: userAgent} : transfer.mediaHeaders(live),
+          url,
+          {
+            if (live == null) HttpHeaders.userAgentHeader: userAgent else ...transfer.mediaHeaders(live),
+            if (bytes != null) HttpHeaders.rangeHeader: 'bytes=${bytes.start}-${bytes.end - 1}',
+          },
           token,
+          keeps: true,
         );
-        if (response.statusCode != HttpStatus.ok && response.statusCode != HttpStatus.partialContent) {
+        if (response.statusCode != HttpStatus.partialContent && (bytes != null || response.statusCode != HttpStatus.ok)) {
           unawaited(response.listen((_) {}).cancel());
           if (live != null && response.statusCode == HttpStatus.forbidden) throw const MediaUnavailable();
           throw transfer.TransferStatusException(what, response.statusCode);
         }
         final expected = response.contentLength;
-        final builder = BytesBuilder(copy: false);
+        part.answered(response.headers.contentType?.mimeType ?? 'video/mp2t', expected);
+        // It comes from its start again, after a try that failed on the way.
+        var at = 0;
         final done = Completer<void>();
         final subscription = net.audible(_http, response).listen(
           (chunk) {
             if (meter) transfer.network.received(chunk.length);
-            builder.add(chunk);
+            final had = part.got - at;
+            at += chunk.length;
+            if (had >= chunk.length) return;
+            final bytes = chunk is Uint8List ? chunk : Uint8List.fromList(chunk);
+            part.add(had > 0 ? Uint8List.sublistView(bytes, had) : bytes);
           },
           onError: done.completeError,
           onDone: () => done.isCompleted ? null : done.complete(),
           cancelOnError: true,
         );
+        if (meter) transfer.network.begin();
         try {
           await done.future.asCancellable(token);
         } finally {
+          if (meter) transfer.network.end();
           await subscription.cancel();
         }
-        final bytes = builder.takeBytes();
-        if (expected >= 0 && bytes.length != expected) throw HttpException('$what was truncated');
+        if (expected >= 0 && at != expected) throw HttpException('$what was truncated');
         failure = null;
         _relink?.got();
-        return (bytes: bytes, contentType: response.headers.contentType?.mimeType ?? 'video/mp2t');
+        return;
       } on MediaUnavailable catch (e) {
         // The live stream's link expired, or the device moved to another
         // network: its segments go on at the one looked up now, until
@@ -877,71 +1286,6 @@ final class _Hls extends _Entry {
       } catch (e, stack) {
         if (e is! CancelledException) failure = e;
         await tries.again(e, stack, 'Fetching $what');
-      } finally {
-        if (meter) transfer.network.end();
-      }
-    }
-  }
-
-  Future<void> _proxyRange(Uri target, String? range, HttpRequest request) async {
-    final response = request.response;
-    final tries = _Tries(token);
-    while (true) {
-      transfer.network.begin();
-      try {
-        final upstream = await net.get(_http, target, {
-          HttpHeaders.userAgentHeader: userAgent,
-          HttpHeaders.rangeHeader: ?range,
-        }, token);
-        if (upstream.statusCode != HttpStatus.ok && upstream.statusCode != HttpStatus.partialContent) {
-          unawaited(upstream.listen((_) {}).cancel());
-          throw transfer.TransferStatusException('HLS range', upstream.statusCode);
-        }
-        response.statusCode = upstream.statusCode;
-        response.headers.set(HttpHeaders.contentTypeHeader, upstream.headers.contentType?.mimeType ?? 'video/mp2t');
-        if (upstream.headers.value(HttpHeaders.contentRangeHeader) case final cr?) {
-          response.headers.set(HttpHeaders.contentRangeHeader, cr);
-        }
-        if (upstream.contentLength >= 0) response.headers.set(HttpHeaders.contentLengthHeader, '${upstream.contentLength}');
-        response.bufferOutput = false;
-        if (request.method == 'HEAD') {
-          unawaited(upstream.listen((_) {}).cancel());
-        } else {
-          final controller = StreamController<List<int>>();
-          final subscription = net.audible(_http, upstream).listen(
-            (chunk) {
-              transfer.network.received(chunk.length);
-              failure = null;
-              controller.add(chunk);
-            },
-            onError: controller.addError,
-            onDone: controller.close,
-            cancelOnError: true,
-          );
-          controller
-            ..onPause = subscription.pause
-            ..onResume = subscription.resume
-            ..onCancel = subscription.cancel;
-          final cancel = CancellableCompleter<void>(token, onCancel: () {
-            if (!controller.isClosed) {
-              controller.addError(CancelledException());
-              unawaited(controller.close());
-            }
-          });
-          cancel.future.ignore();
-          try {
-            await response.addStream(controller.stream);
-          } finally {
-            if (!cancel.isCompleted) cancel.complete();
-            await subscription.cancel();
-          }
-        }
-        return;
-      } catch (e, stack) {
-        if (e is! CancelledException) failure = e;
-        await tries.again(e, stack, 'Fetching HLS range');
-      } finally {
-        transfer.network.end();
       }
     }
   }
@@ -950,7 +1294,7 @@ final class _Hls extends _Entry {
     final response = request.response;
     final path = request.uri.path;
     try {
-      if (path == '/playlist.m3u8' && _relink == null) {
+      if (path == '/playlist.m3u8' && !timed) {
         if (!_ended) await _refresh();
         response.statusCode = HttpStatus.ok;
         response.headers.set(HttpHeaders.contentTypeHeader, 'application/vnd.apple.mpegurl');
@@ -958,7 +1302,7 @@ final class _Hls extends _Entry {
         if (request.method != 'HEAD') response.add(_playlist);
         return;
       }
-      if (path == '/timeline.edl' && _relink != null) {
+      if (path == '/timeline.edl' && timed) {
         final timeline = _timeline(request.requestedUri.origin);
         response.statusCode = HttpStatus.ok;
         response.headers.set(HttpHeaders.contentTypeHeader, 'text/plain; charset=utf-8');
@@ -975,31 +1319,39 @@ final class _Hls extends _Entry {
           return;
         }
         final range = request.headers.value(HttpHeaders.rangeHeader);
-        // A live stream's media servers send a segment whole, and only so.
-        if (_relink == null && (range != null || _byteRange)) {
-          await _proxyRange(_segments[index], range, request);
-          return;
-        }
-        if (request.method != 'HEAD') {
-          if (index + 1 < _segments.length) _getSegment(index + 1).ignore();
-          if (index + 2 < _segments.length && (index > 0 || _from < const Duration(seconds: 12))) {
-            _getSegment(index + 2).ignore();
+        if (index == _target) _target = null;
+        // Playing starts further on: libmpv reads the first one's start, and
+        // then seeks.
+        final passing = index == 0 && _from >= const Duration(seconds: 12);
+        final part = passing || request.method == 'HEAD' ? _getSegment(index) : _readOn(index);
+        part.readers++;
+        try {
+          final (:contentType, :length) = await part.answer;
+          response.headers.set(HttpHeaders.contentTypeHeader, contentType);
+          response.bufferOutput = false;
+          if (range == null) {
+            response.statusCode = HttpStatus.ok;
+            if (length != null) response.headers.set(HttpHeaders.contentLengthHeader, '$length');
+            if (request.method != 'HEAD') await response.addStream(part.read(0, null));
+            return;
           }
-        }
-        final seg = await _getSegment(index);
-        final total = seg.bytes.length;
-        final (start, end) = range == null ? (0, total) : _range(range, total) ?? (-1, -1);
-        if (start < 0) {
-          response.statusCode = HttpStatus.requestedRangeNotSatisfiable;
-          response.headers.set(HttpHeaders.contentRangeHeader, 'bytes */$total');
+          // FFmpeg asks for all of one as a range too, `bytes=0-`.
+          final total = length ?? (await part.whole()).length;
+          final (start, end) = _range(range, total) ?? (-1, -1);
+          if (start < 0) {
+            response.statusCode = HttpStatus.requestedRangeNotSatisfiable;
+            response.headers.set(HttpHeaders.contentRangeHeader, 'bytes */$total');
+            return;
+          }
+          response.statusCode = HttpStatus.partialContent;
+          response.headers.set(HttpHeaders.contentLengthHeader, '${end - start}');
+          response.headers.set(HttpHeaders.contentRangeHeader, 'bytes $start-${end - 1}/$total');
+          if (request.method != 'HEAD') await response.addStream(part.read(start, end));
           return;
+        } finally {
+          part.readers--;
+          _tidy();
         }
-        response.statusCode = range == null ? HttpStatus.ok : HttpStatus.partialContent;
-        response.headers.set(HttpHeaders.contentTypeHeader, seg.contentType);
-        response.headers.set(HttpHeaders.contentLengthHeader, '${end - start}');
-        if (range != null) response.headers.set(HttpHeaders.contentRangeHeader, 'bytes $start-${end - 1}/$total');
-        if (request.method != 'HEAD') response.add(Uint8List.sublistView(seg.bytes, start, end));
-        return;
       }
       if (path.startsWith('/res/')) {
         final index = int.tryParse(path.substring('/res/'.length));
@@ -1007,11 +1359,13 @@ final class _Hls extends _Entry {
           response.statusCode = HttpStatus.notFound;
           return;
         }
-        final res = await _getResource(index);
+        final part = _getResource(index);
+        final (:contentType, length: _) = await part.answer;
+        final bytes = await part.whole();
         response.statusCode = HttpStatus.ok;
-        response.headers.set(HttpHeaders.contentTypeHeader, res.contentType);
-        response.headers.set(HttpHeaders.contentLengthHeader, '${res.bytes.length}');
-        if (request.method != 'HEAD') response.add(res.bytes);
+        response.headers.set(HttpHeaders.contentTypeHeader, contentType);
+        response.headers.set(HttpHeaders.contentLengthHeader, '${bytes.length}');
+        if (request.method != 'HEAD') response.add(bytes);
         return;
       }
       response.statusCode = HttpStatus.notFound;
@@ -1057,6 +1411,94 @@ final class _Hls extends _Entry {
     segments.add((reference & 0x7fffffff, box.getUint32(at + 4)));
   }
   return (timescale: timescale, firstOffset: firstOffset, segments: segments);
+}
+
+/// A part of a file that plays on its own, from a keyframe: its bytes, and
+/// when it starts and how long it lasts, in seconds.
+typedef _Segment = ({int start, int end, double at, double seconds});
+
+/// Which of [segments] is at [time].
+int _segmentAt(List<_Segment> segments, Duration time) {
+  final seconds = time.inMicroseconds / Duration.microsecondsPerSecond;
+  return max(0, segments.lastIndexWhere((s) => s.at <= seconds));
+}
+
+/// The segments an MP4's segment index names: that's between [start] and
+/// [end] in the file's first [bytes].
+List<_Segment>? _sidxSegments(Uint8List bytes, int start, int end) {
+  final sidx = _parseSidx(ByteData.sublistView(bytes, start, end));
+  if (sidx == null) return null;
+  final segments = <_Segment>[];
+  var offset = end + sidx.firstOffset;
+  var at = 0.0;
+  for (final (size, duration) in sidx.segments) {
+    final seconds = duration / sidx.timescale;
+    segments.add((start: offset, end: offset + size, at: at, seconds: seconds));
+    offset += size;
+    at += seconds;
+  }
+  return segments;
+}
+
+/// The clusters a WebM's Cues name: those are between [start] and [end] in
+/// the first [bytes] of the file, which is [length] long. Null for anything
+/// else.
+List<_Segment>? _cuesSegments(Uint8List bytes, int start, int end, int length) {
+  final segment = _ebml(bytes, 0, end).where((e) => e.id == 0x18538067).firstOrNull;
+  final cues = _ebml(bytes, start, end).where((e) => e.id == 0x1C53BB6B).firstOrNull;
+  if (segment == null || cues == null) return null;
+  final info = _ebml(bytes, segment.start, start).where((e) => e.id == 0x1549A966).firstOrNull;
+  final scale = info == null ? null : _ebml(bytes, info.start, info.end).where((e) => e.id == 0x2AD7B1).firstOrNull;
+  // In nanoseconds; a millisecond unless it says.
+  final tick = (scale == null ? 1000000 : _ebmlInt(bytes, scale)) / 1e9;
+  final starts = <({double at, int offset})>[];
+  for (final point in _ebml(bytes, cues.start, cues.end).where((e) => e.id == 0xBB)) {
+    final parts = _ebml(bytes, point.start, point.end).toList();
+    final time = parts.where((e) => e.id == 0xB3).firstOrNull;
+    final track = parts.where((e) => e.id == 0xB7).firstOrNull;
+    final cluster = track == null ? null : _ebml(bytes, track.start, track.end).where((e) => e.id == 0xF1).firstOrNull;
+    if (time == null || cluster == null) return null;
+    starts.add((at: _ebmlInt(bytes, time) * tick, offset: segment.start + _ebmlInt(bytes, cluster)));
+  }
+  if (starts.isEmpty) return null;
+  return [
+    for (final (i, s) in starts.indexed)
+      if (i + 1 < starts.length)
+        (start: s.offset, end: starts[i + 1].offset, at: s.at, seconds: starts[i + 1].at - s.at)
+      else
+        (start: s.offset, end: length, at: s.at, seconds: 0),
+  ];
+}
+
+typedef _Element = ({int id, int start, int end});
+
+/// The EBML elements (RFC 8794) of a WebM between [at] and [end]: each one's
+/// ID, and where what's in it starts and ends.
+Iterable<_Element> _ebml(Uint8List bytes, int at, int end) sync* {
+  // How many bytes the number at [at] takes: as many as its first has
+  // leading zeros, and one.
+  int width(int at) => 9 - bytes[at].bitLength;
+  while (at < end) {
+    final ids = width(at);
+    if (ids > 4 || at + ids >= end) return;
+    final sizes = width(at + ids);
+    final start = at + ids + sizes;
+    if (sizes > 8 || start > end) return;
+    final first = bytes[at + ids] & ((1 << (8 - sizes)) - 1);
+    final size = _ebmlInt(bytes, (id: 0, start: at + ids + 1, end: start), first);
+    yield (id: _ebmlInt(bytes, (id: 0, start: at, end: at + ids)), start: start, end: min(end, start + size));
+    at = start + size;
+  }
+}
+
+/// The number in [element], after [first]. Not by shifting: dart2js, Safari's
+/// build, does that in 32 bits.
+int _ebmlInt(Uint8List bytes, _Element element, [int first = 0]) {
+  var n = first;
+  for (var i = element.start; i < element.end; i++) {
+    n = n * 256 + bytes[i];
+  }
+  return n;
 }
 
 /// A `Range: bytes=…` header as [start, end) within [total]; null when it
