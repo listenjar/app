@@ -61,8 +61,9 @@ enum Section {
   final String path;
 }
 
-/// Phones' bottom bar: Downloads and Settings are a tap away in Library.
-const _phoneSections = [Section.home, Section.library, Section.search, Section.queue];
+/// Phones' bottom bar, Settings last, as in the sidebar. Downloads are a tap
+/// away in Library.
+const _phoneSections = [Section.home, Section.library, Section.search, Section.queue, Section.settings];
 
 /// From this width the sidebar shows.
 const wideWidth = 760.0;
@@ -1256,31 +1257,48 @@ final class _PhoneBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final index = _phoneSections.indexOf(section);
     // The page it's over may be a sleeve, and Android's bar is under this one.
-    return brand.bars(brand.Palette.paper, child: NavigationBarTheme(
-      data: NavigationBarThemeData(
-        backgroundColor: brand.white,
-        indicatorColor: brand.mist,
-        surfaceTintColor: brand.white,
-        labelTextStyle: WidgetStateProperty.resolveWith((states) => TextStyle(
-          fontSize: 12,
-          fontWeight: states.contains(WidgetState.selected) ? FontWeight.w700 : FontWeight.w500,
-          color: states.contains(WidgetState.selected) ? brand.fg : brand.fgSoft,
-        )),
-        iconTheme: WidgetStateProperty.resolveWith((states) => IconThemeData(
-          color: states.contains(WidgetState.selected) ? brand.accent : brand.fgSoft,
-        )),
-      ),
-      child: NavigationBar(
-        height: 64,
-        // Downloads and Settings live in Library on phones.
-        selectedIndex: index == -1 ? 1 : index,
-        onDestinationSelected: (i) => onGo(_phoneSections[i]),
-        destinations: [
-          for (final s in _phoneSections)
-            NavigationDestination(icon: GlyphIcon(s.icon), label: s.label),
-        ],
+    return brand.bars(brand.Palette.paper, child: MediaQuery(
+      data: MediaQuery.of(context).copyWith(textScaler: _labelScale(context)),
+      child: NavigationBarTheme(
+        data: NavigationBarThemeData(
+          backgroundColor: brand.white,
+          indicatorColor: brand.mist,
+          surfaceTintColor: brand.white,
+          labelTextStyle: WidgetStateProperty.resolveWith((states) => states.contains(WidgetState.selected)
+            ? _selected
+            : const TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: brand.fgSoft)),
+          iconTheme: WidgetStateProperty.resolveWith((states) => IconThemeData(
+            color: states.contains(WidgetState.selected) ? brand.accent : brand.fgSoft,
+          )),
+        ),
+        child: NavigationBar(
+          height: 64,
+          // Downloads live in Library on phones.
+          selectedIndex: index == -1 ? _phoneSections.indexOf(Section.library) : index,
+          onDestinationSelected: (i) => onGo(_phoneSections[i]),
+          destinations: [
+            for (final s in _phoneSections)
+              NavigationDestination(icon: GlyphIcon(s.icon), label: s.label),
+          ],
+        ),
       ),
     ));
+  }
+
+  static const _selected = TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: brand.fg);
+
+  /// The listener's text size, as far as every label still fits its tab on
+  /// one line: a small phone gives each of them hardly more than its width.
+  static TextScaler _labelScale(BuildContext context) {
+    final room = MediaQuery.sizeOf(context).width / _phoneSections.length - 4;
+    final style = Theme.of(context).textTheme.bodyMedium!.merge(_selected);
+    var widest = 0.0;
+    for (final s in _phoneSections) {
+      final painter = TextPainter(text: TextSpan(text: s.label, style: style), textDirection: TextDirection.ltr)..layout();
+      widest = math.max(widest, painter.width);
+      painter.dispose();
+    }
+    return MediaQuery.textScalerOf(context).clamp(maxScaleFactor: room / widest);
   }
 }
 

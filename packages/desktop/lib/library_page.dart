@@ -3,7 +3,7 @@
 // had an episode and how many they haven't heard. The listener's Listenjar RSS feeds are shows here like any other,
 // each saying what its sync is doing, and one with nothing uploaded yet
 // waits here too. Podcasts of the listener's own start here, and on phones
-// the way to Downloads and Settings.
+// the way to Downloads.
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
@@ -17,7 +17,7 @@ import 'library.dart';
 import 'marks.dart';
 import 'menu.dart';
 import 'patch_notice.dart';
-import 'settings_page.dart';
+import 'settings_page.dart' show importOpml;
 import 'shell.dart';
 import 'show_page.dart';
 import 'sync.dart' show FeedPhase;
@@ -507,9 +507,9 @@ final class _ShowRowState extends State<_ShowRow> {
 }
 
 /// Library's actions on a phone, where there's no sidebar: one white pill
-/// holding New podcast and More. More holds the ways to Downloads (counting
-/// those under way, as the sidebar does) and Settings, where support is,
-/// then, once there are shows, how they're drawn and sorted.
+/// holding New podcast and More. More holds the way to Downloads (counting
+/// those under way, as the sidebar does), then, once there are shows, how
+/// they're drawn and sorted.
 final class _PhoneActions extends StatelessWidget {
   const _PhoneActions({required this.shows});
   final bool shows;
@@ -518,7 +518,6 @@ final class _PhoneActions extends StatelessWidget {
   Widget build(BuildContext context) {
     final library = Services.of(context).library;
     final downloading = library.unfinishedDownloads().length;
-    void open(Widget page) => unawaited(Navigator.of(context).push(pageRoute(page)));
     return DecoratedBox(
       decoration: const ShapeDecoration(
         color: brand.white,
@@ -539,8 +538,12 @@ final class _PhoneActions extends StatelessWidget {
             Dropdown(
               align: MenuAlign.end,
               items: [
-                MenuEntry('Downloads', icon: Glyphs.download, count: downloading > 0 ? '$downloading' : null, onPressed: () => open(const DownloadsPage(pushed: true))),
-                MenuEntry('Settings', icon: Glyphs.gear, onPressed: () => open(const SettingsPage(pushed: true))),
+                MenuEntry(
+                  'Downloads',
+                  icon: Glyphs.download,
+                  count: downloading > 0 ? '$downloading' : null,
+                  onPressed: () => unawaited(Navigator.of(context).push(pageRoute(const DownloadsPage(pushed: true)))),
+                ),
                 if (shows) ...[const MenuDivider(), ..._viewAndOrder(library)],
               ],
               builder: (context, menu) => MoreButton(menu: menu, tooltip: 'More', compact: true),

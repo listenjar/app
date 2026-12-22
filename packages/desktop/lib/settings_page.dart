@@ -68,10 +68,7 @@ enum SettingsPane {
 /// Settings' first page: the account's card, a row for each pane with
 /// what it's set to now, and support's.
 final class SettingsPage extends StatelessWidget {
-  const SettingsPage({super.key, this.pushed = false});
-
-  /// Opened from Library's More on a phone, so it has a way back there.
-  final bool pushed;
+  const SettingsPage({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -84,7 +81,6 @@ final class SettingsPage extends StatelessWidget {
         final bytes = storedBytes(s.library);
         final version = updates.value?.version ?? '';
         return PageBody(maxWidth: 720, children: [
-          if (pushed) backButton(context, 'Library'),
           pageTitle(context, 'Settings'),
           const UpdateNotice(padding: EdgeInsets.only(top: 12)),
           const SizedBox(height: 12),
