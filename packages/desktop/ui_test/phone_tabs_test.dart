@@ -12,7 +12,11 @@ void main() => uiTest('Settings is a tab on a phone', size: const Size(390, 760)
   final tester = ui.tester;
   Finder tab(Section section) => find.descendant(of: find.byType(NavigationBar), matching: find.text(section.label));
   final first = find.byType(SettingsPage).hitTestable();
-  const tabs = [Section.home, Section.library, Section.search, Section.queue, Section.settings];
+  const tabs = [Section.home, Section.library, Section.search, Section.settings];
+  expect(
+    [for (final label in tester.widgetList<NavigationDestination>(find.byType(NavigationDestination))) label.label],
+    [for (final section in tabs) section.label],
+  );
 
   // As large as the bar's labels ever get.
   tester.platformDispatcher.textScaleFactorTestValue = 1.3;

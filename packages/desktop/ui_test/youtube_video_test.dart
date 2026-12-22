@@ -121,7 +121,7 @@ void main() => uiTest(
     await ui.until('the note gone', () => find.byType(SnackBar).evaluate().isEmpty);
     await player.play();
 
-    // Top bar keeps Share & Up Next on wide; Save/Add to podcast lives in More.
+    // The top bar keeps Share on a wide window; Save/Add to podcast lives in More.
     expect(find.descendant(of: find.byType(NowPlaying), matching: find.byTooltip('Share')).hitTestable(), findsOneWidget);
     expect(find.descendant(of: find.byType(NowPlaying), matching: find.byTooltip('Keep this video')), findsNothing);
 

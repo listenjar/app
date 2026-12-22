@@ -58,7 +58,7 @@ void main() => uiTest('the sidebar resizes by its edge, and keeps its width', (u
   await tester.tap(edge, kind: PointerDeviceKind.mouse);
   await tester.pump();
   expect(width(), 216, reason: 'double-clicked');
-  await ui.sidebar(Section.queue.label);
+  await ui.sidebar(Section.library.label);
   ui.services.library.reload();
   expect(ui.services.library.sidebarWidth, isNull);
 });

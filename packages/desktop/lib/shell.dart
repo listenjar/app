@@ -35,7 +35,6 @@ import 'now_playing.dart';
 import 'patches.dart' show checkPatches;
 import 'plans.dart';
 import 'rss_sheet.dart' show showRssWelcome;
-import 'queue_page.dart';
 import 'search_page.dart';
 import 'settings_page.dart';
 import 'show_page.dart';
@@ -49,7 +48,6 @@ enum Section {
   home('Listen Now', Glyphs.headphones, '/'),
   library('Library', Glyphs.grid, '/library'),
   search('Search', Glyphs.search, '/search'),
-  queue('Up Next', Glyphs.queue, '/up-next'),
   downloads('Downloads', Glyphs.download, '/downloads'),
   settings('Settings', Glyphs.gear, '/settings');
 
@@ -62,8 +60,9 @@ enum Section {
 }
 
 /// Phones' bottom bar, Settings last, as in the sidebar. Downloads are a tap
-/// away in Library.
-const _phoneSections = [Section.home, Section.library, Section.search, Section.queue, Section.settings];
+/// away in Library, and Up Next is in the player on every width
+/// (now_playing.dart).
+const _phoneSections = [Section.home, Section.library, Section.search, Section.settings];
 
 /// From this width the sidebar shows.
 const wideWidth = 760.0;
@@ -363,6 +362,7 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
   @override
   void openSection(String path) => switch (SettingsPane.at(path)) {
     final pane? => openSettings(pane),
+    null when path == '/up-next' => openUpNext(),
     null => _go(Section.values.where((s) => s.path == path).firstOrNull ?? Section.home),
   };
 
@@ -585,6 +585,16 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
   @override
   void openNowPlaying() => unawaited(showNowPlaying(context));
 
+  // After the frame: a browser may open the app at its address, before the
+  // window's first.
+  @override
+  void openUpNext() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) showUpNext(context);
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
   @override
   void openPlans({String? title}) =>
     unawaited(title == null ? showPlans(context) : showPlans(context, title: title));
@@ -625,7 +635,6 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
     Section.home => const HomePage(),
     Section.library => const LibraryPage(),
     Section.search => SearchPage(request: search),
-    Section.queue => const QueuePage(),
     Section.downloads => const DownloadsPage(),
     Section.settings => const SettingsPage(),
   };
@@ -833,7 +842,7 @@ _RailRow _showRow(int id) => (section: null, show: id, feed: null);
 _RailRow _feedRow(String id) => (section: null, show: null, feed: id);
 
 /// The sections over the sidebar's shows; Settings is under them.
-const _railSections = [Section.home, Section.library, Section.search, Section.queue, Section.downloads];
+const _railSections = [Section.home, Section.library, Section.search, Section.downloads];
 
 // The sidebar: a glass panel floating over the page's left, inset from the
 // window's edges (DESIGN.md "Sidebar"). It takes the page's tone: light
@@ -1032,7 +1041,6 @@ final class _Sidebar extends StatelessWidget {
             child: ListenableBuilder(
               listenable: Listenable.merge([s.library, s.feeds]),
               builder: (context, _) {
-                final queued = s.library.queue.length;
                 final downloading = s.library.unfinishedDownloads().length;
                 final shows = s.library.podcasts;
                 final pending = pendingFeeds(s.library, s.feeds.feeds);
@@ -1047,7 +1055,6 @@ final class _Sidebar extends StatelessWidget {
                       icon: GlyphIcon(item.icon, size: 18, color: item == section ? tone.accent : tone.soft),
                       label: item.label,
                       count: switch (item) {
-                        Section.queue when queued > 0 => '$queued',
                         Section.downloads when downloading > 0 => '$downloading',
                         _ => null,
                       },

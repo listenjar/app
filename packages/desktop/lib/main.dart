@@ -405,7 +405,7 @@ void control(AppServices? s, Map<String, String> parameters) {
     case 'open':
       // A Listenjar `feed` (an id), a `show` (an id), a YouTube `link`, `settings`
       // (on the page its value names, SettingsPane's, if any),
-      // `nowPlaying`, a `section` (by name), `plans` (the sheet, titled by its value if any),
+      // `nowPlaying`, `upNext`, a `section` (by name), `plans` (the sheet, titled by its value if any),
       // `newPodcast` (making one, as the Library's button does) or `search`.
       switch (parameters) {
         case {'feed': final id}:
@@ -424,8 +424,10 @@ void control(AppServices? s, Map<String, String> parameters) {
           appNavigation.openSettings(pane.isEmpty ? null : SettingsPane.values.byName(pane));
         case {'nowPlaying': _}:
           appNavigation.openNowPlaying();
+        case {'upNext': _}:
+          appNavigation.openUpNext();
         case {'section': final name}:
-          // A section of the sidebar's (shell.dart's Section): library, queue…
+          // A section of the sidebar's (shell.dart's Section): library, downloads…
           appNavigation.openSection(Section.values.byName(name).path);
         case {'plans': final title}:
           appNavigation.openPlans(title: title.isEmpty ? null : title);
@@ -436,7 +438,7 @@ void control(AppServices? s, Map<String, String> parameters) {
           // is true.
           appNavigation.openSearch(query: query, youtube: parameters['youtube'] == 'true');
         default:
-          throw ArgumentError('open what? feed, show, link, settings, nowPlaying, section, plans, newPodcast or search');
+          throw ArgumentError('open what? feed, show, link, settings, nowPlaying, upNext, section, plans, newPodcast or search');
       }
     case 'watch':
       // The episode's show on its Video tab, or with `to` audio, on Audio;

@@ -101,6 +101,7 @@ final class Navigation {
   void openShow(int podcastId) => target?.openShow(podcastId);
   void openYouTube(YouTubeLink link, {Duration? startAt}) => target?.openYouTube(link, startAt: startAt);
   void openNowPlaying() => target?.openNowPlaying();
+  void openUpNext() => target?.openUpNext();
   void openSearch({String? query, bool? youtube}) =>
     target?.openSearch(query: query, youtube: youtube);
   void openFeed(String feedId) => target?.openFeed(feedId);
@@ -119,6 +120,9 @@ abstract interface class NavigationTarget {
   void openYouTube(YouTubeLink link, {Duration? startAt});
   void openNowPlaying();
 
+  /// Up Next: its tab in Now Playing, or its list with nothing loaded.
+  void openUpNext();
+
   /// Search, asking [query] if so, of YouTube or the podcast directory as
   /// [youtube] says; null for the one it last asked.
   void openSearch({String? query, bool? youtube});
@@ -135,8 +139,8 @@ abstract interface class NavigationTarget {
   /// Making a podcast of the listener's own (cloud.dart's createPodcast).
   void openNewPodcast();
 
-  /// The section at [path], one of the app's addresses (links.dart); Listen
-  /// Now for a path that's none.
+  /// The section at [path], one of the app's addresses (links.dart), or Up
+  /// Next at its own; Listen Now for a path that's none.
   void openSection(String path);
 }
 
@@ -754,7 +758,7 @@ final class EpisodeMenu extends StatelessWidget {
   /// The surface's own when not given.
   final MenuTone? tone;
 
-  /// Rows at the start of the playback/queue group (e.g. folded Up Next).
+  /// Rows at the start of the playback/queue group.
   final List<Widget> playbackLeading;
 
   /// Rows in the library / podcast curation group.

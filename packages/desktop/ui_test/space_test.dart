@@ -41,8 +41,10 @@ void main() => uiTest('space plays and pauses wherever the listener is in the wi
   await ui.click(find.byType(TextField).hitTestable());
   await ui.press(LogicalKeyboardKey.space);
   expect(player.playing, isTrue, reason: 'space types in a text field');
-  await ui.sidebar(Section.queue.label);
-  await toggles('in Up Next, having typed in Search');
+  await ui.sidebar(Section.library.label);
+  await toggles('in Library, having typed in Search');
+  await ui.sidebar(Section.search.label);
+  await toggles('back in Search, its field left');
 
   await ui.click(find.byTooltip('Now Playing'));
   expect(find.byType(NowPlaying), findsOneWidget);
@@ -62,7 +64,7 @@ void main() => uiTest('space plays and pauses wherever the listener is in the wi
   await ui.press(LogicalKeyboardKey.arrowDown, alt: true);
   expect(find.byType(DownloadsPage).hitTestable(), findsOneWidget, reason: 'the other keys work too');
   await ui.back();
-  await ui.sidebar(Section.queue.label);
+  await ui.sidebar(Section.library.label);
 
   // A question over the window, with focus in none of its fields.
   final context = ui.tester.element(find.byType(Shell));

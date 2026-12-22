@@ -100,7 +100,7 @@ void main() => uiTest('a podcast’s video plays while it’s seen, and its audi
     await ui.window(Size(width, 852));
     final tabs = tester.getRect(find.byType(WatchTabs));
     expect(tabs.center.dx, moreOrLessEquals(width / 2), reason: 'the tabs in the middle at $width');
-    for (final tip in ['Close (Esc)', 'Up Next', 'Share', 'More']) {
+    for (final tip in ['Close (Esc)', 'Share', 'More']) {
       for (final button in inPlayer(find.byTooltip(tip)).evaluate()) {
         final rect = tester.getRect(find.byElementPredicate((e) => e == button));
         expect(rect.overlaps(tabs), isFalse, reason: '$tip clear of the tabs at $width');
@@ -108,24 +108,17 @@ void main() => uiTest('a podcast’s video plays while it’s seen, and its audi
       }
     }
     final shareInBar = inPlayer(find.byTooltip('Share')).evaluate().isNotEmpty;
-    final upNextInBar = inPlayer(find.byTooltip('Up Next')).evaluate().isNotEmpty;
     if (width >= 375) {
       expect(shareInBar, isTrue, reason: 'Share stays beside More on phone widths ($width)');
     }
-    if (!upNextInBar || !shareInBar) {
-      await ui.click(more);
-      if (!upNextInBar) {
-        expect(find.widgetWithText(MenuItemButton, 'Up Next'), findsOneWidget, reason: 'Up Next in More at $width');
-      }
-      expect(
-        find.widgetWithText(MenuItemButton, 'Share…'),
-        shareInBar ? findsNothing : findsOneWidget,
-        reason: shareInBar ? 'Share not duplicated in More at $width' : 'Share folds once into More at $width',
-      );
-      await ui.click(more);
-    }
+    await ui.click(more);
+    expect(
+      find.widgetWithText(MenuItemButton, 'Share…'),
+      shareInBar ? findsNothing : findsOneWidget,
+      reason: shareInBar ? 'Share not duplicated in More at $width' : 'Share folds once into More at $width',
+    );
+    await ui.click(more);
   }
-  expect(inPlayer(find.byTooltip('Up Next')), findsNothing, reason: 'no room for Up Next beside the tabs at 320');
 
   // Switching tabs moves nothing under the frame. Tapped as they are: a
   // click would scroll the page to bring the tab into view.

@@ -45,7 +45,7 @@ void main() => uiTest('option and the arrows walk the sidebar, around its ends',
   await ui.sidebar(Section.search.label);
   await ui.click(find.byType(TextField).hitTestable());
   await down();
-  at(Section.queue.label);
+  at(Section.downloads.label);
 
   // From a row clicked.
   await ui.sidebar(shows[1]);

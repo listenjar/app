@@ -47,9 +47,9 @@
 //                          device), unfollow (`show`), visibility (a
 //                          podcast of their own, `feed`, made `to` public
 //                          or private), open (a `feed` or `show` id, a
-//                          YouTube `link`, `settings`, `nowPlaying`, a
-//                          `section` (library, queue…), `plans`,
-//                          `newPodcast` or `search` a query, of YouTube
+//                          YouTube `link`, `settings`, `nowPlaying`,
+//                          `upNext`, a `section` (library, downloads…),
+//                          `plans`, `newPodcast` or `search` a query, of YouTube
 //                          if `youtube` is true), watch (the episode
 //                          playing on its Video tab, or `to` audio),
 //                          download (`episode`), drag (a pointer `kind`
