@@ -994,7 +994,8 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
   }
 
   /// The YouTube video [id]'s chapters: kept on this device, or asked of
-  /// YouTube and kept, once it answers, for good. Its description comes with
+  /// YouTube and kept once it answers: for good, or for a while when it says
+  /// there are none ([Library.noChaptersFor]). Its description comes with
   /// them, for an episode that has none yet. Where YouTube turns this device
   /// away, and always in a browser, whose requests leave from Listenjar's
   /// server, listenjar.com reads them ([siteChapters]).

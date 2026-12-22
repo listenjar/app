@@ -1082,10 +1082,20 @@ final class Library extends ChangeNotifier {
     _changed();
   }
 
+  /// How long YouTube's answer that a video has no chapters is kept: some of
+  /// its answers leave out ones the video has.
+  static const noChaptersFor = Duration(hours: 1);
+
   /// The YouTube video [videoId]'s chapters as kept on this device, or null
-  /// when YouTube hasn't answered for it yet.
+  /// when YouTube is to be asked for them: it hasn't answered yet, or it said
+  /// there are none longer than [noChaptersFor] ago, or at a time still to
+  /// come (the clock was ahead) or unknown (an earlier version kept it).
   List<Chapter>? youtubeChapters(String videoId) {
-    final row = _db.select('select chapters from youtube_chapters where video_id = ?', [videoId]).firstOrNull;
+    final now = DateTime.now();
+    final row = _db.select('''
+      select chapters from youtube_chapters
+      where video_id is ? and (chapters is not '[]' or asked_at between ? and ?)
+    ''', [videoId, now.subtract(noChaptersFor).millisecondsSinceEpoch, now.millisecondsSinceEpoch]).firstOrNull;
     if (row == null) return null;
     return [
       for (final c in jsonDecode(row['chapters'] as String) as List)
@@ -1094,10 +1104,19 @@ final class Library extends ChangeNotifier {
   }
 
   /// Keeps what YouTube answered for [videoId]'s chapters, none among
-  /// them. A video's chapters are kept once: the first answer stays.
+  /// them. The first answer with chapters stays for good; one without any
+  /// gives way to the next.
   void keepYouTubeChapters(String videoId, List<Chapter> chapters) => _db.execute(
-    'insert into youtube_chapters (video_id, chapters) values (?, ?) on conflict (video_id) do nothing',
-    [videoId, jsonEncode([for (final c in chapters) [c.start.inMilliseconds, c.title]])],
+    '''
+      insert into youtube_chapters (video_id, chapters, asked_at) values (?, ?, ?)
+      on conflict (video_id) do update set chapters = excluded.chapters, asked_at = excluded.asked_at
+      where youtube_chapters.chapters is '[]'
+    ''',
+    [
+      videoId,
+      jsonEncode([for (final c in chapters) [c.start.inMilliseconds, c.title]]),
+      DateTime.now().millisecondsSinceEpoch,
+    ],
   );
 
   /// The YouTube playlist or channel at [url] as a show to look at, not
