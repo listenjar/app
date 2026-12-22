@@ -594,6 +594,11 @@ too, as the app stays open for weeks in the tray. Settings' updates and a suppor
 as `0.2.33 (patch 4)`, and `ext.listenjar.state` which is next. The Settings switches for new
 versions don't stop patches. An engine that can't start a patch goes back to the one before.
 
+A new version on Android is a dialog once a day, then a card on Listen Now, Library and Settings until it's
+installed or skipped ([patch_notice.dart](packages/desktop/lib/patch_notice.dart)). Update there looks
+for the newest release first, so a listener told that a fix is out gets that release and not the one found this
+morning ([apk_updates.dart](packages/desktop/lib/apk_updates.dart)).
+
 Undo one with `mise exec -- shorebird patches rollback --release-version X.Y.Z+N --patch-number P` (iOS's is a patch of X.Y.0+N)
 in `packages/desktop`, once per platform's patch: installs drop it as they would take one. Then fix
 master: the next patch carries all of it again. `shorebird patches list` and the

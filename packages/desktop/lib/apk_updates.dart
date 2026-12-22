@@ -6,7 +6,9 @@
 //   https://github.com/listenjar/app/releases/latest/download/manifest-android-<abi>.json
 //
 // once a day while automatic checks are on, or when asked. A newer build asks
-// the listener (UpdatePrompt), downloads the APK into the cache, checks its
+// the listener (UpdatePrompt) and stays in `found` until it's installed or
+// skipped, which a card on Listen Now, Library and Settings says
+// (patch_notice.dart). Taken, it downloads the APK into the cache, checks its
 // length and SHA-256 against the manifest, and hands it to ApkInstaller.java
 // through JNI (apk_installer.g.dart, tool/jnigen.dart), which checks it is
 // this app, newer and signed with this app's own certificates before
@@ -14,7 +16,8 @@
 // another key, so the APK's signature is what Sparkle's Ed25519 is on macOS.
 //
 // The answers live in updates.json in the support directory: automatic
-// checks, when it last looked, the build the listener skipped, and the APK
+// checks, when it last looked, the newer release it found, the build the
+// listener skipped, and the APK
 // already downloaded (an update survives Android 11 stopping the app when
 // "Install unknown apps" is granted).
 import 'dart:async';
@@ -54,8 +57,14 @@ const _daily = Duration(days: 1);
 /// A release from its manifest.
 typedef ApkRelease = ({String version, int build, String tag, String asset, int length, String sha256});
 
-/// Where an update stands, for the settings row.
-typedef ApkUpdateState = ({String version, bool available, bool automatic, bool busy, String? status});
+/// Where an update stands, for the settings row, and the newer release that's
+/// out, for its card.
+typedef ApkUpdateState = ({String version, bool available, bool automatic, String? status, ApkFound? found});
+
+/// A newer release than this app. [status] is how installing it goes, or
+/// went, null until the listener takes it; [busy] while it does, and [stops]
+/// while [stopApkUpdate] still can.
+typedef ApkFound = ({String version, int length, String? status, bool busy, bool stops});
 
 /// ApkInstaller refused a downloaded APK (signature, package, version or Android floor).
 final class ApkUpdateRefused implements Exception {
@@ -93,21 +102,60 @@ ApkInstaller$Listener? _listener;
 /// The release ApkInstaller is installing.
 ApkRelease? _installing;
 
-void _set({bool? busy, Object? status = _same}) {
+/// The newest release looked up, while it's newer than this app.
+ApkRelease? _found;
+
+/// How installing [_found] goes; null until the listener takes it.
+({String status, bool busy, bool stops})? _progress;
+
+void _set({Object? status = _same}) {
   final s = apkUpdates.value!;
   apkUpdates.value = (
     version: s.version,
     available: s.available,
     automatic: _prefs['automatic'] != false,
-    busy: busy ?? s.busy,
     status: identical(status, _same) ? s.status : status as String?,
+    found: switch (_found) {
+      null => null,
+      // Skipped, it's out of sight, unless the listener took it after all, or
+      // it was refused just now: its card says why.
+      final r when _progress == null && _prefs['skipped'] == r.build => null,
+      final r => (
+        version: r.version,
+        length: r.length,
+        status: _progress?.status,
+        busy: _progress?.busy ?? false,
+        stops: _progress?.stops ?? false,
+      ),
+    },
   );
 }
 
 const _same = Object();
 
-/// Reads this app's version and the saved answers, offers an update already
-/// downloaded, and checks once a day while automatic checks are on.
+/// How installing the update goes, on its card and in the settings row, a tap
+/// on which stops it.
+void _say(String status, {bool busy = false, bool stops = false}) {
+  _progress = (status: status, busy: busy, stops: stops);
+  _set(status: stops ? '$status Tap to stop.' : status);
+}
+
+/// Keeps [release] as the one that's out, or none once this app is as new.
+Future<void> _find(ApkRelease? release) async {
+  final newer = release != null && release.build > _build ? release : null;
+  if (newer?.build != _found?.build) _progress = null;
+  _found = newer;
+  if (newer == null) {
+    _prefs.remove('found');
+  } else {
+    _prefs['found'] = _json(newer);
+  }
+  await _save();
+}
+
+/// Reads this app's version and the saved answers, with the newer release
+/// found before this start, offers an update already downloaded, and checks
+/// once a day while automatic checks are on.
 Future<void> startApkUpdates() async {
   final available = ApkInstaller.updatesItself(_context);
   final version = ApkInstaller.version(_context)?.toDartString(releaseOriginal: true) ?? '';
@@ -119,11 +167,14 @@ Future<void> startApkUpdates() async {
   } on Object {
     _prefs = {};
   }
-  apkUpdates.value = (version: version, available: available, automatic: _prefs['automatic'] != false, busy: false, status: null);
+  if (available) await _find(_release(_prefs['found']) ?? _release(_prefs['downloaded']));
+  apkUpdates.value = (version: version, available: available, automatic: _prefs['automatic'] != false, status: null, found: null);
+  _set();
   _log.info('${apkUpdates.value}');
   if (!available) return;
   final downloaded = _release(_prefs['downloaded']);
-  if (downloaded != null && downloaded.build > _build && await _verified(downloaded)) {
+  // Not one that a newer release has come out since.
+  if (downloaded != null && downloaded.build == _found?.build && await _verified(downloaded)) {
     apkOffer.value = downloaded;
   } else {
     await _forget();
@@ -153,66 +204,105 @@ Future<void> checkApkUpdate({bool manual = true}) async {
     if (manual) working.cancel();
     return;
   }
-  final token = _working = CancellationToken().merge(TimeoutCancellationToken(const Duration(seconds: 30)));
-  if (manual) _set(busy: true, status: 'Checking…');
+  final token = _working = CancellationToken();
+  if (manual) _set(status: 'Checking…');
   try {
-    final response = await http.get(Uri.parse(_feed)).asCancellable(token);
-    if (response.statusCode != 200) throw TransferStatusException('GitHub', response.statusCode);
-    final release = _release(jsonDecode(response.body));
-    if (release == null) throw const FormatException('The release manifest is not for Android');
-    _prefs['checkedAt'] = DateTime.now().toUtc().toIso8601String();
-    await _save();
-    _log.info('latest ${release.version} (${release.build}); this is $_build');
+    final release = await _latest(token);
     if (release.build <= _build) {
-      _set(busy: false, status: manual ? 'This is the newest version.' : null);
+      _set(status: manual ? 'This is the newest version.' : null);
     } else {
-      _set(busy: false, status: null);
+      _set(status: null);
       if (manual || _prefs['skipped'] != release.build) apkOffer.value = release;
     }
   } on Object catch (e, stack) {
+    // Installing took its place.
+    if (!identical(_working, token)) return;
     _log.warning('Checking for updates failed', e, stack);
-    _set(busy: false, status: manual ? 'Couldn’t check: ${_why(e)}' : null);
+    _set(status: manual ? 'Couldn’t check: ${_why(e)}' : null);
   } finally {
-    _working = null;
+    if (identical(_working, token)) _working = null;
   }
 }
 
-/// The listener skipped [release]: automatic checks don't offer it again.
+/// The newest release, kept as the one that's out if it's newer than this app.
+Future<ApkRelease> _latest(CancellationToken token) async {
+  final response = await http
+    .get(Uri.parse(_feed))
+    .asCancellable(token.merge(TimeoutCancellationToken(const Duration(seconds: 30))));
+  if (response.statusCode != 200) throw TransferStatusException('GitHub', response.statusCode);
+  final release = _release(jsonDecode(response.body));
+  if (release == null) throw const FormatException('The release manifest is not for Android');
+  _log.info('latest ${release.version} (${release.build}); this is $_build');
+  _prefs['checkedAt'] = DateTime.now().toUtc().toIso8601String();
+  await _find(release);
+  return release;
+}
+
+/// The listener skipped [release]: automatic checks don't offer it again, and
+/// its card goes.
 Future<void> skipApkUpdate(ApkRelease release) async {
   _prefs['skipped'] = release.build;
+  _progress = null;
+  _set();
   await _save();
 }
 
-/// Downloads [release] (unless it already is), checks it, and installs it:
-/// Android asks to confirm, after "Install unknown apps" if Listenjar
-/// hasn't got it yet. Tapping the settings row while it downloads stops it.
-Future<void> installApkUpdate(ApkRelease release) async {
-  if (_working != null) return;
+/// Installs the release that's out, from its card.
+Future<void> installFoundApk() async {
+  if (_found case final release?) await installApkUpdate(release);
+}
+
+/// Stops the update that's downloading.
+void stopApkUpdate() => _working?.cancel();
+
+/// Downloads [offered], or a newer release that came out since it was found,
+/// unless it already is, checks it, and installs it: Android asks to confirm,
+/// after "Install unknown apps" if Listenjar hasn't got it yet. Tapping the
+/// settings row, or Stop on the card, while it downloads stops it.
+Future<void> installApkUpdate(ApkRelease offered) async {
+  if (_progress?.stops ?? false) return;
+  // A check under way gives way: this looks for the newest release itself.
+  _working?.cancel();
   final token = _working = CancellationToken();
+  _say('Getting ready…', busy: true, stops: true);
   try {
+    final release = await _newest(offered, token);
     final apk = await _downloaded(release, token);
     if (!ApkInstaller.canInstall(_context)) {
-      _set(status: 'Allow Listenjar to install apps, then come back.');
+      _say('Allow Listenjar to install apps, then come back.', busy: true, stops: true);
       ApkInstaller.askToInstall(_context);
       await _resumed().asCancellable(token);
       if (!ApkInstaller.canInstall(_context)) {
-        _set(busy: false, status: 'Listenjar needs permission to install apps to update itself.');
+        _say('Listenjar needs permission to install apps to update itself.');
         return;
       }
     }
-    _set(busy: true, status: 'Installing ${release.version}…');
+    _say('Installing ${release.version}…', busy: true);
     _installing = release;
     _listener = ApkInstaller$Listener.implement($ApkInstaller$Listener(onStatus: _installed, onStatus$async: true));
     final path = apk.path.toJString();
     ApkInstaller.install(_context, path, _listener);
     path.release();
   } on CancelledException {
-    _set(busy: false, status: 'Update stopped.');
+    _say('Update stopped.');
   } on Object catch (e, stack) {
     _log.warning('Installing update failed', e, stack);
-    _set(busy: false, status: 'Couldn’t update: ${_why(e)}');
+    _say('Couldn’t update: ${_why(e)}');
   } finally {
     _working = null;
+  }
+}
+
+/// The newest release, or [offered] when GitHub doesn't say: an APK already
+/// downloaded installs offline, and a download says what's wrong itself.
+Future<ApkRelease> _newest(ApkRelease offered, CancellationToken token) async {
+  try {
+    final latest = await _latest(token);
+    return latest.build > offered.build ? latest : offered;
+  } on Object catch (e, stack) {
+    token.throwIfCancelled();
+    _log.warning('Looking for a newer update failed', e, stack);
+    return offered;
   }
 }
 
@@ -226,26 +316,27 @@ void _installed(JString? status, JString? message) {
     case 'refused':
       final reason = why ?? 'the download isn’t a Listenjar update.';
       _log.warning('Android update refused', ApkUpdateRefused(reason));
-      _set(busy: false, status: 'Couldn’t update: $reason');
+      _say('Couldn’t update: $reason');
       final skipped = _installing;
       _installing = null;
       unawaited(_refuse(skipped));
     case 'confirming':
       _log.info('Android update confirming');
-      _set(busy: false, status: 'Android asks you to confirm the update.');
+      _say('Android asks you to confirm the update.');
     case 'cancelled':
       _log.info('Android update cancelled');
       _installing = null;
-      _set(busy: false, status: 'Update cancelled. Check for updates to install it.');
+      _say('Update cancelled.');
     case 'installed':
       _log.info('Android update installed');
       _installing = null;
-      _set(busy: false, status: null);
+      _progress = null;
+      _set(status: null);
     default:
       final reason = why ?? 'Android refused it.';
       _log.warning('Android update failed', ApkUpdateFailed(s == null || s == 'failed' ? reason : '$s: $reason'));
       _installing = null;
-      _set(busy: false, status: 'Couldn’t update: $reason');
+      _say('Couldn’t update: $reason');
   }
 }
 
@@ -266,7 +357,7 @@ Future<File> _downloaded(ApkRelease release, CancellationToken token) async {
   final client = http.Client();
   final sink = apk.openWrite();
   try {
-    _set(busy: true, status: 'Downloading ${release.version}…');
+    _say('Downloading ${release.version}…', busy: true, stops: true);
     final response = await client.send(http.Request('GET', Uri.parse('$_download/${release.tag}/${release.asset}'))).asCancellable(token);
     if (response.statusCode != 200) throw TransferStatusException('GitHub', response.statusCode);
     var received = 0;
@@ -278,7 +369,7 @@ Future<File> _downloaded(ApkRelease release, CancellationToken token) async {
       final percent = received * 100 ~/ release.length;
       if (percent != shown) {
         shown = percent;
-        _set(status: 'Downloading ${release.version}… $percent%. Tap to stop.');
+        _say('Downloading ${release.version}… $percent%.', busy: true, stops: true);
       }
     }
     await sink.close();
@@ -362,6 +453,12 @@ Map<String, Object?> apkUpdatesContext() => {
 Map<String, Object?> apkUpdatesState() => {
   'build': _build,
   'offer': apkOffer.value?.version,
+  if (apkUpdates.value?.found case final found?) 'found': {
+    'version': found.version,
+    'status': found.status,
+    'busy': found.busy,
+    'stops': found.stops,
+  },
   'prefs': _prefs,
   'timer': _timer?.isActive,
 };

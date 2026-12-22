@@ -28,7 +28,11 @@ import 'theme.dart' as brand;
 /// where the native updater says (a Mac's Sparkle). `restarts` is whether the
 /// runner can quit the app and open it again ([restartToUpdate]): on Linux,
 /// which has no updater, all the runner says.
-typedef UpdateState = ({String version, bool available, bool canCheck, bool automatic, bool? automaticDownloads, String? status, String? ready, bool restarts});
+///
+/// `found` is Android's too: the newer version that's out, until it's
+/// installed or skipped, which [installFoundApk] installs. A Mac's and
+/// Windows' updaters keep theirs in their own windows.
+typedef UpdateState = ({String version, bool available, bool canCheck, bool automatic, bool? automaticDownloads, String? status, String? ready, bool restarts, ApkFound? found});
 
 /// Whether this platform updates from inside the app at all.
 final bool updatesSupported = Platform.isMacOS || Platform.isWindows || Platform.isAndroid;
@@ -61,7 +65,7 @@ Future<void> startUpdates() async {
     var restarts = false;
     void follow() => updates.value = switch (apkUpdates.value) {
       null => null,
-      final a => (version: a.version, available: a.available, canCheck: true, automatic: a.automatic, automaticDownloads: null, status: a.status, ready: null, restarts: restarts),
+      final a => (version: a.version, available: a.available, canCheck: true, automatic: a.automatic, automaticDownloads: null, status: a.status, ready: null, restarts: restarts, found: a.found),
     };
     apkUpdates.addListener(follow);
     // Asked beside the updater's start, which waits for the disk. An engine
@@ -153,11 +157,13 @@ UpdateState _parse(Object? arguments) {
     status: null,
     ready: map['ready'] as String?,
     restarts: map['restarts'] == true,
+    found: null,
   );
 }
 
 /// Asks about each newer Android release apk_updates.dart finds, as
-/// Sparkle's window does: install it, not now, or skip this version.
+/// Sparkle's window does: install it, not now, or skip this version. After
+/// not now, its card stays (patch_notice.dart's UpdateNotice).
 final class UpdatePrompt extends StatefulWidget {
   const UpdatePrompt({super.key, required this.child});
   final Widget child;
