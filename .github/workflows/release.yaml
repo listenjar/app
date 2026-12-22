@@ -103,13 +103,16 @@ jobs:
       - uses: jdx/mise-action@v5
         with:
           version: ${{ env.MISE_VERSION }}
-          install_args: flutter shorebird node aube github:responsibleapi/oasmith aqua:moonrepo/moon
+          install_args: flutter shorebird node aube github:responsibleapi/oasmith aqua:moonrepo/moon uv conda:nasm conda:pkg-config
+      - uses: ./.github/actions/libmpv
+        with:
+          platform: macos
       - name: Patch
         id: patch
         if: needs.generate.outputs.patch == 'true'
         env:
           SHOREBIRD_TOKEN: ${{ secrets.SHOREBIRD_TOKEN }}
-        run: moon run app:codegen app:scripts app:engine-macos && node tool/build.ts patch macos
+        run: moon run app:codegen app:scripts app:engine-macos app:libmpv-macos && node tool/build.ts patch macos
       - name: Import the Developer ID certificate and notary key
         if: needs.generate.outputs.patch != 'true'
         env:
@@ -151,11 +154,29 @@ jobs:
         if: always() && needs.generate.outputs.patch != 'true'
         run: bash tool/macos-signing.sh cleanup
 
+  # libmpv for both Windows, which is built on Linux (packages/libmpv/README.md).
+  windows-libmpv:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
+        with:
+          version: ${{ env.MISE_VERSION }}
+          install_args: aqua:moonrepo/moon uv conda:nasm zig
+      - uses: ./.github/actions/libmpv
+        with:
+          platform: windows
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-libmpv
+          path: packages/media_kit_libs_windows_video/windows/libmpv
+          if-no-files-found: error
+
   # x64 and arm64, each on its own architecture: Flutter builds Windows only
   # for the machine it runs on.
   windows:
     name: windows-${{ matrix.arch }}
-    needs: generate
+    needs: [generate, windows-libmpv]
     runs-on: ${{ matrix.runner }}
     environment: desktop-release
     # A patch number each: a device takes the newest for its own architecture.
@@ -201,6 +222,10 @@ jobs:
         with:
           name: generated
           path: packages
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-libmpv
+          path: packages/media_kit_libs_windows_video/windows/libmpv
       - uses: jdx/mise-action@v5
         with:
           version: ${{ env.MISE_VERSION }}
@@ -292,17 +317,15 @@ jobs:
         with:
           fetch-depth: 0
           submodules: recursive
-      # Drop GitHub's preinstalled Microsoft apt source: we install only Ubuntu
-      # packages, and packages.microsoft.com intermittently refuses runners (403).
-      - name: Install Flutter's Linux build dependencies
-        run: |
-          grep -rlZ 'packages\.microsoft\.com' /etc/apt/sources.list.d/ 2>/dev/null | sudo xargs -0r rm -f || true
-          sudo apt-get update && sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev \
-            liblzma-dev libstdc++-12-dev libsecret-1-dev libx11-dev libxi-dev libmpv-dev
+      - name: Install Flutter's Linux build dependencies, and libmpv's
+        run: tool/linux-libraries.sh
       - uses: jdx/mise-action@v5
         with:
           version: ${{ env.MISE_VERSION }}
-          install_args: ${{ matrix.arch == 'x64' && 'flutter shorebird' || '' }} node aube github:responsibleapi/oasmith aqua:moonrepo/moon
+          install_args: ${{ matrix.arch == 'x64' && 'flutter shorebird' || '' }} node aube github:responsibleapi/oasmith aqua:moonrepo/moon uv conda:nasm
+      - uses: ./.github/actions/libmpv
+        with:
+          platform: linux
       # Flutter publishes no arm64 Linux SDK either; its checkout fetches the
       # arm64 Dart SDK on first run. The same version mise.toml pins.
       - name: Install Flutter from its tag
@@ -317,7 +340,7 @@ jobs:
         if: needs.generate.outputs.patch == 'true'
         env:
           SHOREBIRD_TOKEN: ${{ secrets.SHOREBIRD_TOKEN }}
-        run: moon run app:codegen app:scripts app:engine-linux && node tool/build.ts patch linux
+        run: moon run app:codegen app:scripts app:engine-linux app:libmpv-linux && node tool/build.ts patch linux
       - name: Build and package the tarball
         if: needs.generate.outputs.patch != 'true'
         env:
@@ -352,7 +375,10 @@ jobs:
       - uses: jdx/mise-action@v5
         with:
           version: ${{ env.MISE_VERSION }}
-          install_args: flutter shorebird node aube github:responsibleapi/oasmith aqua:moonrepo/moon java android-sdk
+          install_args: flutter shorebird node aube github:responsibleapi/oasmith aqua:moonrepo/moon java android-sdk uv conda:nasm
+      - uses: ./.github/actions/libmpv
+        with:
+          platform: android
       - run: flutter pub get --enforce-lockfile
       # settings.gradle.kts resolves the app from Google's repositories; this
       # covers the Gradle builds it includes too, such as Flutter's plugin.
@@ -371,7 +397,7 @@ jobs:
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           SHOREBIRD_TOKEN: ${{ secrets.SHOREBIRD_TOKEN }}
-        run: moon run app:codegen app:scripts && node tool/build.ts patch android
+        run: moon run app:codegen app:scripts app:libmpv-android && node tool/build.ts patch android
       - name: Build, sign with the release key and package an APK per ABI
         if: needs.generate.outputs.patch != 'true'
         env:
@@ -452,7 +478,10 @@ jobs:
       - uses: jdx/mise-action@v5
         with:
           version: ${{ env.MISE_VERSION }}
-          install_args: flutter shorebird node aube github:responsibleapi/oasmith aqua:moonrepo/moon
+          install_args: flutter shorebird node aube github:responsibleapi/oasmith aqua:moonrepo/moon uv conda:pkg-config
+      - uses: ./.github/actions/libmpv
+        with:
+          platform: ios
       - name: Import the Apple Distribution certificate, App Store profiles and API key
         env:
           IOS_DISTRIBUTION_P12_BASE64: ${{ secrets.IOS_DISTRIBUTION_P12_BASE64 }}
@@ -466,7 +495,7 @@ jobs:
         if: needs.generate.outputs.patch == 'true'
         env:
           SHOREBIRD_TOKEN: ${{ secrets.SHOREBIRD_TOKEN }}
-        run: node tool/testflight.ts reaches && moon run app:codegen app:scripts app:engine-ios && tool/package-ios.sh patch
+        run: node tool/testflight.ts reaches && moon run app:codegen app:scripts app:engine-ios app:libmpv-ios && tool/package-ios.sh patch
       - name: Build, sign and export the IPA
         if: needs.generate.outputs.patch != 'true'
         env:

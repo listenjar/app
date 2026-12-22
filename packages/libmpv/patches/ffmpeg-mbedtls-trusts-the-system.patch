@@ -1,0 +1,46 @@
+mbedTLS trusts what Android or the Linux distribution does, where it knew no
+certificate at all and so refused every server. Apple's and Windows' own TLS
+does already.
+
+--- a/libavformat/tls_mbedtls.c
++++ b/libavformat/tls_mbedtls.c
+@@ -504,6 +504,30 @@
+     }
+ 
+     return ret;
++}
++
++// The certificates the system trusts: mbedTLS knows of none itself.
++static void load_system_certificates(mbedtls_x509_crt *certs)
++{
++#ifdef __ANDROID__
++    // A folder of them, which Android 14 and later update on their own.
++    static const char *const folders[] = {
++        "/apex/com.android.conscrypt/cacerts",
++        "/system/etc/security/cacerts",
++    };
++    for (int i = 0; i < FF_ARRAY_ELEMS(folders) && !certs->version; i++)
++        mbedtls_x509_crt_parse_path(certs, folders[i]);
++#else
++    // One file: Debian, Ubuntu and Arch; Fedora; openSUSE; Alpine.
++    static const char *const files[] = {
++        "/etc/ssl/certs/ca-certificates.crt",
++        "/etc/pki/tls/certs/ca-bundle.crt",
++        "/etc/ssl/ca-bundle.pem",
++        "/etc/ssl/cert.pem",
++    };
++    for (int i = 0; i < FF_ARRAY_ELEMS(files) && !certs->version; i++)
++        mbedtls_x509_crt_parse_file(certs, files[i]);
++#endif
+ }
+ 
+ static int tls_open(URLContext *h, const char *uri, int flags, AVDictionary **options)
+@@ -555,6 +579,8 @@
+             av_log(h, AV_LOG_ERROR, "mbedtls_x509_crt_parse_file for CA cert returned %d\n", ret);
+             goto fail;
+         }
++    } else if (shr->verify) {
++        load_system_certificates(&tls_ctx->ca_cert);
+     }
+ 
+     // load own certificate

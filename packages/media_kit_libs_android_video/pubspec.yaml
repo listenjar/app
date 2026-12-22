@@ -1,0 +1,20 @@
+name: media_kit_libs_android_video
+description: media_kit's libmpv for Android, built here from its authors' newer sources (../libmpv/README.md).
+repository: https://github.com/media-kit/media-kit/tree/main/libs/android/media_kit_libs_android_video
+publish_to: none
+version: 1.3.8
+resolution: workspace
+
+environment:
+  sdk: ^3.14.0
+
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: com.alexmercerind.media_kit_libs_android_video
+        pluginClass: MediaKitLibsAndroidVideoPlugin
+
+dependencies:
+  flutter:
+    sdk: flutter

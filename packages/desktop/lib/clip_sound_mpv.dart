@@ -18,7 +18,7 @@ import 'package:video_frames/video_frames.dart' show PcmAudio;
 import 'log.dart';
 import 'player_end.dart';
 import 'rss.dart' show userAgent;
-import 'sound_mpv.dart' show mpvTimeout, mpvUrl;
+import 'sound_mpv.dart' show loadLibmpv, mpvTimeout, mpvUrl;
 
 final _log = Logger('quote video');
 
@@ -28,7 +28,7 @@ const clipChannels = 2;
 
 /// [from] to [to] of the sound at [url], 16-bit stereo at [clipRate].
 Future<PcmAudio> cutSound(Uri url, Duration from, Duration to, CancellationToken token) async {
-  mk.MediaKit.ensureInitialized();
+  loadLibmpv();
   final folder = await Directory.systemTemp.createTemp('listenjar-clip');
   final file = File('${folder.path}/clip.wav');
   final player = mk.Player(

@@ -1,0 +1,17 @@
+Its version, for a DLL of its own, which it isn't here, needs a resource compiler.
+
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -236,12 +236,6 @@
+ )
+ 
+ sources += version_h
+-
+-if host_machine.system() == 'windows'
+-  windows = import('windows')
+-  sources += windows.compile_resources(libplacebo_rc, depends: version_h,
+-                                       include_directories: meson.project_source_root()/'win32')
+-endif
+ 
+ if fs.is_dir('../3rdparty/fast_float/include')
+   inc_dirs += include_directories('../3rdparty/fast_float/include')

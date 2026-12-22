@@ -12,6 +12,12 @@ build/
 /packages/desktop/web/libcurl.wasm
 # The YouTube.js worker's scripts, which app:scripts-web copies.
 /packages/desktop/web/youtubei/
+# libmpv, which app:libmpv-<platform> builds.
+/packages/media_kit_libs_*/libmpv.built
+Mpv.xcframework.zip
+/packages/media_kit_libs_android_video/android/src/main/jniLibs/
+/packages/media_kit_libs_linux/linux/libmpv/
+/packages/media_kit_libs_windows_video/windows/libmpv/
 # Secrets live only in ~/.secrets/listenjar/, never in this public repo.
 .env
 .env.*

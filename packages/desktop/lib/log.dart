@@ -31,7 +31,8 @@
 //   ext.listenjar.state    what the app is doing (main.dart's appState)
 //   ext.listenjar.control  drives the app, then answers as state does:
 //                          `action` play (`episode` an id, or a `show`'s
-//                          newest), mute (`on=false` to hear it again),
+//                          newest), mute (as its speaker does; `on=false`
+//                          to hear it again),
 //                          transcript (`retry`, or `choose` a track),
 //                          pause, stop, seek (`seconds`), sync (with the
 //                          backend, now), refresh, add (a YouTube `url`

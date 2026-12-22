@@ -239,23 +239,12 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
   bool get playing => _sound.playing;
   double get speed => _sound.speed;
 
-  /// Silences what plays, whatever the volume: for whoever tests the app
-  /// (`ext.listenjar.control`'s `mute`). The listener's own is [toggleMute].
-  Future<void> setMuted(bool muted) {
-    _mutedForTests = muted;
-    return _sound.setMuted(muted);
-  }
-
-  /// Whether [setMuted] silenced it, which a hot restart forgets.
-  bool get mutedForTests => _mutedForTests;
-  var _mutedForTests = false;
-
   /// How loud it plays, 0 to 1, as the listener set it; kept on this device
   /// ([Library.volume]).
   double get volume => _volume;
   late double _volume = _library.volume;
 
-  /// The listener silenced it ([toggleMute]), whatever [volume].
+  /// Silenced ([setMuted]), whatever [volume]; kept on this device.
   bool get muted => _library.muted;
 
   /// The sleep timer's fade, under the listener's volume: 1 but in its
@@ -274,10 +263,12 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
     await _applyVolume();
   }
 
+  /// A click on the speaker, or M.
+  Future<void> toggleMute() => setMuted(!muted);
+
   /// Silences it, or brings back the volume it had. Muted at nothing, it
   /// comes back at half, not silent.
-  Future<void> toggleMute() async {
-    final on = !muted;
+  Future<void> setMuted(bool on) async {
     _library.muted = on;
     if (!on && _volume == 0) {
       _volume = 0.5;

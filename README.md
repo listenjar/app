@@ -13,8 +13,10 @@ Windows, and Linux, from [listenjar.com](https://listenjar.com). Listen to podca
   - Mac: the `.dmg`.
   - Windows: the `x64` installer for most PCs, the `arm64` one for Windows on Arm (no video there
     yet: the `x64` one has it).
-  - Linux: the `x64` `.tar.gz` for most PCs, the `arm64` one for Arm. It needs mpv's library to play: `libmpv2` on Debian and Ubuntu,
-    `mpv-libs` on Fedora, `mpv` on Arch.
+  - Linux: the `x64` `.tar.gz` for most PCs, the `arm64` one for Arm. Most desktops have the
+    sound and video libraries it needs. If yours doesn't: `sudo apt install libpulse0 libasound2t64 libva-drm2 libva-wayland2 libegl1`
+    on Debian and Ubuntu, `sudo dnf install pulseaudio-libs alsa-lib libva libglvnd-egl` on Fedora,
+    `sudo pacman -S libpulse alsa-lib libva libglvnd` on Arch.
   - Android: the `arm64-v8a` APK for most phones.
 - **iPhone and iPad (iOS):** join the open beta on [TestFlight](https://testflight.apple.com/join/HHHDHV2a) (no computer or sideloading).
 - **Web:** use it in a browser at [app.listenjar.com](https://app.listenjar.com).

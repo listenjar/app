@@ -1,0 +1,51 @@
+The app has the iPhone's audio session (player.dart), so mpv leaves it alone: it
+would mix with other apps' sound, and end the session with each file. This is
+the option media_kit asks for that with (iosManageAudioSession).
+
+--- a/audio/out/ao_audiounit.m
++++ b/audio/out/ao_audiounit.m
+@@ -33,6 +33,7 @@
+ struct priv {
+     AudioUnit audio_unit;
+     double device_latency;
++    bool skip_session_management;
+ };
+ 
+ static OSStatus au_get_ary(AudioUnit unit, AudioUnitPropertyID inID, AudioUnitScope inScope, AudioUnitElement inElement, void **data, UInt32 *outDataSize)
+@@ -120,10 +121,12 @@
+         options |= AVAudioSessionCategoryOptionMixWithOthers;
+     }
+ 
+-    [instance setCategory:AVAudioSessionCategoryPlayback withOptions:options error:nil];
+-    [instance setMode:AVAudioSessionModeMoviePlayback error:nil];
+-    [instance setActive:YES error:nil];
+-    [instance setPreferredOutputNumberOfChannels:prefChannels error:nil];
++    if (!p->skip_session_management) {
++        [instance setCategory:AVAudioSessionCategoryPlayback withOptions:options error:nil];
++        [instance setMode:AVAudioSessionModeMoviePlayback error:nil];
++        [instance setActive:YES error:nil];
++        [instance setPreferredOutputNumberOfChannels:prefChannels error:nil];
++    }
+ 
+     AudioComponentDescription desc = (AudioComponentDescription) {
+         .componentType         = kAudioUnitType_Output,
+@@ -237,6 +240,9 @@
+     AudioUnitUninitialize(p->audio_unit);
+     AudioComponentInstanceDispose(p->audio_unit);
+ 
++    if (p->skip_session_management)
++        return;
++
+     [AVAudioSession.sharedInstance
+         setActive:NO
+         withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation
+@@ -264,4 +270,9 @@
+     .reset          = stop,
+     .start          = start,
+     .priv_size      = sizeof(struct priv),
++    .options        = (const struct m_option[]) {
++        {"skip-session-management", OPT_BOOL(skip_session_management)},
++        {0}
++    },
++    .options_prefix = "audiounit",
+ };

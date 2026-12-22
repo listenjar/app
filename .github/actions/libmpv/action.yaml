@@ -1,0 +1,36 @@
+# This platform's libmpv (packages/libmpv/README.md), from GitHub's cache or
+# built, which takes about ten minutes. Only what master's own run keeps
+# (libmpv.yaml) can be read from every tag, so only that keeps any. mise's uv,
+# nasm and moon, and zig for Windows, are to be there already.
+name: libmpv
+description: Have libmpv built for a platform.
+inputs:
+  platform:
+    description: macos, ios, android, windows or linux.
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/cache/restore@v6
+      id: kept
+      with:
+        path: |
+          packages/media_kit_libs_*/libmpv.built
+          packages/media_kit_libs_*/*/media_kit_libs_*/Mpv.xcframework.zip
+          packages/media_kit_libs_android_video/android/src/main/jniLibs
+          packages/media_kit_libs_windows_video/windows/libmpv
+          packages/media_kit_libs_linux/linux/libmpv
+        key: libmpv-${{ inputs.platform }}-${{ runner.arch }}-${{ hashFiles('packages/libmpv/build.sh', 'packages/libmpv/patches/*') }}
+    # Nothing to do for one that was kept: build.sh knows its own.
+    - run: moon run app:libmpv-${{ inputs.platform }}
+      shell: bash
+    - uses: actions/cache/save@v6
+      if: github.ref == 'refs/heads/master' && steps.kept.outputs.cache-hit != 'true'
+      with:
+        path: |
+          packages/media_kit_libs_*/libmpv.built
+          packages/media_kit_libs_*/*/media_kit_libs_*/Mpv.xcframework.zip
+          packages/media_kit_libs_android_video/android/src/main/jniLibs
+          packages/media_kit_libs_windows_video/windows/libmpv
+          packages/media_kit_libs_linux/linux/libmpv
+        key: ${{ steps.kept.outputs.cache-primary-key }}

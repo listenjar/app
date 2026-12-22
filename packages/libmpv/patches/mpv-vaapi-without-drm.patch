@@ -1,0 +1,23 @@
+VAAPI decodes with no DRM or Wayland output built, which a library drawing into
+another app's window has no use for, and which need libraries (libdisplay-info,
+Wayland 1.23) not every distribution has.
+
+--- a/meson.build
++++ b/meson.build
+@@ -1485,14 +1485,14 @@
+ libva = dependency('libva', version: '>= 1.1.0', required: get_option('vaapi'))
+ 
+ vaapi_drm = dependency('libva-drm', version: '>= 1.1.0', required:
+-    get_option('vaapi-drm').require(libva.found() and features['drm']))
++    get_option('vaapi-drm').require(libva.found()))
+ features += {'vaapi-drm': vaapi_drm.found()}
+ if features['vaapi-drm']
+     dependencies += vaapi_drm
+ endif
+ 
+ vaapi_wayland = dependency('libva-wayland', version: '>= 1.1.0', required:
+-    get_option('vaapi-wayland').require(libva.found() and features['wayland']))
++    get_option('vaapi-wayland').require(libva.found()))
+ features += {'vaapi-wayland': vaapi_wayland.found()}
+ if features['vaapi-wayland']
+     dependencies += vaapi_wayland

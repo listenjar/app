@@ -1,0 +1,19 @@
+name: media_kit_libs_windows_video
+description: media_kit's libmpv for Windows, built here from its authors' newer sources (../libmpv/README.md).
+repository: https://github.com/media-kit/media-kit/tree/main/libs/windows/media_kit_libs_windows_video
+publish_to: none
+version: 1.0.12
+resolution: workspace
+
+environment:
+  sdk: ^3.14.0
+
+flutter:
+  plugin:
+    platforms:
+      windows:
+        pluginClass: MediaKitLibsWindowsVideoPluginCApi
+
+dependencies:
+  flutter:
+    sdk: flutter

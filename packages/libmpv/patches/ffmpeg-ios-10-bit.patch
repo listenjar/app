@@ -1,0 +1,27 @@
+VideoToolbox decodes 10-bit video to 8-bit RGB on iOS, whose OpenGL ES has no
+textures for 10 bits: HDR video would be decoded in software otherwise.
+
+--- a/libavcodec/videotoolbox.c
++++ b/libavcodec/videotoolbox.c
+@@ -1261,6 +1261,9 @@
+ #endif
+ #if HAVE_KCVPIXELFORMATTYPE_420YPCBCR10BIPLANARVIDEORANGE
+     if (depth > 8) {
++#if TARGET_OS_IPHONE
++        return AV_PIX_FMT_BGRA;
++#endif
+         return AV_PIX_FMT_P010;
+     }
+ #endif
+--- a/libavutil/hwcontext_videotoolbox.c
++++ b/libavutil/hwcontext_videotoolbox.c
+@@ -51,6 +51,9 @@
+     { kCVPixelFormatType_420YpCbCr8PlanarFullRange,     true,  AV_PIX_FMT_YUV420P },
+     { kCVPixelFormatType_422YpCbCr8,                    false, AV_PIX_FMT_UYVY422 },
+     { kCVPixelFormatType_32BGRA,                        true,  AV_PIX_FMT_BGRA },
++#if TARGET_OS_IPHONE
++    { kCVPixelFormatType_32BGRA,                        false, AV_PIX_FMT_BGRA },
++#endif
+ #ifdef kCFCoreFoundationVersionNumber10_7
+     { kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,  false, AV_PIX_FMT_NV12 },
+     { kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,   true,  AV_PIX_FMT_NV12 },

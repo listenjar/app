@@ -32,6 +32,14 @@ fileGroups:
     - "!packages/youtubei/native/engine/**/*"
     - packages/youtubei/pubspec.yaml
     - packages/passkeys_darwin/**/*
+    - packages/libmpv/build.sh
+    - packages/libmpv/patches/*
+    - packages/media_kit_libs_*/pubspec.yaml
+    - packages/media_kit_libs_*/{macos,ios}/*/Package.swift
+    - packages/media_kit_libs_*/{macos,ios}/*/Sources/**/*
+    - packages/media_kit_libs_*/{android,linux,windows}/**/*
+    - "!packages/media_kit_libs_*/{linux,windows}/libmpv/**/*"
+    - "!packages/media_kit_libs_*/android/src/main/jniLibs/**/*"
     - tool/**/*
 tasks:
   install:
@@ -99,6 +107,63 @@ tasks:
     options:
       cache: true
       os: macos
+      outputStyle: buffer-only-failure
+  # libmpv, from its authors' sources, one build for each platform (packages/libmpv/README.md).
+  # Cached as QuickJS is: a new version or patch takes minutes to compile, once per machine.
+  libmpv-macos:
+    description: Build libmpv, with FFmpeg in it, for macOS on arm64 and x64.
+    command: packages/libmpv/build.sh macos
+    inputs: [packages/libmpv/build.sh, packages/libmpv/patches/*]
+    outputs:
+      - packages/media_kit_libs_macos_video/macos/media_kit_libs_macos_video/Mpv.xcframework.zip
+      - packages/media_kit_libs_macos_video/libmpv.built
+    options:
+      cache: true
+      os: macos
+      outputStyle: buffer-only-failure
+  libmpv-ios:
+    description: Build libmpv, with FFmpeg in it, for iOS, on devices and in Apple silicon's Simulator.
+    command: packages/libmpv/build.sh ios
+    inputs: [packages/libmpv/build.sh, packages/libmpv/patches/*]
+    outputs:
+      - packages/media_kit_libs_ios_video/ios/media_kit_libs_ios_video/Mpv.xcframework.zip
+      - packages/media_kit_libs_ios_video/libmpv.built
+    options:
+      cache: true
+      os: macos
+      outputStyle: buffer-only-failure
+  libmpv-android:
+    description: Build libmpv, with FFmpeg in it, for Android on arm64-v8a, armeabi-v7a and x86_64.
+    command: packages/libmpv/build.sh android
+    inputs: [packages/libmpv/build.sh, packages/libmpv/patches/*]
+    outputs:
+      - packages/media_kit_libs_android_video/android/src/main/jniLibs/**/*
+      - packages/media_kit_libs_android_video/libmpv.built
+    options:
+      cache: true
+      os: [linux, macos]
+      outputStyle: buffer-only-failure
+  libmpv-windows:
+    description: Build libmpv, with FFmpeg in it, for Windows on x64 and arm64, from a Mac or Linux.
+    command: packages/libmpv/build.sh windows
+    inputs: [packages/libmpv/build.sh, packages/libmpv/patches/*]
+    outputs:
+      - packages/media_kit_libs_windows_video/windows/libmpv/**/*
+      - packages/media_kit_libs_windows_video/libmpv.built
+    options:
+      cache: true
+      os: [linux, macos]
+      outputStyle: buffer-only-failure
+  libmpv-linux:
+    description: Build libmpv, with FFmpeg in it, for Linux on this machine's architecture.
+    command: packages/libmpv/build.sh linux
+    inputs: [packages/libmpv/build.sh, packages/libmpv/patches/*]
+    outputs:
+      - packages/media_kit_libs_linux/linux/libmpv/**/*
+      - packages/media_kit_libs_linux/libmpv.built
+    options:
+      cache: true
+      os: linux
       outputStyle: buffer-only-failure
   engine-ios:
     description: Prebuild QuickJS for iOS devices and Apple silicon simulators (tool/engine.dart).
@@ -240,7 +305,7 @@ tasks:
     description: >-
       Run the app on macOS against backend:dev on http://localhost:8787, hot reloading on every
       save under packages/*/lib (tool/dev.dart) and printing the DTD URI for the Dart MCP server.
-    deps: [~:codegen, ~:scripts, ~:engine-macos]
+    deps: [~:codegen, ~:scripts, ~:engine-macos, ~:libmpv-macos]
     script: dart tool/dev.dart macos
     # Uncached, so hash nothing: the default (every file in the project) walks node_modules
     # and the Flutter build tree, warning on each symlinked directory and running out of file handles.
@@ -248,7 +313,7 @@ tasks:
     preset: server
   build:
     description: Package the release macOS app into packages/desktop/build/macos.
-    deps: [~:codegen, ~:scripts, ~:engine-macos]
+    deps: [~:codegen, ~:scripts, ~:engine-macos, ~:libmpv-macos]
     inputs: ["@group(sources)"]
     outputs: [packages/desktop/build/macos/Build/Products/Release/**/*]
     script: cd packages/desktop && ../../tool/flutter-macos.sh build macos --release
@@ -259,7 +324,7 @@ tasks:
     description: >-
       Build the release macOS app with Sparkle's update key, sign it with this Mac's Developer ID
       (not notarized) and replace /Applications/Listenjar.app with it (tool/reinstall-macos.sh).
-    deps: [~:codegen, ~:scripts, ~:engine-macos]
+    deps: [~:codegen, ~:scripts, ~:engine-macos, ~:libmpv-macos]
     script: tool/reinstall-macos.sh
     inputs: []
     options:
@@ -282,7 +347,7 @@ tasks:
     description: >-
       Build the release macOS app with Sparkle's update key and package it as a DMG
       (tool/package-macos.sh; DEVELOPMENT.md's Releases). Signs and notarizes when given a Developer ID.
-    deps: [~:codegen, ~:scripts, ~:engine-macos]
+    deps: [~:codegen, ~:scripts, ~:engine-macos, ~:libmpv-macos]
     script: tool/package-macos.sh
     inputs: []
     options:
@@ -295,7 +360,7 @@ tasks:
       Build the release iOS app and export it for App Store Connect as
       build/release/Listenjar-<version>-ios.ipa (tool/package-ios.sh), which tool/testflight.ts
       sends to TestFlight. Signs with LISTENJAR_IOS_PROFILE's and LISTENJAR_IOS_SHARE_PROFILE's App Store profiles when given them.
-    deps: [~:codegen, ~:scripts, ~:engine-ios]
+    deps: [~:codegen, ~:scripts, ~:engine-ios, ~:libmpv-ios]
     script: tool/package-ios.sh
     inputs: []
     options:
@@ -356,6 +421,7 @@ tasks:
       - ~:scripts
       - ~:pub
       - ~:engine-macos
+      - ~:libmpv-macos
       # The backend, its services and YouTube's media, in the monorepo: this repo alone has none
       # of them (DEVELOPMENT.md).
       - target: root:compose-up
@@ -411,7 +477,7 @@ tasks:
   # run there).
   package-linux:
     description: Build and package build/release/Listenjar-<version>-linux-<arch>.tar.gz, for this machine's architecture.
-    deps: [~:codegen, ~:scripts, ~:engine-linux]
+    deps: [~:codegen, ~:scripts, ~:engine-linux, ~:libmpv-linux]
     command: dart tool/release.dart build linux
     inputs: []
     options:
@@ -422,7 +488,7 @@ tasks:
     description: >-
       Build and package build/release/Listenjar-<version>-android-<abi>.apk, signed with the release
       key and checked against passkeys.ts (tool/release.dart).
-    deps: [~:codegen, ~:scripts]
+    deps: [~:codegen, ~:scripts, ~:libmpv-android]
     command: dart tool/release.dart build android
     inputs: []
     options:

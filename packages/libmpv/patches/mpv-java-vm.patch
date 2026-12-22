@@ -1,0 +1,23 @@
+media_kit gives FFmpeg, which is inside libmpv, the Java machine MediaCodec is
+reached through (android_helper.dart).
+
+--- a/player/client.c
++++ b/player/client.c
+@@ -1953,7 +1953,17 @@
+     int fd = ctx->wakeup_pipe[0];
+     mp_mutex_unlock(&ctx->wakeup_lock);
+     return fd;
++}
++
++#ifdef __ANDROID__
++#include <libavcodec/jni.h>
++
++MPV_EXPORT int mpv_lavc_set_java_vm(void *vm);
++int mpv_lavc_set_java_vm(void *vm)
++{
++    return av_jni_set_java_vm(vm, NULL);
+ }
++#endif
+ 
+ unsigned long mpv_client_api_version(void)
+ {

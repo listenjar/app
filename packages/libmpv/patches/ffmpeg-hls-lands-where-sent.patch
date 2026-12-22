@@ -1,0 +1,33 @@
+--- a/libavformat/hls.c
++++ b/libavformat/hls.c
+@@ -2922,6 +2922,7 @@
+         /* Make sure we've got one buffered packet from each open playlist
+          * stream */
+         if (pls->needed && !pls->pkt->data) {
++            int early = 0;
+             while (1) {
+                 int64_t ts_diff;
+                 AVRational tb;
+@@ -3006,6 +3007,14 @@
+                     pls->seek_stream_index == pls->pkt->stream_index) {
+ 
+                     if (pls->pkt->dts == AV_NOPTS_VALUE) {
++                        /* An audio parser gives a time to only the first of
++                         * the frames it splits a packet into, while it
++                         * can't tell how long they are (AAC in MPEG-TS):
++                         * those after one that's too early are too. */
++                        if (early) {
++                            av_packet_unref(pls->pkt);
++                            continue;
++                        }
+                         pls->seek_timestamp = AV_NOPTS_VALUE;
+                         break;
+                     }
+@@ -3019,6 +3028,7 @@
+                         pls->seek_timestamp = AV_NOPTS_VALUE;
+                         break;
+                     }
++                    early = 1;
+                 }
+                 av_packet_unref(pls->pkt);
+             }

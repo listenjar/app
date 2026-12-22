@@ -1,0 +1,14 @@
+mpv.exe's icon, version and manifest stay out of the library, which has no use for
+them, and needs no resource compiler then.
+
+--- a/meson.build
++++ b/meson.build
+@@ -1815,7 +1815,7 @@
+ 
+ 
+ # build targets
+-if win32
++if win32 and get_option('cplayer')
+     windows = import('windows')
+     res_flags = ['--codepage=65001']
+ 

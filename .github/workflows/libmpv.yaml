@@ -1,0 +1,44 @@
+# Builds libmpv for every platform when it changes, and keeps it for the
+# releases, whose tags can't read what each other kept (.github/actions/libmpv).
+# A release that gets there first builds its own. Twice a week too, as GitHub
+# drops what nobody read for seven days.
+name: libmpv
+on:
+  push:
+    branches: [master]
+    paths: [packages/libmpv/**, .github/actions/libmpv/**, .github/workflows/libmpv.yaml]
+  schedule:
+    - cron: '17 3 * * 1,4'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: libmpv-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  MISE_VERSION: '2026.11.11'
+jobs:
+  build:
+    name: ${{ matrix.platform }}${{ matrix.arch && format('-{0}', matrix.arch) || '' }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: macos, runner: macos-26, tools: 'conda:pkg-config' }
+          - { platform: ios, runner: xcode-27, tools: 'conda:pkg-config' }
+          - { platform: android, runner: ubuntu-24.04, tools: java android-sdk }
+          - { platform: windows, runner: ubuntu-24.04, tools: zig }
+          - { platform: linux, arch: x64, runner: ubuntu-24.04 }
+          - { platform: linux, arch: arm64, runner: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
+        with:
+          version: ${{ env.MISE_VERSION }}
+          install_args: aqua:moonrepo/moon uv conda:nasm ${{ matrix.tools }}
+      - if: matrix.platform == 'linux'
+        run: tool/linux-libraries.sh
+      - uses: ./.github/actions/libmpv
+        with:
+          platform: ${{ matrix.platform }}

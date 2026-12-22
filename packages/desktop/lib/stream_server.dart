@@ -148,7 +148,7 @@ final class StreamServer {
     if (kIsWeb) return url;
     final hls = _Hls(_http, url, token);
     await hls.open(from);
-    return _bind(hls, hls.timed ? '/timeline.edl' : '/playlist.m3u8', hls.handle);
+    return _bind(hls, '/playlist.m3u8', hls.handle);
   }
 
   /// The listener jumps [to] a moment of what's served at [url]: that's
@@ -966,22 +966,15 @@ final class _Hls extends _Entry {
     _relinked();
   }
 
-  /// MP4 segments as an mpv EDL timeline in DASH mode, at this server's
-  /// [origin]: libmpv opens each as a file of its own, after what [_map] has
-  /// if they have one, and seeks by opening the one at that time. Not as HLS:
-  /// after a seek, the FFmpeg it's built with (6.0) carries on reading MP4
-  /// segments where the last one left off, to the stream's end.
+  /// A live stream's segments as an mpv EDL timeline in DASH mode, at this
+  /// server's [origin]: libmpv opens each as a file of its own, and seeks by
+  /// opening the one at that time.
   ///
   /// A timeline starts at 0 whatever time its first segment says it's at, and
   /// leaves theirs as they are: of a stream that starts at 10 s, as Apple's
   /// tools make them, every position is 10 s on.
   Uint8List _timeline(String origin) {
-    final text = StringBuffer('# mpv EDL v0\n!mp4_dash');
-    if (_map case final map?) {
-      final url = '$origin/res/$map';
-      text.write(',init=%${url.length}%$url');
-    }
-    text.writeln();
+    final text = StringBuffer('# mpv EDL v0\n!mp4_dash\n');
     for (final (i, length) in _durations.indexed) {
       final url = '$origin/seg/$i.mp4';
       text.writeln('%${url.length}%$url,length=${length.toStringAsFixed(6)}');
@@ -1011,12 +1004,6 @@ final class _Hls extends _Entry {
   List<_Piece> _resources = const [];
   bool _ended = false;
 
-  /// Which of [_resources] starts every segment, for MP4s that one
-  /// [_timeline] can hold; null for any others.
-  int? _map;
-
-  /// Whether libmpv is given a [_timeline].
-  bool get timed => _relink != null || _map != null;
   Duration _from = Duration.zero;
 
   /// The segments here or on their way, the last asked for last.
@@ -1108,10 +1095,7 @@ final class _Hls extends _Entry {
     final segments = <_Piece>[];
     final durations = <double>[];
     final resources = <_Piece>[];
-    final maps = <int>[];
     var ended = false;
-    // Encrypted, or with times that start again: not for a timeline.
-    var plain = true;
     ({int length, int? start})? pendingBytes;
     var pendingDuration = 0.0;
     final out = StringBuffer();
@@ -1128,7 +1112,6 @@ final class _Hls extends _Entry {
         final start = pendingBytes?.start ?? (i > 0 && segments[i - 1].url == target ? segments[i - 1].bytes?.end : null) ?? 0;
         segments.add((url: target, bytes: pendingBytes == null ? null : (start: start, end: start + pendingBytes.length)));
         pendingBytes = null;
-        if (maps.isEmpty) plain = false;
         durations.add(pendingDuration);
         pendingDuration = 0.0;
         final ext = _extPattern.firstMatch(target.path)?[0] ?? '.ts';
@@ -1149,8 +1132,6 @@ final class _Hls extends _Entry {
           final said? => _bytes(said),
           null => null,
         };
-        if (line.startsWith('#EXT-X-MAP:')) maps.add(resources.length);
-        if (line.startsWith('#EXT-X-KEY:')) plain = false;
         out.writeln(line.replaceFirst(_bytesAttr, '').replaceAllMapped(_uriAttr, (m) {
           final r = resources.length;
           final start = bytes?.start ?? 0;
@@ -1158,7 +1139,6 @@ final class _Hls extends _Entry {
           return 'URI="/res/$r"';
         }));
       } else {
-        if (line == '#EXT-X-DISCONTINUITY') plain = false;
         out.writeln(line);
       }
     }
@@ -1166,7 +1146,6 @@ final class _Hls extends _Entry {
     _durations = durations;
     _resources = resources;
     _ended = ended;
-    _map = plain && ended && maps.length == 1 ? maps.single : null;
     _playlist = Uint8List.fromList(utf8.encode(out.toString()));
   }
 
@@ -1294,7 +1273,7 @@ final class _Hls extends _Entry {
     final response = request.response;
     final path = request.uri.path;
     try {
-      if (path == '/playlist.m3u8' && !timed) {
+      if (path == '/playlist.m3u8' && _relink == null) {
         if (!_ended) await _refresh();
         response.statusCode = HttpStatus.ok;
         response.headers.set(HttpHeaders.contentTypeHeader, 'application/vnd.apple.mpegurl');
@@ -1302,7 +1281,7 @@ final class _Hls extends _Entry {
         if (request.method != 'HEAD') response.add(_playlist);
         return;
       }
-      if (path == '/timeline.edl' && timed) {
+      if (path == '/timeline.edl' && _relink != null) {
         final timeline = _timeline(request.requestedUri.origin);
         response.statusCode = HttpStatus.ok;
         response.headers.set(HttpHeaders.contentTypeHeader, 'text/plain; charset=utf-8');

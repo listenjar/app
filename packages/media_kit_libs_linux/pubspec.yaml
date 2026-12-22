@@ -1,0 +1,19 @@
+name: media_kit_libs_linux
+description: media_kit's libmpv for Linux, built here from its authors' newer sources (../libmpv/README.md).
+repository: https://github.com/media-kit/media-kit/tree/main/libs/linux/media_kit_libs_linux
+publish_to: none
+version: 1.2.1
+resolution: workspace
+
+environment:
+  sdk: ^3.14.0
+
+flutter:
+  plugin:
+    platforms:
+      linux:
+        pluginClass: MediaKitLibsLinuxPlugin
+
+dependencies:
+  flutter:
+    sdk: flutter

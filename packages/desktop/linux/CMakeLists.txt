@@ -15,6 +15,8 @@ cmake_policy(SET CMP0063 NEW)
 
 # Load bundled libraries from the lib/ directory relative to the binary.
 set(CMAKE_INSTALL_RPATH "$ORIGIN/lib")
+# And for a plugin's own, beside it: media_kit_video's libmpv.
+set(CMAKE_BUILD_RPATH "$ORIGIN")
 
 # Root filesystem for cross-building.
 if(FLUTTER_TARGET_PLATFORM_SYSROOT)

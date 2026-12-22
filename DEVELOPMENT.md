@@ -51,8 +51,9 @@ release older than the bundle in use, or one that fails to evaluate, is never ru
 The media session is the platform's own: Android's and iOS's through audio_service, macOS's
 Now Playing, MPRIS on Linux ([audio_service_mpris](https://pub.dev/packages/audio_service_mpris))
 and the System Media Transport Controls on Windows ([windows_media.dart](packages/desktop/lib/windows_media.dart)).
-Everything plays through libmpv, on every platform, from media_kit's packages: prebuilt on macOS,
-iOS, Android and Windows, the system's on Linux.
+Everything plays through libmpv, on every platform but the web: the same version, which we build from its
+authors' sources ([packages/libmpv](packages/libmpv/README.md)) for a newer FFmpeg than media_kit's packages
+have, and so that a Linux needs none of its own.
 
 Video is two players. Turning a picture on or off in one libmpv stops its sound for up to seconds, so
 the sound has one, and the picture another, with no sound, that `Watch` keeps in step: it plays up to
@@ -63,26 +64,26 @@ there before libmpv can, which waits for what it asked for last. What makes a ju
 connection, so the stream server keeps those it has ([its header](packages/desktop/lib/stream_server.dart)
 says how).
 
-After a jump in an HLS stream, the FFmpeg libmpv is built with (6.0) loses the times of the sound it
-fetches there, which then plays from up to a segment too soon, and reads MP4 segments on to the stream's
-end. So the sound's player has it pass packets on whole (`_wholePackets` in
-[sound_mpv.dart](packages/desktop/lib/sound_mpv.dart)), and the stream server gives it MP4 segments as a
-timeline of files. No test plays through libmpv: with another build of it, jump around a podcast's HLS
-video in the app, and see whether these can go.
+After a jump in an HLS stream, FFmpeg loses the times of the sound it fetches there, which then plays from
+up to a segment too soon: ours is patched for that. No test plays through libmpv: with another build of it,
+jump around a podcast's HLS video in the app.
 
 What the sound, the picture and the pace between them are doing is a sealed class each (`_File`, `_Turn`,
 `_Trip`, `_Film`, `_Pace`): what only one state has is a field of it, and a new state doesn't compile until
 every switch has it.
 
-The picture exists only while someone can see it. With the window closed or minimized, the
-phone locked, or on the Audio tab, nothing of it is fetched or decoded. The Video and Audio tabs
-are remembered per show. Offline, only a downloaded picture counts.
+The picture exists only while its window is open: with it closed or minimized, a phone's app in the
+background, or on the Audio tab, nothing of it is fetched or decoded. Other windows over a computer's
+change nothing: the app goes on drawing (`_Drawing` in [main.dart](packages/desktop/lib/main.dart)), where
+Flutter on macOS would stop. The Video and Audio tabs are remembered per show. Offline, only a downloaded
+picture counts.
 
 Auto picks by what the picture covers on the display and by the network, and changes while it plays;
-the menu can pin any resolution. Auto takes only what the hardware decodes: on Apple's, media-kit's
-libmpv has that for H.264 alone, which YouTube has up to 1080p, so 1440p and 4K there are the
-menu's, decoded in software. Windows on Arm shows no pictures: media_kit's renderer there is for x64
-only ([video.dart](packages/desktop/lib/video.dart)'s `showsPictures`,
+the menu can pin any resolution. Auto takes only what the hardware decodes, which on Apple's it's told is
+H.264 alone (`_software` in [watch.dart](packages/desktop/lib/watch.dart)): YouTube has that up to 1080p, so
+1440p and 4K there are the menu's. An Apple silicon Mac decodes those in hardware too, as VP9: a third to a
+half of the processor time, but a jump waits for each frame since the last keyframe, one by one, which at 4K
+takes seconds. Auto stays at 1080p there too, by choice. Windows on Arm shows no pictures: media_kit's renderer there is for x64 only ([video.dart](packages/desktop/lib/video.dart)'s `showsPictures`,
 [windows/CMakeLists.txt](packages/desktop/windows/CMakeLists.txt)). The x64 app does, emulated.
 
 YouTube's video stays on the device: it's never uploaded, hosted or put in a feed. A YouTube picture
@@ -194,10 +195,12 @@ app:scripts`, then `flutter run -d windows|linux|ios|<android device>` in `packa
   Studio's ARM64 C++ tools, Rust and MSYS2 with `pacman -S mingw-w64-clang-aarch64-clang`. It
   plays video's sound only (see [Player](#player)). Windows on Arm also installs and runs the x64
   installer, emulated.
-- Linux needs libmpv: `libmpv-dev` to build and `libmpv2` to run on Debian and Ubuntu (`mpv-libs`
-  on Fedora, `mpv` on Arch), and libepoxy, which GTK brings. Without libmpv the app opens but can't play.
-- iOS needs Xcode, and a real iPhone or iPad to play anything: media-kit's libmpv for the
-  Simulator has no audio output.
+- Linux builds with the packages [tool/linux-libraries.sh](tool/linux-libraries.sh) installs. To run, the
+  app needs GTK 3, and what sound and video take: ALSA's, PulseAudio's (or PipeWire's in its place) and
+  VAAPI's libraries.
+- iOS needs Xcode.
+- libmpv takes each platform's first build minutes longer, once per machine: `moon run app:libmpv-<platform>`
+  ([packages/libmpv](packages/libmpv/README.md)). Windows' is built on a Mac or Linux: copy it from there.
 
 Off their platforms, two checks type-check the native runners:
 
@@ -471,8 +474,8 @@ To drive a running debug build from the Dart MCP:
 1. `dtd connect` with the URI `app:dev` prints (`--print-dtd`), or `vm_service connect` with the
    VM service's `ws://` address. `vm_service callMethod getVM` names the `main` isolate, which
    every `ext.listenjar.*` call takes.
-2. `control {action: mute}` before anything plays, and again after each hot restart:
-   `player.mutedForTests` in its answer says whether it's silent.
+2. `control {action: mute}` before anything plays: the listener's own mute, which the speaker shows
+   and the app keeps. `player.muted` in its answer says whether it's silent.
 3. `hot_reload` after an edit, with the same `appUri`. A change to how a sheet or dialog
    opens (its route) shows once it opens again.
 4. `screenshot` writes inside the sandbox's container, not the temp directory a shell sees:

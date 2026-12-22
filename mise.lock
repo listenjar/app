@@ -2,6 +2,46 @@
 
 lockfile_version = 4
 
+[conda-packages.linux-arm64."_openmp_mutex-4.5-20_gnu@c0a10c7ebd82c33a94bf80669094e8e6"]
+url = "https://conda.anaconda.org/conda-forge/linux-aarch64/_openmp_mutex-4.5-20_gnu.conda"
+checksum = "sha256:a2527b1d81792a0ccd2c05850960df119c2b6d8f5fdec97f2db7d25dc23b1068"
+
+[conda-packages.linux-arm64."libgcc-16.2.0-h205dda4_9@c0a10c7ebd82c33a94bf80669094e8e6"]
+url = "https://conda.anaconda.org/conda-forge/linux-aarch64/libgcc-16.2.0-h205dda4_9.conda"
+checksum = "sha256:e1e1e2bc30285429bf9b21b39168d6e9680d60af7d578d057ea521c94b4ccddb"
+
+[conda-packages.linux-arm64."libgcc-ng-16.2.0-he9431aa_9@c0a10c7ebd82c33a94bf80669094e8e6"]
+url = "https://conda.anaconda.org/conda-forge/linux-aarch64/libgcc-ng-16.2.0-he9431aa_9.conda"
+checksum = "sha256:529d478308238a077a1b7939b143c28d7a8421f5668b5a659c8d32b6a410757c"
+
+[conda-packages.linux-arm64."libgomp-16.2.0-h8acb6b2_9@c0a10c7ebd82c33a94bf80669094e8e6"]
+url = "https://conda.anaconda.org/conda-forge/linux-aarch64/libgomp-16.2.0-h8acb6b2_9.conda"
+checksum = "sha256:787e064731d56b8894e04c22bf07e33f80700910ddc9ffba0edcd17b3cd09867"
+
+[conda-packages.linux-x64."_openmp_mutex-4.5-20_gnu@5ccb58a007fe5626d5765256a0c18b6f"]
+url = "https://conda.anaconda.org/conda-forge/linux-64/_openmp_mutex-4.5-20_gnu.conda"
+checksum = "sha256:1dd3fffd892081df9726d7eb7e0dea6198962ba775bd88842135a4ddb4deb3c9"
+
+[conda-packages.linux-x64."libgcc-16.2.0-ha9f2e26_9@5ccb58a007fe5626d5765256a0c18b6f"]
+url = "https://conda.anaconda.org/conda-forge/linux-64/libgcc-16.2.0-ha9f2e26_9.conda"
+checksum = "sha256:3f721811420284f9e13064296a63f5e0125b13773fe1bd4414f4b439e36e4743"
+
+[conda-packages.linux-x64."libgcc-ng-16.2.0-h69a702a_9@5ccb58a007fe5626d5765256a0c18b6f"]
+url = "https://conda.anaconda.org/conda-forge/linux-64/libgcc-ng-16.2.0-h69a702a_9.conda"
+checksum = "sha256:1efc9c3f8602c71d49c8bbc2eeb8482ecce65a1989fc4a27cf4c5c0a355a1f38"
+
+[conda-packages.linux-x64."libgomp-16.2.0-he0feb66_9@5ccb58a007fe5626d5765256a0c18b6f"]
+url = "https://conda.anaconda.org/conda-forge/linux-64/libgomp-16.2.0-he0feb66_9.conda"
+checksum = "sha256:c8d4953ae0ee912dc315af0452a1554dde8d2c3ae41a08c1991da633f68784be"
+
+[conda-packages.macos-arm64."libiconv-1.18-he4c29f2_3@c1b73878875fcef502c3d18f6926f84c"]
+url = "https://conda.anaconda.org/conda-forge/osx-arm64/libiconv-1.18-he4c29f2_3.conda"
+checksum = "sha256:689a14968267f2f97c07112fca5636e7d756036b9aee969911267c20bd3eea1f"
+
+[conda-packages.macos-x64."libiconv-1.18-h4ae439b_3@981feda30d3822e8472ce1f0b2a75abb"]
+url = "https://conda.anaconda.org/conda-forge/osx-64/libiconv-1.18-h4ae439b_3.conda"
+checksum = "sha256:2389e03a58ed0f5e8f2469eb4d4ba80d0af378b38854ae5eee65e5b641244082"
+
 [[tools.android-sdk]]
 version = "23.0"
 backend = "vfox:jdx/vfox-android-sdk"
@@ -94,6 +134,62 @@ checksum = "sha256:5b903b6db4ba81cf288e2248426368f31de579e1986e1e0c31f22c3a4c9cd
 url = "https://github.com/aubepkg/aube/releases/download/v2.10.1/aube-v2.10.1-x86_64-pc-windows-msvc.zip"
 signer = "sigstore-oidc:https://github.com/aubepkg/aube/.github/workflows/release.yml"
 repository_ids = { repository = "1214542327" }
+
+[[tools."conda:nasm"]]
+version = "2.16.03"
+backend = "conda:nasm"
+specifiers = ["2.16.03"]
+
+[tools."conda:nasm".options]
+channel = "conda-forge"
+
+[tools."conda:nasm"."platforms.linux-arm64"]
+checksum = "sha256:af354688ee0ab41bd6d538b5c12fc392825da0e9549d5b4256ec13704b177bbd"
+url = "https://conda.anaconda.org/conda-forge/linux-aarch64/nasm-2.16.03-h68df207_1.conda"
+conda_deps = [
+    "libgcc-ng-16.2.0-he9431aa_9@c0a10c7ebd82c33a94bf80669094e8e6",
+    "libgcc-16.2.0-h205dda4_9@c0a10c7ebd82c33a94bf80669094e8e6",
+    "_openmp_mutex-4.5-20_gnu@c0a10c7ebd82c33a94bf80669094e8e6",
+    "libgomp-16.2.0-h8acb6b2_9@c0a10c7ebd82c33a94bf80669094e8e6",
+]
+
+[tools."conda:nasm"."platforms.linux-x64"]
+checksum = "sha256:d01bfa655ad08d33dc5830a5166c7b664143df24fab59d41df15f076c58000b6"
+url = "https://conda.anaconda.org/conda-forge/linux-64/nasm-2.16.03-h4bc722e_1.conda"
+conda_deps = [
+    "libgcc-ng-16.2.0-h69a702a_9@5ccb58a007fe5626d5765256a0c18b6f",
+    "libgcc-16.2.0-ha9f2e26_9@5ccb58a007fe5626d5765256a0c18b6f",
+    "_openmp_mutex-4.5-20_gnu@5ccb58a007fe5626d5765256a0c18b6f",
+    "libgomp-16.2.0-he0feb66_9@5ccb58a007fe5626d5765256a0c18b6f",
+]
+
+[tools."conda:nasm"."platforms.macos-arm64"]
+checksum = "sha256:a1d8b8f6be3ccf94d8f29920a61fa83e4a94da84e8f0bdec4a5937092d56e59d"
+url = "https://conda.anaconda.org/conda-forge/osx-arm64/nasm-2.16.03-h99b78c6_1.conda"
+conda_deps = []
+
+[tools."conda:nasm"."platforms.macos-x64"]
+checksum = "sha256:67e4730cee8b72abdcd587e3407dad7eb5fb97b07754c673cb20583d2e528ac0"
+url = "https://conda.anaconda.org/conda-forge/osx-64/nasm-2.16.03-hfdf4475_1.conda"
+conda_deps = []
+
+[[tools."conda:pkg-config"]]
+version = "0.29.2"
+backend = "conda:pkg-config"
+specifiers = ["0.29.2"]
+
+[tools."conda:pkg-config".options]
+channel = "conda-forge"
+
+[tools."conda:pkg-config"."platforms.macos-arm64"]
+checksum = "sha256:a9be4e8eddb816ab4e8fe1836ed140012cd2008ef3fa28fa21bd2c89db3455bb"
+url = "https://conda.anaconda.org/conda-forge/osx-arm64/pkg-config-0.29.2-he0b766d_1013.conda"
+conda_deps = ["libiconv-1.18-he4c29f2_3@c1b73878875fcef502c3d18f6926f84c"]
+
+[tools."conda:pkg-config"."platforms.macos-x64"]
+checksum = "sha256:143be5c8063757bb2c28b64f26c8804b0aa58328215542e85634e502fef9cc5d"
+url = "https://conda.anaconda.org/conda-forge/osx-64/pkg-config-0.29.2-hbd237c1_1013.conda"
+conda_deps = ["libiconv-1.18-h4ae439b_3@981feda30d3822e8472ce1f0b2a75abb"]
 
 [[tools.flutter]]
 version = "3.50.3"
@@ -234,6 +330,35 @@ url = "https://download.swift.org/swift-6.4.3-release/ubuntu2404-aarch64/swift-6
 [tools.swift."platforms.linux-x64"]
 checksum = "sha256:9456e95bcbf73849dde44c90e94c6e4f747f72b35f70891eb7ea8562a2aea202"
 url = "https://download.swift.org/swift-6.4.3-release/ubuntu2404/swift-6.4.3-RELEASE/swift-6.4.3-RELEASE-ubuntu24.04.tar.gz"
+
+[[tools.uv]]
+version = "0.13.10"
+backend = "aqua:astral-sh/uv"
+specifiers = ["0.13.10"]
+
+[tools.uv."platforms.linux-arm64"]
+checksum = "sha256:14590f644805a6234ffe071154340669e38137f38e60aa9629690119704107d2"
+url = "https://github.com/astral-sh/uv/releases/download/0.13.10/uv-aarch64-unknown-linux-gnu.tar.gz"
+url_api = "https://api.github.com/repos/astral-sh/uv/releases/assets/788884668"
+provenance = "github-attestations"
+
+[tools.uv."platforms.linux-x64"]
+checksum = "sha256:bf65ac1a0af10f92c522d91ac096c7c0a39657647b155577e7836c2cbbb4526c"
+url = "https://github.com/astral-sh/uv/releases/download/0.13.10/uv-x86_64-unknown-linux-gnu.tar.gz"
+url_api = "https://api.github.com/repos/astral-sh/uv/releases/assets/788885027"
+provenance = "github-attestations"
+
+[tools.uv."platforms.macos-arm64"]
+checksum = "sha256:e419bf07533bdbf48795fc793601c834dd79db57a8c49ce8e25cfe3a8639958d"
+url = "https://github.com/astral-sh/uv/releases/download/0.13.10/uv-aarch64-apple-darwin.tar.gz"
+url_api = "https://api.github.com/repos/astral-sh/uv/releases/assets/788884643"
+provenance = "github-attestations"
+
+[tools.uv."platforms.macos-x64"]
+checksum = "sha256:153e03197588204c04fc4c81cc4bafbfa4280222a385e4ee36a87aeec0ae63b4"
+url = "https://github.com/astral-sh/uv/releases/download/0.13.10/uv-x86_64-apple-darwin.tar.gz"
+url_api = "https://api.github.com/repos/astral-sh/uv/releases/assets/788884988"
+provenance = "github-attestations"
 
 [[tools.zig]]
 version = "0.15.2"

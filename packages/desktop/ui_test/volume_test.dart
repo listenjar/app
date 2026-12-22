@@ -3,6 +3,7 @@
 // slider floats up on glass, and the wheel turns it up and down. What it's
 // set to is kept on this device; turning it up unmutes.
 import 'package:cancellation_token/cancellation_token.dart';
+import 'package:desktop/main.dart' show control;
 import 'package:desktop/now_playing.dart' show NowPlaying, VolumeButton;
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:material_ui/material_ui.dart';
@@ -39,6 +40,13 @@ void main() => uiTest('the speaker mutes with a click or M, and its slider and t
   await ui.until('the slider', () => slider.hitTestable().evaluate().isNotEmpty);
   expect(tester.widget<Slider>(slider).value, 0, reason: 'muted shows as nothing');
   expect(tester.getRect(slider).bottom, lessThan(tester.getRect(speaker).top), reason: 'above the speaker');
+
+  // Whoever tests the app mutes it the same way, and the slider shows it.
+  await ui.press(LogicalKeyboardKey.keyM);
+  await ui.until('the slider at full', () => tester.widget<Slider>(slider).value == 1);
+  control(ui.services, const {'action': 'mute'});
+  await ui.until('the slider at nothing', () => tester.widget<Slider>(slider).value == 0);
+  expect((player.muted, library.muted), (true, true), reason: 'muted, and kept');
 
   // A click a quarter of the way up sets it there, and unmutes.
   final track = tester.getRect(slider);

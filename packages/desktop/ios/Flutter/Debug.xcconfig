@@ -1,2 +1,4 @@
 #include "Generated.xcconfig"
 LISTENJAR_URL_SCHEME = listenjar-dev
+// libmpv is built for Apple silicon's Simulator alone (../../../libmpv/README.md).
+EXCLUDED_ARCHS[sdk=iphonesimulator*] = i386 x86_64

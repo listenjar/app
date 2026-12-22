@@ -1,7 +1,7 @@
 // A podcast's video as HLS: the player asks for all of each segment as a range,
 // as FFmpeg does. It gets what was fetched ahead of it, as that comes, and the
-// host hears of each segment once. MP4 segments, all in one file, it gets as a
-// timeline of files that each stand alone: libmpv can't seek in them as HLS.
+// host hears of each segment once. MP4 segments, all in one file, it gets as
+// files of their own.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -24,7 +24,7 @@ Uint8List _segment(int index) => Uint8List(64 << 10)..fillRange(0, 64 << 10, ind
 
 Uint8List get _file => Uint8List.fromList([..._init, for (var i = 0; i < _segments; i++) ..._segment(i)]);
 
-void main() => uiTest('an HLS video’s segments come as they’re fetched, each once, and MP4s as a timeline', (ui) async {
+void main() => uiTest('an HLS video’s segments come as they’re fetched, each once, and MP4s as files of their own', (ui) async {
   final asked = <String>[];
   final rest = Completer<void>();
   final host = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
@@ -134,15 +134,14 @@ void main() => uiTest('an HLS video’s segments come as they’re fetched, each
 
   await player.playEpisode(episodes['Two']!);
   await ui.until('the other video playing', () => player.playing && !player.loading && SilentSound.loaded.last != served);
-  final [header, first, ...rows] = const LineSplitter().convert(utf8.decode(await read(SilentSound.loaded.last)));
-  expect(header, '# mpv EDL v0');
-  // A length, and that much of a URL: `%4%http`.
-  final named = RegExp(r'%\d+%(http[^,]+)');
-  expect(first, startsWith('!mp4_dash,init='));
-  expect(await read(Uri.parse(named.firstMatch(first)![1]!)), _init);
-  expect(rows, hasLength(_segments));
-  for (final (i, row) in rows.indexed) {
-    expect(row, endsWith(',length=6.000000'));
-    expect(await read(Uri.parse(named.firstMatch(row)![1]!)), _segment(i), reason: row);
+  final other = SilentSound.loaded.last;
+  final lines = const LineSplitter().convert(utf8.decode(await read(other)));
+  // The start of every segment, then each: none a range of the file they share.
+  final map = RegExp(r'^#EXT-X-MAP:URI="([^"]+)"$');
+  expect(await read(other.resolve(lines.map(map.firstMatch).nonNulls.single[1]!)), _init);
+  final files = [for (final line in lines) if (line.isNotEmpty && !line.startsWith('#')) other.resolve(line)];
+  expect(files, hasLength(_segments));
+  for (final (i, file) in files.indexed) {
+    expect(await read(file), _segment(i), reason: '$file');
   }
 });

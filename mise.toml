@@ -25,14 +25,22 @@ aube = "2.10.1"
 # The APK (app:release-android): Gradle runs on Java 25 LTS, and the Android
 # SDK's command-line tools (Android CLI) set ANDROID_HOME to their install.
 # Flutter needs platform-tools there to call it an SDK; Gradle then downloads
-# the platform, build tools and NDK the build asks for into it.
+# the platform, build tools and NDK the build asks for into it, and libmpv's
+# build (app:libmpv-android) that NDK, if it's first.
 java = { version = "25.0.5+8.0.LTS", os = ["linux", "macos"] }
 android-sdk = { version = "23.0", os = ["linux", "macos"], postinstall = '"$MISE_TOOL_INSTALL_PATH/cmdline-tools/$MISE_TOOL_VERSION/bin/sdkmanager" platform-tools' }
+# uv, nasm and pkg-config, off Windows only: libmpv's builds (app:libmpv-*). uv
+# runs Meson and Ninja, at the versions packages/libmpv/build.sh pins. Linux
+# has a pkg-config of its own, which knows where its libraries are.
+uv = { version = "0.13.10", os = ["linux", "macos"] }
+"conda:nasm" = { version = "2.16.03", os = ["linux", "macos"] }
+"conda:pkg-config" = { version = "0.29.2", os = ["macos"] }
 # Swift, Linux only: type-checks the iOS and macOS runners against stubs
 # (moon run app:swift-check). macOS has Xcode's.
 swift = { version = "6.4.3", os = ["linux"] }
-# zig, off Windows only: compiles the Windows runner against its Win32 and
-# Flutter headers (moon run app:windows-check). Windows has MSVC.
+# zig, off Windows only: builds libmpv for Windows (app:libmpv-windows), and
+# compiles the Windows runner against its Win32 and Flutter headers (moon run
+# app:windows-check). Windows has MSVC.
 zig = { version = "0.15.2", os = ["linux", "macos"] }
 
 [env]

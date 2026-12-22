@@ -64,7 +64,7 @@ Future<void> main([List<String> arguments = const []]) async {
   // In a browser the address is a path, /podcasts/…, not a #fragment
   // (addresses.dart).
   usePathUrlStrategy();
-  WidgetsFlutterBinding.ensureInitialized();
+  _Drawing.start();
   try {
     await preparePlatform();
     unawaited(keepLog());
@@ -88,6 +88,21 @@ Future<void> main([List<String> arguments = const []]) async {
     Logger('app').severe('Couldn’t start', error, stack);
     runApp(_CouldNotStart(error));
   }
+}
+
+/// Draws on a computer while the window is open, whatever covers it. macOS
+/// calls a covered window hidden, and Flutter would build and draw nothing in
+/// it till it's seen again. A phone's app draws from resume to pause, as
+/// Flutter has it.
+final class _Drawing extends WidgetsFlutterBinding {
+  static void start() {
+    final computer = !kIsWeb && const {TargetPlatform.macOS, TargetPlatform.windows, TargetPlatform.linux}.contains(defaultTargetPlatform);
+    // Flutter Driver's start file (test_driver/main.dart) comes with a binding.
+    computer && BindingBase.debugBindingType() == null ? _Drawing() : WidgetsFlutterBinding.ensureInitialized();
+  }
+
+  @override
+  bool get framesEnabled => super.framesEnabled || (rootElement != null && windowOpen());
 }
 
 /// What the window shows when the app couldn't start, in place of nothing.
@@ -256,7 +271,6 @@ Map<String, Object?> appState(AppServices? s, IncomingLinks? links) {
       'speed': player.speed,
       'volume': player.volume,
       'muted': player.muted,
-      'mutedForTests': player.mutedForTests,
       'sleep': player.sleep?.toString(),
       'problem': player.problem,
       'error': player.error?.toString(),

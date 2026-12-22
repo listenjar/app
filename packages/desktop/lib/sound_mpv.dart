@@ -19,16 +19,20 @@ import 'sound.dart';
 final _log = Logger('sound');
 
 /// What [NoSound] says when asked to play.
-const noSound = 'libmpv isn’t installed';
+const noSound = 'libmpv didn’t load';
 
 /// libmpv plays HLS.
 const playsHls = true;
 
-/// libmpv; without it (Linux, not installed) the library still opens, and
-/// each play says so.
+/// Loads the libmpv the app comes with (packages/libmpv). On Linux by the name
+/// it has: media_kit would try others first, and find a system's own.
+void loadLibmpv() => mk.MediaKit.ensureInitialized(libmpv: Platform.isLinux ? 'libmpv.so.2' : null);
+
+/// libmpv; should it fail to load, the library still opens, and each play
+/// says so.
 Sound openSound() {
   try {
-    mk.MediaKit.ensureInitialized();
+    loadLibmpv();
     return MpvSound();
   } catch (e) {
     _log.severe('Sound unavailable', e);
@@ -122,13 +126,6 @@ final class MpvClock {
 /// the next beside the one it plays, and read neither until both answer: after
 /// a jump, that's twice the wait. StreamServer fetches it meanwhile.
 const mpvOneSegment = ['change-list', 'demuxer-lavf-o', 'append', 'http_multiple=0'];
-
-/// Has FFmpeg hand over an HLS stream's sound as its packets come, each with
-/// its time, for the decoder to split into frames. It would split them itself,
-/// and after a jump to a segment it fetches, leave all but the first frame of
-/// the first packet without a time. libmpv drops what comes before where it
-/// was sent by those times, so it would play from the segment's start instead.
-const _wholePackets = ['change-list', 'demuxer-lavf-o', 'append', 'seg_format_options=fflags=+noparse'];
 
 /// Where libmpv is with the seek it was last told to make ([MpvSeek]).
 sealed class _Trip {
@@ -360,7 +357,6 @@ final class MpvSound implements Sound {
       await _native.setProperty(name, value);
     }
     await _native.command(mpvOneSegment);
-    await _native.command(_wholePackets);
     await MpvSeek.observe(_native, _seek);
     await observeMpvProperties(_native, const {}, (name, format, data) {
       switch (name) {
@@ -661,12 +657,6 @@ final class MpvSound implements Sound {
   Future<void> setVolume(double volume) async {
     await _ready;
     await _player.setVolume(volume * 100);
-  }
-
-  @override
-  Future<void> setMuted(bool muted) async {
-    await _ready;
-    await _native.command(['set', 'mute', muted ? 'yes' : 'no']);
   }
 
   /// Between hearing that it should be moving and taking it for stuck.
