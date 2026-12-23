@@ -311,12 +311,18 @@ they have, if that can carry it, or as the next release:
    their manifests, and only then makes the release the latest, whose appcasts the apps read
    (Android's reads its ABI's `manifest-android-<abi>.json`, and installs only an APK signed with its own key).
 
-   GitHub drops the macos job when it has had no Mac free for 15 minutes, and publish needs all of
-   them. A Mac with `~/.secrets/listenjar/desktop-signing` can then do that job from a clean checkout
-   of the tag: [tool/macos-signing.sh](tool/macos-signing.sh) `setup`, `app:package-macos` and
+   GitHub drops a job it has had no machine free for in 15 minutes, macos and ios most often, and
+   publish needs all but ios. [retry.yaml](.github/workflows/retry.yaml) then runs what was dropped
+   again once the run is over, after a pause that grows from 5 minutes to an hour, until it's built,
+   a newer version is tagged or two days are over. It never runs a job that failed by itself. For a
+   release from before it, or one it gave up on: `gh workflow run retry.yaml -f run=<run>`. A dropped
+   patch isn't run again, as the next release takes its place.
+
+   When the macos job can't wait, a Mac with `~/.secrets/listenjar/desktop-signing` can do it
+   from a clean checkout of the tag: [tool/macos-signing.sh](tool/macos-signing.sh) `setup`, `app:package-macos` and
    `release.ts prepare macos`, with the job's environment; `gh run download <run> -p 'release-*'` for
    the other packages; and `release.ts publish <directory> --mac-built-here`, whose notes say where the
-   DMG was built. Don't rerun the job as well: Shorebird takes a version once. Such a release has no
+   DMG was built. Cancel the Retry run first: Shorebird takes a version once. Such a release has no
    attestations, and the website's download page says so of v0.3.35.
 4. Beside them, the ios job sends the release to TestFlight for iPhone and iPad. It runs on
    GitHub's `xcode-27` image, as App Store Connect takes only iOS 27 SDK builds from April 2027:

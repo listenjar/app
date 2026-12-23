@@ -1,0 +1,104 @@
+# Runs again the builds of a release that GitHub dropped: when it has no
+# machine free for a job in 15 minutes, a Mac most often, it cancels the job
+# before its first step, and a release isn't published without its Mac app, nor
+# on TestFlight without its ios job.
+#
+# release.yaml starts this on master, for its own run, once a build was dropped.
+# It waits for that run to end, as GitHub takes no rerun before, pauses, runs
+# the dropped builds again with what waits for them, and starts itself for how
+# that goes, until all are built. It stops, too, when
+#
+# - a newer version is tagged, which has this one's changes
+# - somebody cancelled the run
+# - what's left failed by itself. That is never run again: Shorebird takes a
+#   version once on each platform, so a build that failed after that can't be
+# - it was run 40 times, in about two days (GitHub allows 50): this run is red
+#
+# By hand, for any release: gh workflow run retry.yaml -f run=<release.yaml's run>
+name: Retry
+
+on:
+  workflow_dispatch:
+    inputs:
+      run:
+        description: The ID of the Release run
+        required: true
+
+permissions:
+  contents: read
+
+# One at a time for each release: a second waits, and then finds its run going
+# again, or done.
+concurrency:
+  group: retry-${{ inputs.run }}
+  cancel-in-progress: false
+
+jobs:
+  retry:
+    name: Run what GitHub dropped again
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    permissions:
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN: ${{ inputs.run }}
+    steps:
+      # With pipefail, which a step has only when it names bash.
+      - shell: bash
+        run: |
+          # GitHub's API fails now and then: a few tries for each call.
+          try() {
+            for wait in 5 30 120; do
+              "$@" && return
+              sleep "$wait"
+            done
+            "$@"
+          }
+          api="repos/$GITHUB_REPOSITORY/actions/runs/$RUN"
+
+          # Waits for the run to end, and ends this if there's nothing to run
+          # again. Sets attempt, dropped (the jobs' IDs, the Mac app's first)
+          # and failed (how many failed by themselves).
+          look() {
+            while true; do
+              read -r status conclusion attempt tag workflow <<< "$(try gh api "$api" \
+                --jq '"\(.status) \(.conclusion) \(.run_attempt) \(.head_branch) \(.path)"')"
+              [ "$status" = completed ] && break
+              sleep 60
+            done
+            echo "$tag, run $attempt times: $conclusion"
+            if [[ "$workflow" != .github/workflows/release.yaml* || ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::That isn't a release's run"; exit 1
+            fi
+            case $conclusion in
+              success) echo 'All of it is built.'; exit ;;
+              cancelled) echo 'Somebody cancelled it.'; exit ;;
+            esac
+            newest=$(try git ls-remote --tags --refs "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" 'v*' | sed 's#.*refs/tags/##' \
+              | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
+            if [ "$newest" != "$tag" ]; then echo "$newest takes its place."; exit; fi
+            jobs=$(try gh api "$api/jobs?per_page=100")
+            dropped=$(jq -r '[.jobs[] | select(.conclusion == "cancelled" and (.steps | length) == 0)]
+              | sort_by(.name != "macos") | .[].id' <<< "$jobs")
+            failed=$(jq '[.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out"
+              or (.conclusion == "cancelled" and (.steps | length) > 0))] | length' <<< "$jobs")
+            if [ -z "$dropped" ]; then echo 'GitHub dropped nothing: what failed, failed by itself.'; exit; fi
+          }
+
+          look
+          if [ "$attempt" -ge 40 ]; then echo "::error::GitHub had no machine for $tag in $attempt runs"; exit 1; fi
+          # Longer each time, up to an hour, and the job then waits 15 minutes
+          # in GitHub's queue.
+          pause=$((attempt < 12 ? attempt * 5 : 60))
+          echo "Again in $pause minutes"
+          sleep $((pause * 60))
+          # As it is by now: somebody may have run it, or a newer version is out.
+          look
+          if [ "$failed" = 0 ]; then
+            try gh run rerun "$RUN" --repo "$GITHUB_REPOSITORY" --failed
+          else
+            # Only what was dropped, one a run, as that's all GitHub takes.
+            try gh run rerun --repo "$GITHUB_REPOSITORY" --job "${dropped%%$'\n'*}"
+          fi
+          try gh workflow run retry.yaml --repo "$GITHUB_REPOSITORY" --ref master -f run="$RUN"

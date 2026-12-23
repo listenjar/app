@@ -641,6 +641,28 @@ jobs:
           node tool/kaput.ts android ${{ needs.android.outputs.patch }}
           node tool/kaput.ts ios ${{ needs.ios.outputs.patch }}
 
+  # GitHub drops a job it has no machine for in 15 minutes, a Mac's most often:
+  # cancelled, with the run going on. retry.yaml runs it again once this run is
+  # over. A patch's isn't: the next version takes its place, below.
+  retry:
+    if: >-
+      always() && !cancelled()
+      && github.ref_type == 'tag' && !contains(github.ref_name, '-patch.')
+      && contains(needs.*.result, 'cancelled')
+    needs: [generate, macos, windows-libmpv, windows, linux, android, web, ios]
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for wait in 0 30 120 300; do
+            sleep "$wait"
+            gh workflow run retry.yaml --repo "$GITHUB_REPOSITORY" --ref master -f run="$GITHUB_RUN_ID" && exit
+          done
+          exit 1
+
   # A change no patch can carry after all, or a runner never picked a patch job
   # up: the next version takes it, from master as it is by now.
   release-instead:
