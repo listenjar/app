@@ -60,10 +60,20 @@ const __serialize = (value, seen = new Set()) => {
     seen.delete(value);
   }
 };
+// The orders a playlist's page offers, in the sheet its sort chip opens, and
+// the browse parameters that ask for each. None where it has no such chip.
+const __sortFilters = playlist => (playlist.memo.get('ChipView') ?? [])
+  .flatMap(chip => chip.tap_command?.command?.inline_content?.content?.items ?? [])
+  .map(({title, is_selected, renderer_context}) => {
+    const command = renderer_context?.command_context?.on_tap?.command;
+    const browse = (command?.commands ?? [command]).find(c => c?.type === 'BrowseEndpoint');
+    return {title: title?.toString() ?? null, is_selected, params: browse?.buildRequest().params ?? null};
+  });
 const __playlist = playlist => ({
   $handle: __retain(playlist), info: __serialize(playlist.info), items: __serialize(playlist.items),
   // Beside `items`, only a playlist of Shorts has any: they sit in a grid.
   shorts: __serialize(playlist.videos.filter(v => v.type === 'ShortsLockupView')),
+  sort_filters: __sortFilters(playlist),
   has_continuation: playlist.has_continuation, is_complete: playlist.is_complete,
   page: {alerts: __serialize(playlist.page?.alerts ?? [])},
 });

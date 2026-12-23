@@ -528,7 +528,8 @@ final class YouTube {
 
   /// Makes a playlist of [videos], each as youtube-web-mock's PlaylistVideo,
   /// [owner]'s. Their pages say the same, but the [failPage]th, which YouTube
-  /// answers with a 503.
+  /// answers with a 503. [sort] names the order they're in, as the sort menu
+  /// over a podcast's playlist does; other playlists have no menu.
   Future<void> listing(
     String id,
     List<Map<String, Object?>> videos, {
@@ -537,6 +538,7 @@ final class YouTube {
     ({String id, String name})? owner,
     ({String id, String name})? artist,
     int? failPage,
+    String? sort,
   }) =>
       _control(env.Address.youtube.url.resolve('/__mock__/playlist'), {
         'id': id,
@@ -545,6 +547,7 @@ final class YouTube {
         'artist': ?_owner(artist),
         'pages': [videos, ...?more],
         'fail_page': ?failPage,
+        'sort': ?sort,
       });
 
   /// Makes a channel's page with [tabs], by the slugs YouTube's links end in.

@@ -1188,14 +1188,7 @@ final class YouTube {
     () async {
       final list = _lookedAt(source);
       try {
-        return await _recover(token, (yt) async {
-          final response = await yt.actions.execute('/browse', {
-            'browseId': 'VL$list',
-            'params': 'wgYCCAA=',
-            'client': InnerTubeClient.MWEB.name,
-          }, token: token);
-          return _videos(await YT.Playlist.create(yt.actions, response, token: token));
-        });
+        return await _recover(token, (yt) async => _videos(await _browseList(yt, list, token, client: InnerTubeClient.MWEB)));
       } on InnertubeError catch (e) {
         if (tabOfList(list) != null && _noSuchList(e)) return const <Video>[];
         rethrow;
@@ -1298,9 +1291,7 @@ final class YouTube {
     _ => source.id,
   };
 
-  /// The first page, with the videos YouTube marks unavailable listed
-  /// rather than hidden (`wgYCCAA=`): a video missing from the listing is
-  /// gone from the playlist.
+  /// [_browseList]'s page, once it's sure to be a playlist's, with a title.
   Future<YT.Playlist> _playlistHead(Innertube yt, String id, CancellationToken token) async {
     final page = await _browseList(yt, id, token);
     _validPlaylist(page);
@@ -1308,10 +1299,35 @@ final class YouTube {
     return page;
   }
 
-  Future<YT.Playlist> _browseList(Innertube yt, String id, CancellationToken token) async {
-    final response = await yt.actions.execute('/browse', {'browseId': 'VL$id', 'params': 'wgYCCAA='}, token: token);
-    return YT.Playlist.create(yt.actions, response, token: token);
+  /// Lists the videos YouTube marks unavailable rather than hide them: a
+  /// video missing from the listing is gone from the playlist.
+  static const _withUnavailable = 'wgYCCAA=';
+
+  /// The first page, in the playlist's own order, but newest first where
+  /// that's Popular: a podcast's episodes go by when they came out, and views
+  /// would reorder them at every refresh.
+  Future<YT.Playlist> _browseList(Innertube yt, String id, CancellationToken token, {InnerTubeClient? client}) async {
+    Future<YT.Playlist> browse(String params) async {
+      final response = await yt.actions.execute('/browse', {'browseId': 'VL$id', 'params': params, 'client': ?client?.name}, token: token);
+      return YT.Playlist.create(yt.actions, response, token: token);
+    }
+
+    final page = await browse(_withUnavailable);
+    // By the names YouTube gives them in English, the session's language.
+    if (!page.sort_filters.any((f) => f.is_selected && f.title == 'Popular')) return page;
+    final latest = page.sort_filters.where((f) => f.title == 'Latest').firstOrNull?.params;
+    if (latest == null) {
+      _log.warning('Playlist $id is sorted by Popular and offers no Latest');
+      return page;
+    }
+    return browse(_bothParams(_withUnavailable, latest));
   }
+
+  /// Browse parameters that ask for what [a] and [b] do: they're protobuf
+  /// messages in base64, percent-encoded or not, and two of those end to end
+  /// are one with the fields of both.
+  static String _bothParams(String a, String b) =>
+    base64.encode([for (final params in [a, b]) ...base64.decode(base64.normalize(Uri.decodeComponent(params)))]);
 
   Future<Snapshot> _playlistSnapshot(String id, CancellationToken token, {int? pages}) => _recover(token, (yt) async {
     var page = await _playlistHead(yt, id, token);

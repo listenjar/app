@@ -36,6 +36,8 @@ one played state and one download, wherever it's opened from. Live streams open 
 YouTube until they've ended. Following a channel brings its videos and finished lives, not its Shorts.
 
 A YouTube playlist or channel opens at once, for anyone, with its videos listed as they scroll.
+A playlist keeps the order it has on YouTube, but for Popular: this is a podcast app, so a playlist
+YouTube sorts by views lists newest first.
 Free plays its episodes one at a time, saying so before each starts; queueing them, playing on
 from one to the next, following and downloading take a plan. The same goes for what was followed,
 and the listener's own podcasts, once a plan ends: what is already downloaded or queued stays.

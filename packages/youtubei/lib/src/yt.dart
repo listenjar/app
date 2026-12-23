@@ -190,6 +190,19 @@ final class IBrowseResponse {
   final List<YTNodes.YTNode> alerts;
 }
 
+/// An order a playlist's page offers in its sort menu.
+final class SortFilter {
+  SortFilter._(Json m) : title = string(m['title']), is_selected = boolean(m['is_selected']) ?? false, params = string(m['params']);
+
+  /// As YouTube words it in the session's language: `Latest`, `Popular`…
+  final String? title;
+  final bool is_selected;
+
+  /// The browse parameters that ask for it, percent-encoded as in YouTube's
+  /// links. Null for the creator's own order.
+  final String? params;
+}
+
 /// One page of a playlist, live in YouTube.js until this object is collected.
 final class Playlist {
   Playlist._(this._yt, Json m)
@@ -197,6 +210,7 @@ final class Playlist {
       info = PlaylistInfo._(map(m['info'])),
       items = YTNodes.YTNode.listFromJson(m['items']),
       shorts = YTNodes.YTNode.listFromJson(m['shorts']).whereType<YTNodes.ShortsLockupView>().toList(),
+      sort_filters = [for (final f in list(m['sort_filters'])) SortFilter._(map(f))],
       has_continuation = boolean(m['has_continuation']) ?? false,
       is_complete = boolean(m['is_complete']) ?? false,
       page = IBrowseResponse._(map(m['page'])) {
@@ -226,6 +240,10 @@ final class Playlist {
   /// Of its `videos`, the Shorts: a playlist of Shorts alone has them in a
   /// grid, which YouTube.js doesn't list and [is_complete] doesn't vouch for.
   final List<YTNodes.ShortsLockupView> shorts;
+
+  /// The orders its first page offers, the one it's in selected: none for a
+  /// playlist without a sort menu, or a later page.
+  final List<SortFilter> sort_filters;
   final bool has_continuation;
 
   /// Whether every member YouTube.js read survived parsing (a fork
