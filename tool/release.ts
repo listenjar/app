@@ -40,7 +40,11 @@
 //   node tool/release.ts notes-since <earlier tag> [tag]
 //   node tool/release.ts prepare <platform> <payload> <directory>
 //   node tool/release.ts verify <directory>
-//   node tool/release.ts publish <directory>
+//   node tool/release.ts publish <directory> [--mac-built-here]
+//
+// `publish` runs in the release workflow, on the release's tag. When GitHub has
+// no Mac free, `--mac-built-here` publishes from a Mac with that tag checked
+// out: its own DMG with the workflow's other packages, and notes that say so.
 import { execFileSync } from "node:child_process"
 import { createHash, createPrivateKey, createPublicKey, sign, verify } from "node:crypto"
 import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
@@ -327,9 +331,10 @@ const gh = (...args: string[]) => execFileSync("gh", [...args, "--repo", reposit
  * which is what the updaters read. Published assets are never replaced: fix
  * a release with a newer one.
  */
-async function publish(directory: string) {
-  if (process.env.GITHUB_REF_TYPE !== "tag" || !process.env.GITHUB_REF_NAME) throw new Error("Publish from a tagged Actions run")
-  const release = await identity(process.env.GITHUB_REF_NAME)
+async function publish(directory: string, macBuiltHere = false) {
+  const tag = macBuiltHere ? (await identity()).tag : process.env.GITHUB_REF_TYPE === "tag" ? process.env.GITHUB_REF_NAME : undefined
+  if (!tag) throw new Error("Publish from a tagged Actions run, or with --mac-built-here")
+  const release = await identity(tag)
   const files = await verifyArtifacts(directory, release)
   await assertForward(release)
   const remote = await api(`commits/${release.tag}`)
@@ -343,7 +348,9 @@ macOS: a Developer ID signed and notarized DMG for Apple silicon and Intel. Wind
 
 The Windows installer has no Authenticode publisher certificate yet, so SmartScreen may warn about it.
 
-Each package here was built by this repository's release workflow at the commit below; check one with \`gh attestation verify <file> --repo ${repository}\`. The APKs are signed with the certificate whose SHA-256 is ${androidCertificate}.
+${macBuiltHere
+    ? "The macOS DMG was built on our own Mac from the commit below, as GitHub had no Mac free. This repository's release workflow built the others from it."
+    : `Each package here was built by this repository's release workflow at the commit below; check one with \`gh attestation verify <file> --repo ${repository}\`.`} The APKs are signed with the certificate whose SHA-256 is ${androidCertificate}.
 
 Source: ${release.commit}.
 `
@@ -415,8 +422,8 @@ if (command === "identity") {
   await prepare(args[0], args[1], args[2])
 } else if (command === "verify" && args.length === 1) {
   await verifyArtifacts(args[0], await identity(process.env.GITHUB_REF_TYPE === "tag" ? process.env.GITHUB_REF_NAME : undefined))
-} else if (command === "publish" && args.length === 1) {
-  await publish(args[0])
+} else if (command === "publish" && (args.length === 1 || (args.length === 2 && args[1] === "--mac-built-here"))) {
+  await publish(args[0], args.length === 2)
 } else {
-  throw new Error("Usage: release.ts identity [tag] | notes [tag] | notes-since TAG [tag] | tag-of BUILD | prepare PLATFORM PAYLOAD DIRECTORY | verify DIRECTORY | publish DIRECTORY")
+  throw new Error("Usage: release.ts identity [tag] | notes [tag] | notes-since TAG [tag] | tag-of BUILD | prepare PLATFORM PAYLOAD DIRECTORY | verify DIRECTORY | publish DIRECTORY [--mac-built-here]")
 }

@@ -310,6 +310,14 @@ they have, if that can carry it, or as the next release:
    listenjar/app`), uploads all eight with
    their manifests, and only then makes the release the latest, whose appcasts the apps read
    (Android's reads its ABI's `manifest-android-<abi>.json`, and installs only an APK signed with its own key).
+
+   GitHub drops the macos job when it has had no Mac free for 15 minutes, and publish needs all of
+   them. A Mac with `~/.secrets/listenjar/desktop-signing` can then do that job from a clean checkout
+   of the tag: [tool/macos-signing.sh](tool/macos-signing.sh) `setup`, `app:package-macos` and
+   `release.ts prepare macos`, with the job's environment; `gh run download <run> -p 'release-*'` for
+   the other packages; and `release.ts publish <directory> --mac-built-here`, whose notes say where the
+   DMG was built. Don't rerun the job as well: Shorebird takes a version once. Such a release has no
+   attestations, and the website's download page says so of v0.3.35.
 4. Beside them, the ios job sends the release to TestFlight for iPhone and iPad. It runs on
    GitHub's `xcode-27` image, as App Store Connect takes only iOS 27 SDK builds from April 2027:
    `app:package-ios` ([tool/package-ios.sh](tool/package-ios.sh)) builds an IPA signed for
