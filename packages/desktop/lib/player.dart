@@ -68,6 +68,24 @@ final class SleepAtEnd extends SleepTimer {
   const SleepAtEnd();
 }
 
+/// How the listener has just moved in the episode with no hand on a seek bar:
+/// by a button, a key, headphones or the lock screen.
+sealed class Jump {
+  const Jump();
+}
+
+/// Back and forward, [by] in all: the seek bars say how far (jump_pill.dart).
+final class Skips extends Jump {
+  const Skips(this.by);
+  final Duration by;
+}
+
+/// To a place of its own, as a click on a seek bar goes: where is all there
+/// is to see.
+final class Went extends Jump {
+  const Went();
+}
+
 /// Where an episode's sound comes from, and what there is to see with it.
 final class Source {
   const Source(this.id, this.sound, {this.pictures});
@@ -1187,37 +1205,47 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
   }
 
   @override
-  Future<void> fastForward() => _jump((from) => from + _library.settings.skipForward);
+  Future<void> fastForward() => _skip(_library.settings.skipForward);
 
   @override
-  Future<void> rewind() => _jump((from) => from - _library.settings.skipBack);
+  Future<void> rewind() => _skip(-_library.settings.skipBack);
 
-  /// Jumps to where [tenths] tenths of the episode are behind the listener,
-  /// wherever they are now: 0 is its start, 5 its middle.
-  Future<void> jumpToTenth(int tenths) => _jump((from) => switch (duration) {
-    final length? => length * (tenths / 10),
-    // Nobody knows how long it is: only where it starts.
-    null => tenths == 0 ? Duration.zero : from,
-  });
+  /// Goes to where [tenths] tenths of the episode are behind the listener, as
+  /// a click there on the seek bar does: 0 is its start, 5 its middle.
+  Future<void> goToTenth(int tenths) async {
+    // Loaded first: until then its length may be unknown.
+    if (!_prepared && !await _prepare()) return;
+    final length = duration;
+    if (length == null && tenths > 0) return;
+    _show(const Went());
+    await _seek((length ?? Duration.zero) * (tenths / 10));
+  }
 
-  /// How far the listener has just jumped, forward and back again, whatever
-  /// they jump with: every jump within [_jumpsRest] of the one before, added
-  /// up. Null once they rest, or go somewhere else.
-  ValueListenable<Duration?> get jumped => _jumped;
-  final _jumped = ValueNotifier<Duration?>(null);
+  /// The listener's last jump: skips within [_jumpsRest] of the one before
+  /// are added up. Null once they rest, or have a hand on a seek bar.
+  ValueListenable<Jump?> get jumped => _jumped;
+  final _jumped = ValueNotifier<Jump?>(null);
   Timer? _jumpsEnd;
   static const _jumpsRest = Duration(milliseconds: 1200);
 
-  /// Jumps to where [where] says, given where the episode is, or is still on
-  /// its way to: no further than its start or end.
-  Future<void> _jump(Duration Function(Duration from) where) async {
+  void _show(Jump jump) {
+    _jumped.value = jump;
+    _jumpsEnd?.cancel();
+    _jumpsEnd = Timer(_jumpsRest, endJumps);
+  }
+
+  /// Skips [by] from where the episode is, or is still on its way to, no
+  /// further than its start or end.
+  Future<void> _skip(Duration by) async {
     // Loaded first: until then nobody knows where it is.
     if (!_prepared && !await _prepare()) return;
     final from = _going ?? position;
-    final to = _within(where(from));
-    _jumped.value = (_jumped.value ?? Duration.zero) + (to - from);
-    _jumpsEnd?.cancel();
-    _jumpsEnd = Timer(_jumpsRest, endJumps);
+    final to = _within(from + by);
+    final before = switch (_jumped.value) {
+      Skips(:final by) => by,
+      Went() || null => Duration.zero,
+    };
+    _show(Skips(before + (to - from)));
     await _seek(to);
   }
 

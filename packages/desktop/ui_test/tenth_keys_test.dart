@@ -1,9 +1,10 @@
 // The digits go to tenths of the episode, as on YouTube, in Now Playing and
 // full screen: on both rows of keys, playing or paused, and nowhere else.
+// They go as a click on the seek bar does: only skips say how far.
 import 'package:cancellation_token/cancellation_token.dart';
 import 'package:desktop/jump_pill.dart' show JumpPill;
 import 'package:desktop/keys.dart' show listenerTypes;
-import 'package:desktop/now_playing.dart' show NowPlaying;
+import 'package:desktop/now_playing.dart' show NowPlaying, Scrubber;
 import 'package:material_ui/material_ui.dart';
 
 import 'harness/harness.dart';
@@ -15,9 +16,11 @@ void main() => uiTest('0 to 9 go to tenths of the episode in Now Playing and ful
   await ui.until('it playing', () => player.playing && !player.loading);
   final length = player.duration!;
 
+  final pill = find.descendant(of: find.byType(JumpPill), matching: find.byType(Text));
   Future<void> goes(LogicalKeyboardKey key, int percent) async {
     await ui.press(key);
     expect(player.position, length * percent ~/ 100, reason: '${key.keyLabel} goes to $percent%');
+    expect(pill, findsNothing, reason: '${key.keyLabel} says where, not how far');
   }
 
   const digits = [
@@ -65,11 +68,15 @@ void main() => uiTest('0 to 9 go to tenths of the episode in Now Playing and ful
   expect(player.position, length * 40 ~/ 100, reason: 'typing goes nowhere');
   await ui.press(LogicalKeyboardKey.escape);
 
-  // Full screen, with its controls away: the bar comes up to say how far.
+  // Full screen, with its controls away: the bar alone comes up to say where.
   await ui.press(LogicalKeyboardKey.keyF);
   await ui.until('full screen', () => page.hitTestable().evaluate().isEmpty);
-  await ui.until('the controls gone', () => find.byTooltip('Leave full screen (F)').hitTestable().evaluate().isEmpty);
+  final leave = find.byTooltip('Leave full screen (F)').hitTestable();
+  final bar = find.byType(Scrubber);
+  await ui.until('the controls gone', () => leave.evaluate().isEmpty && bar.evaluate().isEmpty);
   await goes(LogicalKeyboardKey.digit7, 70);
-  await ui.until('the bar', () => find.descendant(of: find.byType(JumpPill), matching: find.byType(Text)).evaluate().isNotEmpty);
+  expect(bar, findsOneWidget);
+  expect(leave, findsNothing);
+  await ui.until('the bar gone', () => bar.evaluate().isEmpty);
   await goes(LogicalKeyboardKey.numpad2, 20);
 });

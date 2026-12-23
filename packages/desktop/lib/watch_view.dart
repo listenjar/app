@@ -20,7 +20,7 @@ import 'marks.dart';
 import 'menu.dart';
 import 'now_playing.dart';
 import 'os.dart';
-import 'player.dart' show Player, speeds;
+import 'player.dart' show Jump, Player, speeds;
 import 'theme.dart' as brand;
 import 'transcript_view.dart' show Captions;
 import 'ui.dart';
@@ -909,32 +909,30 @@ final class _FullscreenState extends State<_Fullscreen> with WidgetsBindingObser
   }
 
   /// With the controls away, a jump by a key or headphones brings up the
-  /// scrubber alone, where it is among them, for as long as it says how far.
+  /// scrubber alone, where it is among them, until the listener rests.
   Widget _jumpBar(Player player) => IgnorePointer(
     child: ExcludeSemantics(
-      child: Jumps(
+      child: Jumps<Jump>(
         player: player,
-        builder: (context, _, shown) => shown == 0
-          ? const SizedBox.shrink()
-          : Opacity(
-              opacity: shown,
-              child: Align(
-                alignment: Alignment.bottomCenter,
-                child: _shade(
-                  Alignment.bottomCenter,
-                  Alignment.topCenter,
-                  SafeArea(
-                    top: false,
-                    child: _computer
-                      ? Padding(
-                          padding: _computerBar + const EdgeInsets.only(bottom: _computerGap + _computerPlay),
-                          child: Scrubber(player: player),
-                        )
-                      : Padding(padding: _touchBar, child: Scrubber(player: player, actions: const [])),
-                  ),
-                ),
+        builder: (context, _, shown) => Opacity(
+          opacity: shown,
+          child: Align(
+            alignment: Alignment.bottomCenter,
+            child: _shade(
+              Alignment.bottomCenter,
+              Alignment.topCenter,
+              SafeArea(
+                top: false,
+                child: _computer
+                  ? Padding(
+                      padding: _computerBar + const EdgeInsets.only(bottom: _computerGap + _computerPlay),
+                      child: Scrubber(player: player),
+                    )
+                  : Padding(padding: _touchBar, child: Scrubber(player: player, actions: const [])),
               ),
             ),
+          ),
+        ),
       ),
     ),
   );

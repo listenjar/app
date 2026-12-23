@@ -541,7 +541,7 @@ double _playedOf(Player player, Duration at) {
   return total == 0 ? 0 : (at.inMilliseconds / total).clamp(0.0, 1.0);
 }
 
-/// How far the listener has just jumped, on the mini player's [_SeekLine]
+/// How far the listener has just skipped, on the mini player's [_SeekLine]
 /// where it's filled to: a little past the bar's bottom edge, so it's clear
 /// of the buttons.
 final class _LinePill extends StatelessWidget {
@@ -631,7 +631,7 @@ final class _SeekLineState extends State<_SeekLine> {
           builder: (context, jumped, child) => AnimatedContainer(
             duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 160),
             curve: brand.easeOutExpo,
-            height: hot || jumped != null ? _SeekLine.active : _SeekLine.rest,
+            height: hot || jumped is Skips ? _SeekLine.active : _SeekLine.rest,
             child: child,
           ),
           child: CustomPaint(
@@ -778,12 +778,12 @@ final class _SeekPainter extends CustomPainter {
 // Now Playing.
 
 /// The digits, over the letters or on the number pad, as on YouTube: each
-/// goes to that many tenths of the episode, 0 to its start and 5 to its
-/// middle. For Now Playing and full screen.
+/// goes to that many tenths of the episode, as a click there on the seek bar
+/// does, 0 to its start and 5 to its middle. For Now Playing and full screen.
 List<KeyBinding> tenthKeys(Player player) => [
   for (final zero in const [LogicalKeyboardKey.digit0, LogicalKeyboardKey.numpad0])
     for (var i = 0; i < 10; i++)
-      (on: SingleActivator(LogicalKeyboardKey(zero.keyId + i), includeRepeats: false), run: () => unawaited(player.jumpToTenth(i)), typing: false),
+      (on: SingleActivator(LogicalKeyboardKey(zero.keyId + i), includeRepeats: false), run: () => unawaited(player.goToTenth(i)), typing: false),
 ];
 
 final class NowPlaying extends StatelessWidget {

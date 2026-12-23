@@ -1,6 +1,6 @@
-// How far the listener has just jumped, on every seek bar (now_playing.dart,
+// How far the listener has just skipped, on every seek bar (now_playing.dart,
 // watch_view.dart): a white pill over the bar's head, saying what their
-// jumps come to (player.dart adds them up), and gone once they rest.
+// skips come to (player.dart adds them up), and gone once they rest.
 import 'package:material_ui/material_ui.dart';
 
 import 'player.dart';
@@ -14,26 +14,29 @@ String _far(Duration by) {
   return '${s < 0 ? '−' : '+'}${s.abs() < 60 ? s.abs() : clock(Duration(seconds: s.abs()))}';
 }
 
-/// Builds with how far the listener has just jumped, and how much of that is
-/// to show: it comes up to 1 as they jump and goes back to 0 once they rest,
-/// at once with reduced motion.
-final class Jumps extends StatefulWidget {
+/// Builds with the jump the listener has just made, if it's a [T], and how
+/// much of it is to show: it comes up to 1 as they jump and goes back to 0
+/// once they rest, at once with reduced motion. At 0 there's nothing.
+final class Jumps<T extends Jump> extends StatefulWidget {
   const Jumps({super.key, required this.player, required this.builder});
   final Player player;
-  final Widget Function(BuildContext context, String far, double shown) builder;
+  final Widget Function(BuildContext context, T jump, double shown) builder;
 
   @override
-  State<Jumps> createState() => _JumpsState();
+  State<Jumps<T>> createState() => _JumpsState();
 }
 
-final class _JumpsState extends State<Jumps> with SingleTickerProviderStateMixin {
-  late final _up = AnimationController(vsync: this, duration: brand.quick, value: _by == null ? 0 : 1);
+final class _JumpsState<T extends Jump> extends State<Jumps<T>> with SingleTickerProviderStateMixin {
+  late final _up = AnimationController(vsync: this, duration: brand.quick, value: _now == null ? 0 : 1);
   late final _shown = CurvedAnimation(parent: _up, curve: brand.easeOutExpo, reverseCurve: brand.easeOutExpo.flipped);
 
-  Duration? get _by => widget.player.jumped.value;
+  T? get _now => switch (widget.player.jumped.value) {
+    final T jump => jump,
+    _ => null,
+  };
 
   /// The last there was, as it goes.
-  late var _last = _by ?? Duration.zero;
+  late var _last = _now;
 
   @override
   void initState() {
@@ -50,11 +53,11 @@ final class _JumpsState extends State<Jumps> with SingleTickerProviderStateMixin
   }
 
   void _jumped() {
-    final by = _by;
-    if (by != null) setState(() => _last = by);
+    final now = _now;
+    if (now != null) setState(() => _last = now);
     if (MediaQuery.disableAnimationsOf(context)) {
-      _up.value = by == null ? 0 : 1;
-    } else if (by == null) {
+      _up.value = now == null ? 0 : 1;
+    } else if (now == null) {
       _up.reverse();
     } else {
       _up.forward();
@@ -64,7 +67,10 @@ final class _JumpsState extends State<Jumps> with SingleTickerProviderStateMixin
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
     animation: _shown,
-    builder: (context, _) => widget.builder(context, _far(_last), _shown.value),
+    builder: (context, _) => switch (_last) {
+      final jump? when _shown.value > 0 => widget.builder(context, jump, _shown.value),
+      _ => const SizedBox.shrink(),
+    },
   );
 }
 
@@ -91,35 +97,33 @@ final class JumpPill extends StatelessWidget {
     return IgnorePointer(
       // The bar itself says where it is.
       child: ExcludeSemantics(
-        child: Jumps(
+        child: Jumps<Skips>(
           player: player,
-          builder: (context, far, shown) => shown == 0
-            ? const SizedBox.shrink()
-            : CustomSingleChildLayout(
-                delegate: _Along(at: at, inset: inset, ends: ends, vertical: vertical),
-                child: Transform.scale(
-                  scale: shown,
-                  child: Container(
-                    height: scaler.scale(height),
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    decoration: const ShapeDecoration(color: brand.white, shape: StadiumBorder()),
-                    child: Center(
-                      widthFactor: 1,
-                      child: Text(
-                        far,
-                        textScaler: scaler,
-                        style: Theme.of(context).textTheme.labelMedium!.copyWith(
-                          color: brand.ink,
-                          fontSize: 12,
-                          height: 1.2,
-                          fontWeight: FontWeight.w600,
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
-                      ),
+          builder: (context, skips, shown) => CustomSingleChildLayout(
+            delegate: _Along(at: at, inset: inset, ends: ends, vertical: vertical),
+            child: Transform.scale(
+              scale: shown,
+              child: Container(
+                height: scaler.scale(height),
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                decoration: const ShapeDecoration(color: brand.white, shape: StadiumBorder()),
+                child: Center(
+                  widthFactor: 1,
+                  child: Text(
+                    _far(skips.by),
+                    textScaler: scaler,
+                    style: Theme.of(context).textTheme.labelMedium!.copyWith(
+                      color: brand.ink,
+                      fontSize: 12,
+                      height: 1.2,
+                      fontWeight: FontWeight.w600,
+                      fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
                 ),
               ),
+            ),
+          ),
         ),
       ),
     );

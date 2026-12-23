@@ -309,11 +309,11 @@ An episode with video has one 16:9 frame on both tabs, with the cover's 24px cor
 
 ### Jumps on the seek bar
 Skipping back or forward says how far on every seek bar in sight, whatever it was done with: the buttons, keys, headphones or the lock screen ([jump_pill.dart](packages/desktop/lib/jump_pill.dart)).
-- **Digits:** in Now Playing and full screen, 0 to 9 go to that many tenths of the episode, as on YouTube: 0 to its start, 5 to its middle. The number pad's do too. They're jumps like any other, so the pill says how far.
 - **Pill:** white, 20px tall, 12px ink text at 600 in tabular figures, over the bar's head and never past the bar's ends. It grows out of the head and goes back into it (150ms, ease-out-expo; instant with reduced motion).
 - **What it says:** the jumps made in a row, added up, back ones taken off: "+30", then "+1:00", then "+45". Seconds up to 59, then minutes and seconds, and "0" back where they began. It counts how far the episode moved, so it stops at the start and the end. 1.2 seconds after the last jump it's gone, and the next one counts anew; dragging the bar, a chapter or another episode ends it at once.
 - **Mini player:** the line thickens as it does under a pointer, and the pill sits on the middle of it, 7px past the bar's bottom edge, clear of the buttons.
 - **Full screen with the controls away:** the scrubber comes up alone, where it is among the controls, for as long as the pill is there, and captions rise out of its way.
+- **Digits:** in Now Playing and full screen, 0 to 9, the number pad's too, go to that many tenths of the episode, as on YouTube: 0 to its start, 5 to its middle. Each goes there as a click on the bar does, with no pill: how far it was means nothing. In full screen with the controls away, the scrubber comes up for as long as after a skip.
 
 ### Transcript
 An episode's words, lit as they're said, the way Apple Podcasts reads along, in the app's ink. Free for every episode that has one: its feed's (`podcast:transcript`), YouTube's captions, and on a Mac Apple Podcasts', lined up with the ads this copy has.
