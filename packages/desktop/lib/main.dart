@@ -43,7 +43,6 @@ import 'platform_start.dart' if (dart.library.js_interop) 'platform_start_web.da
 import 'player.dart';
 import 'podcasts.dart';
 import 'schedule.dart';
-import 'screenshots.dart';
 import 'settings_page.dart' show SettingsPane;
 import 'shared_links.dart' show IncomingLinks;
 import 'shell.dart';
@@ -66,8 +65,6 @@ Future<void> main([List<String> arguments = const []]) async {
   // (addresses.dart).
   usePathUrlStrategy();
   WidgetsFlutterBinding.ensureInitialized();
-  keepScreenshotsApart();
-  keepDrawingCovered();
   try {
     await preparePlatform();
     unawaited(keepLog());
@@ -717,7 +714,7 @@ class _AppState extends State<App> {
     context,
     brand.bars(
       brand.Palette.paper,
-      child: kDebugMode && !screenshots ? Banner(message: 'DEBUG', location: BannerLocation.topEnd, child: child!) : child!,
+      child: kDebugMode && WidgetsApp.debugAllowBannerOverride ? Banner(message: 'DEBUG', location: BannerLocation.topEnd, child: child!) : child!,
     ),
   );
 

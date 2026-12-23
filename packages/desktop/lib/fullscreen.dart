@@ -14,7 +14,6 @@ bool get _desktop => Platform.isMacOS || Platform.isWindows || Platform.isLinux;
 /// or until the window leaves full screen by its own button or menu, which
 /// calls [onExited]. Calling the returned function is idempotent.
 VoidCallback enterDisplayFullscreen({required VoidCallback onExited}) {
-  if (Platform.environment.containsKey('FLUTTER_TEST')) return () {};
   if (!_desktop) {
     var active = true;
     unawaited(Future(() async {

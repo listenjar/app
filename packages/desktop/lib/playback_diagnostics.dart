@@ -51,9 +51,6 @@ List<String> recentPlaybackEvents() {
   ];
 }
 
-/// Clears buffered events (for tests or full reset).
-void clearPlaybackEvents() => _events.clear();
-
 /// Classifies a media URL without retaining its host, path, query, or IDs.
 String? sourceKindOf(Uri? url) {
   if (url == null) return null;

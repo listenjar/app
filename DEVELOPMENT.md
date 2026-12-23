@@ -179,8 +179,8 @@ app:scripts`, then `flutter run -d windows|linux|ios|<android device>` in `packa
   installer, emulated.
 - Linux needs libmpv: `libmpv-dev` to build and `libmpv2` to run on Debian and Ubuntu (`mpv-libs`
   on Fedora, `mpv` on Arch), and libepoxy, which GTK brings. Without libmpv the app opens but can't play.
-- iOS needs Xcode. In the Simulator the app plays without sound: media-kit's libmpv for it has no
-  audio output.
+- iOS needs Xcode, and a real iPhone or iPad to play anything: media-kit's libmpv for the
+  Simulator has no audio output.
 
 Off their platforms, two checks type-check the native runners:
 
