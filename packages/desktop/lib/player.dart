@@ -592,6 +592,7 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
       if (start) await play();
       return;
     }
+    endJumps();
     _cancelLoad();
     _notLater();
     _showOrder = oldestFirst;
@@ -1154,27 +1155,69 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
   Future<void> toggle() => playing ? pause() : play();
 
   @override
-  Future<void> seek(Duration position) async {
-    Duration within() {
-      final end = duration;
-      return position < Duration.zero ? Duration.zero : (end != null && position > end ? end : position);
-    }
+  Future<void> seek(Duration position) {
+    endJumps();
+    return _seek(position);
+  }
 
-    await _awake(within());
-    if (!_prepared && !await _prepare()) return;
-    final clamped = within();
-    // There, if getting there fails.
-    _at = clamped;
-    if (_source case final source?) _streams.jump(source.sound, clamped);
-    await _sound.seek(clamped, until: alongside(clamped));
-    _savePosition();
+  /// [position], or the episode's start or end where it's past them.
+  Duration _within(Duration position) {
+    final end = duration;
+    return position < Duration.zero ? Duration.zero : (end != null && position > end ? end : position);
+  }
+
+  /// Where the last seek goes, until it's there: a jump starts from it.
+  Duration? _going;
+
+  Future<void> _seek(Duration position) async {
+    final to = _going = _within(position);
+    try {
+      await _awake(to);
+      if (!_prepared && !await _prepare()) return;
+      // Loaded, the episode's end is known.
+      final clamped = _within(position);
+      // There, if getting there fails.
+      _at = clamped;
+      if (_source case final source?) _streams.jump(source.sound, clamped);
+      await _sound.seek(clamped, until: alongside(clamped));
+      _savePosition();
+    } finally {
+      if (_going == to) _going = null;
+    }
   }
 
   @override
-  Future<void> fastForward() => seek(position + _library.settings.skipForward);
+  Future<void> fastForward() => _jump(_library.settings.skipForward);
 
   @override
-  Future<void> rewind() => seek(position - _library.settings.skipBack);
+  Future<void> rewind() => _jump(-_library.settings.skipBack);
+
+  /// How far the listener has just jumped, forward and back again, whatever
+  /// they jump with: every jump within [_jumpsRest] of the one before, added
+  /// up. Null once they rest, or go somewhere else.
+  ValueListenable<Duration?> get jumped => _jumped;
+  final _jumped = ValueNotifier<Duration?>(null);
+  Timer? _jumpsEnd;
+  static const _jumpsRest = Duration(milliseconds: 1200);
+
+  /// Jumps [by] from where the episode is, or is still on its way to, no
+  /// further than its start or end.
+  Future<void> _jump(Duration by) async {
+    // Loaded first: until then nobody knows where it is.
+    if (!_prepared && !await _prepare()) return;
+    final from = _going ?? position;
+    final to = _within(from + by);
+    _jumped.value = (_jumped.value ?? Duration.zero) + (to - from);
+    _jumpsEnd?.cancel();
+    _jumpsEnd = Timer(_jumpsRest, endJumps);
+    await _seek(to);
+  }
+
+  /// The listener has gone on to something else.
+  void endJumps() {
+    _jumpsEnd?.cancel();
+    _jumped.value = null;
+  }
 
   @override
   Future<void> skipToNext() async {
@@ -1199,6 +1242,7 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
   @override
   Future<void> stop() async {
     _savePosition(notify: true);
+    endJumps();
     _cancelLoad();
     _notLater();
     _ahead?.load.cancel();

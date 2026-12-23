@@ -14,12 +14,13 @@ import 'package:material_ui/material_ui.dart';
 
 import 'browser.dart' if (dart.library.js_interop) 'browser_web.dart';
 import 'fullscreen.dart' if (dart.library.js_interop) 'fullscreen_web.dart';
+import 'jump_pill.dart';
 import 'keys.dart';
 import 'marks.dart';
 import 'menu.dart';
 import 'now_playing.dart';
 import 'os.dart';
-import 'player.dart' show speeds;
+import 'player.dart' show Player, speeds;
 import 'theme.dart' as brand;
 import 'transcript_view.dart' show Captions;
 import 'ui.dart';
@@ -834,7 +835,7 @@ final class _FullscreenState extends State<_Fullscreen> with WidgetsBindingObser
           child: ColoredBox(
             color: const Color(0xFF000000).withValues(alpha: _pose.backdrop),
             child: ListenableBuilder(
-              listenable: Listenable.merge([s.player, s.watch]),
+              listenable: Listenable.merge([s.player, s.watch, s.player.jumped]),
               builder: (context, _) {
                 final e = s.player.current;
                 // Another episode, without a picture; or nothing.
@@ -874,8 +875,9 @@ final class _FullscreenState extends State<_Fullscreen> with WidgetsBindingObser
                             ),
                           ),
                         ),
-                      if (!_swiping) _captions(s, size: _computer ? 26 : 19, bottom: _shown ? (_computer ? 150 : 120) : 40),
+                      if (!_swiping) _captions(s, size: _computer ? 26 : 19, bottom: _shown || s.player.jumped.value != null ? (_computer ? 150 : 120) : 40),
                       if (!_swiping) const WatchNotice(),
+                      if (e != null && !_shown && !_swiping) _jumpBar(s.player),
                       // With animations off they go at once: a fade of no
                       // length would end inside this build, where its onEnd
                       // can't set state.
@@ -904,6 +906,45 @@ final class _FullscreenState extends State<_Fullscreen> with WidgetsBindingObser
       ),
     );
   }
+
+  /// With the controls away, a jump by a key or headphones brings up the
+  /// scrubber alone, where it is among them, for as long as it says how far.
+  Widget _jumpBar(Player player) => IgnorePointer(
+    child: ExcludeSemantics(
+      child: Jumps(
+        player: player,
+        builder: (context, _, shown) => shown == 0
+          ? const SizedBox.shrink()
+          : Opacity(
+              opacity: shown,
+              child: Align(
+                alignment: Alignment.bottomCenter,
+                child: _shade(
+                  Alignment.bottomCenter,
+                  Alignment.topCenter,
+                  SafeArea(
+                    top: false,
+                    child: _computer
+                      ? Padding(
+                          padding: _computerBar + const EdgeInsets.only(bottom: _computerGap + _computerPlay),
+                          child: Scrubber(player: player),
+                        )
+                      : Padding(padding: _touchBar, child: Scrubber(player: player, actions: const [])),
+                  ),
+                ),
+              ),
+            ),
+      ),
+    ),
+  );
+
+  /// Around the scrubber and what's with it, at the bottom of the screen.
+  static const _computerBar = EdgeInsets.fromLTRB(24, 48, 24, 16);
+  static const _touchBar = EdgeInsets.fromLTRB(12, 24, 12, 0);
+
+  /// Between a computer's scrubber and the row under it, as tall as play.
+  static const _computerGap = 4.0;
+  static const _computerPlay = 56.0;
 
   /// A computer's: the title at the top; the scrubber and one row of speed,
   /// transport, sharpness and leaving at the bottom.
@@ -938,15 +979,15 @@ final class _FullscreenState extends State<_Fullscreen> with WidgetsBindingObser
         SafeArea(
           top: false,
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(24, 48, 24, 16),
+            padding: _computerBar,
             child: Column(mainAxisSize: MainAxisSize.min, children: [
               Scrubber(player: player),
-              const SizedBox(height: 4),
+              const SizedBox(height: _computerGap),
               Row(children: [
                 Expanded(child: Align(alignment: Alignment.centerLeft, child: SpeedButton(player: player, inline: true))),
                 inkIcon(skipIcon(settings.skipBack, forward: false), 'Back ${settings.skipBack.inSeconds} seconds', player.rewind, size: 30),
                 const SizedBox(width: 10),
-                InkPlay(player: player, size: 56),
+                InkPlay(player: player, size: _computerPlay),
                 const SizedBox(width: 10),
                 inkIcon(skipIcon(settings.skipForward, forward: true), 'Forward ${settings.skipForward.inSeconds} seconds', player.fastForward, size: 30),
                 Expanded(
@@ -1016,7 +1057,7 @@ final class _FullscreenState extends State<_Fullscreen> with WidgetsBindingObser
           SafeArea(
             top: false,
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(12, 24, 12, 0),
+              padding: _touchBar,
               child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                 if (choosing != null)
                   Padding(

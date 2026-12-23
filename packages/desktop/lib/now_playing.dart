@@ -16,6 +16,7 @@ import 'package:material_ui/material_ui.dart';
 import 'addresses.dart' show sharedEpisodeAddress;
 import 'backend/api.dart' show Plan;
 import 'chapters.dart';
+import 'jump_pill.dart';
 import 'keys.dart';
 import 'library.dart';
 import 'links.dart' show youTubeVideoUrl;
@@ -392,35 +393,39 @@ final class MiniPlayer extends StatelessWidget {
       // The seek strip sits over the bar's bottom edge, above the InkWell, so a
       // click or drag there seeks instead of opening Now Playing.
       over: Positioned(left: 0, right: 0, bottom: 0, height: _SeekLine.reach, child: _SeekLine(player: player)),
+      past: Positioned(left: 0, right: 0, bottom: -_LinePill.past, height: JumpPill.height * JumpPill.maxScale, child: _LinePill(player: player)),
       lift: (bar) => _Lift(child: bar),
     );
   }
 
-  /// The bar [content] sits on, with [over] on top of it, which a swipe up
-  /// lifts as [lift] says.
-  Widget _ground({required Widget content, required VoidCallback onTap, Widget? over, required Widget Function(Widget bar) lift}) => Padding(
+  /// The bar [content] sits on, with [over] on top of it, and [past] too,
+  /// which may reach past its edges; a swipe up lifts it as [lift] says.
+  Widget _ground({required Widget content, required VoidCallback onTap, Widget? over, Widget? past, required Widget Function(Widget bar) lift}) => Padding(
     padding: wide ? const EdgeInsets.fromLTRB(16, 0, 16, 14) : const EdgeInsets.fromLTRB(8, 0, 8, 8),
-    child: lift(DecoratedBox(
-      decoration: BoxDecoration(borderRadius: BorderRadius.circular(20), boxShadow: const [brand.shadowFloat]),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(20),
-        child: brand.inkSurface(
-          child: Material(
-            type: MaterialType.transparency,
-            child: Stack(children: [
-              InkWell(
-                onTap: onTap,
-                child: Column(mainAxisSize: MainAxisSize.min, children: [
-                  Padding(padding: EdgeInsets.fromLTRB(10, wide ? 10 : 8, 10, wide ? 8 : 6), child: content),
-                  const SizedBox(height: _SeekLine.rest),
-                ]),
-              ),
-              ?over,
-            ]),
+    child: lift(Stack(clipBehavior: Clip.none, children: [
+      DecoratedBox(
+        decoration: BoxDecoration(borderRadius: BorderRadius.circular(20), boxShadow: const [brand.shadowFloat]),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(20),
+          child: brand.inkSurface(
+            child: Material(
+              type: MaterialType.transparency,
+              child: Stack(children: [
+                InkWell(
+                  onTap: onTap,
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    Padding(padding: EdgeInsets.fromLTRB(10, wide ? 10 : 8, 10, wide ? 8 : 6), child: content),
+                    const SizedBox(height: _SeekLine.rest),
+                  ]),
+                ),
+                ?over,
+              ]),
+            ),
           ),
         ),
       ),
-    )),
+      ?past,
+    ])),
   );
 }
 
@@ -530,9 +535,34 @@ final class InkPlay extends StatelessWidget {
   );
 }
 
+/// How much of the episode is behind [at], 0 to 1.
+double _playedOf(Player player, Duration at) {
+  final total = player.duration?.inMilliseconds ?? 0;
+  return total == 0 ? 0 : (at.inMilliseconds / total).clamp(0.0, 1.0);
+}
+
+/// How far the listener has just jumped, on the mini player's [_SeekLine]
+/// where it's filled to: a little past the bar's bottom edge, so it's clear
+/// of the buttons.
+final class _LinePill extends StatelessWidget {
+  const _LinePill({required this.player});
+  final Player player;
+
+  /// How far past the bar's edge it goes, to sit on the middle of the line;
+  /// one grown with the listener's text grows upwards.
+  static const past = (JumpPill.height - _SeekLine.active) / 2;
+
+  @override
+  Widget build(BuildContext context) => StreamBuilder(
+    stream: TickerMode.valuesOf(context).enabled ? player.positionStream : null,
+    // Clear of the bar's round corners.
+    builder: (context, _) => JumpPill(player: player, at: _playedOf(player, player.position), ends: 10, vertical: 1),
+  );
+}
+
 /// The mini player's bottom edge, filling as the episode plays. Click or drag
 /// it to seek: on hover it thickens, shades up to the pointer and shows the
-/// time there.
+/// time there. It thickens for [_LinePill] too.
 final class _SeekLine extends StatefulWidget {
   const _SeekLine({required this.player});
   final Player player;
@@ -592,14 +622,18 @@ final class _SeekLineState extends State<_SeekLine> {
       builder: (context, snapshot) {
         final total = _total;
         final at = snapshot.data ?? widget.player.position;
-      final played = _drag ?? (total == null ? 0.0 : (at.inMilliseconds / total.inMilliseconds).clamp(0.0, 1.0));
+      final played = _drag ?? _playedOf(widget.player, at);
       final hot = total != null && (_hover != null || _drag != null);
       final line = Align(
         alignment: Alignment.bottomCenter,
-        child: AnimatedContainer(
-          duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 160),
-          curve: brand.easeOutExpo,
-          height: hot ? _SeekLine.active : _SeekLine.rest,
+        child: ValueListenableBuilder(
+          valueListenable: widget.player.jumped,
+          builder: (context, jumped, child) => AnimatedContainer(
+            duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 160),
+            curve: brand.easeOutExpo,
+            height: hot || jumped != null ? _SeekLine.active : _SeekLine.rest,
+            child: child,
+          ),
           child: CustomPaint(
             size: Size.infinite,
             painter: _SeekPainter(
@@ -623,6 +657,7 @@ final class _SeekLineState extends State<_SeekLine> {
             behavior: HitTestBehavior.opaque,
             onTapUp: (d) => _seek(_fraction(d.localPosition)),
             onHorizontalDragStart: (d) {
+              widget.player.endJumps();
               setState(() => _drag = _fraction(d.localPosition));
               _bubble.show();
             },
@@ -1596,33 +1631,38 @@ final class _ScrubberState extends State<Scrubber> {
         final shown = Duration(milliseconds: value.round());
         final chapters = ms == 0 ? const <Chapter>[] : widget.player.chapters;
         final actions = widget.actions;
-        final slider = SliderTheme(
-          data: SliderTheme.of(context).copyWith(
-            trackHeight: 4,
-            activeTrackColor: brand.accentLight,
-            inactiveTrackColor: brand.inkLine,
-            thumbColor: brand.white,
-            overlayColor: brand.accentLight.withValues(alpha: 0.16),
-            thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
-            // The track as wide as the cover, and only as tall as a finger
-            // needs: the default pads it by a whole overlay on every side.
-            // Over a video, 44 points in all, as iOS asks of a target.
-            padding: EdgeInsets.symmetric(horizontal: 7, vertical: actions == null ? 13 : 20),
-            trackShape: chapters.isEmpty
-              ? const RoundedRectSliderTrackShape()
-              : _ChapterTrack([for (final c in chapters.skip(1)) c.start.inMilliseconds / ms]),
+        final slider = Stack(children: [
+          SliderTheme(
+            data: SliderTheme.of(context).copyWith(
+              trackHeight: 4,
+              activeTrackColor: brand.accentLight,
+              inactiveTrackColor: brand.inkLine,
+              thumbColor: brand.white,
+              overlayColor: brand.accentLight.withValues(alpha: 0.16),
+              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
+              // The track as wide as the cover, and only as tall as a finger
+              // needs: the default pads it by a whole overlay on every side.
+              // Over a video, 44 points in all, as iOS asks of a target.
+              padding: EdgeInsets.symmetric(horizontal: 7, vertical: actions == null ? 13 : 20),
+              trackShape: chapters.isEmpty
+                ? const RoundedRectSliderTrackShape()
+                : _ChapterTrack([for (final c in chapters.skip(1)) c.start.inMilliseconds / ms]),
+            ),
+            child: Slider(
+              value: value,
+              max: ms == 0 ? 1 : ms,
+              onChangeStart: (_) => widget.player.endJumps(),
+              onChanged: ms == 0 ? null : (v) => setState(() => _dragging = v),
+              onChangeEnd: (v) {
+                setState(() => _dragging = null);
+                unawaited(widget.player.seek(Duration(milliseconds: v.round())));
+              },
+              semanticFormatterCallback: (v) => clock(Duration(milliseconds: v.round())),
+            ),
           ),
-          child: Slider(
-            value: value,
-            max: ms == 0 ? 1 : ms,
-            onChanged: ms == 0 ? null : (v) => setState(() => _dragging = v),
-            onChangeEnd: (v) {
-              setState(() => _dragging = null);
-              unawaited(widget.player.seek(Duration(milliseconds: v.round())));
-            },
-            semanticFormatterCallback: (v) => clock(Duration(milliseconds: v.round())),
-          ),
-        );
+          // Its ends are the thumb's.
+          Positioned.fill(child: JumpPill(player: widget.player, at: ms == 0 ? 0 : value / ms, inset: 7)),
+        ]);
         if (actions != null) {
           final i = chapterAt(chapters, shown);
           return Column(mainAxisSize: MainAxisSize.min, children: [
@@ -1650,7 +1690,7 @@ final class _ScrubberState extends State<Scrubber> {
             slider,
           ]);
         }
-        return Column(children: [
+        return Column(mainAxisSize: MainAxisSize.min, children: [
           slider,
           Row(children: [
             Text(clock(shown), style: time),
