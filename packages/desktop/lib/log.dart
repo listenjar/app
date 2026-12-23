@@ -61,9 +61,9 @@
 //                          that says it), queue (the `count` newest
 //                          episodes of a `show` at the end of Up Next),
 //                          key (`key` up, down, left, right, space, enter,
-//                          f, escape or tab, to whatever has focus, with
-//                          Option held if `alt` is true; the window may be
-//                          behind others), window (`width` × `height`, a
+//                          f, escape, tab or 0 to 9, to whatever has focus,
+//                          with Option held if `alt` is true; the window may
+//                          be behind others), window (`width` × `height`, a
 //                          phone's too), signIn (`email`, `password`),
 //                          sleep (in `minutes`, at the `end`, or `off`) or
 //                          checkout (what a plan arriving from Stripe

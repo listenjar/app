@@ -827,6 +827,7 @@ final class _FullscreenState extends State<_Fullscreen> with WidgetsBindingObser
         (on: const SingleActivator(LogicalKeyboardKey.keyC), run: () => toggleCaptions(s), typing: false),
         (on: const SingleActivator(LogicalKeyboardKey.arrowLeft), run: () => unawaited(s.player.rewind()), typing: false),
         (on: const SingleActivator(LogicalKeyboardKey.arrowRight), run: () => unawaited(s.player.fastForward()), typing: false),
+        ...tenthKeys(s.player),
       ],
       child: brand.bars(
         brand.Palette.ink,

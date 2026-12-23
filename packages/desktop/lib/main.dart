@@ -491,7 +491,7 @@ void control(AppServices? s, Map<String, String> parameters) {
       final count = int.tryParse(parameters['count'] ?? '') ?? 3;
       s.library.playLast([for (final e in s.library.episodes(show).take(count)) e.id]);
     case 'key':
-      // A `key` (up, down, left, right, space, enter, f, escape or tab)
+      // A `key` (up, down, left, right, space, enter, f, escape, tab or 0 to 9)
       // pressed and let go, to whatever has focus, with Option held when
       // `alt` is true.
       final (physical, logical) = switch (parameters['key']) {
@@ -504,7 +504,12 @@ void control(AppServices? s, Map<String, String> parameters) {
         'f' => (PhysicalKeyboardKey.keyF, LogicalKeyboardKey.keyF),
         'escape' => (PhysicalKeyboardKey.escape, LogicalKeyboardKey.escape),
         'tab' => (PhysicalKeyboardKey.tab, LogicalKeyboardKey.tab),
-        final key => throw ArgumentError('key $key? up, down, left, right, space, enter, f, escape or tab'),
+        // The keyboard's own codes go 1 to 9 and then 0.
+        final key? when RegExp(r'^\d$').hasMatch(key) => (
+          PhysicalKeyboardKey(PhysicalKeyboardKey.digit1.usbHidUsage + (int.parse(key) + 9) % 10),
+          LogicalKeyboardKey(LogicalKeyboardKey.digit0.keyId + int.parse(key)),
+        ),
+        final key => throw ArgumentError('key $key? up, down, left, right, space, enter, f, escape, tab or 0 to 9'),
       };
       _press([
         if (parameters['alt'] == 'true') (PhysicalKeyboardKey.altLeft, LogicalKeyboardKey.altLeft),

@@ -1187,10 +1187,18 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
   }
 
   @override
-  Future<void> fastForward() => _jump(_library.settings.skipForward);
+  Future<void> fastForward() => _jump((from) => from + _library.settings.skipForward);
 
   @override
-  Future<void> rewind() => _jump(-_library.settings.skipBack);
+  Future<void> rewind() => _jump((from) => from - _library.settings.skipBack);
+
+  /// Jumps to where [tenths] tenths of the episode are behind the listener,
+  /// wherever they are now: 0 is its start, 5 its middle.
+  Future<void> jumpToTenth(int tenths) => _jump((from) => switch (duration) {
+    final length? => length * (tenths / 10),
+    // Nobody knows how long it is: only where it starts.
+    null => tenths == 0 ? Duration.zero : from,
+  });
 
   /// How far the listener has just jumped, forward and back again, whatever
   /// they jump with: every jump within [_jumpsRest] of the one before, added
@@ -1200,13 +1208,13 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
   Timer? _jumpsEnd;
   static const _jumpsRest = Duration(milliseconds: 1200);
 
-  /// Jumps [by] from where the episode is, or is still on its way to, no
-  /// further than its start or end.
-  Future<void> _jump(Duration by) async {
+  /// Jumps to where [where] says, given where the episode is, or is still on
+  /// its way to: no further than its start or end.
+  Future<void> _jump(Duration Function(Duration from) where) async {
     // Loaded first: until then nobody knows where it is.
     if (!_prepared && !await _prepare()) return;
     final from = _going ?? position;
-    final to = _within(from + by);
+    final to = _within(where(from));
     _jumped.value = (_jumped.value ?? Duration.zero) + (to - from);
     _jumpsEnd?.cancel();
     _jumpsEnd = Timer(_jumpsRest, endJumps);

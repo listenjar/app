@@ -777,6 +777,15 @@ final class _SeekPainter extends CustomPainter {
 
 // Now Playing.
 
+/// The digits, over the letters or on the number pad, as on YouTube: each
+/// goes to that many tenths of the episode, 0 to its start and 5 to its
+/// middle. For Now Playing and full screen.
+List<KeyBinding> tenthKeys(Player player) => [
+  for (final zero in const [LogicalKeyboardKey.digit0, LogicalKeyboardKey.numpad0])
+    for (var i = 0; i < 10; i++)
+      (on: SingleActivator(LogicalKeyboardKey(zero.keyId + i), includeRepeats: false), run: () => unawaited(player.jumpToTenth(i)), typing: false),
+];
+
 final class NowPlaying extends StatelessWidget {
   const NowPlaying({super.key});
 
@@ -790,6 +799,7 @@ final class NowPlaying extends StatelessWidget {
         (on: const SingleActivator(LogicalKeyboardKey.keyC), run: () => toggleCaptions(s), typing: false),
         (on: const SingleActivator(LogicalKeyboardKey.arrowLeft), run: () => unawaited(s.player.rewind()), typing: false),
         (on: const SingleActivator(LogicalKeyboardKey.arrowRight), run: () => unawaited(s.player.fastForward()), typing: false),
+        ...tenthKeys(s.player),
         if (hasVolume) (on: const SingleActivator(LogicalKeyboardKey.keyM), run: () => unawaited(s.player.toggleMute()), typing: false),
       ],
       child: Scaffold(
