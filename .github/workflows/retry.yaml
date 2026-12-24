@@ -1,33 +1,35 @@
-# Runs again the builds of a release that GitHub dropped: when it has no
-# machine free for a job in 15 minutes, a Mac most often, it cancels the job
-# before its first step, and a release isn't published without its Mac app, nor
-# on TestFlight without its ios job.
+# Runs again the builds of a release, or of libmpv on master, that GitHub
+# dropped: when it has no machine free for a job in 15 minutes, a Mac most
+# often, it cancels the job before its first step. A release isn't published
+# without its Mac app, nor on TestFlight without its ios job, and a libmpv that
+# isn't kept is built by every release.
 #
-# release.yaml starts this on master, for its own run, once a build was dropped.
-# It waits for that run to end, as GitHub takes no rerun before, pauses, runs
-# the dropped builds again with what waits for them, and starts itself for how
-# that goes, until all are built. It stops, too, when
+# release.yaml and libmpv.yaml start this on master, for their own run, once a
+# build was dropped. It waits for that run to end, as GitHub takes no rerun
+# before, pauses, runs the dropped builds again with what waits for them, and
+# starts itself for how that goes, until all are built. It stops, too, when
 #
-# - a newer version is tagged, which has this one's changes
+# - a newer version is tagged, or libmpv has a newer run, which has this one's
+#   changes
 # - somebody cancelled the run
 # - what's left failed by itself. That is never run again: Shorebird takes a
 #   version once on each platform, so a build that failed after that can't be
 # - it was run 40 times, in about two days (GitHub allows 50): this run is red
 #
-# By hand, for any release: gh workflow run retry.yaml -f run=<release.yaml's run>
+# By hand, for any of them: gh workflow run retry.yaml -f run=<the run>
 name: Retry
 
 on:
   workflow_dispatch:
     inputs:
       run:
-        description: The ID of the Release run
+        description: The ID of the Release or libmpv run
         required: true
 
 permissions:
   contents: read
 
-# One at a time for each release: a second waits, and then finds its run going
+# One at a time for each run: a second waits, and then finds its run going
 # again, or done.
 concurrency:
   group: retry-${{ inputs.run }}
@@ -62,22 +64,33 @@ jobs:
           # and failed (how many failed by themselves).
           look() {
             while true; do
-              read -r status conclusion attempt tag workflow <<< "$(try gh api "$api" \
+              read -r status conclusion attempt ref workflow <<< "$(try gh api "$api" \
                 --jq '"\(.status) \(.conclusion) \(.run_attempt) \(.head_branch) \(.path)"')"
               [ "$status" = completed ] && break
               sleep 60
             done
-            echo "$tag, run $attempt times: $conclusion"
-            if [[ "$workflow" != .github/workflows/release.yaml* || ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-              echo "::error::That isn't a release's run"; exit 1
+            if [[ "$workflow" = .github/workflows/release.yaml* && "$ref" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              what=$ref
+            elif [[ "$workflow" = .github/workflows/libmpv.yaml* && "$ref" = master ]]; then
+              what=libmpv
+            else
+              echo "::error::That's neither a release's run nor one of libmpv on master"; exit 1
             fi
+            echo "$what, run $attempt times: $conclusion"
             case $conclusion in
               success) echo 'All of it is built.'; exit ;;
               cancelled) echo 'Somebody cancelled it.'; exit ;;
             esac
-            newest=$(try git ls-remote --tags --refs "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" 'v*' | sed 's#.*refs/tags/##' \
-              | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
-            if [ "$newest" != "$tag" ]; then echo "$newest takes its place."; exit; fi
+            if [ "$what" = libmpv ]; then
+              # One at a time there: this one, run again, would cancel it.
+              newest=$(try gh run list --repo "$GITHUB_REPOSITORY" --workflow libmpv.yaml --branch master --limit 1 \
+                --json databaseId --jq '.[].databaseId')
+              if [ "$newest" != "$RUN" ]; then echo "Run $newest takes its place."; exit; fi
+            else
+              newest=$(try git ls-remote --tags --refs "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" 'v*' | sed 's#.*refs/tags/##' \
+                | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
+              if [ "$newest" != "$ref" ]; then echo "$newest takes its place."; exit; fi
+            fi
             jobs=$(try gh api "$api/jobs?per_page=100")
             dropped=$(jq -r '[.jobs[] | select(.conclusion == "cancelled" and (.steps | length) == 0)]
               | sort_by(.name != "macos") | .[].id' <<< "$jobs")
@@ -87,7 +100,7 @@ jobs:
           }
 
           look
-          if [ "$attempt" -ge 40 ]; then echo "::error::GitHub had no machine for $tag in $attempt runs"; exit 1; fi
+          if [ "$attempt" -ge 40 ]; then echo "::error::GitHub had no machine for $what in $attempt runs"; exit 1; fi
           # Longer each time, up to an hour, and the job then waits 15 minutes
           # in GitHub's queue.
           pause=$((attempt < 12 ? attempt * 5 : 60))

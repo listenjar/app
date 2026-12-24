@@ -316,7 +316,8 @@ they have, if that can carry it, or as the next release:
    again once the run is over, after a pause that grows from 5 minutes to an hour, until it's built,
    a newer version is tagged or two days are over. It never runs a job that failed by itself. For a
    release from before it, or one it gave up on: `gh workflow run retry.yaml -f run=<run>`. A dropped
-   patch isn't run again, as the next release takes its place.
+   patch isn't run again, as the next release takes its place. It does the same for
+   [libmpv.yaml](.github/workflows/libmpv.yaml) on master, until that has a newer run.
 
    When the macos job can't wait, a Mac with `~/.secrets/listenjar/desktop-signing` can do it
    from a clean checkout of the tag: [tool/macos-signing.sh](tool/macos-signing.sh) `setup`, `app:package-macos` and

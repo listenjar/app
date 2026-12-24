@@ -49,6 +49,9 @@ permissions:
 concurrency:
   group: release-${{ github.ref_type }}
   cancel-in-progress: false
+# No job keeps mise's tools (cache_save): the next tag can't read what this one
+# keeps, and at 8 GB of the 10 GitHub gives a repository, they pushed out the
+# libmpv that master keeps for every tag (libmpv.yaml).
 env:
   MISE_VERSION: '2026.11.11'
 jobs:
@@ -68,6 +71,7 @@ jobs:
         with:
           version: ${{ env.MISE_VERSION }}
           install_args: flutter node aube github:responsibleapi/oasmith aqua:moonrepo/moon
+          cache_save: false
       - name: Check the tag against pubspec.yaml
         id: identity
         run: node tool/release.ts identity "${{ github.ref_type == 'tag' && github.ref_name || '' }}"
@@ -104,6 +108,7 @@ jobs:
         with:
           version: ${{ env.MISE_VERSION }}
           install_args: flutter shorebird node aube github:responsibleapi/oasmith aqua:moonrepo/moon uv conda:nasm conda:pkg-config
+          cache_save: false
       - uses: ./.github/actions/libmpv
         with:
           platform: macos
@@ -163,6 +168,7 @@ jobs:
         with:
           version: ${{ env.MISE_VERSION }}
           install_args: aqua:moonrepo/moon uv conda:nasm zig
+          cache_save: false
       - uses: ./.github/actions/libmpv
         with:
           platform: windows
@@ -231,6 +237,7 @@ jobs:
           version: ${{ env.MISE_VERSION }}
           mise_dir: ${{ matrix.mise }}
           install_args: ${{ matrix.arch == 'x64' && 'flutter shorebird node' || 'shorebird node' }}
+          cache_save: false
       # Flutter publishes no arm64 Windows SDK; its checkout fetches the arm64
       # Dart SDK on first run. The same version mise.toml pins.
       - name: Install Flutter from its tag
@@ -323,6 +330,7 @@ jobs:
         with:
           version: ${{ env.MISE_VERSION }}
           install_args: ${{ matrix.arch == 'x64' && 'flutter shorebird' || '' }} node aube github:responsibleapi/oasmith aqua:moonrepo/moon uv conda:nasm
+          cache_save: false
       - uses: ./.github/actions/libmpv
         with:
           platform: linux
@@ -376,6 +384,7 @@ jobs:
         with:
           version: ${{ env.MISE_VERSION }}
           install_args: flutter shorebird node aube github:responsibleapi/oasmith aqua:moonrepo/moon java android-sdk uv conda:nasm
+          cache_save: false
       - uses: ./.github/actions/libmpv
         with:
           platform: android
@@ -439,6 +448,7 @@ jobs:
         with:
           version: ${{ env.MISE_VERSION }}
           install_args: flutter node aube github:responsibleapi/oasmith aqua:moonrepo/moon
+          cache_save: false
       - name: Build the app for the web
         run: moon run app:web
       # Before the site: its errors are read with these source maps (tool/kaput.ts).
@@ -479,6 +489,7 @@ jobs:
         with:
           version: ${{ env.MISE_VERSION }}
           install_args: flutter shorebird node aube github:responsibleapi/oasmith aqua:moonrepo/moon uv conda:pkg-config
+          cache_save: false
       - uses: ./.github/actions/libmpv
         with:
           platform: ios
@@ -567,6 +578,7 @@ jobs:
         with:
           version: ${{ env.MISE_VERSION }}
           install_args: node
+          cache_save: false
       - uses: actions/download-artifact@v8
         with:
           pattern: release-*
@@ -622,6 +634,7 @@ jobs:
         with:
           version: ${{ env.MISE_VERSION }}
           install_args: shorebird node
+          cache_save: false
       - name: Give the patch to every platform's installs
         env:
           SHOREBIRD_TOKEN: ${{ secrets.SHOREBIRD_TOKEN }}

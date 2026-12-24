@@ -42,3 +42,22 @@ jobs:
       - uses: ./.github/actions/libmpv
         with:
           platform: ${{ matrix.platform }}
+
+  # GitHub drops a job it has no machine for in 15 minutes, a Mac's most often.
+  # retry.yaml runs it again once this run is over, but none that failed by
+  # itself.
+  retry:
+    if: always() && !cancelled() && github.ref == 'refs/heads/master' && needs.build.result != 'success'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for wait in 0 30 120 300; do
+            sleep "$wait"
+            gh workflow run retry.yaml --repo "$GITHUB_REPOSITORY" --ref master -f run="$GITHUB_RUN_ID" && exit
+          done
+          exit 1
