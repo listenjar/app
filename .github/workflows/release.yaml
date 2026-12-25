@@ -1,6 +1,6 @@
 # Releases Listenjar from a vX.Y.Z tag whose packages/desktop/pubspec.yaml
-# says X.Y.Z+N: version.yaml reserves one on every push to master and
-# dispatches this on it (a pushed tag starts this too). Each platform builds
+# says X.Y.Z+N: version.yaml reserves one when a release is asked for and
+# dispatches this on it. A tag pushed by hand starts nothing. Each platform builds
 # on its own runner into build/release/ (`moon run app:package-<platform>`,
 # tool/package-windows.ps1 on Windows x64 and arm64), `node tool/release.ts prepare` signs
 # the macOS and Windows packages for their updaters and writes their appcasts
@@ -37,8 +37,6 @@
 # Anyone can read these logs.
 name: Release
 on:
-  push:
-    tags: [v*]
   workflow_dispatch:
 permissions:
   contents: read
@@ -688,7 +686,9 @@ jobs:
           exit 1
 
   # A change no patch can carry after all, or a runner never picked a patch job
-  # up: the next version takes it, from master as it is by now.
+  # up: the next version takes it, from the patch's own commit, as nobody asked
+  # for what master has since. A release already asked for has it too, and
+  # waits for this run to end: then this leaves it to that one.
   release-instead:
     if: >-
       always() && !cancelled()
@@ -704,6 +704,11 @@ jobs:
         run: |
           for wait in 0 30 120 300; do
             sleep "$wait"
-            gh workflow run version.yaml --repo "$GITHUB_REPOSITORY" --ref master && exit
+            waiting=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow version.yaml --limit 20 --json status \
+              --jq '[.[] | select(.status != "completed")] | length') || continue
+            if [ "$waiting" != 0 ]; then echo 'The release that waits has it.'; exit; fi
+            # The tag's commit is the version on top of what was asked for.
+            commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" --jq '.parents[0].sha') || continue
+            gh workflow run version.yaml --repo "$GITHUB_REPOSITORY" --ref master -f commit="$commit" -f full=true && exit
           done
           exit 1

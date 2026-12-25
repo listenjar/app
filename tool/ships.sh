@@ -1,33 +1,55 @@
 #!/bin/sh
-# `moon run app:ships`: says, before a push to master, how HEAD would reach
-# listeners: as a patch of the release that's out, as the next release, or not
-# at all, and for a release which paths take one (tool/patchable.sh, as
-# tool/release-tag.sh decides it in CI). A release is a new build for every
-# platform and one more for Apple to review; a patch is neither.
+# `moon run app:ships`: says what waits on master, and how a release of it would
+# reach listeners: as a patch of the release that's out, or as the next release
+# and what takes one (tool/patchable.sh, as tool/release-tag.sh decides it in
+# CI), with the release notes. A release is a new build for every platform and
+# one more for Apple to review; a patch is neither. Its first line says it all,
+# for `moon run app:out`.
 #
-# CI releases, too, while the newest release's run hasn't succeeded, when a
-# patch fails to build, and 60 days after the last release: this can't tell.
+# `-- HEAD` says it of a commit that isn't on master yet. FULL=true asks for a
+# release even where a patch would do (tool/send.sh's --full).
 set -eu
 cd "$(dirname "$0")/.."
 . tool/patchable.sh
 
-tag=$(git ls-remote --tags origin 'refs/tags/v*' \
-  | sed -nE 's#^.*refs/tags/(v[0-9]+\.[0-9]+\.[0-9]+)$#\1#p' | sort -V | tail -n 1)
-[ -n "$tag" ] || { echo 'No release yet: a push makes the first.'; exit; }
-git fetch --quiet --no-tags origin "refs/tags/$tag:refs/tags/$tag"
+git fetch --quiet --tags origin '+refs/heads/master:refs/remotes/origin/master'
+commit=$(git rev-parse --verify --quiet "${1:-origin/master}^{commit}") || { echo "There is no commit $1." >&2; exit 1; }
+newer=$(newer_than "$commit" | head -n 1)
+[ -z "$newer" ] || { echo "$(git rev-parse --short "$commit") lacks changes that $newer has: a release only goes forward." >&2; exit 1; }
 
-[ -z "$(git status --porcelain --untracked-files=no)" ] || echo 'Uncommitted changes are not counted.'
+how=$(verdict "$commit" "${FULL-}") || { echo "GitHub doesn't say what's out." >&2; exit 1; }
+out=$(published)
+out=${out% *}
+# What installs have already: the newest patch that went out, or the release.
+sent=$out
+for tag in $(git tag --list "$out-patch.*" | sort -rV); do
+  if [ "$(last_run release.yaml --branch "$tag")" = success ]; then sent=$tag; break; fi
+done
+count=$(git rev-list --count --no-merges "$sent..$commit")
+commits="$count commit$([ "$count" = 1 ] || echo s)"
 
-# iOS builds are X.Y.0 for all of X.Y (tool/build.ts), so a new one waits for a full review.
-minor() { git show "$1:$manifest" | sed -nE 's/^version: ([0-9]+\.[0-9]+)\..*/\1/p'; }
-[ "$(minor HEAD)" = "$(minor "$tag")" ] \
-  || echo "pubspec.yaml starts $(minor HEAD), a new version to TestFlight, which Apple reviews in full. Was that asked for?"
-paths=$(takes_release "$tag" HEAD)
-if [ -n "$paths" ]; then
-  echo "A push makes the release after $tag, with a new TestFlight build, for:"
-  echo "$paths" | sed 's/^/  /'
-elif git diff --quiet "$tag" HEAD -- packages/desktop/lib packages/youtubei/lib pricing public.yaml duckfunnel.yaml diagnostics.yaml; then
-  echo "A push ships nothing: no Dart has changed since $tag."
-else
-  echo "A push patches $tag."
+case $how in
+  nothing) echo "Nothing waits: $sent has all that ships."; exit ;;
+  patch) echo "A patch of $out waits, with $commits since $sent." ;;
+  *) echo "A full release waits, with $commits since $sent." ;;
+esac
+
+if [ "$how" != patch ]; then
+  printf '\nIt takes a full release, with a new TestFlight build, for:\n'
+  echo "$how" | sed -e 1d -e 's/^/  /'
 fi
+# GitHub's release has the notes since the last one, those of its patches too
+# (tool/release.ts). A patch has no page: the next release says its notes.
+[ "$how" = patch ] && since=$sent || since=$out
+printf '\nRelease notes since %s:\n' "$since"
+git log --reverse --no-merges --format='%(trailers:key=Release-note,valueonly,unfold)' "$since..$commit" \
+  | awk 'NF && !seen[$0]++ { print "  - " $0; found = 1 } END { if (!found) print "  none" }'
+printf '\nCommits since %s:\n' "$sent"
+git log --no-merges --format='  %h %s' "$sent..$commit" | cut -c1-120
+
+if git merge-base --is-ancestor "$commit" origin/master; then
+  printf '\nOnce the user says yes to this: moon run app:release -- %s\n' "$(git rev-parse --short=10 "$commit")"
+else
+  printf "\nIt isn't on master yet.\n"
+fi
+[ -z "${1-}" ] || [ -z "$(git status --porcelain --untracked-files=no)" ] || echo 'Uncommitted changes are not counted.'

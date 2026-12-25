@@ -1,27 +1,37 @@
-# Every push to master: patch the release that's out, or make the next one.
+# Releases a commit of master, when asked: `moon run app:release -- <commit>`
+# (tool/send.sh), or by hand from here with the commit's full hash. Nothing else
+# starts a release: a push to master ships nothing.
 #
-# tool/release-tag.sh decides which, commits the version on top of the pushed
-# commit as "Release vX.Y.Z" or "Patch vX.Y.Z-patch.N" and pushes only its tag
-# (master never moves), then this dispatches release.yaml on that tag, which
-# builds every platform and publishes the release or the patch. A tag pushed
-# with the workflow's token starts no workflow, hence the dispatch.
+# It waits for the commit's checks and for a build before it. Then
+# tool/release-tag.sh decides whether it's a patch of the release that's out or
+# the next release, commits the version on top of that commit as "Release
+# vX.Y.Z" or "Patch vX.Y.Z-patch.N" and pushes only its tag (master never
+# moves), and this dispatches release.yaml on that tag, which builds every
+# platform and publishes the release or the patch. A tag pushed with the
+# workflow's token starts no workflow, hence the dispatch.
 #
-# Dispatched, by hand or by a patch that failed (release.yaml), it makes a
-# release of master.
+# A patch that failed (release.yaml) starts it too, for a full release of the
+# same commit.
 name: Version
+run-name: Release ${{ inputs.commit }}
 
 on:
-  push:
-    branches: [master]
   workflow_dispatch:
+    inputs:
+      commit:
+        description: The commit of master to release, its full hash
+        required: true
+      full:
+        description: A full release, even where a patch would do
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
-# One at a time, and a newer push cancels the one before it while it waits:
-# only the newest master commit gets a release or a patch, with all the
-# cancelled ones' changes. A release or patch already building is never
-# cancelled: this waits for it (below), and release.yaml queues.
+# One at a time, and a newer one cancels the one before it while it waits, as
+# it has its changes. A release or patch already building is never cancelled:
+# this waits for it (below), and release.yaml queues.
 concurrency:
   group: version
   cancel-in-progress: true
@@ -33,17 +43,42 @@ jobs:
     permissions:
       contents: write
       actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      COMMIT: ${{ inputs.commit }}
     steps:
       - uses: actions/checkout@v7
-      # What this push ships is decided against the release that's out, so a
-      # release or patch still building goes out first: else this could patch
-      # the release before it. A release dispatched a moment ago may take a
-      # few seconds to be listed. Branch dispatches publish nothing.
-      - name: Wait for the release or patch that's building
-        env:
-          GH_TOKEN: ${{ github.token }}
+        with:
+          fetch-depth: 0
+      # Only then does anything of the commit's run here: a fork's commits can
+      # be checked out of this repository too.
+      - name: Check that the commit is on master
         run: |
+          if [[ ! $COMMIT =~ ^[0-9a-f]{40}$ ]] || ! git merge-base --is-ancestor "$COMMIT" "$GITHUB_SHA"; then
+            echo "::error::$COMMIT isn't the full hash of a commit on master"; exit 1
+          fi
+          git checkout --quiet --detach "$COMMIT"
+      # They run on the last commit of each push: none is no reason to stop. A
+      # push a moment ago may take a few seconds to be listed, as may a release
+      # below.
+      - name: Wait for its checks
+        run: |
+          . tool/patchable.sh
           sleep 15
+          while true; do
+            checks=$(last_run check.yaml --commit "$COMMIT")
+            [ "$checks" = running ] || break
+            sleep 30
+          done
+          case $checks in
+            success | '') ;;
+            *) echo "::error::Its checks ended in $checks"; exit 1 ;;
+          esac
+      # What the commit ships is decided against the release that's out, so a
+      # release or patch still building goes out first: else this could patch
+      # the release before it. Branch dispatches publish nothing.
+      - name: Wait for the release or patch that's building
+        run: |
           while [ "$(gh run list --repo "$GITHUB_REPOSITORY" --workflow release.yaml --limit 20 \
             --json status,headBranch \
             --jq '[.[] | select(.status != "completed" and (.headBranch | test("^v[0-9]")))] | length')" != 0 ]; do
@@ -52,14 +87,12 @@ jobs:
       - name: Tag the next version or patch
         id: version
         env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE: ${{ github.event_name == 'workflow_dispatch' }}
+          FULL: ${{ inputs.full }}
         run: tool/release-tag.sh
-      # Still dispatches a tag already pushed when a newer push cancels this,
-      # so the newer push's release is what cancels it, as with any other.
+      # Still dispatches a tag already pushed when a newer one cancels this,
+      # which then waits for its release, as for any other.
       - name: Release the tag
         if: always() && steps.version.outputs.tag != ''
         env:
-          GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.version.outputs.tag }}
         run: gh workflow run release.yaml --repo "$GITHUB_REPOSITORY" --ref "$TAG"

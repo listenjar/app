@@ -10,7 +10,7 @@
 // up to it as what they are made against. With no token it's `flutter build`,
 // whose build is the same app but for the updater in its engine. Shorebird
 // takes a version once on each platform: a release that fails after its build
-// went up isn't rerun, the next push makes another.
+// went up isn't rerun, asking again makes another.
 //
 // `patch` sends this code to the installs of pubspec.yaml's release, on the
 // staging track, where none of them look, and gives the patch's number to

@@ -1,4 +1,5 @@
-// Says which version is out, asking three places at once (`moon run app:out`):
+// Says which version is out and what waits on master, asking four places at once
+// (`moon run app:out`):
 //
 //   internal    the newest release published on GitHub: what Mac, Windows, Linux
 //               and Android installs update to, and what the web app runs
@@ -8,6 +9,8 @@
 //   shorebird   the patch each platform's installs of the newest release run,
 //               and the one iPhones and iPads on TestFlight's build run when
 //               that's an older release
+//   master      what waits there for a release: pushing a
+//               fix ships nothing (tool/ships.sh, whose first line this is)
 //
 // A fix is with listeners on a platform only once it's in what that platform
 // has here: on an iPhone or iPad, in TestFlight's build or a patch of it.
@@ -66,12 +69,15 @@ async function shorebirdNewest(): Promise<{ releases: string[]; build: number; l
   return { releases, build, lines: await Promise.all(numbered(releases, build).map(each => patches(each))) }
 }
 
-const [github, tested, patched] = await Promise.allSettled([internal(), testflight(), shorebirdNewest()])
+const master = async () => (await run("sh", ["tool/ships.sh"])).split("\n", 1)
+
+const [github, tested, patched, waits] = await Promise.allSettled([internal(), testflight(), shorebirdNewest(), master()])
 const failed = (e: unknown) => [`can't tell: ${String((e as { stderr?: string }).stderr || e).trim().split("\n").at(-1)}`]
 const lines = {
   internal: github.status === "fulfilled" ? github.value : failed(github.reason),
   testflight: tested.status === "fulfilled" ? tested.value : failed(tested.reason),
   shorebird: patched.status === "fulfilled" ? patched.value.lines : failed(patched.reason),
+  master: waits.status === "fulfilled" ? waits.value : failed(waits.reason),
 }
 
 // What TestFlight's testers run takes patches of its own release.
@@ -86,4 +92,4 @@ if (build && patched.status === "fulfilled" && build !== patched.value.build) {
 for (const [name, said] of Object.entries(lines)) {
   said.forEach((line, index) => console.log(`${(index ? "" : name).padEnd(12)}${line}`))
 }
-if ([github, tested, patched].some(each => each.status === "rejected")) process.exit(1)
+if ([github, tested, patched, waits].some(each => each.status === "rejected")) process.exit(1)

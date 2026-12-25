@@ -283,19 +283,35 @@ shell runs it ([tool/flutter-macos.sh](tool/flutter-macos.sh)), and runs nothing
 
 ## Releases
 
-Every push to master that changes what ships reaches listeners: as a [patch](#patches) of the release
-they have, if that can carry it, or as the next release:
+A push to master ships nothing. [check.yaml](.github/workflows/check.yaml) analyzes its last commit's
+Dart and compiles the iOS, macOS and Windows runners off their platforms (`app:analyze`,
+`app:swift-check`, `app:windows-check`); the UI tests need the monorepo and a Mac.
 
-1. [version.yaml](.github/workflows/version.yaml) first waits for a release or patch still
-   building to finish (a build is never cancelled; a newer push takes the place of one still
-   waiting), then runs [tool/release-tag.sh](tool/release-tag.sh), which decides against what's
+A release is asked for, by the user's yes to one commit of master:
+
+- `moon run app:ships` ([tool/ships.sh](tool/ships.sh)) says what waits there: the release notes, the
+  commits, and whether it goes out as a [patch](#patches) of the release that's out or as the next
+  release, and why. `-- HEAD` says it of a commit that isn't pushed yet.
+- `moon run app:release -- <commit>` ([tool/send.sh](tool/send.sh)) sends that commit with all before it,
+  and nothing pushed since. It takes a hash, never a name, and refuses a commit whose checks failed.
+  `--full` makes a release where a patch would do. GitHub's Actions page can start it too: Version, Run
+  workflow, with the full hash.
+- `moon run app:out` says what each platform has by now, and what still waits on master.
+
+All of master before the commit goes with it: what isn't ready stays off master, or behind a flag
+([features.dart](packages/desktop/lib/features.dart)).
+
+1. [version.yaml](.github/workflows/version.yaml) first waits for the commit's checks and for a release
+   or patch still building (a build is never cancelled; a newer one asked for takes the place of one
+   still waiting), then runs [tool/release-tag.sh](tool/release-tag.sh), which decides against what's
    out by then, and for a release takes the next version: the next patch above
    the newest `vX.Y.Z` tag, or the `version:` in [packages/desktop/pubspec.yaml](packages/desktop/pubspec.yaml)
    when that is newer, with the next build number (Android's versionCode, and what the updaters
-   compare). It commits the bump as `Release vX.Y.Z` on top of the pushed commit, with a
+   compare). It commits the bump as `Release vX.Y.Z` on top of the commit, with a
    `Source-commit:` trailer, and pushes only the tag; master never moves. Raise the pubspec's
-   version for a new minor or major.
-2. It then dispatches [release.yaml](.github/workflows/release.yaml) on that tag, which builds
+   version for a new minor or major. It goes only forward, and tags something or fails.
+2. It then dispatches [release.yaml](.github/workflows/release.yaml) on that tag (one pushed by hand
+   starts nothing), which builds
    every platform on its own runner into `build/release/`: `app:package-macos` (a Developer
    ID signed, notarized DMG; [tool/package-macos.sh](tool/package-macos.sh)),
    [tool/package-windows.ps1](tool/package-windows.ps1) (an Inno Setup installer each for x64
@@ -317,7 +333,7 @@ they have, if that can carry it, or as the next release:
    again once the run is over, after a pause that grows from 5 minutes to an hour, until it's built,
    a newer version is tagged or two days are over. It never runs a job that failed by itself. For a
    release from before it, or one it gave up on: `gh workflow run retry.yaml -f run=<run>`. A dropped
-   patch isn't run again, as the next release takes its place. It does the same for
+   patch isn't run again, as a full release of its commit takes its place. It does the same for
    [libmpv.yaml](.github/workflows/libmpv.yaml) on master, until that has a newer run.
 
    When the macos job can't wait, a Mac with `~/.secrets/listenjar/desktop-signing` can do it
@@ -631,20 +647,21 @@ youtube-web-mock, with a stand-in for the web view.
 ## Patches
 
 [Shorebird](https://docs.shorebird.dev/code-push/) changes the Dart of the release that's out where
-it's installed, on every platform but Linux on arm64: Mac, Windows, x64 Linux, Android, and iPhone and iPad by TestFlight. A push
-to master patches it when all that changed since that release is Dart (`packages/*/lib`,
+it's installed, on every platform but Linux on arm64: Mac, Windows, x64 Linux, Android, and iPhone and iPad by TestFlight. A commit
+asked for patches it when all that changed since that release is Dart (`packages/*/lib`,
 `public.yaml`, `duckfunnel.yaml`, `diagnostics.yaml`, `pricing/`), ships in no build (docs, UI tests), or is a newer
 Shorebird, which builds the patch and changes nothing the release runs, or is what makes and sends a
-release (`.github`, tool/release-tag.sh, tool/testflight.ts); tool/patchable.sh names the paths.
-`moon run app:ships` says, before a push, which of the two HEAD would be, and which paths take a release.
+release (`.github`, tool/release-tag.sh, tool/testflight.ts); tool/patchable.sh names the paths and
+decides, for `moon run app:ships`, which says it beforehand, as for the release itself.
 Anything else takes the next release: native code, an asset (a SQL migration is one, and an icon of
 Material's the release doesn't use: Shorebird patches assets on Android and iOS alone, and a patch
 goes to every platform), a package, a tool, the YouTube.js or QuickJS submodule, and the
 Dart that is hot, which that script lists too (a changed string there is a changed function, so wording takes a release as well). iOS runs no code Apple hasn't signed, so there what a patch
 changed runs in an interpreter, many times slower: slow enough to notice where a byte, a sample, a
 pixel or a row at a time is worked through, or every frame of a gesture. New code like that joins the
-list. A push makes a release, too, until all of the newest version's run has succeeded (published, and
-sent to TestFlight, which the GitHub release doesn't wait for), and 60 days after the last release.
+list. It takes a release, too, until all of the newest version's run has succeeded (published, and
+sent to TestFlight, which the GitHub release doesn't wait for), and 60 days after the last release, as
+TestFlight's builds last 90.
 
 Linux on arm64 takes no patches: Shorebird builds Linux for x64 only
 ([issue](https://github.com/shorebirdtech/shorebird/issues/3373)). Its installs get what a patch
@@ -656,8 +673,8 @@ it, and its patch runs from its second start. A patch made before that waits for
 makes none of a release that isn't on TestFlight, that Apple rejected or whose build has expired (`node tool/testflight.ts
 reaches`): the next release is made instead. The builds from before Shorebird take none.
 
-What to compare with is always the release that's out, never the push before. A patch is all the Dart
-since it, on top of nothing else, and takes the place of the patch before. So when a newer push takes the
+What to compare with is always the release that's out, never the patch before. A patch is all the Dart
+since it, on top of nothing else, and takes the place of the patch before. So when a newer commit takes the
 place of one still waiting, its patch has all of their changes, or its release has.
 
 1. tool/release-tag.sh tags `vX.Y.Z-patch.N`, on a commit that has the release's own version, and
@@ -667,8 +684,9 @@ place of one still waiting, its patch has all of their changes, or its release h
    refuses one with native code or assets that differ, which the paths miss when an image's Xcode has
    moved on, say, and an iOS one that leaves more than 5% of the app to the interpreter
    ([tool/build.ts](tool/build.ts)).
-3. Once every platform's is there, the promote job puts them on the stable track. If any was refused,
-   none is, and version.yaml makes the next release instead.
+3. Once every platform's is there, the promote job puts them on the stable track. If any was refused, or
+   GitHub had no machine for it, none is, and version.yaml makes the next release of the same commit
+   instead, under the same yes.
 
 The app's engine looks for a patch as it starts, and downloads it beside whatever else it does; the
 app runs it from its next start, which Library and Settings offer as "Restart to update" on a Mac,
@@ -685,7 +703,7 @@ morning ([apk_updates.dart](packages/desktop/lib/apk_updates.dart)).
 
 Undo one with `mise exec -- shorebird patches rollback --release-version X.Y.Z+N --patch-number P` (iOS's is a patch of X.Y.0+N)
 in `packages/desktop`, once per platform's patch: installs drop it as they would take one. Then fix
-master: the next patch carries all of it again. `shorebird patches list` and the
+master, and release that: the next patch carries all of it again. `shorebird patches list` and the
 [console](https://console.shorebird.dev) show what is out.
 
 A release is built by Shorebird's own copy of the Flutter that mise.toml pins, so a new Flutter needs
@@ -694,7 +712,8 @@ one Shorebird has (`shorebird flutter versions list`). mise installs Shorebird
 [pin.lua](tool/mise-shorebird/lib/pin.lua) names, which mise.toml names too: on Windows mise asks for
 the newest Shorebird, whatever mise.toml says, so the plugin offers no other. Only GitHub Actions' tagged builds use it: what
 `moon run` builds on your machine takes no patches. Shorebird takes a version once on each platform, so a
-release that failed after its build isn't rerun: push again, an empty commit will do.
+release that failed after its build isn't rerun: `moon run app:release` with the same commit gives it the
+next version.
 
 Shorebird refuses to make a patch with a Shorebird too old for the release's Flutter: macOS on Flutter
 3.50.1 needs 1.6.153 or newer, as Apple Silicon runs its patches linked. That fails the patch, and

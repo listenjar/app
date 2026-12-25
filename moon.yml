@@ -371,8 +371,8 @@ tasks:
   out:
     description: >-
       Say which version is out: the newest GitHub release (internal), the build TestFlight's
-      testers have and the one Apple is yet to decide on (testflight), and each platform's
-      Shorebird patch (shorebird), asked at once (tool/out.ts).
+      testers have and the one Apple is yet to decide on (testflight), each platform's
+      Shorebird patch (shorebird), and what waits on master (master), asked at once (tool/out.ts).
     command: node tool/out.ts
     inputs: []
     options:
@@ -408,7 +408,7 @@ tasks:
     inputs: []
     options:
       cache: false
-      runInCI: false
+      runInCI: true
   ui-test:
     description: >-
       Run the UI tests (packages/desktop/ui_test) headless on macOS, inside the test env, e2eenv in
@@ -462,15 +462,28 @@ tasks:
       shell: false
   ships:
     description: >-
-      Say, before a push to master, whether HEAD goes out as a patch of the release that's out, as
-      the next release (and which paths take one), or not at all (tool/ships.sh).
+      Say what waits on master, and whether a release of it is a patch of the release that's out or
+      the next release (and what takes one), with its release notes (tool/ships.sh). `-- HEAD` says
+      it of a commit that isn't pushed yet.
     command: tool/ships.sh
     inputs: []
     options:
       cache: false
       runInCI: false
-  # Releases (DEVELOPMENT.md's Releases): .github/workflows/version.yaml runs
-  # tool/release-tag.sh on every push to master, which tags the next version, or a
+      outputStyle: stream
+  release:
+    description: >-
+      Send the commit of master named after `--`, by its hash, to listeners on every platform, as a
+      patch or a release (tool/send.sh): only once the user has said yes to what app:ships says.
+      `--full` makes a release even where a patch would do.
+    command: tool/send.sh
+    inputs: []
+    options:
+      cache: false
+      runInCI: false
+      outputStyle: stream
+  # Releases (DEVELOPMENT.md's Releases): app:release has .github/workflows/version.yaml
+  # run tool/release-tag.sh on a commit of master, which tags the next version, or a
   # patch of the last one, then dispatches release.yaml on that tag, which for a
   # version runs package-<platform> on each platform's runner into build/release/
   # (Windows runs tool/package-windows.ps1 itself: moon's bash task scripts don't

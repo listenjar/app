@@ -1,0 +1,28 @@
+# Checks the last commit of every push to master, and ships nothing: analyzes
+# the Dart, refuses callbacks that outlive it, and compiles the iOS, macOS and
+# Windows runners against stubs and headers (tool/swift-check,
+# tool/windows-check). version.yaml releases no commit whose checks failed. The
+# UI tests need the listenjar monorepo and a Mac (`moon run app:ui-test`).
+name: Check
+on:
+  push:
+    branches: [master]
+permissions:
+  contents: read
+# None is cancelled for a newer push: any commit may be the one to release.
+env:
+  MISE_VERSION: '2026.11.11'
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - uses: jdx/mise-action@v5
+        with:
+          version: ${{ env.MISE_VERSION }}
+          install_args: flutter node aube github:responsibleapi/oasmith aqua:moonrepo/moon swift zig
+          cache_save: false
+      - run: moon run app:analyze app:swift-check app:windows-check

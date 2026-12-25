@@ -103,8 +103,8 @@ const git = (...args: string[]) => execFileSync("git", args, { encoding: "utf8" 
  * The tags of the published releases before [release], newest first. Each tag
  * sits on its own "Release vX.Y.Z" commit, whose parent is the source commit it
  * released, so they are the other tags with a published GitHub release whose
- * source commit [release] contains. A tag alone only reserves its version: a
- * newer push cancels a release still building.
+ * source commit [release] contains. A tag alone only reserves its version: its
+ * release may have failed.
  */
 function* publishedBefore(release: Release): Generator<string> {
   function contains(tag: string) {
@@ -139,30 +139,23 @@ function tagOf(build: number): string | undefined {
   }
 }
 
-/** The `Release-note:` trailers of [release]'s commits since the tag [previous], oldest first. */
-const notesSince = (previous: string | undefined, release: Release): string[] =>
-  git(
+/** The `Release-note:` trailers of [release]'s commits since the tag [previous], oldest first, each once. */
+const notesSince = (previous: string | undefined, release: Release): string[] => {
+  const notes = git(
     "log",
     "--reverse",
     "--no-merges",
     "--format=%(trailers:key=Release-note,valueonly,unfold)",
     previous ? `${previous}..${release.commit}` : release.commit,
   )
-    .split("\n")
-    .map(line => line.trim())
-    .filter(Boolean)
+  return [...new Set(notes.split("\n").map(line => line.trim()).filter(Boolean))]
+}
 
 /** What changed for listeners in [release]: its notes since the previous published release. */
 function releaseNotes(release: Release): string[] {
   const [previous] = publishedBefore(release)
   return notesSince(previous, release)
 }
-
-/**
- * What changed for listeners in [release] since the earlier release [tag],
- * however many releases ago: each note once.
- */
-const notesSinceRelease = (tag: string, release: Release): string[] => [...new Set(notesSince(tag, release))]
 
 const assetName = (release: Release, platform: Platform) =>
   `Listenjar-${release.version}-${platform}${platforms[platform].suffix}`
@@ -417,7 +410,7 @@ if (command === "identity") {
 } else if (command === "tag-of" && /^\d+$/.test(args[0] ?? "")) {
   console.log(JSON.stringify(tagOf(Number(args[0])) ?? null))
 } else if (command === "notes-since" && args.length >= 1) {
-  console.log(JSON.stringify(notesSinceRelease(args[0], await identity(args[1]))))
+  console.log(JSON.stringify(notesSince(args[0], await identity(args[1]))))
 } else if (command === "prepare" && args.length === 3) {
   await prepare(args[0], args[1], args[2])
 } else if (command === "verify" && args.length === 1) {
