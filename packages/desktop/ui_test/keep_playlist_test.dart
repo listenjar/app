@@ -1,10 +1,13 @@
 // A playlist's RSS feed that keeps only its latest episodes goes by when they
 // came out, whatever order the playlist is in: here a series, which adds each
-// new one at its end. Back at All that fit, it has all of it again.
-import 'package:desktop/links.dart' show parseYouTubeLink;
+// new one at its end. It asks before any leave, also when this device hasn't
+// heard of the latest ones yet, uploaded from another. Back at All that fit, it
+// has all of it again.
+import 'package:desktop/links.dart' show parseYouTubeLink, youTubeVideoUrl;
 import 'package:desktop/main.dart' show appNavigation;
 import 'package:desktop/settings_page.dart' show SettingsPane;
 import 'package:desktop/shell.dart' show Section;
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'harness/harness.dart';
@@ -17,22 +20,25 @@ const _playlist = 'PLkeepplaylistaaaa';
 /// apart.
 final _began = DateTime.now().toUtc().subtract(const Duration(days: 12));
 
+String _id(int part) => 'akeepplay${part.toString().padLeft(2, '0')}';
+String _out(int part) => _began.add(Duration(days: part)).toIso8601String();
+
 /// The series once it had [parts], one a day, the first on top.
 Future<void> _publish(int parts) => const YouTube().listing(_playlist, title: 'A series', [
   for (var part = 1; part <= parts; part++)
     {
-      'id': 'akeepplay${part.toString().padLeft(2, '0')}',
+      'id': _id(part),
       'title': 'Part $part',
       'duration_seconds': 600,
-      'published_at': _began.add(Duration(days: part)).toIso8601String(),
-      'uploaded_at': _began.add(Duration(days: part)).toIso8601String().substring(0, 10),
+      'published_at': _out(part),
+      'uploaded_at': _out(part).substring(0, 10),
     },
 ]);
 
 void main() => uiTest(
   'a playlist’s RSS feed keeps the episodes that came out last',
   before: (backend) async {
-    await _publish(7);
+    await _publish(5);
     await backend.account(email: _email, password: _password, plan: Plan.paid, storageLimitBytes: 10000000000);
   },
   (ui) async {
@@ -81,7 +87,21 @@ void main() => uiTest(
     }
 
     await ui.until('its RSS feed', () => feeds.cloud.isNotEmpty);
-    await holds('all of the playlist', 1, 7);
+    await holds('all of the playlist', 1, 5);
+
+    // Once this device has nothing left to hear of, two more come out, and
+    // another of the listener's uploads them.
+    await feeds.sync();
+    await feeds.ask!();
+    await _publish(7);
+    final other = await ui.backend.device(email: _email, password: _password);
+    for (final part in [6, 7]) {
+      final url = youTubeVideoUrl(_id(part));
+      await ui.backend.land(url, Uint8List.fromList('part $part'.codeUnits));
+      await other.upload(feeds.cloud.single.id, NewEpisode(sourceUrl: url, title: 'Part $part', publishedAt: _out(part)));
+    }
+    await holds('the two from the other device', 1, 7);
+    expect(feeds.cloud.single.episodeCount, 5, reason: 'this device hasn’t heard of them');
 
     await ui.click(find.byTooltip('RSS feed').hitTestable());
     await ui.until('the RSS feed sheet', () => button('Keep').evaluate().isNotEmpty);

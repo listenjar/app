@@ -548,7 +548,9 @@ final class _KeepSheetState extends State<_KeepSheet> {
     });
     picking();
     try {
-      if (latest != null && (feed.episodeCount ?? 0) > latest) {
+      if (latest != null) {
+        // Asked for now: the feed's own count is from when the list was last
+        // refreshed, before what was uploaded since.
         final leaving = _leaving(await _s.feeds.episodes(feed), latest);
         if (!mounted) return;
         if (leaving.isNotEmpty) {

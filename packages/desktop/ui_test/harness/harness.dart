@@ -17,18 +17,19 @@ import 'package:audio_service_platform_interface/audio_service_platform_interfac
 import 'package:audio_service_platform_interface/no_op_audio_service.dart';
 import 'package:desktop/analytics.dart' show Analytics;
 import 'package:desktop/backend/models.dart'
-    show EpisodeState, Feed, Follow, Passkey, PasswordSignIn, Plan, PublicJsonValue, Session, SyncRequest, SyncResponse, User;
+    show EpisodeState, Feed, Follow, NewEpisode, Passkey, PasswordSignIn, Plan, PublicJsonValue, Session, SyncRequest, SyncResponse, User;
 import 'package:desktop/config.dart';
 import 'package:desktop/main.dart' as app;
 import 'package:desktop/player.dart' show Player;
 import 'package:desktop/settings_page.dart' show AccountCard, SettingsPage, SettingsPane;
 import 'package:desktop/shared_links.dart' show IncomingLinks;
-import 'package:desktop/signin.dart' show loadToken;
+import 'package:desktop/signin.dart' show apiClient, loadToken;
 import 'package:desktop/sync.dart' show episodeIdOf;
 import 'package:desktop/watch.dart' show Watch;
 import 'package:desktop/youtube.dart' show YouTubeService;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart' show databaseFactory, databaseFactoryFfiNoIsolate;
@@ -40,7 +41,7 @@ import '../env/podcasts.dart';
 import 'silent_picture.dart';
 import 'silent_player.dart';
 
-export 'package:desktop/backend/models.dart' show EpisodeState, Feed, FeedVisibility, Follow, Passkey, Plan, Source, SourceKind, SyncResponse;
+export 'package:desktop/backend/models.dart' show EpisodeState, Feed, FeedVisibility, Follow, NewEpisode, Passkey, Plan, Source, SourceKind, SyncResponse;
 // A YouTube feed's id is its source's, as an episode's is.
 export 'package:desktop/sync.dart' show episodeIdOf;
 export 'package:flutter/services.dart' show LogicalKeyboardKey;
@@ -445,6 +446,19 @@ final class Device {
     final answer = SyncResponse.fromJson(await _post('/me/sync', body, token: _token));
     _since = answer.version;
     return answer;
+  }
+
+  /// Uploads [episode] to the feed [id], in the listener's Cloud, its audio
+  /// having landed ([Backend.land]).
+  Future<void> upload(String id, NewEpisode episode) async {
+    final client = http.Client();
+    try {
+      final api = apiClient(devConfig.api, client, () => _token);
+      final made = await api.createEpisode(feedId: id, body: episode);
+      await api.completeEpisode(feedId: id, episodeId: made.id);
+    } finally {
+      client.close();
+    }
   }
 
   /// Removes the feed [id] from the listener's Cloud, RSS and all.
