@@ -114,6 +114,22 @@ last_run() {
     --json status,conclusion --jq '.[] | if .status == "completed" then .conclusion else "running" end'
 }
 
+# What the release $1 has to come yet by itself: "is still building", or that it
+# waits for a machine of GitHub's for the builds that were dropped, which
+# .github/workflows/retry.yaml runs again, 40 times at most. Nothing if all of
+# it is built, or if some of it failed by itself.
+still_coming() {
+  id=$(gh run list --repo "$repository" --workflow release.yaml --branch "$1" --limit 1 --json databaseId --jq '.[].databaseId') || return 1
+  [ -n "$id" ] || return 0
+  gh run view "$id" --repo "$repository" --json status,attempt,jobs --jq '
+    .attempt as $attempt
+    | if .status != "completed" then "is still building"
+      else [.jobs[] | select(.conclusion | IN("success", "skipped", "neutral") | not)]
+        | select(length > 0 and $attempt < 40 and all(.conclusion == "cancelled" and (.steps | length) == 0))
+        | "waits for a machine of GitHub\u0027s to build: " + (map(.name) | join(", "))
+      end'
+}
+
 # The release published last, and how many days ago.
 published() {
   gh release view --repo "$repository" --json tagName,publishedAt \

@@ -17,6 +17,15 @@ commit=$(git rev-parse --verify --quiet "${1:-origin/master}^{commit}") || { ech
 newer=$(newer_than "$commit" | head -n 1)
 [ -z "$newer" ] || { echo "$(git rev-parse --short "$commit") lacks changes that $newer has: a release only goes forward." >&2; exit 1; }
 
+# What the newest release has to come yet, if it is of this very commit: another
+# would only be the same again, and end the retries of this one
+# (.github/workflows/retry.yaml). What failed by itself does take another.
+release=$(newest_release)
+if [ -n "$release" ] && [ "$(git rev-parse "$release^")" = "$commit" ]; then
+  coming=$(still_coming "$release") || { echo "GitHub doesn't say how $release went." >&2; exit 1; }
+  if [ -n "$coming" ]; then echo "Nothing new waits: $release has all that ships, and $coming."; exit; fi
+fi
+
 how=$(verdict "$commit" "${FULL-}") || { echo "GitHub doesn't say what's out." >&2; exit 1; }
 out=$(published)
 out=${out% *}
