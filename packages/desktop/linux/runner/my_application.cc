@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "flutter/generated_plugin_registrant.h"
+#include "youtube_sign_in.h"
 
 // One Listenjar window per build. The sign-in page in the browser opens
 // <kUrlScheme>://sign-in (appScheme in lib/config.dart); the process the
@@ -36,6 +37,8 @@ struct _MyApplication {
   // lib/updates.dart: whether the app quit to start again ("restart").
   FlMethodChannel* updates;
   gboolean restart;
+  // lib/youtube_sign_in.dart: YouTube's sign-in page (youtube_sign_in.h).
+  FlMethodChannel* youtube_sign_in;
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
@@ -143,6 +146,13 @@ static void updates_call_cb(FlMethodChannel* channel, FlMethodCall* call,
   fl_method_call_respond(call, response, nullptr);
 }
 
+static void youtube_sign_in_call_cb(FlMethodChannel* channel,
+                                    FlMethodCall* call, gpointer user_data) {
+  GList* windows = gtk_application_get_windows(GTK_APPLICATION(user_data));
+  youtube_sign_in_call(
+      call, windows != nullptr ? GTK_WINDOW(windows->data) : nullptr);
+}
+
 // Implements GApplication::activate.
 static void my_application_activate(GApplication* application) {
   MyApplication* self = MY_APPLICATION(application);
@@ -217,6 +227,12 @@ static void my_application_activate(GApplication* application) {
       "listenjar/updates", FL_METHOD_CODEC(codec));
   fl_method_channel_set_method_call_handler(self->updates, updates_call_cb,
                                             self, nullptr);
+
+  self->youtube_sign_in = fl_method_channel_new(
+      fl_engine_get_binary_messenger(fl_view_get_engine(view)),
+      "listenjar/youtube_sign_in", FL_METHOD_CODEC(codec));
+  fl_method_channel_set_method_call_handler(
+      self->youtube_sign_in, youtube_sign_in_call_cb, self, nullptr);
 
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }
@@ -330,6 +346,7 @@ static void my_application_dispose(GObject* object) {
   g_clear_object(&self->links);
   g_clear_object(&self->wakelock);
   g_clear_object(&self->updates);
+  g_clear_object(&self->youtube_sign_in);
   g_clear_pointer(&self->pending_links, g_ptr_array_unref);
   G_OBJECT_CLASS(my_application_parent_class)->dispose(object);
 }

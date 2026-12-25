@@ -33,6 +33,7 @@ import 'ui.dart';
 import 'up_next.dart';
 import 'watch_view.dart';
 import 'human_check.dart';
+import 'youtube.dart' show wantsYouTube, youTubeSignInNote, youTubeSignInShort;
 
 /// Opens Now Playing over the window, rising from the mini player; open
 /// already, goes back to it from whatever is over it.
@@ -333,37 +334,44 @@ final class MiniPlayer extends StatelessWidget {
     final player = s.player;
     final settings = s.library.settings;
     final open = Navigation.of(context).openNowPlaying;
+    final asked = wantsYouTube(player.error);
     final title = Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
       Text(e.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.titleMedium!.copyWith(color: brand.snow, fontSize: 14.5)),
       const SizedBox(height: 2),
       Text(
-        player.problem ?? e.from,
+        // YouTube asking is no failure: said as calmly as the button beside it.
+        asked ? (wide ? youTubeSignInNote(player.error) : youTubeSignInShort) : player.problem ?? e.from,
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
-        style: text.bodySmall!.copyWith(color: player.problem != null ? brand.dangerOnInk : brand.snowSoft, fontSize: 12.5, height: 1.3),
+        style: text.bodySmall!.copyWith(color: player.problem != null && !asked ? brand.dangerOnInk : brand.snowSoft, fontSize: 12.5, height: 1.3),
       ),
     ]);
     final play = InkPlay(player: player, size: wide ? 44 : 40);
-    final content = switch ((wide, player.errorWantsApp)) {
-      (true, true) => Row(children: [
+    final way = player.errorWantsApp
+      ? getTheApp(context)
+      : asked
+      ? youTubeSignInButton(context, label: wide ? 'Sign in to YouTube' : 'Sign in', onInk: true, then: () => unawaited(player.play()))
+      : null;
+    final content = switch ((wide, way)) {
+      (true, final way?) => Row(children: [
           _art(s, e, 48, 10),
           const SizedBox(width: 14),
           Expanded(child: title),
           const SizedBox(width: 14),
-          getTheApp(context),
+          way,
           const SizedBox(width: 10),
           play,
           const SizedBox(width: 4),
           inkIcon(Glyphs.chevronUp, 'Now Playing', () async => open()),
         ]),
-      (false, true) => Row(children: [
+      (false, final way?) => Row(children: [
           _art(s, e, 44, 9),
           const SizedBox(width: 10),
           Expanded(child: title),
           const SizedBox(width: 8),
-          getTheApp(context),
+          way,
         ]),
-      (true, false) => Row(children: [
+      (true, null) => Row(children: [
           _art(s, e, 48, 10),
           const SizedBox(width: 14),
           Expanded(child: title),
@@ -379,7 +387,7 @@ final class MiniPlayer extends StatelessWidget {
           _SleepButton(player: player),
           inkIcon(Glyphs.chevronUp, 'Now Playing', () async => open()),
         ]),
-      (false, false) => Row(children: [
+      (false, null) => Row(children: [
           _art(s, e, 44, 9),
           const SizedBox(width: 12),
           Expanded(child: title),
@@ -993,6 +1001,8 @@ final class NowPlaying extends StatelessWidget {
         const SizedBox(height: 16),
         if (player.errorWantsApp)
           browserAppCard(context, player.error)
+        else if (wantsYouTube(player.error))
+          Center(child: YouTubeSignInCard(error: player.error, onInk: true, then: () => unawaited(player.play())))
         else ...[
           Text(problem, textAlign: TextAlign.center, style: Theme.of(context).textTheme.bodySmall!.copyWith(color: brand.dangerOnInk)),
           if (notAPerson(player.error)) ...[
@@ -1088,7 +1098,7 @@ final class NowPlaying extends StatelessWidget {
                   child: LayoutBuilder(builder: (context, column) {
                     // The cover takes what the title and every control
                     // leave, so all of them fit without scrolling.
-                    final under = _underCover + (s.player.errorWantsApp ? 136 : 0);
+                    final under = _underCover + (s.player.errorWantsApp ? 136 : wantsYouTube(s.player.error) ? 92 : 0);
                     final cover = (column.maxHeight - under - 24).clamp(140.0, video ? 900.0 : 480.0).toDouble();
                     return SingleChildScrollView(
                       physics: _physics(context),

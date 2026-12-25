@@ -2,8 +2,10 @@
 #include <unistd.h>
 
 #include "my_application.h"
+#include "youtube_sign_in.h"
 
 int main(int argc, char** argv) {
+  youtube_sign_in_prepare();
   MyApplication* app = my_application_new();
   int status = g_application_run(G_APPLICATION(app), argc, argv);
   gboolean restart = my_application_restarts(app);

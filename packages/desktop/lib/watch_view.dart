@@ -27,6 +27,7 @@ import 'ui.dart';
 import 'wakelock.dart' if (dart.library.js_interop) 'wakelock_web.dart';
 import 'watch.dart';
 import 'human_check.dart';
+import 'youtube.dart' show wantsYouTube;
 
 /// Video or Audio, for the show of the episode playing: each an icon and a
 /// label, or the icon alone where the bar it's in has no room for labels.
@@ -369,7 +370,9 @@ final class WatchNotice extends StatelessWidget {
           ? signInInstead(context, onInk: true)
           : s.watch.failureWantsApp
             ? getTheApp(context)
-            : null;
+            : wantsYouTube(s.watch.failure)
+              ? youTubeSignInButton(context, onInk: true, then: s.watch.retry)
+              : null;
         return Align(
           alignment: Alignment.bottomCenter,
           child: Padding(

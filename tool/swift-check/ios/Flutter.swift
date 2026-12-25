@@ -7,7 +7,9 @@ public typealias FlutterResult = (Any?) -> Void
 public typealias FlutterMethodCallHandler = (FlutterMethodCall, @escaping FlutterResult) -> Void
 public let FlutterMethodNotImplemented = NSObject()
 
-open class FlutterError: NSObject {}
+open class FlutterError: NSObject {
+  public init(code: String, message: String?, details: Any?) {}
+}
 
 open class FlutterMethodCall: NSObject {
   public var method: String { "" }

@@ -86,7 +86,7 @@ const __feed = feed => ({
 const __videoInfo = info => ({
   basic_info: __serialize(info.basic_info), playability_status: __serialize(info.playability_status),
   streaming_data: __serialize(info.streaming_data), page: [{microformat: __serialize(info.page[0]?.microformat)}], cpn: info.cpn,
-  captions: __serialize(info.captions),
+  captions: __serialize(info.captions), preroll_ads_ms: info.preroll_ads_ms ?? 0,
 });
 const __session = session => ({user_agent: session.user_agent, logged_in: session.logged_in, player: __serialize(session.player)});
 
@@ -113,12 +113,18 @@ globalThis.__bridge = {
     return {session: __session(__innertube.session), constants: {CLIENTS: __serialize(YouTubeJS.Constants.CLIENTS)}};
   },
   // `Player.create`, and the session's from then on: its requests carry the
-  // player's signature timestamp.
-  async createPlayer({player_id}) {
+  // player's signature timestamp. The TV clients' is their own.
+  async createPlayer({player_id, variant}) {
     const {session} = __innertube;
-    session.player = await YouTubeJS.Player.create(session.cache, fetch, session.po_token, player_id);
-    return __serialize(session.player);
+    const player = await YouTubeJS.Player.create(session.cache, fetch, session.po_token, player_id, variant);
+    session[variant === 'tv' ? 'tv_player' : 'player'] = player;
+    return __serialize(player);
   },
+  // `Session.getCookieAccount`: whose these cookies are, or null.
+  async getCookieAccount({cookie, user_agent}) { return await YouTubeJS.Session.getCookieAccount(cookie, user_agent, fetch) ?? null; },
+  async rotateCookies() { return __innertube.session.rotateCookies(); },
+  // The session's cookies, with what YouTube replaced since it was created.
+  async getCookie() { return __innertube.session.cookie ?? null; },
   async getBasicInfo({video_id, options}) { return __videoInfo(await __innertube.getBasicInfo(video_id, options)); },
   // Of the next response, the player overlay's bar: its chapters.
   async getInfo({target, options}) {

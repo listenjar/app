@@ -30,10 +30,13 @@ check() { # platform files...
 mkdir -p "$out/ios" "$out/macos"
 module ios UIKit
 module ios Flutter
+module ios WebKit
+module ios webview_flutter_wkwebview
 module macos Cocoa
 module macos FlutterMacOS
 module macos IOKit
 module macos Sparkle
 module macos passkeys_darwin
-check ios ios/Runner/AppDelegate.swift ios/Runner/SceneDelegate.swift ios/Runner/SharedLinks.swift
+check ios ios/Runner/AppDelegate.swift ios/Runner/SceneDelegate.swift ios/Runner/SharedLinks.swift \
+  ios/Runner/YouTubeSignIn.swift
 check macos macos/Runner/AppDelegate.swift

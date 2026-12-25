@@ -9,6 +9,7 @@ project(runner LANGUAGES CXX)
 add_executable(${BINARY_NAME}
   "main.cc"
   "my_application.cc"
+  "youtube_sign_in.cc"
   "${FLUTTER_MANAGED_DIR}/generated_plugin_registrant.cc"
 )
 
@@ -26,6 +27,6 @@ add_definitions(-DAPPLICATION_ID="${APPLICATION_ID}")
 # a Linux without a keyring would end the app (flutter_secure_storage_linux).
 target_link_libraries(${BINARY_NAME} PRIVATE "-Wl,--push-state,--no-as-needed -lgcc_s -Wl,--pop-state")
 target_link_libraries(${BINARY_NAME} PRIVATE flutter)
-target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::GTK)
+target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::GTK ${CMAKE_DL_LIBS})
 
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")

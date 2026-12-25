@@ -100,7 +100,8 @@ final class VideoInfo {
         final c? => PlayerCaptionsTracklist._(c),
         null => null,
       },
-      cpn = string(m['cpn']) ?? '';
+      cpn = string(m['cpn']) ?? '',
+      preroll_ads_ms = integer(m['preroll_ads_ms']) ?? 0;
 
   @internal
   static VideoInfo fromJson(YouTubei yt, Object? raw) => VideoInfo._(yt, map(raw));
@@ -120,6 +121,10 @@ final class VideoInfo {
   /// The player response's captions: its tracks, and what YouTube translates
   /// them to.
   final PlayerCaptionsTracklist? captions;
+
+  /// How long the ads before the video last, in milliseconds. A signed-in
+  /// account's streams are refused (403) until they would be over.
+  final int preroll_ads_ms;
 }
 
 /// `PlayerCaptionsTracklist` (src/parser/classes/PlayerCaptionsTracklist.ts).

@@ -13,6 +13,7 @@ import 'dart:convert';
 import 'dart:io' hide Platform;
 
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
 import 'package:share_plus/share_plus.dart';
 
@@ -41,6 +42,7 @@ import 'theme.dart' as brand;
 import 'ui.dart';
 import 'updates.dart';
 import 'video.dart' show showsPictures;
+import 'youtube_account.dart';
 
 /// Settings' own pages, each opened from a row of its first page, and at
 /// `/settings/<name>` (links.dart's settingsPages).
@@ -49,6 +51,7 @@ enum SettingsPane {
   playback('Playback', Glyphs.gauge),
   downloads('Downloads', Glyphs.download),
   shows('Import and export', Glyphs.feed),
+  youtube('YouTube account', Glyphs.video),
   links('YouTube links', Glyphs.link),
   updates('Updates', Glyphs.downloadCircle),
   privacy('Privacy', Glyphs.shield);
@@ -74,7 +77,7 @@ final class SettingsPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = Services.of(context);
     return ListenableBuilder(
-      listenable: Listenable.merge([s.library, s.account, s.analytics, updates, _youTubeLinks]),
+      listenable: Listenable.merge([s.library, s.account, s.analytics, s.youtube.account.state, updates, _youTubeLinks]),
       builder: (context, _) {
         void open(SettingsPane pane) => unawaited(Navigator.of(context).push(pageRoute(SettingsPanePage(pane))));
         Widget row(SettingsPane pane, [String? value]) => _paneRow(context, pane, value, () => open(pane));
@@ -90,6 +93,12 @@ final class SettingsPage extends StatelessWidget {
             row(SettingsPane.playback, speedLabel(s.library.settings.speed)),
             row(SettingsPane.downloads, bytes == 0 ? null : formatBytes(bytes)),
             row(SettingsPane.shows),
+            if (!kIsWeb)
+              row(SettingsPane.youtube, switch (s.youtube.account.state.value) {
+                YouTubeSignedIn() => 'Signed in',
+                YouTubeSignedOut(byYouTube: true) => 'Signed out by YouTube',
+                YouTubeSignedOut() || YouTubeUnread() => null,
+              }),
             if (Platform.isAndroid) row(SettingsPane.links, _youTubeLinks.value == _YouTubeLinks.here ? 'Open here' : null),
           ]),
           const SizedBox(height: 24),
@@ -272,7 +281,7 @@ final class SettingsPanePage extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = Services.of(context);
     return ListenableBuilder(
-      listenable: Listenable.merge([s.library, s.account, s.analytics, _youTubeLinks]),
+      listenable: Listenable.merge([s.library, s.account, s.analytics, s.youtube.account.state, _youTubeLinks]),
       builder: (context, _) => PageBody(maxWidth: 720, children: [
         backButton(context, 'Settings'),
         pageTitle(context, pane.title),
@@ -290,6 +299,7 @@ final class SettingsPanePage extends StatelessWidget {
               _action(context, 'Export for another podcast app', 'Saves every podcast you follow, and your RSS feeds, as an OPML file.', () => unawaited(exportOpml(context))),
             ]),
           ],
+          SettingsPane.youtube => _youTube(context, s),
           SettingsPane.links => _links(context),
           SettingsPane.updates => [const _Updates()],
           SettingsPane.privacy => _privacy(context, s),
@@ -443,6 +453,41 @@ final class SettingsPanePage extends StatelessWidget {
     };
   }
 
+  /// The listener's own YouTube account (youtube_account.dart).
+  List<Widget> _youTube(BuildContext context, Services s) {
+    final (title, body) = switch (s.youtube.account.state.value) {
+      YouTubeSignedIn() => ('Signed in to YouTube', 'Listenjar uses it when YouTube won’t play a video otherwise.'),
+      YouTubeSignedOut(byYouTube: true) => ('YouTube signed you out', 'Sign in again to play what YouTube shows only to people who are signed in.'),
+      YouTubeSignedOut() || YouTubeUnread() => (
+        'Sign in if YouTube asks',
+        'YouTube works without an account, but may check your age or that you’re not a bot.',
+      ),
+    };
+    final signedIn = s.youtube.account.state.value is YouTubeSignedIn;
+    return [
+      rowsPanel([
+        settingRow(
+          context,
+          title,
+          body,
+          signedIn
+            ? TextButton(
+                style: brand.button(brand.Tone.quiet, brand.ButtonSize.md),
+                onPressed: () => unawaited(s.youtube.account.signOut()),
+                child: const Text('Sign out'),
+              )
+            : youTubeSignInButton(context, label: 'Sign in'),
+        ),
+      ]),
+      const SizedBox(height: 14),
+      Text(
+        'You sign in on Google’s own page. Your sign-in stays on this device and goes only to YouTube and Google. '
+        'Without YouTube Premium, a video may take up to 45 seconds to start, for as long as its ads would last.',
+        style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: brand.fgSoft),
+      ),
+    ];
+  }
+
   List<Widget> _privacy(BuildContext context, Services s) => [
     if (s.analytics.available) ...[
       rowsPanel([
@@ -461,7 +506,8 @@ final class SettingsPanePage extends StatelessWidget {
       'Your library, your place in each episode and your downloads stay on this device. '
       'The app fetches RSS feeds and audio from each podcast’s host, searches podcasts through Apple’s directory '
       '(falling back through Listenjar when Apple can’t be reached), '
-      'and reaches YouTube for YouTube search and videos. '
+      'and reaches YouTube for YouTube search and videos'
+      '${s.youtube.account.state.value is YouTubeSignedIn ? ', signed in as you where YouTube asks for it' : ''}. '
       '${s.analytics.available
         ? 'It talks to Listenjar when you’re signed in, while Share usage is on, and when something goes wrong: '
           'the kind of error, never what you play or who you are. '

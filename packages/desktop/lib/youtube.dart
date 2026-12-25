@@ -27,6 +27,7 @@ import 'links.dart' show ChannelTab, tabOfList;
 import 'log.dart';
 import 'net.dart' show closeIdle, silence, unreachable;
 import 'transfer.dart' show TransferStatusException;
+import 'youtube_account.dart';
 import 'youtubejs_updates.dart';
 
 final _log = Logger('youtube');
@@ -416,15 +417,37 @@ sealed class YouTubeRefusal implements Exception {
   static const _rateLimited = 'YouTube is rate-limiting this computer';
   static const _mediaUnavailable = 'YouTube refused the media stream';
   static const _signInRequired = 'YouTube wants a signed-in account';
+  static const _accountRefused = 'YouTube refused the signed-in account';
 
   /// Whether [error] is one, or the text of one kept, as a show's last
   /// refresh is (library.dart).
   static bool among(Object? error) => switch (error) {
     YouTubeRefusal() => true,
-    final String text => [_rateLimited, _mediaUnavailable, _signInRequired].any(text.startsWith),
+    final String text => [_rateLimited, _mediaUnavailable, _signInRequired, _accountRefused].any(text.startsWith),
     _ => false,
   };
 }
+
+/// Whether the way past [error], or the text of one kept, is signing in to
+/// YouTube (youtube_sign_in.dart). A browser can't.
+bool wantsYouTube(Object? error) => !kIsWeb && switch (error) {
+  SignInRequired(:final signedIn) => !signedIn,
+  final String text => text.startsWith(YouTubeRefusal._signInRequired),
+  _ => false,
+};
+
+/// What the listener reads of an [error] that [wantsYouTube].
+String youTubeSignInNote(Object? error) => _botCheck.hasMatch('$error')
+  ? 'YouTube asks you to sign in to confirm you’re not a bot.'
+  : 'YouTube shows this only to people who are signed in.';
+
+/// The same, under a title that says "Sign in to YouTube".
+String youTubeSignInWhy(Object? error) => _botCheck.hasMatch('$error')
+  ? 'It asks you to confirm you’re not a bot.'
+  : 'It shows this only to people who are signed in.';
+
+/// The same, short enough for the mini player on a phone and a Library tile.
+const youTubeSignInShort = 'Needs YouTube sign-in';
 
 /// Whether [error] is a YouTube failure in a browser that the installed app
 /// avoids: YouTube refusals, Innertube/runtime errors, stream or caption
@@ -498,15 +521,19 @@ final _botCheck = RegExp(r'\bbot\b', caseSensitive: false);
 
 /// The video needs a signed-in YouTube account.
 final class SignInRequired extends YouTubeRefusal {
-  const SignInRequired(this.reason);
+  const SignInRequired(this.reason, {this.signedIn = false});
   final String reason;
+
+  /// Whether YouTube refused the listener's own account too: signing in to it
+  /// is no way out.
+  final bool signedIn;
 
   /// Whether YouTube asked to confirm the session isn't a bot (as opposed to
   /// a video that requires a signed-in account, such as age-restricted).
   bool get botCheck => _botCheck.hasMatch(reason);
 
   @override
-  String toString() => '${YouTubeRefusal._signInRequired}: $reason';
+  String toString() => '${signedIn ? YouTubeRefusal._accountRefused : YouTubeRefusal._signInRequired}: $reason';
 }
 
 const _liveReason = 'It’s live or yet to start, and plays here once it has ended';
@@ -526,6 +553,26 @@ const _repeatedPages = 3;
 /// the video is unplayable.
 const _unplayableAlternative = {InnerTubeClient.WEB_EMBEDDED: InnerTubeClient.WEB_CREATOR, InnerTubeClient.VISIONOS: InnerTubeClient.TV};
 
+/// The clients that ask as the listener's account in place of the playback
+/// client, which takes no browser's cookies: the TV app's, in turn.
+const _accountPlayback = [InnerTubeClient.TV_DOWNGRADED, InnerTubeClient.TV];
+
+/// What YouTube's web pages and API are asked with for the listener's account:
+/// always the same, as one browser would be.
+const _accountAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
+
+/// YouTube has nobody signed in with the cookies its sign-in page left.
+final class YouTubeSignInFailed implements Exception {
+  const YouTubeSignInFailed();
+  @override
+  String toString() => 'YouTube didn’t sign you in';
+}
+
+/// What a player request came to: which YouTube.js asked, as which client,
+/// what YouTube answered and [at] when, or the [reason] the video is
+/// unavailable.
+typedef _Answer = ({Innertube yt, InnerTubeClient client, YT.VideoInfo? info, String? reason, DateTime at});
+
 /// YouTube for the app's whole life: one session, started on first use (or
 /// by [warmUp] at launch) and shared by everything that asks YouTube. A
 /// failed start is tried again on the next call; [restart] replaces a
@@ -542,11 +589,20 @@ final class YouTubeService {
     ..idleTimeout = const Duration(minutes: 2);
   final _life = CancellationToken();
   final bundles = YouTubeJsUpdates();
+
+  /// The listener's own YouTube account.
+  final account = YouTubeAccount();
   YouTube? _session;
   Future<YouTube>? _starting;
 
   /// Starts the session now, so the first search doesn't wait for it.
   void warmUp() => unawaited(session(_life).then<void>((_) {}, onError: (_) {}));
+
+  /// The listener has a YouTube account: gets ready to play as it now, which
+  /// takes from seconds to half a minute after YouTube releases a player
+  /// ([YouTube._ensurePlayer]), or their first video would wait for that.
+  void warmUpAccount() =>
+    unawaited(session(_life).then((session) => session._cacheTvPlayer()).then<void>((_) {}, onError: (_) {}));
 
   /// Checks for YouTube.js releases hourly; once one verifies,
   /// the next call starts a session with it.
@@ -568,13 +624,31 @@ final class YouTubeService {
   /// the built-in one.
   Future<YouTube> _start() async {
     final release = await bundles.bundle();
-    if (release == null) return YouTube.start(_http, _life);
+    if (release == null) return YouTube.start(_http, account, _life);
     try {
-      return await YouTube.start(_http, _life, bundle: release.source);
+      return await YouTube.start(_http, account, _life, bundle: release.source);
     } on BundleError catch (e) {
       await bundles.reject(release, e);
-      return YouTube.start(_http, _life);
+      return YouTube.start(_http, account, _life);
     }
+  }
+
+  /// Signs in to YouTube with the [cookie]s its sign-in page left
+  /// (youtube_sign_in.dart), once youtube.com says whose they are. Throws
+  /// [YouTubeSignInFailed] when they're nobody's.
+  Future<void> signIn(String cookie, CancellationToken token) async {
+    final who = await (await session(token)).whose(cookie, token);
+    if (who == null) throw const YouTubeSignInFailed();
+    token.throwIfCancelled();
+    final now = DateTime.now();
+    await account.signIn(YouTubeSignedIn(
+      cookie: who.cookie,
+      since: now,
+      rotated: now,
+      accountIndex: who.account_index,
+      onBehalfOfUser: who.on_behalf_of_user,
+      visitorData: who.visitor_data,
+    ));
   }
 
   /// The app was asleep: whatever its connections were, they may be gone.
@@ -598,19 +672,26 @@ final class YouTubeService {
 
 /// One YouTube session: one YouTube.js runtime, reused for every request.
 final class YouTube {
-  YouTube._(this._innertube, this._open, this._cache);
+  YouTube._(this._innertube, this._open, this._cache, this._account, this._fetch, this._life) {
+    _account.state.addListener(_accountChanged);
+  }
 
   /// Replaced by [_renew] when YouTube takes this one for a bot.
   Innertube _innertube;
   var _generation = 0;
 
   /// Opens another YouTube.js like [_innertube], with its JavaScript player
-  /// or without.
-  final Future<Innertube> Function({required bool player}) _open;
+  /// or without, signed in to [account] if given.
+  final Future<Innertube> Function({required bool player, YouTubeSignedIn? account}) _open;
 
   /// Where YouTube.js keeps the session data, and with it who YouTube takes
   /// this session for, for as long as nothing removes it.
   final UniversalCache _cache;
+  final YouTubeAccount _account;
+  final Fetch _fetch;
+
+  /// The service's, which ends with the app.
+  final CancellationToken _life;
 
   /// Without a signed-in cookie, visionOS gives plain, unthrottled streams,
   /// without the JavaScript player.
@@ -621,7 +702,7 @@ final class YouTube {
   static const _limitedFor = Duration(minutes: 3);
 
   /// Starts YouTube.js and opens a session. [http] carries every request.
-  static Future<YouTube> start(HttpClient http, CancellationToken token, {Uint8List? bundle}) async {
+  static Future<YouTube> start(HttpClient http, YouTubeAccount account, CancellationToken token, {Uint8List? bundle}) async {
     final timed = httpClientFetch(http, silence: silence);
     // YouTube's hosts are all behind the tunnel in a browser.
     Future<FetchResponse> fetch(FetchRequest request, CancellationToken token) async {
@@ -629,15 +710,22 @@ final class YouTube {
       return timed(request, token);
     }
     final cache = UniversalCache(true, '${(await getApplicationCacheDirectory()).path}/youtube');
-    Future<Innertube> open({required bool player}) => Innertube.create(
+    Future<Innertube> open({required bool player, YouTubeSignedIn? account}) => Innertube.create(
       bundle: bundle,
       lang: 'en',
       location: 'US',
       timezone: 'UTC',
       fail_fast: true,
       retrieve_player: player,
-      // The session data and the parsed player, kept as YouTube.js keeps them.
+      // The session data and the parsed player, kept as YouTube.js keeps them:
+      // an account's session data stays out, or nobody's would become its own.
       cache: cache,
+      enable_session_cache: account == null,
+      cookie: account?.cookie,
+      account_index: account?.accountIndex,
+      on_behalf_of_user: account?.onBehalfOfUser,
+      visitor_data: account?.visitorData,
+      user_agent: account == null ? null : _accountAgent,
       log: _logJs,
       fetch: (request, token) {
         final url = Uri.parse(request.url);
@@ -658,7 +746,7 @@ final class YouTube {
       },
       token: token,
     );
-    final youtube = YouTube._(await open(player: false), open, cache);
+    final youtube = YouTube._(await open(player: false), open, cache, account, fetch, token);
     // Ready for the first request that needs it.
     unawaited(youtube._ensurePlayer(youtube._innertube, token).then<void>((_) {}, onError: (_) {}));
     return youtube;
@@ -684,6 +772,38 @@ final class YouTube {
     }().whenComplete(() => _loadingPlayer[yt] = null);
     return loading.asCancellable(token);
   }
+
+  /// The same for the TV clients' own player, which [yt], signed in, asks
+  /// with ([_accountPlayback]).
+  Future<void> _ensureTvPlayer(Innertube yt, CancellationToken token) {
+    if (yt.session.tv_player != null) return Future.value();
+    final loading = _loadingTvPlayer[yt] ??= () async {
+      await yt.createPlayer(await _cacheTvPlayer(), variant: PlayerVariant.tv);
+    }().whenComplete(() => _loadingTvPlayer[yt] = null);
+    return loading.asCancellable(token);
+  }
+
+  /// Leaves the TV clients' player in the cache, and says which it is.
+  Future<String> _cacheTvPlayer() => _cachingTvPlayer ??= () async {
+    final id = await _retrievePlayerId();
+    if (_tvPlayerId != id) {
+      await traced(_log, 'retrieve TV player', () async {
+        final other = await _open(player: false);
+        try {
+          await other.createPlayer(id, variant: PlayerVariant.tv, token: _life);
+        } finally {
+          await other.close();
+        }
+      });
+      _tvPlayerId = id;
+    }
+    return id;
+  }().whenComplete(() => _cachingTvPlayer = null);
+
+  /// The player whose TV clients' half is in the cache.
+  String? _tvPlayerId;
+  Future<String>? _cachingTvPlayer;
+  final _loadingTvPlayer = Expando<Future<void>>();
 
   Future<String> _retrievePlayerId() {
     if (_playerId case final id?) return Future.value(id);
@@ -871,13 +991,175 @@ final class YouTube {
   /// YouTube.js's key for the session data in its cache (Session.ts).
   static const _sessionData = 'innertube_session_data';
 
+  /// The YouTube.js signed in to the listener's account, once a video needed
+  /// it, and the cookies it has.
+  ({Innertube yt, YouTubeSignedIn account})? _signedIn;
+  Future<Innertube?>? _signingIn;
+
+  /// When YouTube last took this device for a bot and showed the listener's
+  /// account the video: for a while it's asked first, or every video would be
+  /// refused before it's shown.
+  DateTime? _checked;
+  static const _checkedFor = Duration(minutes: 10);
+
+  /// How often Google wants an account's cookies replaced: it signs out a
+  /// copy that stops asking. An open YouTube tab asks as often; here it's
+  /// asked with the first request after so long, since a phone's app sleeps.
+  static const _rotateEvery = Duration(minutes: 10);
+  static const _rotateAgain = Duration(minutes: 1);
+  DateTime? _rotationTried;
+
+  /// Whether [yt] is one requests are made with now: this session's, or the
+  /// account's.
+  bool _current(Innertube yt) => identical(yt, _innertube) || identical(yt, _signedIn?.yt);
+
+  /// Whether the listener has a YouTube account to ask as.
+  Future<bool> _hasAccount() async => await _account.read() is YouTubeSignedIn;
+
+  /// Whose [cookie] is, as youtube.com says.
+  Future<CookieAccount?> whose(String cookie, CancellationToken token) => traced(
+    _log,
+    'check account',
+    () => _recover(token, (yt) => yt.getCookieAccount(cookie, user_agent: _accountAgent, token: token)),
+    describe: (who) => who == null ? 'signed out' : 'signed in',
+  );
+
+  /// Signed in, out, or in as another: what was found as the one before goes.
+  void _accountChanged() {
+    final signedIn = _signedIn;
+    if (signedIn != null) {
+      if (_account.state.value case YouTubeSignedIn(:final since) when since == signedIn.account.since) return;
+      _dropAccount(signedIn.yt);
+    }
+    _checked = null;
+    _confirming?.cancel();
+    _vouched = null;
+    _playbacks.clear();
+    _recentPlaybackInfo.clear();
+  }
+
+  void _dropAccount(Innertube yt, {bool closeNow = false}) {
+    if (identical(yt, _signedIn?.yt)) _signedIn = null;
+    _retire(yt, closeNow: closeNow);
+  }
+
+  /// Runs [body] as the listener's account, which there is ([_hasAccount]).
+  Future<T> _asAccount<T>(CancellationToken token, Future<T> Function(Innertube yt) body) async {
+    final yt = await (_signingIn ??= _openAccount().whenComplete(() => _signingIn = null)).asCancellable(token);
+    if (yt == null) throw const SignInRequired('Signed out of YouTube');
+    try {
+      return await _withRuntime(yt, (yt) async {
+        try {
+          return await body(yt);
+        } finally {
+          await _keepCookies(yt);
+        }
+      });
+    } on InnertubeError catch (e) {
+      if (_runtimeFault(e)) _dropAccount(yt, closeNow: true);
+      rethrow;
+    }
+  }
+
+  Future<Innertube?> _openAccount() async {
+    bool due(YouTubeSignIn account) => account is YouTubeSignedIn && DateTime.now().difference(account.rotated) > _rotateEvery;
+    var account = await _account.read();
+    if (_signedIn == null || due(account)) account = await _account.read(again: true);
+    if (_signedIn case (:final yt, account: final had) when account is! YouTubeSignedIn || had.cookie != account.cookie) _dropAccount(yt);
+    if (account is! YouTubeSignedIn) return null;
+    var signedIn = _signedIn;
+    if (signedIn == null) {
+      final opened = account;
+      final yt = await traced(_log, 'open account', () => _open(player: false, account: opened));
+      // Signed out, or in as another, while it opened.
+      if (_account.state.value case YouTubeSignedIn(:final since) when since == opened.since) {
+        signedIn = _signedIn = (yt: yt, account: opened);
+      } else {
+        await yt.close();
+        return null;
+      }
+    }
+    if (due(account)) await _rotate(signedIn.yt);
+    return signedIn.yt;
+  }
+
+  /// Asks Google for new cookies, no sooner than a minute after the last time.
+  Future<void> _rotate(Innertube yt) async {
+    if (_rotationTried case final tried? when DateTime.now().difference(tried) < _rotateAgain) return;
+    _rotationTried = DateTime.now();
+    try {
+      final known = await traced(_log, 'rotate cookies', yt.rotateCookies, describe: (known) => known ? 'replaced' : 'not known');
+      await _keepCookies(yt, rotated: known);
+      if (!known) unawaited(_doubt());
+    } on InnertubeError catch (e) {
+      // Those it has work for hours yet.
+      _log.info('Couldn’t rotate the YouTube account’s cookies', e);
+    }
+  }
+
+  /// Keeps the cookies YouTube replaced as it answered [yt].
+  Future<void> _keepCookies(Innertube yt, {bool rotated = false}) async {
+    final String? cookie;
+    try {
+      cookie = await yt.getCookie();
+    } catch (_) {
+      // Its runtime stopped: what's kept stays.
+      return;
+    }
+    final signedIn = _signedIn;
+    if (signedIn == null || !identical(signedIn.yt, yt) || cookie == null || cookie == signedIn.account.cookie && !rotated) return;
+    final account = signedIn.account.copyWith(cookie: cookie, rotated: rotated ? DateTime.now() : null);
+    _signedIn = (yt: yt, account: account);
+    await _account.refresh(account);
+  }
+
+  /// When youtube.com last said the account is signed in.
+  DateTime? _vouched;
+  Future<void>? _doubting;
+  CancellationToken? _confirming;
+
+  /// Google or YouTube doesn't know the account. That can be a hiccup of
+  /// theirs: it's signed out once youtube.com says so twice, a minute apart.
+  Future<void> _doubt() => _doubting ??= () async {
+    if (_vouched case final at? when DateTime.now().difference(at) < _checkedFor) return;
+    final token = _confirming = CancellationToken();
+    try {
+      if (await _signedInStill(token)) return;
+      await Future<void>.delayed(_rotateAgain).asCancellable(token);
+      if (_signedIn case final signedIn?) await _rotate(signedIn.yt);
+      if (await _signedInStill(token)) return;
+      _log.info('YouTube signed the account out');
+      await _account.signOut(byYouTube: true);
+    } on CancelledException {
+      // Signed out or in here meanwhile, or the session is closing.
+    } catch (e) {
+      _log.info('Couldn’t check the YouTube account', e);
+    }
+  }().whenComplete(() => _doubting = null);
+
+  Future<bool> _signedInStill(CancellationToken token) async {
+    final account = _account.state.value;
+    if (account is! YouTubeSignedIn) return true;
+    final who = await whose(account.cookie, token);
+    if (who == null) return false;
+    _vouched = DateTime.now();
+    // What it replaced meanwhile, the next request takes up.
+    if (identical(_account.state.value, account)) await _account.refresh(account.copyWith(cookie: who.cookie));
+    return true;
+  }
+
   Future<void> close() async {
+    _account.state.removeListener(_accountChanged);
+    _confirming?.cancel();
     _playbacks.clear();
     _recentPlaybackInfo.clear();
     _playbackInfos.clear();
     await _retrieving?.then<void>((_) {}, onError: (_) {});
+    await _cachingTvPlayer?.then<void>((_) {}, onError: (_) {});
     await _replacing?.then<void>((_) {}, onError: (_) {});
-    final all = {_innertube, ..._retired};
+    await _signingIn?.then<void>((_) {}, onError: (_) {});
+    final all = {_innertube, ?_signedIn?.yt, ..._retired};
+    _signedIn = null;
     _retired.clear();
     await Future.wait([for (final yt in all) yt.close()]);
   }
@@ -891,7 +1173,7 @@ final class YouTube {
     final id = source.id;
     switch (source.kind) {
       case SourceRefKind.video:
-        final (_, info, reason) = await _playerInfo(id, InnerTubeClient.WEB, token);
+        final (:info, :reason, yt: _, client: _, at: _) = await _playerInfo(id, InnerTubeClient.WEB, token);
         if (reason != null) throw VideoUnavailable(reason);
         final title = info!.basic_info.title?.trim() ?? '';
         return Resolved(
@@ -1010,7 +1292,7 @@ final class YouTube {
 
   /// What [id]'s page says of it, whether it plays or not.
   Future<VideoPage> video(String id, CancellationToken token) async {
-    final (_, info, reason) = await _playerInfo(id, InnerTubeClient.WEB, token, anyway: true);
+    final (:info, :reason, yt: _, client: _, at: _) = await _playerInfo(id, InnerTubeClient.WEB, token, anyway: true);
     final basic = info?.basic_info;
     final title = basic?.title?.trim() ?? '';
     final author = basic?.author?.trim() ?? '';
@@ -1044,7 +1326,7 @@ final class YouTube {
       final id = source.kind == SourceRefKind.channel ? Uri.parse(resolved.url).pathSegments.last : source.id;
       return SearchResult(kind: source.kind, id: id, url: resolved.url, title: resolved.title, details: const [], thumbnailUrl: resolved.artworkUrl);
     }
-    final (_, info, reason) = await traced(_log, 'lookup video ${source.id}', () => _playerInfo(source.id, InnerTubeClient.WEB, token));
+    final (:info, :reason, yt: _, client: _, at: _) = await traced(_log, 'lookup video ${source.id}', () => _playerInfo(source.id, InnerTubeClient.WEB, token));
     if (info == null) throw reason != null ? VideoUnavailable(reason) : StateError('YouTube returned nothing for ${source.id}');
     final basic = info.basic_info;
     final title = basic.title?.trim() ?? '';
@@ -1104,7 +1386,7 @@ final class YouTube {
   };
 
   Future<Snapshot> _videoSnapshot(String id, CancellationToken token) async {
-    final (_, info, _) = await _playerInfo(id, InnerTubeClient.WEB, token);
+    final info = (await _playerInfo(id, InnerTubeClient.WEB, token)).info;
     final title = info?.basic_info.title?.trim() ?? '';
     final published = info == null ? null : _published(info, channel: false);
     return Snapshot(
@@ -1385,33 +1667,31 @@ final class YouTube {
   /// The video's metadata and audio stream, or the reason it can't be had
   /// (private, removed, live). Throws [RateLimited] once YouTube throttles.
   Future<(Media?, String?)> media(String id, {required bool channel, required CancellationToken token}) async {
-    final (_, info, reason) = await _playerInfo(id, InnerTubeClient.WEB, token);
+    final (:info, :reason, yt: _, client: _, at: _) = await _playerInfo(id, InnerTubeClient.WEB, token);
     if (reason != null) return (null, reason);
     final metadata = info!;
     if (_liveOf(metadata) != null) return (null, _liveReason);
     if (metadata.basic_info.is_post_live_dvr == true) return (null, processingReason);
 
-    var client = _playbackClient;
-    var (yt, playback, playbackReason) = await _playerInfo(id, client, token);
-    final alternative = _unplayableAlternative[client];
-    if (playbackReason != null && alternative != null) {
-      client = alternative;
-      (yt, playback, playbackReason) = await _playerInfo(id, client, token);
+    (YT.VideoInfo, Misc.Format) audible(_Answer answer) {
+      if (answer.reason case final reason?) throw StateError('YouTube playback failed for $id: $reason');
+      return (answer.info!, _preferredAudio(_formats(answer.info!)) ?? (throw StateError('YouTube returned no downloadable audio for $id')));
     }
-    if (playbackReason != null) throw StateError('YouTube playback failed for $id: $playbackReason');
-
-    var audio = _preferredAudio(_formats(playback!));
-    if (audio == null) throw StateError('YouTube returned no downloadable audio for $id');
+    var asked = _playbackClient;
+    var answer = await _playerInfo(id, asked, token);
+    if (_unplayableAlternative[answer.client] case final alternative? when answer.reason != null) {
+      asked = alternative;
+      answer = await _playerInfo(id, asked, token);
+    }
+    var (playback, audio) = audible(answer);
     MediaStream stream;
     try {
-      stream = await _stream(yt, audio, playback.cpn, client, token);
+      stream = await _stream(answer, audio, token);
     } on StateError catch (e) {
-      if (e.message != 'YouTube runtime closed' || identical(_innertube, yt)) rethrow;
-      (yt, playback, playbackReason) = await _playerInfo(id, client, token);
-      if (playbackReason != null) throw StateError('YouTube playback failed for $id: $playbackReason');
-      audio = _preferredAudio(_formats(playback!));
-      if (audio == null) throw StateError('YouTube returned no downloadable audio for $id');
-      stream = await _stream(yt, audio, playback.cpn, client, token);
+      if (e.message != 'YouTube runtime closed' || _current(answer.yt)) rethrow;
+      answer = await _playerInfo(id, asked, token);
+      (playback, audio) = audible(answer);
+      stream = await _stream(answer, audio, token);
     }
     final contentType = _contentType(audio);
     final title = metadata.basic_info.title?.trim() ?? '';
@@ -1424,10 +1704,10 @@ final class YouTube {
         durationSeconds: _seconds(metadata.basic_info.duration),
         contentType: contentType,
         audio: stream,
-        yt: yt,
+        yt: answer.yt,
         playback: playback,
-        client: client,
-        fallback: [if (client == InnerTubeClient.VISIONOS) InnerTubeClient.TV],
+        client: answer.client,
+        fallback: [if (answer.client != InnerTubeClient.TV) InnerTubeClient.TV],
       ),
       null,
     );
@@ -1458,8 +1738,8 @@ final class YouTube {
   }
 
   final _playbacks = <String, ({DateTime at, Playback playback})>{};
-  final _playbackInfos = <String, ({Future<(Innertube, YT.VideoInfo?, String?)> future, CancellationToken token, Set<Object> waiters})>{};
-  final _recentPlaybackInfo = <String, ({DateTime at, Innertube yt, YT.VideoInfo info})>{};
+  final _playbackInfos = <String, ({Future<_Answer> future, CancellationToken token, Set<Object> waiters})>{};
+  final _recentPlaybackInfo = <String, _Answer>{};
 
   /// YouTube's links last six hours, and from one address.
   static const _playbackFor = Duration(hours: 1);
@@ -1469,26 +1749,23 @@ final class YouTube {
   /// (typically [playback] and [captions] when an episode opens), and reuses
   /// its response briefly so whichever finishes first feeds the other without
   /// asking YouTube twice.
-  Future<(Innertube, YT.VideoInfo?, String?)> _playbackClientInfo(String id, CancellationToken token, {bool fresh = false}) async {
+  Future<_Answer> _playbackClientInfo(String id, CancellationToken token, {bool fresh = false}) async {
     token.throwIfCancelled();
     _recentPlaybackInfo.removeWhere((_, kept) => DateTime.now().difference(kept.at) > _recentPlaybackFor);
     if (fresh) {
       _recentPlaybackInfo.remove(id);
       return _playerInfo(id, _playbackClient, token);
     }
-    if (_recentPlaybackInfo[id] case final kept? when identical(kept.yt, _innertube)) return (kept.yt, kept.info, null);
+    if (_recentPlaybackInfo[id] case final kept? when _current(kept.yt)) return kept;
     var entry = _playbackInfos[id];
     if (entry == null) {
       final gen = _generation;
       final shared = CancellationToken();
       final waiters = <Object>{};
-      late final Future<(Innertube, YT.VideoInfo?, String?)> future;
-      future = _playerInfo(id, _playbackClient, shared).then((result) {
-        final (yt, info, reason) = result;
-        if (info != null && reason == null && _generation == gen) {
-          _recentPlaybackInfo[id] = (at: DateTime.now(), yt: yt, info: info);
-        }
-        return result;
+      late final Future<_Answer> future;
+      future = _playerInfo(id, _playbackClient, shared).then((answer) {
+        if (answer.info != null && answer.reason == null && _generation == gen) _recentPlaybackInfo[id] = answer;
+        return answer;
       }).whenComplete(() {
         if (_playbackInfos[id]?.future == future) _playbackInfos.remove(id);
       });
@@ -1508,33 +1785,30 @@ final class YouTube {
   }
 
   Future<(Playback?, String?)> _findPlayback(String id, CancellationToken token, {bool fresh = false, bool fallback = false, bool retry = true}) async {
-    var client = fallback ? (_unplayableAlternative[_playbackClient] ?? _playbackClient) : _playbackClient;
-    var (yt, info, reason) = fallback
-      ? await _playerInfo(id, client, token)
+    var answer = fallback
+      ? await _playerInfo(id, _unplayableAlternative[_playbackClient] ?? _playbackClient, token)
       : await _playbackClientInfo(id, token, fresh: fresh);
-    if (reason == _liveReason || _liveOf(info) != null) return (null, _liveReason);
-    if (reason != null) {
+    if (answer.reason == _liveReason || _liveOf(answer.info) != null) return (null, _liveReason);
+    if (answer.reason != null) {
       // Out of this client's reach, or everyone's: the website says which.
-      final (_, _, unavailable) = await _playerInfo(id, InnerTubeClient.WEB, token);
+      final unavailable = (await _playerInfo(id, InnerTubeClient.WEB, token)).reason;
       if (unavailable != null) return (null, unavailable);
-      if (_unplayableAlternative[client] case final alternative?) {
-        client = alternative;
-        (yt, info, reason) = await _playerInfo(id, client, token);
-      }
-      if (reason != null) throw StateError('YouTube playback failed for $id: $reason');
+      if (_unplayableAlternative[answer.client] case final alternative?) answer = await _playerInfo(id, alternative, token);
+      if (answer.reason case final reason?) throw StateError('YouTube playback failed for $id: $reason');
     }
-    final audio = _preferredAudio(_formats(info!));
+    final info = answer.info!;
+    final audio = _preferredAudio(_formats(info));
     if (audio == null) throw StateError('YouTube returned no downloadable audio for $id');
     try {
       return (
         Playback._(
-          yt,
+          answer.yt,
           id,
-          await _stream(yt, audio, info.cpn, client, token),
+          await _stream(answer, audio, token),
           _contentType(audio),
           _pictures(_formats(info)),
           info.cpn,
-          client,
+          answer.client,
           captions: info.captions?.caption_tracks ?? const [],
           spoken: _spoken(info),
           description: info.basic_info.short_description ?? '',
@@ -1543,22 +1817,22 @@ final class YouTube {
         null,
       );
     } on StateError catch (e) {
-      if (!retry || e.message != 'YouTube runtime closed' || identical(_innertube, yt)) rethrow;
+      if (!retry || e.message != 'YouTube runtime closed' || _current(answer.yt)) rethrow;
       return _findPlayback(id, token, fresh: true, fallback: fallback, retry: false);
     }
   }
 
   /// The stream of [format], one of [playback]'s pictures.
   Future<PictureStream> picture(Playback playback, PictureFormat format, CancellationToken token) async {
-    if (identical(playback._yt, _innertube)) {
+    if (_current(playback._yt)) {
       try {
         final (:url, :userAgent, :identity) = await _locate(playback._yt, format._format, playback._cpn, playback._client, token);
         return PictureStream(url: url, userAgent: userAgent, identity: identity, format: format._format);
       } on StateError catch (e) {
-        if (e.message != 'YouTube runtime closed' || identical(_innertube, playback._yt)) rethrow;
+        if (e.message != 'YouTube runtime closed' || _current(playback._yt)) rethrow;
       }
     }
-    final (fresh, reason) = await this.playback(playback._id, token, fresh: true, fallback: playback._client != _playbackClient);
+    final (fresh, reason) = await this.playback(playback._id, token, fresh: true, fallback: playback._client == _unplayableAlternative[_playbackClient]);
     if (fresh == null) throw reason != null ? VideoUnavailable(reason) : const MediaUnavailable();
     final same = samePicture(fresh, format);
     if (same == null) throw const MediaUnavailable();
@@ -1574,7 +1848,7 @@ final class YouTube {
   /// video is unavailable). With [chapters], its next response comes too, in
   /// parallel, for its chapters.
   Future<VideoDetails?> details(String id, CancellationToken token, {bool chapters = true}) async {
-    final (_, info, reason) = await _playerInfo(id, InnerTubeClient.WEB, token, next: chapters);
+    final (:info, :reason, yt: _, client: _, at: _) = await _playerInfo(id, InnerTubeClient.WEB, token, next: chapters);
     if (reason != null) return null;
     final title = info!.basic_info.title?.trim() ?? '';
     return (
@@ -1592,34 +1866,34 @@ final class YouTube {
     final refused = media.audio.format;
     final others = _formats(media._playback).where((f) => !identical(f, refused) && _sameRendition(refused, f) && _usable(f));
     if (others.firstOrNull case final format?) {
-      if (identical(media._yt, _innertube)) {
+      if (_current(media._yt)) {
         try {
-          media.audio = await _stream(media._yt, format, media._playback.cpn, media._client, token);
+          final (:url, :userAgent, :identity) = await _locate(media._yt, format, media._playback.cpn, media._client, token);
+          media.audio = MediaStream(url: url, userAgent: userAgent, identity: identity, format: format);
           return true;
         } on StateError catch (e) {
-          if (e.message != 'YouTube runtime closed' || identical(_innertube, media._yt)) rethrow;
+          if (e.message != 'YouTube runtime closed' || _current(media._yt)) rethrow;
         }
       }
       media._fallback.insert(0, media._client);
     }
     while (media._fallback.isNotEmpty) {
       final client = media._fallback.removeAt(0);
-      final Innertube yt;
-      final YT.VideoInfo? info;
-      final String? reason;
+      final _Answer answer;
       try {
-        (yt, info, reason) = await _playerInfo(media.id, client, token);
+        answer = await _playerInfo(media.id, client, token);
       } on SignInRequired {
         continue;
       }
-      if (reason != null || info == null) continue;
+      final info = answer.info;
+      if (answer.reason != null || info == null) continue;
       final audio = _preferredAudio(_formats(info));
       if (audio == null || _contentType(audio) != media.contentType) continue;
       media
-        .._yt = yt
+        .._yt = answer.yt
         .._playback = info
-        .._client = client
-        ..audio = await _stream(yt, audio, info.cpn, client, token);
+        .._client = answer.client
+        ..audio = await _stream(answer, audio, token);
       return true;
     }
     return false;
@@ -1635,7 +1909,7 @@ final class YouTube {
     if (_playbacks[id] case final kept? when !fresh && DateTime.now().difference(kept.at) <= _playbackFor) {
       return (tracks: kept.playback.captions, spoken: kept.playback.spoken);
     }
-    final (_, info, _) = await _playbackClientInfo(id, token, fresh: fresh);
+    final info = (await _playbackClientInfo(id, token, fresh: fresh)).info;
     return (tracks: info?.captions?.caption_tracks ?? const <YT.CaptionTrackData>[], spoken: info == null ? null : _spoken(info));
   }
 
@@ -1710,13 +1984,38 @@ final class YouTube {
   /// YouTube answered with an error, no response). With [next], YouTube.js's
   /// `getInfo`: the next response too, in parallel, for the chapters. A
   /// video for the signed in throws unless it's wanted [anyway]. A bot check
-  /// is asked again once, as a new session ([_renew]).
-  Future<(Innertube, YT.VideoInfo?, String?)> _playerInfo(
+  /// is asked again once, as a new session ([_renew]). What YouTube shows
+  /// only the signed in is asked as the listener's account, if they have one.
+  Future<_Answer> _playerInfo(
     String id,
     InnerTubeClient client,
     CancellationToken token, {
     bool next = false,
     bool anyway = false,
+  }) async {
+    Future<_Answer> asAccount() => _accountInfo(id, client, token, next: next, anyway: anyway);
+    if (_checked case final at? when DateTime.now().difference(at) < _checkedFor) {
+      if (await _hasAccount()) return asAccount();
+    }
+    final SignInRequired refusal;
+    try {
+      return await _anyoneInfo(id, client, token, next: next, anyway: anyway);
+    } on SignInRequired catch (e) {
+      refusal = e;
+    }
+    if (!await _hasAccount()) throw refusal;
+    final answer = await asAccount();
+    if (refusal.botCheck) _checked = DateTime.now();
+    return answer;
+  }
+
+  /// [_playerInfo] as nobody in particular.
+  Future<_Answer> _anyoneInfo(
+    String id,
+    InnerTubeClient client,
+    CancellationToken token, {
+    required bool next,
+    required bool anyway,
   }) async {
     Innertube? ranOn;
     try {
@@ -1738,52 +2037,88 @@ final class YouTube {
     }
   }
 
-  Future<(Innertube, YT.VideoInfo?, String?)> _playerInfoOnce(
+  /// [_playerInfo] as the listener's account: to play, as the TV app
+  /// ([_accountPlayback]), whose second client is for what the first one
+  /// can't play.
+  Future<_Answer> _accountInfo(
     String id,
     InnerTubeClient client,
     CancellationToken token, {
     required bool next,
     required bool anyway,
+  }) async {
+    Future<_Answer> ask(InnerTubeClient client) =>
+      _playerInfoOnce(id, client, token, next: next, anyway: anyway, account: true);
+    if (client != _playbackClient) return ask(client);
+    final [first, second] = _accountPlayback;
+    try {
+      final answer = await ask(first);
+      if (answer.reason == null && _preferredAudio(_formats(answer.info!)) != null || answer.reason == _liveReason) return answer;
+    } on SignInRequired catch (e) {
+      _log.info('${first.name} was refused $id as the account', e);
+    }
+    return ask(second);
+  }
+
+  Future<_Answer> _playerInfoOnce(
+    String id,
+    InnerTubeClient client,
+    CancellationToken token, {
+    required bool next,
+    required bool anyway,
+    bool account = false,
     void Function(Innertube)? onRuntime,
   }) async {
     if (_limited case (:final reason, :final at) when DateTime.now().difference(at) < _limitedFor) throw reason;
     var ranOn = _innertube;
+    Future<YT.VideoInfo> ask(Innertube yt) async {
+      ranOn = yt;
+      if (account && _accountPlayback.contains(client)) {
+        await _ensureTvPlayer(yt, token);
+      } else if (client != _playbackClient) {
+        await _ensurePlayer(yt, token);
+      }
+      onRuntime?.call(yt);
+      return traced(
+        _log,
+        '${next ? 'player and next' : 'player'} $id as ${client.name}${account ? ', signed in' : ''}',
+        () => next ? yt.getInfo(id, client: client, token: token) : yt.getBasicInfo(id, client: client, token: token),
+        describe: (info) => info.playability_status?.status ?? 'no status',
+      );
+    }
+    _Answer answered(YT.VideoInfo? info, [String? reason]) => (yt: ranOn, client: client, info: info, reason: reason, at: DateTime.now());
     final YT.VideoInfo info;
     try {
-      info = await _recover(token, (yt) async {
-        ranOn = yt;
-        if (client != _playbackClient) await _ensurePlayer(yt, token);
-        onRuntime?.call(yt);
-        return traced(
-          _log,
-          '${next ? 'player and next' : 'player'} $id as ${client.name}',
-          () => next ? yt.getInfo(id, client: client, token: token) : yt.getBasicInfo(id, client: client, token: token),
-          describe: (info) => info.playability_status?.status ?? 'no status',
-        );
-      });
+      info = account ? await _asAccount(token, ask) : await _recover(token, ask);
     } on InnertubeError catch (e) {
       // A failed request's is its body.
       final status = switch (e.info) {
         final Map<Object?, Object?> info => YT.IPlayabilityStatus.fromJson(info) ?? YT.IPlayabilityStatus.fromJson(info['playability_status']),
         _ => null,
       };
-      if (status != null && status.status == 'ERROR') return (ranOn, null, _unavailable(status));
+      if (status != null && status.status == 'ERROR') return answered(null, _unavailable(status));
       rethrow;
     }
     final status = info.playability_status;
     if (status == null) throw StateError('YouTube player response missing playability status');
-    if (status.status != 'OK') {
-      return switch (status.status) {
-        'UNPLAYABLE' => (ranOn, info, _unavailable(status)),
-        'LIVE_STREAM_OFFLINE' => (ranOn, info, anyway ? _reasonText(status) : _liveReason),
-        // Not a bot check, which says nothing of the video.
-        'LOGIN_REQUIRED' when anyway && !_botCheck.hasMatch(status.reason) || status.reason == 'Private video' => (ranOn, info, _reasonText(status)),
-        'LOGIN_REQUIRED' => throw SignInRequired('${status.reason} ($id)'),
-        _ => throw StateError('YouTube could not resolve $id (${status.status}): ${status.reason}'),
-      };
+    switch (status.status) {
+      case 'OK':
+        if (info.basic_info.id != id) throw StateError('YouTube metadata video ID differs from the requested video');
+        return answered(info);
+      case 'UNPLAYABLE':
+        return answered(info, _unavailable(status));
+      case 'LIVE_STREAM_OFFLINE':
+        return answered(info, anyway ? _reasonText(status) : _liveReason);
+      // Not a bot check, which says nothing of the video.
+      case 'LOGIN_REQUIRED' when anyway && !_botCheck.hasMatch(status.reason) || status.reason == 'Private video':
+        return answered(info, _reasonText(status));
+      case 'LOGIN_REQUIRED':
+        // Asked to sign in though it has: maybe it no longer is.
+        if (account) unawaited(_doubt());
+        throw SignInRequired('${status.reason} ($id)', signedIn: account);
+      case final other:
+        throw StateError('YouTube could not resolve $id ($other): ${status.reason}');
     }
-    if (info.basic_info.id != id) throw StateError('YouTube metadata video ID differs from the requested video');
-    return (ranOn, info, null);
   }
 
   /// A skip reason, except a rate limit, which says nothing about the video
@@ -1796,10 +2131,46 @@ final class YouTube {
     throw limited;
   }
 
-  Future<MediaStream> _stream(Innertube yt, Misc.Format format, String cpn, InnerTubeClient client, CancellationToken token) async {
-    final (:url, :userAgent, :identity) = await _locate(yt, format, cpn, client, token);
+  /// The stream of [format], which [answer] has, once the media servers open
+  /// it.
+  Future<MediaStream> _stream(_Answer answer, Misc.Format format, CancellationToken token) async {
+    final info = answer.info!;
+    final (:url, :userAgent, :identity) = await _locate(answer.yt, format, info.cpn, answer.client, token);
+    if (info.preroll_ads_ms > 0) {
+      await traced(_log, 'wait out ads', () => _waitForAds(url, userAgent, answer.at.add(Duration(milliseconds: info.preroll_ads_ms)), token));
+    }
     return MediaStream(url: url, userAgent: userAgent, identity: identity, format: format);
   }
+
+  /// Waits for the media servers to open [url]. An account without Premium
+  /// has ads before the video, and they refuse its streams until those would
+  /// be [over], or a few seconds less: from then on the first byte is asked
+  /// for until it comes. Never waits longer than [_adsAtMost]; what's refused
+  /// after that is the downloader's to say.
+  Future<void> _waitForAds(Uri url, String userAgent, DateTime over, CancellationToken token) async {
+    final until = DateTime.now().add(_adsAtMost);
+    Future<void> sleep(Duration time) => time > Duration.zero ? Future<void>.delayed(time).asCancellable(token) : Future.value();
+    Duration left(DateTime at) => at.difference(DateTime.now());
+    await sleep(left(over.isBefore(until) ? over : until) - const Duration(seconds: 4));
+    while (left(until) > Duration.zero) {
+      int? status;
+      try {
+        status = (await _fetch(FetchRequest(url: '$url', method: 'GET', headers: [('User-Agent', userAgent), ('Range', 'bytes=0-0')]), token)).status;
+      } on CancelledException {
+        rethrow;
+      } catch (e) {
+        _log.fine('No answer while the ads last', e);
+      }
+      switch (status) {
+        case 200 || 206: return;
+        case null || 403: await sleep(const Duration(milliseconds: 250));
+        // Not what a stream held back says: it waits to the end of them.
+        case _: return sleep(left(over.isBefore(until) ? over : until));
+      }
+    }
+  }
+
+  static const _adsAtMost = Duration(seconds: 45);
 
   Future<({Uri url, String userAgent, String identity})> _locate(
     Innertube yt,
@@ -1808,15 +2179,20 @@ final class YouTube {
     InnerTubeClient client,
     CancellationToken token,
   ) => _recover(token, runtime: yt, retry: false, (yt) async {
-    if (_scrambled(format)) await _ensurePlayer(yt, token);
-    final player = yt.session.player;
+    final tv = _accountPlayback.contains(client) && identical(yt, _signedIn?.yt);
+    if (tv) {
+      await _ensureTvPlayer(yt, token);
+    } else if (_scrambled(format)) {
+      await _ensurePlayer(yt, token);
+    }
+    final player = tv ? yt.session.tv_player : yt.session.player;
     final resolved = Uri.parse(
       await traced(_log, 'decipher itag ${format.itag}', () => format.decipher(player, token: token)),
     );
     final url = resolved.replace(queryParameters: {...resolved.queryParametersAll, 'cpn': cpn});
     // The media servers expect the user agent of the client that asked.
     final agent = switch (client) {
-      InnerTubeClient.VISIONOS || InnerTubeClient.TV => Constants.CLIENTS[client.name]!['USER_AGENT']! as String,
+      InnerTubeClient.VISIONOS || InnerTubeClient.TV || InnerTubeClient.TV_DOWNGRADED => Constants.CLIENTS[client.name]!['USER_AGENT']! as String,
       _ => yt.session.user_agent ?? '',
     };
     final length = format.content_length;

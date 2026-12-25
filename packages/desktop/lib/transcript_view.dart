@@ -33,7 +33,7 @@ import 'transcript.dart';
 import 'transcripts.dart';
 import 'human_check.dart';
 import 'ui.dart';
-import 'youtube.dart' show CaptionsRefused, browserYouTubeNote, wantsApp;
+import 'youtube.dart' show CaptionsRefused, browserYouTubeNote, wantsApp, wantsYouTube;
 
 /// The transcript of [episode], the one playing, following what plays.
 final class TranscriptView extends StatefulWidget {
@@ -814,6 +814,16 @@ final class _TranscriptViewState extends State<TranscriptView> with SingleTicker
     if (t == null) {
       final failed = _transcripts.error != null && !_transcripts.fetching;
       final none = !_transcripts.looking && _transcripts.chosen == null;
+      if (failed && wantsYouTube(_transcripts.error)) {
+        return Padding(
+          padding: EdgeInsets.fromLTRB(widget.padding.left, 16, widget.padding.right, 24),
+          child: Align(
+            alignment: Alignment.topLeft,
+            heightFactor: 1,
+            child: YouTubeSignInCard(error: _transcripts.error, onInk: true, then: _transcripts.retry),
+          ),
+        );
+      }
       if (failed || none) {
         return Padding(
           padding: EdgeInsets.fromLTRB(widget.padding.left, 16, widget.padding.right, 24),

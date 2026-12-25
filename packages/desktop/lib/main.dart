@@ -54,6 +54,7 @@ import 'ui.dart';
 import 'updates.dart';
 import 'watch.dart';
 import 'youtube.dart';
+import 'youtube_account.dart';
 
 /// [arguments] carry a link on Linux and Windows when one opened the app
 /// (shared_links.dart).
@@ -208,6 +209,7 @@ Future<AppServices> startServices(YouTubeService youtube, {Analytics? analytics}
       await feeds.forget();
       await podcasts.forgetAll();
       await transcripts.tidy();
+      await youtube.account.signOut();
     }),
   ));
   // Signed in before the library was anyone's: theirs.
@@ -217,6 +219,20 @@ Future<AppServices> startServices(YouTubeService youtube, {Analytics? analytics}
   account.addListener(own);
   own();
   unawaited(podcasts.refreshAll());
+  // Signed in to YouTube: what it refused may work now.
+  var toYouTube = youtube.account.state.value;
+  youtube.account.state.addListener(() {
+    final was = toYouTube;
+    toYouTube = youtube.account.state.value;
+    if (was is! YouTubeSignedOut || toYouTube is! YouTubeSignedIn) return;
+    youtube.warmUpAccount();
+    player.signedInToYouTube();
+    feeds.syncNow();
+    unawaited(podcasts.refreshAll(force: true));
+  });
+  unawaited(youtube.account.read().then((account) {
+    if (account is YouTubeSignedIn) youtube.warmUpAccount();
+  }));
   // Back online: what couldn't sync while it was gone syncs now.
   var wasOffline = podcasts.offline;
   podcasts.addListener(() {

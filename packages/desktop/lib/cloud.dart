@@ -27,7 +27,7 @@ import 'sync.dart';
 import 'theme.dart' as brand;
 import 'ui.dart' show Navigation, Services, rowsPanel, syncStamps, tell;
 import 'human_check.dart';
-import 'youtube.dart' show RateLimited, browserYouTubeNote, wantsApp;
+import 'youtube.dart' show RateLimited, SignInRequired, browserYouTubeNote, wantsApp, wantsYouTube, youTubeSignInNote, youTubeSignInShort;
 
 /// Makes a podcast of the listener's own, named by them, and opens it to
 /// fill from Search. Asks them to sign in or pick a plan first if they need
@@ -137,6 +137,10 @@ DateTime? _time(String? date) => date == null ? null : DateTime.tryParse(date);
       return (notConfirmed, true);
     case FeedSync(phase: FeedPhase.failed, :final error) when wantsApp(error, youtube: true):
       return (browserYouTubeNote(error), true);
+    case FeedSync(phase: FeedPhase.failed, :final error) when wantsYouTube(error):
+      return (youTubeSignInNote(error), true);
+    case FeedSync(phase: FeedPhase.failed, error: SignInRequired(signedIn: true)):
+      return ('YouTube wants to confirm you’re not a bot, though you’re signed in. Trying again later.', true);
     case FeedSync(phase: FeedPhase.failed, error: RateLimited()):
       return ('YouTube is limiting this computer for now. Trying again in an hour.', true);
     case FeedSync(phase: FeedPhase.upToDate, episodes: 0) when feed.source == null:
@@ -174,6 +178,7 @@ DateTime? _time(String? date) => date == null ? null : DateTime.tryParse(date);
   FeedSync(phase: FeedPhase.failed, error: PlanLimit(storageFull: true)) => ('Storage full', true),
   FeedSync(phase: FeedPhase.failed, error: PlanLimit()) => ('Paused: takes an RSS plan', true),
   FeedSync(phase: FeedPhase.failed, :final error) when unreachable(error) => ('Offline', false),
+  FeedSync(phase: FeedPhase.failed, :final error) when wantsYouTube(error) => (youTubeSignInShort, true),
   FeedSync(phase: FeedPhase.failed) => ('Couldn’t sync', true),
   FeedSync(phase: FeedPhase.scanning) => ('Checking YouTube…', false),
   FeedSync(phase: FeedPhase.syncing, :final stage?, :final fraction?) => ('$stage ${(fraction * 100).floor()}%', false),

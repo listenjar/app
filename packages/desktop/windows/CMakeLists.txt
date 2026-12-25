@@ -68,6 +68,26 @@ else()
   set(WINSPARKLE_ARCH "x64")
 endif()
 
+# Microsoft Edge WebView2, for YouTube's sign-in page
+# (runner/youtube_sign_in.h): the SDK's headers and loader, pinned as
+# WinSparkle is. The browser itself is Windows'.
+set(WEBVIEW2_VERSION "1.0.4258.31")
+set(WEBVIEW2_ARCHIVE "${CMAKE_BINARY_DIR}/WebView2-${WEBVIEW2_VERSION}.zip")
+file(DOWNLOAD
+  "https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/${WEBVIEW2_VERSION}/microsoft.web.webview2.${WEBVIEW2_VERSION}.nupkg"
+  "${WEBVIEW2_ARCHIVE}"
+  EXPECTED_HASH SHA256=56f7f4b8bf9aee4b8efefbbdd4f67d5f74ebd1b100ed0806da71bf76af481aa9
+  TLS_VERIFY ON)
+set(WEBVIEW2_DIR "${CMAKE_BINARY_DIR}/WebView2-${WEBVIEW2_VERSION}")
+if(NOT EXISTS "${WEBVIEW2_DIR}/build/native/include/WebView2.h")
+  file(ARCHIVE_EXTRACT INPUT "${WEBVIEW2_ARCHIVE}" DESTINATION "${WEBVIEW2_DIR}")
+endif()
+if(CMAKE_GENERATOR_PLATFORM STREQUAL "ARM64")
+  set(WEBVIEW2_ARCH "arm64")
+else()
+  set(WEBVIEW2_ARCH "x64")
+endif()
+
 # Application build; see runner/CMakeLists.txt.
 add_subdirectory("runner")
 
@@ -112,6 +132,8 @@ install(FILES "${WINSPARKLE_DIR}/${WINSPARKLE_ARCH}/Release/WinSparkle.dll"
   DESTINATION "${INSTALL_BUNDLE_LIB_DIR}" COMPONENT Runtime)
 install(FILES "${WINSPARKLE_DIR}/COPYING" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
   RENAME "WinSparkle.LICENSE.txt" COMPONENT Runtime)
+install(FILES "${WEBVIEW2_DIR}/LICENSE.txt" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
+  RENAME "WebView2.LICENSE.txt" COMPONENT Runtime)
 
 if(PLUGIN_BUNDLED_LIBRARIES)
   install(FILES "${PLUGIN_BUNDLED_LIBRARIES}"

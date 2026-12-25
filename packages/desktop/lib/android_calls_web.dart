@@ -8,3 +8,5 @@ String? androidSystem() => null;
 String? androidVersion() => null;
 
 void androidPlayerStarts() {}
+
+String? androidCookies(String url) => null;

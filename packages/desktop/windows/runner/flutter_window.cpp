@@ -4,10 +4,25 @@
 
 #include <optional>
 #include <string>
+#include <utility>
 
 #include "flutter/generated_plugin_registrant.h"
 #include "instance.h"
 #include "updates.h"
+#include "utils.h"
+
+namespace {
+
+// |arguments|' string under |key|.
+std::wstring TextIn(const flutter::EncodableMap& arguments, const char* key) {
+  const auto found = arguments.find(flutter::EncodableValue(key));
+  const auto* text = found == arguments.end()
+                         ? nullptr
+                         : std::get_if<std::string>(&found->second);
+  return text == nullptr ? std::wstring() : Utf16FromUtf8(*text);
+}
+
+}  // namespace
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {}
@@ -93,6 +108,42 @@ bool FlutterWindow::OnCreate() {
                                 : ES_CONTINUOUS);
     result->Success();
   });
+  // lib/youtube_sign_in.dart: "open" answers with the cookies, or with null
+  // once the listener has closed the window.
+  youtube_sign_in_ =
+      std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+          flutter_controller_->engine()->messenger(),
+          "listenjar/youtube_sign_in",
+          &flutter::StandardMethodCodec::GetInstance());
+  youtube_sign_in_->SetMethodCallHandler([this](const auto& call, auto result) {
+    if (call.method_name() == "close") {
+      CloseYouTubeSignIn();
+      result->Success();
+      return;
+    }
+    const auto* arguments =
+        std::get_if<flutter::EncodableMap>(call.arguments());
+    if (call.method_name() != "open" || arguments == nullptr) {
+      result->NotImplemented();
+      return;
+    }
+    CloseYouTubeSignIn();
+    std::shared_ptr<flutter::MethodResult<flutter::EncodableValue>> answer =
+        std::move(result);
+    youtube_page_ = YouTubeSignIn::Open(
+        GetHandle(), TextIn(*arguments, "url"), TextIn(*arguments, "home"),
+        TextIn(*arguments, "title"),
+        [answer](HRESULT failed, const std::string& cookie) {
+          if (FAILED(failed)) {
+            answer->Error("webview", "WebView2 failed: " +
+                                         std::to_string(failed));
+          } else if (cookie.empty()) {
+            answer->Success();
+          } else {
+            answer->Success(flutter::EncodableValue(cookie));
+          }
+        });
+  });
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
@@ -107,8 +158,16 @@ bool FlutterWindow::OnCreate() {
   return true;
 }
 
+void FlutterWindow::CloseYouTubeSignIn() {
+  if (const auto page = std::exchange(youtube_page_, nullptr)) {
+    page->Close();
+  }
+}
+
 void FlutterWindow::OnDestroy() {
   StopUpdates();
+  CloseYouTubeSignIn();
+  youtube_sign_in_ = nullptr;
   updates_ = nullptr;
   links_ = nullptr;
   // Dart, which would let the display sleep again, goes with the window.

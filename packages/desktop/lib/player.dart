@@ -239,6 +239,7 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
     final e when notAPerson(e) => notConfirmed,
     final e when wantsApp(e, youtube: _fromYouTube) => browserYouTubeNote(e),
     StateError(:final message) => message,
+    final e when wantsYouTube(e) => youTubeSignInNote(e),
     SignInRequired() => 'YouTube wants to confirm you’re not a bot before it plays this. Try again later.',
     RateLimited() => 'YouTube is limiting this device for now. Try again in a few minutes.',
     MediaUnavailable() => 'YouTube refused to stream this video. Try again in a few minutes.',
@@ -1055,6 +1056,15 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
       _log.warning('Playback failed', e, stack);
     }
     unawaited(_sound.pause());
+    notifyListeners();
+    _broadcast();
+  }
+
+  /// The listener signed in to YouTube: what asked for that is up for another
+  /// play.
+  void signedInToYouTube() {
+    if (!wantsYouTube(_error)) return;
+    _error = null;
     notifyListeners();
     _broadcast();
   }

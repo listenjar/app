@@ -9,6 +9,7 @@
 #include <memory>
 
 #include "win32_window.h"
+#include "youtube_sign_in.h"
 
 // A window that does nothing but host a Flutter view.
 class FlutterWindow : public Win32Window {
@@ -29,6 +30,8 @@ class FlutterWindow : public Win32Window {
                          LPARAM const lparam) noexcept override;
 
  private:
+  void CloseYouTubeSignIn();
+
   // The project to run.
   flutter::DartProject project_;
 
@@ -47,6 +50,11 @@ class FlutterWindow : public Win32Window {
   // Keeps the display on while a video plays full screen, for
   // lib/wakelock.dart.
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> wakelock_;
+
+  // YouTube's sign-in page, for lib/youtube_sign_in.dart, while it's open.
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
+      youtube_sign_in_;
+  std::shared_ptr<YouTubeSignIn> youtube_page_;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

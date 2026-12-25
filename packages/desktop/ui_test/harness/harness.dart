@@ -591,6 +591,11 @@ final class YouTube {
   Future<void> gate(String context, {required bool enabled}) =>
       _control(env.Address.youtube.url.resolve('/__mock__/gate'), {'context': context, 'enabled': enabled});
 
+  /// Signs the account whose SAPISID cookie is [sapisid], as a video's
+  /// `cookie_session` has it, out of YouTube everywhere, or back in.
+  Future<void> account(String sapisid, {required bool signedOut}) =>
+      _control(env.Address.youtube.url.resolve('/__mock__/account'), {'sapisid': sapisid, 'signed_out': signedOut});
+
   /// Requests the mock has recorded for [context] so far.
   Future<List<Map<String, Object?>>> requests(String context) async {
     final client = HttpClient();
@@ -712,7 +717,7 @@ final class _Network extends HttpOverrides {
 }
 
 /// The hosts the env's YouTube answers for.
-final _youtube = RegExp(r'^((www|m|music)\.)?youtube\.com$|\.googlevideo\.com$');
+final _youtube = RegExp(r'^((www|m|music|accounts)\.)?youtube\.com$|\.googlevideo\.com$');
 
 /// Every directory the app keeps things in, under [root].
 final class _Paths extends PathProviderPlatform {

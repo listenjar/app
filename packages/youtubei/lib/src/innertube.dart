@@ -29,11 +29,27 @@ enum InnerTubeClient {
   YTMUSIC_ANDROID,
   YTSTUDIO_ANDROID,
   TV,
+  TV_DOWNGRADED,
   TV_SIMPLY,
   TV_EMBEDDED,
   YTKIDS,
   WEB_EMBEDDED,
   WEB_CREATOR,
+}
+
+/// Which of a player version's scripts (`PlayerVariant`): the TV clients are
+/// answered with challenges for their own.
+enum PlayerVariant { web, tv }
+
+/// Who a session's cookies sign in (`CookieAccount`).
+final class CookieAccount {
+  const CookieAccount({required this.cookie, required this.account_index, this.on_behalf_of_user, this.visitor_data});
+
+  /// The cookies, with what YouTube replaced as it answered.
+  final String cookie;
+  final int account_index;
+  final String? on_behalf_of_user;
+  final String? visitor_data;
 }
 
 /// What a search finds (`SearchFilters.type`), by the names YouTube.js takes.
@@ -108,6 +124,9 @@ final class Session {
   /// The player, when the session retrieved it (`retrieve_player`) or
   /// [Innertube.createPlayer] made it.
   Player? player;
+
+  /// The TV clients' player, once [Innertube.createPlayer] made it.
+  Player? tv_player;
 }
 
 /// A raw InnerTube response, live in YouTube.js until this object is
@@ -234,9 +253,42 @@ final class Innertube {
 
   /// YouTube.js's `Player.create`, made the session's: the JavaScript player
   /// [player_id], from the session's cache or else retrieved and analysed,
-  /// which keeps JavaScript busy for seconds.
-  Future<Player> createPlayer(String player_id, {CancellationToken? token}) async =>
-    session.player = Player._(_yt, map(await callYouTubei(_yt, '__bridge.createPlayer', {'player_id': player_id}, token: token)));
+  /// which keeps JavaScript busy for seconds. The TV clients' [variant] is the
+  /// session's beside the web's.
+  Future<Player> createPlayer(String player_id, {PlayerVariant variant = PlayerVariant.web, CancellationToken? token}) async {
+    final player = Player._(_yt, map(await callYouTubei(_yt, '__bridge.createPlayer', {
+      'player_id': player_id,
+      'variant': variant.name,
+    }, token: token)));
+    switch (variant) {
+      case PlayerVariant.web: session.player = player;
+      case PlayerVariant.tv: session.tv_player = player;
+    }
+    return player;
+  }
+
+  /// `Session.getCookieAccount`: whom [cookie] signs in, as youtube.com shows
+  /// it to [user_agent], or null when it's nobody. Any session can ask.
+  Future<CookieAccount?> getCookieAccount(String cookie, {String? user_agent, CancellationToken? token}) async =>
+    switch (mapOrNull(await callYouTubei(_yt, '__bridge.getCookieAccount', {'cookie': cookie, 'user_agent': ?user_agent}, token: token))) {
+      final m? => CookieAccount(
+        cookie: string(m['cookie']) ?? cookie,
+        account_index: integer(m['account_index']) ?? 0,
+        on_behalf_of_user: string(m['on_behalf_of_user']),
+        visitor_data: string(m['visitor_data']),
+      ),
+      null => null,
+    };
+
+  /// `Session.rotateCookies`, for a session created with cookies: false when
+  /// Google no longer knows them.
+  Future<bool> rotateCookies({CancellationToken? token}) async =>
+    boolean(await callYouTubei(_yt, '__bridge.rotateCookies', const {}, token: token)) ?? false;
+
+  /// `Session.cookie`: its cookies, with what YouTube replaced since it was
+  /// created.
+  Future<String?> getCookie({CancellationToken? token}) async =>
+    string(await callYouTubei(_yt, '__bridge.getCookie', const {}, token: token));
 
   /// A video's player response alone, as [client].
   Future<YT.VideoInfo> getBasicInfo(String video_id, {InnerTubeClient? client, String? po_token, CancellationToken? token}) async =>

@@ -62,7 +62,9 @@ audio-only podcast RSS feeds, so new episodes reach the app and any other podcas
 ## Privacy
 
 The app fetches each show's RSS feed and episodes from the show's own host, searches Apple's podcast
-directory and YouTube, and talks to Listenjar when you're signed in. The releases from listenjar.com
+directory and YouTube, and talks to Listenjar when you're signed in. If you sign in to YouTube, which
+it asks of some people to show that they're not a bot, you do so on Google's own page: that sign-in stays
+on your device and goes only to YouTube and Google. The releases from listenjar.com
 also count use, on Listenjar's own server: that the app was opened and something played, under a
 random ID of the install. Never what: no titles, links or searches. They ask first where the law wants
 a yes (the EU, the EEA and the UK), and Settings → Share usage turns it off anywhere and deletes what

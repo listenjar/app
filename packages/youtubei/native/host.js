@@ -315,9 +315,11 @@ for (const key of ['protocol', 'username', 'password', 'host', 'hostname', 'port
 });
 globalThis.Headers = class Headers {
   constructor(init) { this.pairs = []; if (init instanceof Headers) init = init.pairs; if (init) { if (init[Symbol.iterator]) for (const [k, v] of init) this.append(k, v); else for (const [k, v] of Object.entries(init)) this.append(k, v); } }
-  append(k, v) { k = String(k).toLowerCase(); v = String(v).trim(); const p = this.pairs.find(p => p[0] === k); if (p) p[1] += ', ' + v; else this.pairs.push([k, v]); }
+  append(k, v) { k = String(k).toLowerCase(); v = String(v).trim(); const p = k !== 'set-cookie' && this.pairs.find(p => p[0] === k); if (p) p[1] += ', ' + v; else this.pairs.push([k, v]); }
   set(k, v) { this.delete(k); this.append(k, v); } delete(k) { this.pairs = this.pairs.filter(p => p[0] !== String(k).toLowerCase()); }
   get(k) { return this.pairs.find(p => p[0] === String(k).toLowerCase())?.[1] ?? null; } has(k) { return this.get(k) !== null; }
+  // One of each, which a comma wouldn't keep apart: their dates have one.
+  getSetCookie() { return this.pairs.filter(p => p[0] === 'set-cookie').map(p => p[1]); }
   *entries() { yield* this.pairs; } *keys() { for (const p of this.pairs) yield p[0]; } *values() { for (const p of this.pairs) yield p[1]; }
   [Symbol.iterator]() { return this.entries(); } forEach(fn, arg) { for (const [k, v] of this.pairs) fn.call(arg, v, k, this); }
 };

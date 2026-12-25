@@ -86,5 +86,20 @@ const _androidVersionsBySdk = {
   36: '16',
 };
 
+/// The cookies the app's web views would send to [url], as a `Cookie` header
+/// (youtube_sign_in.dart): webview_flutter's own list cuts a value at its last
+/// `=`.
+String? androidCookies(String url) {
+  final managers = JClass.forName('android/webkit/CookieManager');
+  final manager = managers
+    .staticMethodId('getInstance', '()Landroid/webkit/CookieManager;')
+    .call(managers, JObject.type, const []);
+  final name = url.toJString();
+  final cookies = managers
+    .instanceMethodId('getCookie', '(Ljava/lang/String;)Ljava/lang/String;')
+    .callNullable(manager, JString.type, [name]);
+  return cookies?.toDartString(releaseOriginal: true);
+}
+
 /// Tells the app's Android side the player is starting (player.dart).
 void androidPlayerStarts() => android.App.playerStarts();

@@ -98,7 +98,8 @@ void main() => uiTest(
     await ui.until('the library empty', () =>
       library.podcasts.isEmpty && library.queue.isEmpty && player.current == null && library.downloads().isEmpty);
     expect(library.podcast(looked.id), isNull);
-    expect(await file.exists(), isFalse);
+    // Its files go right after it.
+    await ui.until('the download gone', () => !file.existsSync());
     expect(library.settings.speed, 1.5);
     expect(find.text(_followed), findsNothing);
     // Nothing was let go of on the server.

@@ -208,7 +208,8 @@ Off their platforms, two checks type-check the native runners:
   Cocoa and Flutter modules, with [Swift for Linux](https://www.swift.org/install/linux/)
   ([tool/swift-check](tool/swift-check)).
 - `moon run app:windows-check` (Linux, macOS): the Windows runner's C++ against the Flutter
-  engine's headers, with `zig c++ -target x86_64-windows-gnu` (and the updater for aarch64)
+  engine's headers, WinSparkle's and WebView2's, with `zig c++ -target x86_64-windows-gnu` (and the
+  updater for aarch64)
   ([tool/windows-check](tool/windows-check)).
 
 [mise.toml](mise.toml) installs Swift (Linux only) and Zig for them.
@@ -579,6 +580,54 @@ other two. A new minimum goes in three places: `MACOSX_DEPLOYMENT_TARGET` in the
 `minimumSystem` in [release.ts](tool/release.ts), which Sparkle reads, and the website's
 download page (`apps/web/src/lib/downloads.ts` in the monorepo).
 
+## Signing in to YouTube
+
+YouTube shows some videos, and at times any video, only to people who are signed in: "Sign in to
+confirm you're not a bot". Where it says so, the app has a button, and Settings has the account
+([youtube_sign_in.dart](packages/desktop/lib/youtube_sign_in.dart)). The approach is
+[ytm-rs](https://github.com/grapedjuice/ytm-rs)'s, in code of our own (its licence is the GPL, ours the MPL).
+
+The listener signs in on Google's own page, in the system's web view, and the app takes the cookies
+that page leaves for youtube.com once `SAPISID` is among them. It never sees the password, and the web
+view keeps nothing after:
+
+| Platform | The web view |
+| --- | --- |
+| iPhone, iPad, Mac, Android | webview_flutter's, in the app, emptied before and after |
+| Windows | WebView2, InPrivate, in a window of the runner's ([youtube_sign_in.cpp](packages/desktop/windows/runner/youtube_sign_in.cpp)), with Edge's device-bound sessions off: they'd tie the cookies to that browser |
+| Linux | WebKitGTK 4.1, ephemeral, in a window of the runner's ([youtube_sign_in.cc](packages/desktop/linux/runner/youtube_sign_in.cc)), loaded only then; without it the app says which package to install |
+| A browser | None: a page can't read youtube.com's cookies |
+
+Google asks for a passkey first where the browser has them. An iPhone's or a Mac's web view says it
+does, though iOS and macOS keep passkeys for browsers and for a site's own app, so that step only fails:
+`YouTubeSignIn.swift` in both runners takes `PublicKeyCredential` away before the page's scripts run, and
+Google asks for the password or another device. Android's web view and WebKitGTK say they have none, and
+WebView2 has Windows Hello's.
+
+The cookies live in the system credential store ([youtube_account.dart](packages/desktop/lib/youtube_account.dart))
+and go to YouTube and Google alone. [youtube.dart](packages/desktop/lib/youtube.dart) uses them as little
+as it can:
+
+- Everyone's session, signed out, is asked first. The account, in a YouTube.js session of its own, is
+  asked only for what that one was refused, and first for ten minutes after a bot check.
+- It plays as YouTube's TV app does (`TV_DOWNGRADED`, then `TV`), as a signed-in web client gets no
+  plain streams. The TV app has a player script and signature timestamp of its own, and the fork solves
+  its challenges apart from the web's (`TvPlayerScript.ts`), reading the script a few statements at a
+  time: the syntax tree of all 3.4 MB is more than a phone's engine may hold (384 MB, `engine.dart`).
+  youtube-web-mock's script is tiny, so a change there needs trying on YouTube's own. It takes 10 to
+  20 seconds on a Mac, once for each player YouTube releases, so the app does it at launch for who's
+  signed in, and right after they sign in (`warmUpAccount`).
+- Without YouTube Premium the media servers answer 403 until the ads before the video would be over,
+  so its start waits for that, at most 45 seconds.
+- YouTube replaces the cookies as it answers, and Google on asking (`RotateCookies`), before a request
+  that comes ten minutes after the last time. What they send is kept.
+- YouTube has signed the account out only once its own page says so twice, a minute apart. The app
+  then asks to sign in again.
+
+Signing out of Listenjar, or in as someone else, forgets the YouTube account too.
+[youtube_sign_in_test.dart](packages/desktop/ui_test/youtube_sign_in_test.dart) goes through it all against
+youtube-web-mock, with a stand-in for the web view.
+
 ## Patches
 
 [Shorebird](https://docs.shorebird.dev/code-push/) changes the Dart of the release that's out where
@@ -667,7 +716,8 @@ sandbox, with library validation.
 
 Feeds and episode files come from each podcast's own host. Podcast search and the charts go to
 Apple's directory (`itunes.apple.com`, `rss.marketingtools.apple.com`), and YouTube search and
-videos to YouTube. The Listenjar API only when you're signed in. A release counts its use on
+videos to YouTube, and to Google (`accounts.google.com`, `accounts.youtube.com`) for a listener who
+[signs in to YouTube](#signing-in-to-youtube). The Listenjar API only when you're signed in. A release counts its use on
 Listenjar's duckfunnel ([analytics.dart](packages/desktop/lib/analytics.dart)), which
 [duckfunnel.yaml](duckfunnel.yaml) describes: `packages/analytics/api/openapi.yaml` in the monorepo,
 copied by `moon run root:analytics-sync`. GitHub Actions builds its client in (the `LISTENJAR_ANALYTICS`

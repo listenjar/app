@@ -64,6 +64,8 @@ dependencies:
   jni_flutter: ^1.1.0
   objective_c: ^9.6.4
   webview_flutter: ^4.14.1
+  # Its web view's identifier, for YouTubeSignIn.swift.
+  webview_flutter_wkwebview: ^3.27.2
   ffi: ^2.2.0
   # hook/build.dart's.
   code_assets: ^2.2.0
@@ -86,6 +88,7 @@ dev_dependencies:
   ffigen: ^23.0.0
   sqflite_common_ffi: ^2.4.7
   url_launcher_platform_interface: ^2.3.2
+  webview_flutter_platform_interface: ^2.15.1
 
 flutter:
   uses-material-design: true

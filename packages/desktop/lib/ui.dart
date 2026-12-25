@@ -44,6 +44,8 @@ import 'theme.dart' as brand;
 import 'transcripts.dart';
 import 'watch.dart';
 import 'youtube.dart';
+import 'youtube_account.dart' show YouTubeSignedIn;
+import 'youtube_sign_in.dart';
 
 final _log = Logger('ui');
 
@@ -518,6 +520,11 @@ final class DownloadButton extends StatelessWidget {
         'Downloaded · Delete download',
         GlyphIcon(Glyphs.checkCircle, size: 22, color: p.ok),
         () => downloads.delete(episode),
+      ),
+      DownloadState.failed when wantsYouTube(episode.downloadError) => (
+        '${youTubeSignInNote(episode.downloadError)} · Sign in to YouTube',
+        GlyphIcon(Glyphs.alert, size: 22, color: p.danger),
+        () => _toYouTube(context, () => unawaited(downloadEpisode(context, episode))),
       ),
       DownloadState.failed => (
         '${episode.downloadError ?? 'The download failed'} · Try again',
@@ -1062,13 +1069,21 @@ final class EmptyState extends StatelessWidget {
 /// A quiet notice of something that went wrong, with what it said; in the
 /// colors of the surface it lands on, paper or ink. One the installed app
 /// wouldn't have ([wantsApp]), or Cloudflare not taking the browser for a
-/// person ([notAPerson]), says so instead, with the way past it. When [retry]
-/// is given, Try again sits inside the banner alongside any recovery button so
+/// person ([notAPerson]), says so instead, with the way past it; YouTube
+/// wanting its own sign-in ([wantsYouTube]) is no error, and gets its card.
+/// When [retry] is given, Try again sits inside the banner alongside any recovery button so
 /// narrow layouts stack cleanly instead of squeezing the card.
 Widget problem(BuildContext context, String message, {Object? error, bool youtube = false, VoidCallback? retry}) => Tooltip(
   message: error == null ? '' : '$error',
   child: Builder(builder: (context) {
     final p = brand.Surface.of(context);
+    if (wantsYouTube(error)) {
+      return Align(
+        alignment: Alignment.centerLeft,
+        heightFactor: 1,
+        child: YouTubeSignInCard(error: error, onInk: p.onInk, then: retry),
+      );
+    }
     final (said, way) = switch (error) {
       final e when notAPerson(e) => (notConfirmed, signInInstead(context, onInk: p.onInk)),
       final e when wantsApp(e, youtube: youtube) => (browserYouTubeNote(e), getTheApp(context)),
@@ -1133,6 +1148,89 @@ VoidCallback _toSignIn(BuildContext context) {
     root.popUntil((route) => route.isFirst);
     navigation.openSettings(SettingsPane.account);
   };
+}
+
+/// Opens YouTube's sign-in page: the way past an error that [wantsYouTube],
+/// and [then] what it stopped. YouTube's mark on a tint, for where there's
+/// room for a button alone; [YouTubeSignInCard] says why too. Never the solid
+/// accent: that's Play's.
+Widget youTubeSignInButton(BuildContext context, {String label = 'Sign in to YouTube', bool onInk = false, VoidCallback? then}) {
+  final p = onInk ? brand.Palette.ink : brand.Surface.of(context);
+  return TextButton(
+    style: brand.button(p.onInk ? brand.Tone.tintOnInk : brand.Tone.tint, brand.ButtonSize.md)
+      .copyWith(padding: const WidgetStatePropertyAll(EdgeInsets.fromLTRB(14, 0, 16, 0))),
+    onPressed: () => unawaited(_toYouTube(context, then)),
+    child: Row(mainAxisSize: MainAxisSize.min, children: [
+      YouTubeMark(size: 20, color: p.link),
+      const SizedBox(width: 8),
+      Text(label),
+    ]),
+  );
+}
+
+/// YouTube asking the listener to sign in, in place of an [error] that
+/// [wantsYouTube]: its mark, why, and the way to Google's page, [then] what it
+/// stopped. One button, all of it, as Settings' own way to sign in is.
+final class YouTubeSignInCard extends StatelessWidget {
+  const YouTubeSignInCard({super.key, required this.error, this.onInk = false, this.then});
+  final Object? error;
+
+  /// In the player, whose ink no [brand.Surface] says.
+  final bool onInk;
+  final VoidCallback? then;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = onInk ? brand.Palette.ink : brand.Surface.of(context);
+    final text = Theme.of(context).textTheme;
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 420),
+      child: TextButton(
+        style: ButtonStyle(
+          padding: const WidgetStatePropertyAll(EdgeInsets.fromLTRB(12, 12, 12, 12)),
+          visualDensity: VisualDensity.standard,
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          animationDuration: brand.quick,
+          elevation: const WidgetStatePropertyAll(0),
+          overlayColor: const WidgetStatePropertyAll(Color(0x00000000)),
+          backgroundColor: WidgetStateProperty.fromMap({
+            WidgetState.hovered: p.onInk ? p.hover : brand.lavender,
+            WidgetState.any: p.onInk ? p.panel : brand.mist,
+          }),
+          shape: WidgetStateProperty.resolveWith((states) => RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(brand.radiusTile),
+            side: states.contains(WidgetState.focused) ? brand.focusSide : BorderSide(color: p.onInk ? p.line : brand.mist),
+          )),
+        ),
+        onPressed: () => unawaited(_toYouTube(context, then)),
+        child: Row(children: [
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(color: p.onInk ? brand.tintOnInk : brand.white, shape: BoxShape.circle),
+            child: Center(child: YouTubeMark(size: 24, color: p.link)),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+              Text('Sign in to YouTube', style: text.titleMedium!.copyWith(fontSize: 15, color: p.fg)),
+              const SizedBox(height: 2),
+              Text(youTubeSignInWhy(error), style: text.bodySmall!.copyWith(fontSize: 13.5, color: p.fgSoft)),
+            ]),
+          ),
+          const SizedBox(width: 8),
+          GlyphIcon(Glyphs.chevronRight, color: p.fgSoft),
+        ]),
+      ),
+    );
+  }
+}
+
+Future<void> _toYouTube(BuildContext context, [VoidCallback? then]) async {
+  // They did since, elsewhere in the app: only another try is left.
+  if (Services.of(context).youtube.account.state.value is YouTubeSignedIn) return then?.call();
+  // The page outlives what asked for it: a sheet, a row, a snack bar.
+  if (await signInToYouTube(Navigator.of(context, rootNavigator: true).context)) then?.call();
 }
 
 /// The installed apps' download page.
@@ -1271,6 +1369,10 @@ void tell(BuildContext context, String message, {Object? error, bool youtube = f
     final e when wantsApp(e, youtube: youtube) => (
       browserYouTubeNote(e),
       SnackBarAction(label: 'Get the app', textColor: brand.accentLight, onPressed: openDownload),
+    ),
+    final e when wantsYouTube(e) => (
+      youTubeSignInNote(e),
+      SnackBarAction(label: 'Sign in', textColor: brand.accentLight, onPressed: () => unawaited(_toYouTube(context))),
     ),
     _ => (message, null),
   };

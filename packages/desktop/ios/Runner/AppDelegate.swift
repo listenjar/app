@@ -18,6 +18,9 @@ import UIKit
     if let registrar = engine.registrar(forPlugin: "Wakelock") {
       Wakelock.register(with: registrar)
     }
+    if let registrar = engine.registrar(forPlugin: "YouTubeSignIn") {
+      YouTubeSignIn.register(with: registrar)
+    }
     return engine
   }()
 

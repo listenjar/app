@@ -86,14 +86,15 @@ first where the law wants that; it reports its own errors, which say nothing of 
 - Phones, in a pocket or on a lock screen, and computers, beside other work: most listening is
   away from the window, through the system's media controls and headphones.
 - Its counterpart is the Listenjar website (listenjar.com), where listeners also manage feeds.
-- Talks to each podcast's host, Apple's podcast directory, YouTube, and the API in
+- Talks to each podcast's host, Apple's podcast directory, YouTube (signed in only for a listener who
+  signs in to it, where it plays a video no other way), and the API in
   [public.yaml](public.yaml) (`https://api.listenjar.com`) only when signed in.
 
 ## Capabilities and Constraints
 
 - Ships on macOS, Windows, Linux, Android and iOS.
-- A Flutter app: one Dart codebase drawn by Flutter on every OS. No HTML, no webview, no browser
-  build. One design language everywhere. Preview it by running the native app
+- A Flutter app: one Dart codebase drawn by Flutter on every OS. No HTML, and no webview but
+  for pages that are someone else's to draw: Google's sign-in to YouTube and Cloudflare's human check. One design language everywhere. Preview it by running the native app
   (`moon run app:dev`).
 - `adaptive` above routes design work to the native, source-based reviews instead of browser
   tooling. It does not mean the design changes per OS, and there is no SwiftUI, UIKit or Compose

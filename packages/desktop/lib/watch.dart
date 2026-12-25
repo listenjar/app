@@ -302,6 +302,7 @@ final class Watch extends ChangeNotifier with WidgetsBindingObserver {
     VideoUnavailable(:final reason) => '$reason. The sound plays on.',
     final failure when notAPerson(failure) => notConfirmed,
     final failure when wantsApp(failure, youtube: _fromYouTube) => browserYouTubeNote(failure),
+    final failure when wantsYouTube(failure) => '${youTubeSignInNote(failure)} The sound plays on.',
     SignInRequired() => 'YouTube wants to confirm you’re not a bot before it shows this. The sound plays on.',
     StateError(:final message) => '$message. The sound plays on.',
     _ => 'Couldn’t load the video. The sound plays on.',

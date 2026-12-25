@@ -3,7 +3,8 @@
 The real [YouTube.js fork](https://github.com/listenbox/YouTube.js) inside
 [QuickJS](https://bellard.org/quickjs/), for Dart: the port of the Go `youtubei` crate in
 [listenbox/client](https://github.com/listenbox/client/tree/master/crates/youtubei). The caller
-owns HTTP transport, cookies, format selection, downloads and application policy. This package
+owns HTTP transport, where a signed-in account's cookies are kept, format selection, downloads and
+application policy. This package
 owns the QuickJS runtime, its host primitives and live objects.
 
 Session and player bootstrap, endpoint payloads, parsers, continuations and signature/`n`

@@ -8,8 +8,8 @@ import 'backend/api.dart';
 import 'cloud.dart' show feedStatus;
 import 'sync.dart';
 import 'theme.dart' as brand;
-import 'ui.dart' show EveryMinute, Services, getTheApp;
-import 'youtube.dart' show wantsApp;
+import 'ui.dart' show EveryMinute, Services, YouTubeSignInCard, getTheApp;
+import 'youtube.dart' show wantsApp, wantsYouTube;
 
 /// What the feed's sync is doing, in a line with a dot, and how far the
 /// episode uploading now has got.
@@ -26,6 +26,8 @@ final class FeedSyncLine extends StatelessWidget {
     final sync = Services.of(context).feeds.statusOf(feed);
     final (status, failed) = feedStatus(feed, sync);
     final phase = sync?.phase ?? FeedPhase.waiting;
+    // The RSS feed syncs by itself once they're in (main.dart).
+    if (phase == FeedPhase.failed && wantsYouTube(sync?.error)) return YouTubeSignInCard(error: sync?.error);
     return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
       Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Container(

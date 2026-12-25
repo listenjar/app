@@ -44,6 +44,9 @@ const snowSoft = Color(0xFFA5A8B6);
 const snowFaint = Color(0xFF8B8E9C);
 const accentLight = Color(0xFF8F9CFF);
 const violet = Color(0xFF8E79FD);
+
+/// The accent as a wash on ink, as [mist] is on paper.
+const tintOnInk = Color(0x425165EE);
 const ok = Color(0xFF377D40);
 const okOnInk = Color(0xFF7FD08A);
 const dangerOnInk = Color(0xFFFF8A80);
@@ -314,19 +317,22 @@ Color glow(Color vivid) {
 /// How strongly a show's glow shines on ink.
 const glowAlpha = 0.32;
 
-enum Tone { accent, ink, quiet, quietOnInk }
+enum Tone { accent, ink, quiet, quietOnInk, tint, tintOnInk }
 
 enum ButtonSize { sm, md }
 
 /// The web's `button(tone, size)` (apps/web/src/components/ui.ts): solid,
 /// 600 weight, hover a step darker, deep paper when disabled. Accent is the
-/// one primary action per view; wrap it in [accentShadow].
+/// one primary action per view; wrap it in [accentShadow]. Tint is a second
+/// way on beside it: periwinkle as a wash, with no shadow.
 ButtonStyle button(Tone tone, [ButtonSize size = ButtonSize.md]) {
   final (background, hover, foreground) = switch (tone) {
     Tone.accent => (accent, accentHover, white),
     Tone.ink => (ink, const Color(0xFF23252D), white),
     Tone.quiet => (paper, paperDeep, fg),
     Tone.quietOnInk => (inkTile, const Color(0x1AFFFFFF), snow),
+    Tone.tint => (mist, lavender, accentHover),
+    Tone.tintOnInk => (tintOnInk, const Color(0x615165EE), snow),
   };
   final (height, side, radius, font) = switch (size) {
     ButtonSize.sm => (38.0, 18.0, 12.0, 14.0),
