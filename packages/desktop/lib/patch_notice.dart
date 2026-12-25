@@ -43,42 +43,46 @@ final class UpdateNotice extends StatelessWidget {
   final EdgeInsets padding;
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([patches, updates]),
-    builder: (context, _) {
-      // First: installing it takes the app past any patch that waits.
-      if (updates.value?.found case final found?) return Padding(padding: padding, child: _found(found));
-      final version = updates.value?.ready;
-      if (version == null && !patchWaits(patches.value)) return const SizedBox.shrink();
-      final phone = Platform.isIOS || Platform.isAndroid;
-      final player = Services.of(context).player;
-      return Padding(
-        padding: padding,
-        child: Notice(
-          title: version == null ? 'An update is ready' : 'Listenjar $version is ready',
-          body: restarts
-            ? 'Listenjar closes and opens again on the new version.'
-            : phone
-              ? 'Close Listenjar and open it again to finish updating.'
-              : 'Quit Listenjar and open it again to finish updating.',
-          actions: [
-            if (restarts)
-              TextButton(
-                style: brand.button(brand.Tone.ink, phone ? brand.ButtonSize.md : brand.ButtonSize.sm),
-                // Paused first, which keeps the episode's place and, on
-                // Android, takes the playback service out of the foreground
-                // before its process ends.
-                onPressed: () => unawaited(player.pause().whenComplete(restartApp)),
-                child: const Text('Restart to update'),
-              ),
-          ],
-        ),
-      );
-    },
-  );
+  Widget build(BuildContext context) {
+    final p = brand.Surface.of(context);
+    return ListenableBuilder(
+      listenable: Listenable.merge([patches, updates]),
+      builder: (context, _) {
+        // First: installing it takes the app past any patch that waits.
+        if (updates.value?.found case final found?) return Padding(padding: padding, child: _found(context, found));
+        final version = updates.value?.ready;
+        if (version == null && !patchWaits(patches.value)) return const SizedBox.shrink();
+        final phone = Platform.isIOS || Platform.isAndroid;
+        final player = Services.of(context).player;
+        return Padding(
+          padding: padding,
+          child: Notice(
+            title: version == null ? 'An update is ready' : 'Listenjar $version is ready',
+            body: restarts
+              ? 'Listenjar closes and opens again on the new version.'
+              : phone
+                ? 'Close Listenjar and open it again to finish updating.'
+                : 'Quit Listenjar and open it again to finish updating.',
+            actions: [
+              if (restarts)
+                TextButton(
+                  style: p.button(brand.Tone.ink, phone ? brand.ButtonSize.md : brand.ButtonSize.sm),
+                  // Paused first, which keeps the episode's place and, on
+                  // Android, takes the playback service out of the foreground
+                  // before its process ends.
+                  onPressed: () => unawaited(player.pause().whenComplete(restartApp)),
+                  child: const Text('Restart to update'),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
 
   /// The version that's out: what installing it takes, then how it goes.
-  Widget _found(ApkFound found) {
+  Widget _found(BuildContext context, ApkFound found) {
+    final p = brand.Surface.of(context);
     final current = updates.value?.version ?? '';
     return Notice(
       title: 'Listenjar ${found.version} is out',
@@ -87,9 +91,9 @@ final class UpdateNotice extends StatelessWidget {
       // label would fade from white to ink, or back, on the other's ground.
       actions: [
         if (found.stops)
-          TextButton(key: const ValueKey('stop'), style: brand.button(brand.Tone.quiet), onPressed: stopApkUpdate, child: const Text('Stop'))
+          TextButton(key: const ValueKey('stop'), style: p.button(brand.Tone.quiet), onPressed: stopApkUpdate, child: const Text('Stop'))
         else if (!found.busy)
-          TextButton(key: const ValueKey('update'), style: brand.button(brand.Tone.ink), onPressed: () => unawaited(installFound()), child: const Text('Update')),
+          TextButton(key: const ValueKey('update'), style: p.button(brand.Tone.ink), onPressed: () => unawaited(installFound()), child: const Text('Update')),
       ],
     );
   }

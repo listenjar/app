@@ -50,6 +50,7 @@ enum SettingsPane {
   account('Listenjar account', Glyphs.channel),
   playback('Playback', Glyphs.gauge),
   downloads('Downloads', Glyphs.download),
+  appearance('Appearance', Glyphs.sun),
   shows('Import and export', Glyphs.feed),
   youtube('YouTube account', Glyphs.video),
   links('YouTube links', Glyphs.link),
@@ -92,6 +93,7 @@ final class SettingsPage extends StatelessWidget {
           rowsPanel([
             row(SettingsPane.playback, speedLabel(s.library.settings.speed)),
             row(SettingsPane.downloads, bytes == 0 ? null : formatBytes(bytes)),
+            row(SettingsPane.appearance, _appearanceName(s.library.appearance)),
             row(SettingsPane.shows),
             if (!kIsWeb)
               row(SettingsPane.youtube, switch (s.youtube.account.state.value) {
@@ -115,6 +117,12 @@ final class SettingsPage extends StatelessWidget {
     );
   }
 }
+
+String _appearanceName(Appearance appearance) => switch (appearance) {
+  Appearance.system => 'System',
+  Appearance.light => 'Light',
+  Appearance.dark => 'Dark',
+};
 
 /// What this install runs, under Settings' rows on every platform: iPhone,
 /// Linux and the web have no Updates pane to say it. A tap copies it.
@@ -152,6 +160,7 @@ final class _VersionState extends State<_Version> {
 
   @override
   Widget build(BuildContext context) {
+    final p = brand.Surface.of(context);
     final label = _label;
     if (label == null) return const SizedBox(height: 44);
     return Center(
@@ -166,7 +175,7 @@ final class _VersionState extends State<_Version> {
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: Center(
                 widthFactor: 1,
-                child: Text(label, style: Theme.of(context).textTheme.bodySmall!.copyWith(color: brand.fgSoft)),
+                child: Text(label, style: Theme.of(context).textTheme.bodySmall!.copyWith(color: p.fgSoft)),
               ),
             ),
           ),
@@ -180,6 +189,7 @@ final class _VersionState extends State<_Version> {
 /// to, and the chevron to its page. Where both don't fit on one line, the
 /// value goes under the name.
 Widget _paneRow(BuildContext context, SettingsPane pane, String? value, VoidCallback onTap) {
+  final p = brand.Surface.of(context);
   final text = Theme.of(context).textTheme;
   return InkWell(
     borderRadius: BorderRadius.circular(14),
@@ -187,7 +197,7 @@ Widget _paneRow(BuildContext context, SettingsPane pane, String? value, VoidCall
     child: Padding(
       padding: const EdgeInsets.fromLTRB(14, 13, 10, 13),
       child: Row(children: [
-        GlyphIcon(pane.icon, size: 20, color: brand.fg),
+        GlyphIcon(pane.icon, size: 20, color: p.fg),
         const SizedBox(width: 14),
         Expanded(
           child: Wrap(
@@ -200,13 +210,13 @@ Widget _paneRow(BuildContext context, SettingsPane pane, String? value, VoidCall
               if (value != null)
                 Text(
                   value,
-                  style: text.bodyMedium!.copyWith(color: brand.fgSoft, fontFeatures: const [FontFeature.tabularFigures()]),
+                  style: text.bodyMedium!.copyWith(color: p.fgSoft, fontFeatures: const [FontFeature.tabularFigures()]),
                 ),
             ],
           ),
         ),
         const SizedBox(width: 8),
-        const GlyphIcon(Glyphs.chevronRight, color: brand.fgSoft),
+        GlyphIcon(Glyphs.chevronRight, color: p.fgSoft),
       ]),
     ),
   );
@@ -220,13 +230,14 @@ final class AccountCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = brand.Surface.of(context);
     final account = Services.of(context).account;
     final text = Theme.of(context).textTheme;
-    final soft = text.bodySmall!.copyWith(color: brand.fgSoft, fontSize: 13.5);
+    final soft = text.bodySmall!.copyWith(color: p.fgSoft, fontSize: 13.5);
     final user = account.user;
     final (String title, String? body, Color tone) = switch (user) {
-      null when account.restoring => ('Signing in…', null, brand.fgSoft),
-      null => ('Sign in to Listenjar', 'Whole YouTube channels, your library on every device, and RSS feeds for any podcast app.', brand.fgSoft),
+      null when account.restoring => ('Signing in…', null, p.fgSoft),
+      null => ('Sign in to Listenjar', 'Whole YouTube channels, your library on every device, and RSS feeds for any podcast app.', p.fgSoft),
       final user => (
         user.name.isEmpty ? user.email : user.name,
         switch ((user.storageLimitBytes, user.storageUsedBytes ?? 0)) {
@@ -234,8 +245,8 @@ final class AccountCard extends StatelessWidget {
           _ => planName(user),
         },
         switch ((user.storageLimitBytes, user.storageUsedBytes ?? 0)) {
-          (final limit?, final used) when used >= limit => brand.danger,
-          _ => brand.fgSoft,
+          (final limit?, final used) when used >= limit => p.danger,
+          _ => p.fgSoft,
         },
       ),
     };
@@ -251,8 +262,8 @@ final class AccountCard extends StatelessWidget {
             Container(
               width: 48,
               height: 48,
-              decoration: const BoxDecoration(color: brand.mist, shape: BoxShape.circle),
-              child: const Center(child: GlyphIcon(Glyphs.channel, size: 24, color: brand.accent)),
+              decoration: BoxDecoration(color: p.tint, shape: BoxShape.circle),
+              child: Center(child: GlyphIcon(Glyphs.channel, size: 24, color: p.link)),
             ),
           const SizedBox(width: 14),
           Expanded(
@@ -265,7 +276,7 @@ final class AccountCard extends StatelessWidget {
             ]),
           ),
           const SizedBox(width: 8),
-          const GlyphIcon(Glyphs.chevronRight, color: brand.fgSoft),
+          GlyphIcon(Glyphs.chevronRight, color: p.fgSoft),
         ]),
       ),
     );
@@ -293,6 +304,9 @@ final class SettingsPanePage extends StatelessWidget {
           ],
           SettingsPane.playback => _playback(context, s),
           SettingsPane.downloads => _downloads(context, s),
+          SettingsPane.appearance => [
+            rowsPanel([for (final appearance in Appearance.values) _appearance(context, s.library, appearance)]),
+          ],
           SettingsPane.shows => [
             rowsPanel([
               _action(context, 'Import from another podcast app', 'Choose an OPML file it exported.', () => unawaited(importOpml(context))),
@@ -305,6 +319,22 @@ final class SettingsPanePage extends StatelessWidget {
           SettingsPane.privacy => _privacy(context, s),
         },
       ]),
+    );
+  }
+
+  Widget _appearance(BuildContext context, Library library, Appearance appearance) {
+    final chosen = appearance == library.appearance;
+    return Semantics(
+      inMutuallyExclusiveGroup: true,
+      checked: chosen,
+      child: settingRow(
+        context,
+        _appearanceName(appearance),
+        appearance == Appearance.system ? 'Light or dark, as this device is.' : null,
+        // Its room is kept, so the rows are one height.
+        chosen ? GlyphIcon(Glyphs.check, size: 20, color: brand.Surface.of(context).link) : const SizedBox(width: 20, height: 20),
+        onTap: () => library.appearance = appearance,
+      ),
     );
   }
 
@@ -397,7 +427,8 @@ final class SettingsPanePage extends StatelessWidget {
   /// opening a link added in its own Open by default; before, Android asks
   /// which app on the next tap, once YouTube's are off.
   List<Widget> _links(BuildContext context) {
-    final soft = Theme.of(context).textTheme.bodyMedium!.copyWith(color: brand.fgSoft);
+    final p = brand.Surface.of(context);
+    final soft = Theme.of(context).textTheme.bodyMedium!.copyWith(color: p.fgSoft);
     final addsLinks = Platform.isAndroid && androidSdk() >= 31;
     final choose = addsLinks
       ? 'In Listenjar’s Open by default, tap Add link, tick every link, then tap Add.'
@@ -455,6 +486,7 @@ final class SettingsPanePage extends StatelessWidget {
 
   /// The listener's own YouTube account (youtube_account.dart).
   List<Widget> _youTube(BuildContext context, Services s) {
+    final p = brand.Surface.of(context);
     final (title, body) = switch (s.youtube.account.state.value) {
       YouTubeSignedIn() => ('Signed in to YouTube', 'Listenjar uses it when YouTube won’t play a video otherwise.'),
       YouTubeSignedOut(byYouTube: true) => ('YouTube signed you out', 'Sign in again to play what YouTube shows only to people who are signed in.'),
@@ -472,7 +504,7 @@ final class SettingsPanePage extends StatelessWidget {
           body,
           signedIn
             ? TextButton(
-                style: brand.button(brand.Tone.quiet, brand.ButtonSize.md),
+                style: p.button(brand.Tone.quiet, brand.ButtonSize.md),
                 onPressed: () => unawaited(s.youtube.account.signOut()),
                 child: const Text('Sign out'),
               )
@@ -483,47 +515,50 @@ final class SettingsPanePage extends StatelessWidget {
       Text(
         'You sign in on Google’s own page. Your sign-in stays on this device and goes only to YouTube and Google. '
         'Without YouTube Premium, a video may take up to 45 seconds to start, for as long as its ads would last.',
-        style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: brand.fgSoft),
+        style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: p.fgSoft),
       ),
     ];
   }
 
-  List<Widget> _privacy(BuildContext context, Services s) => [
-    if (s.analytics.available) ...[
-      rowsPanel([
-        _switch(
-          context,
-          'Share usage',
-          'Counts $whatIsCounted. Turning it off deletes what this device shared.',
-          s.analytics.install != null,
-          (v) => unawaited(_count(context, v)),
-        ),
-        _action(context, 'What’s shared', 'On listenjar.com.', () => unawaited(openWhatIsCounted()), external: true),
-      ]),
-      const SizedBox(height: 14),
-    ],
-    Text(
-      'Your library, your place in each episode and your downloads stay on this device. '
-      'The app fetches RSS feeds and audio from each podcast’s host, searches podcasts through Apple’s directory '
-      '(falling back through Listenjar when Apple can’t be reached), '
-      'and reaches YouTube for YouTube search and videos'
-      '${s.youtube.account.state.value is YouTubeSignedIn ? ', signed in as you where YouTube asks for it' : ''}. '
-      '${s.analytics.available
-        ? 'It talks to Listenjar when you’re signed in, while Share usage is on, and when something goes wrong: '
-          'the kind of error, never what you play or who you are. '
-        : 'It talks to Listenjar only when you’re signed in. '}'
-      '${patches.value == null
-        ? ''
-        : 'It gets fixes to itself from Shorebird, which sees a random ID of this install, its version and '
-          'whether each fix works. '}'
-      '${s.analytics.available
-        ? 'No ads.'
-        : patches.value == null
-        ? 'No telemetry, tracing or crash reports.'
-        : 'No other telemetry, tracing or crash reports.'}',
-      style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: brand.fgSoft),
-    ),
-  ];
+  List<Widget> _privacy(BuildContext context, Services s) {
+    final p = brand.Surface.of(context);
+    return [
+      if (s.analytics.available) ...[
+        rowsPanel([
+          _switch(
+            context,
+            'Share usage',
+            'Counts $whatIsCounted. Turning it off deletes what this device shared.',
+            s.analytics.install != null,
+            (v) => unawaited(_count(context, v)),
+          ),
+          _action(context, 'What’s shared', 'On listenjar.com.', () => unawaited(openWhatIsCounted()), external: true),
+        ]),
+        const SizedBox(height: 14),
+      ],
+      Text(
+        'Your library, your place in each episode and your downloads stay on this device. '
+        'The app fetches RSS feeds and audio from each podcast’s host, searches podcasts through Apple’s directory '
+        '(falling back through Listenjar when Apple can’t be reached), '
+        'and reaches YouTube for YouTube search and videos'
+        '${s.youtube.account.state.value is YouTubeSignedIn ? ', signed in as you where YouTube asks for it' : ''}. '
+        '${s.analytics.available
+          ? 'It talks to Listenjar when you’re signed in, while Share usage is on, and when something goes wrong: '
+            'the kind of error, never what you play or who you are. '
+          : 'It talks to Listenjar only when you’re signed in. '}'
+        '${patches.value == null
+          ? ''
+          : 'It gets fixes to itself from Shorebird, which sees a random ID of this install, its version and '
+            'whether each fix works. '}'
+        '${s.analytics.available
+          ? 'No ads.'
+          : patches.value == null
+          ? 'No telemetry, tracing or crash reports.'
+          : 'No other telemetry, tracing or crash reports.'}',
+        style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: p.fgSoft),
+      ),
+    ];
+  }
 
   Future<void> _count(BuildContext context, bool yes) async {
     final kept = await Services.of(context).analytics.choose(yes);
@@ -585,43 +620,49 @@ void _addToListenjar() {
 }
 
 /// Writing to support, and saving the log it may ask for.
-Widget _support(BuildContext context) => rowsPanel([
-  settingRow(
-    context,
-    'Email support',
-    supportEmail,
-    Row(mainAxisSize: MainAxisSize.min, children: [
-      IconButton(
-        tooltip: 'Copy address',
-        onPressed: () => unawaited(copyText(context, supportEmail, 'Copied $supportEmail.')),
-        icon: const GlyphIcon(Glyphs.copy, size: 20, color: brand.fgSoft),
-      ),
-      const SizedBox(width: 4),
-      const GlyphIcon(Glyphs.external, size: 20, color: brand.fgSoft),
-    ]),
-    onTap: () => unawaited(contactSupport(context)),
-    icon: Glyphs.mail,
-  ),
-  _action(
-    context,
-    'Save a diagnostic log',
-    'What the app did lately, searches and episode titles included, for when something doesn’t play. It stays on this device unless you send it to someone.',
-    () => unawaited(exportLog(context)),
-    icon: Glyphs.log,
-  ),
-]);
+Widget _support(BuildContext context) {
+  final p = brand.Surface.of(context);
+  return rowsPanel([
+    settingRow(
+      context,
+      'Email support',
+      supportEmail,
+      Row(mainAxisSize: MainAxisSize.min, children: [
+        IconButton(
+          tooltip: 'Copy address',
+          onPressed: () => unawaited(copyText(context, supportEmail, 'Copied $supportEmail.')),
+          icon: GlyphIcon(Glyphs.copy, size: 20, color: p.fgSoft),
+        ),
+        const SizedBox(width: 4),
+        GlyphIcon(Glyphs.external, size: 20, color: p.fgSoft),
+      ]),
+      onTap: () => unawaited(contactSupport(context)),
+      icon: Glyphs.mail,
+    ),
+    _action(
+      context,
+      'Save a diagnostic log',
+      'What the app did lately, searches and episode titles included, for when something doesn’t play. It stays on this device unless you send it to someone.',
+      () => unawaited(exportLog(context)),
+      icon: Glyphs.log,
+    ),
+  ]);
+}
 
 /// A settings row that opens something: a page of its own, or a website.
-Widget _action(BuildContext context, String title, String body, VoidCallback onTap, {bool external = false, Glyph? icon}) => settingRow(
-  context,
-  title,
-  body,
-  external
-    ? const GlyphIcon(Glyphs.external, size: 20, color: brand.fgSoft)
-    : const GlyphIcon(Glyphs.chevronRight, color: brand.fgSoft),
-  onTap: onTap,
-  icon: icon,
-);
+Widget _action(BuildContext context, String title, String body, VoidCallback onTap, {bool external = false, Glyph? icon}) {
+  final p = brand.Surface.of(context);
+  return settingRow(
+    context,
+    title,
+    body,
+    external
+      ? GlyphIcon(Glyphs.external, size: 20, color: p.fgSoft)
+      : GlyphIcon(Glyphs.chevronRight, color: p.fgSoft),
+    onTap: onTap,
+    icon: icon,
+  );
+}
 
 /// Sparkle's, WinSparkle's and Android's update preferences (updates.dart).
 /// A build without an update key says so instead.
@@ -629,46 +670,49 @@ final class _Updates extends StatelessWidget {
   const _Updates();
 
   @override
-  Widget build(BuildContext context) => ValueListenableBuilder(
-    valueListenable: updates,
-    builder: (context, state, _) {
-      if (state == null) return const SizedBox.shrink();
-      final version = state.version.isEmpty ? '' : 'This is version ${state.version}$patchLabel. ';
-      if (!state.available) {
-        return Text(
-          '${version}This build doesn’t update itself: the ones from listenjar.com do.',
-          style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: brand.fgSoft),
-        );
-      }
-      final downloads = state.automaticDownloads;
-      return rowsPanel([
-        settingRow(
-          context,
-          'Check for updates',
-          state.status ?? '${version}Listenjar also looks once a day.',
-          const GlyphIcon(Glyphs.chevronRight, color: brand.fgSoft),
-          onTap: state.canCheck ? () => unawaited(checkForUpdates()) : null,
-        ),
-        _switch(
-          context,
-          'Check automatically',
-          Platform.isWindows
-            ? 'Looks for a new version every day. A change applies the next time Listenjar starts.'
-            : 'Looks for a new version every day.',
-          state.automatic,
-          (v) => unawaited(setAutomaticUpdates(v)),
-        ),
-        if (downloads != null)
+  Widget build(BuildContext context) {
+    final p = brand.Surface.of(context);
+    return ValueListenableBuilder(
+      valueListenable: updates,
+      builder: (context, state, _) {
+        if (state == null) return const SizedBox.shrink();
+        final version = state.version.isEmpty ? '' : 'This is version ${state.version}$patchLabel. ';
+        if (!state.available) {
+          return Text(
+            '${version}This build doesn’t update itself: the ones from listenjar.com do.',
+            style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: p.fgSoft),
+          );
+        }
+        final downloads = state.automaticDownloads;
+        return rowsPanel([
+          settingRow(
+            context,
+            'Check for updates',
+            state.status ?? '${version}Listenjar also looks once a day.',
+            GlyphIcon(Glyphs.chevronRight, color: p.fgSoft),
+            onTap: state.canCheck ? () => unawaited(checkForUpdates()) : null,
+          ),
           _switch(
             context,
-            'Install automatically',
-            'New versions download in the background and install when Listenjar quits.',
-            downloads,
-            (v) => unawaited(setAutomaticDownloads(v)),
+            'Check automatically',
+            Platform.isWindows
+              ? 'Looks for a new version every day. A change applies the next time Listenjar starts.'
+              : 'Looks for a new version every day.',
+            state.automatic,
+            (v) => unawaited(setAutomaticUpdates(v)),
           ),
-      ]);
-    },
-  );
+          if (downloads != null)
+            _switch(
+              context,
+              'Install automatically',
+              'New versions download in the background and install when Listenjar quits.',
+              downloads,
+              (v) => unawaited(setAutomaticDownloads(v)),
+            ),
+        ]);
+      },
+    );
+  }
 }
 
 /// A settings row with a switch; the whole row toggles it.
@@ -688,6 +732,7 @@ Widget _switch(BuildContext context, String title, String body, bool value, void
 /// A row of a settings panel: what it is, a line on what it does, and its
 /// control; led by [icon] among rows that have one.
 Widget settingRow(BuildContext context, String title, String? body, Widget trailing, {VoidCallback? onTap, Glyph? icon}) {
+  final p = brand.Surface.of(context);
   final text = Theme.of(context).textTheme;
   return InkWell(
     borderRadius: BorderRadius.circular(14),
@@ -695,13 +740,13 @@ Widget settingRow(BuildContext context, String title, String? body, Widget trail
     child: Padding(
       padding: const EdgeInsets.fromLTRB(14, 14, 10, 14),
       child: Row(children: [
-        if (icon != null) ...[GlyphIcon(icon, size: 20, color: brand.fg), const SizedBox(width: 14)],
+        if (icon != null) ...[GlyphIcon(icon, size: 20, color: p.fg), const SizedBox(width: 14)],
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(title, style: text.titleMedium!.copyWith(fontSize: 15)),
             if (body != null) ...[
               const SizedBox(height: 3),
-              Text(body, style: text.bodySmall!.copyWith(color: brand.fgSoft, fontSize: 13.5)),
+              Text(body, style: text.bodySmall!.copyWith(color: p.fgSoft, fontSize: 13.5)),
             ],
           ]),
         ),
@@ -733,7 +778,7 @@ Widget settingChoice<T>(
           MenuEntry(label(option), checked: option == value, tabular: true, onPressed: () => onChanged(option)),
       ],
       builder: (context, menu) => TextButton.icon(
-        style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm),
+        style: brand.Surface.of(context).button(brand.Tone.quiet, brand.ButtonSize.sm),
         onPressed: menu.toggle,
         iconAlignment: IconAlignment.end,
         icon: const GlyphIcon(Glyphs.unfold, size: 18),

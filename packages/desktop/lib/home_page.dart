@@ -25,6 +25,7 @@ final class HomePage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = brand.Surface.of(context);
     final s = Services.of(context);
     return ListenableBuilder(
       listenable: Listenable.merge([s.library, s.podcasts]),
@@ -39,7 +40,7 @@ final class HomePage extends StatelessWidget {
         ];
         final following = library.podcasts.isNotEmpty;
         return RefreshIndicator(
-          color: brand.accent,
+          color: p.link,
           onRefresh: () => s.podcasts.refreshAll(force: true),
           child: PageBody(
             // As many as there are, so built as they scroll into view.
@@ -74,7 +75,7 @@ final class HomePage extends StatelessWidget {
                   top: cards.isEmpty ? 20 : 16,
                   action: latest.length > 1
                     ? TextButton(
-                        style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm),
+                        style: p.button(brand.Tone.quiet, brand.ButtonSize.sm),
                         onPressed: () => unawaited(queueEpisodes(context, [
                           for (final e in latest)
                             if (!s.player.holds(e)) e,
@@ -86,7 +87,7 @@ final class HomePage extends StatelessWidget {
                 if (latest.isEmpty)
                   Text(
                     s.podcasts.refreshingAll ? 'Checking your shows for new episodes…' : 'You’re all caught up.',
-                    style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: brand.fgSoft),
+                    style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: p.fgSoft),
                   ),
               ],
             ],
@@ -212,12 +213,15 @@ final class _PageArrow extends StatelessWidget {
   final VoidCallback? onPressed;
 
   @override
-  Widget build(BuildContext context) => IconButton(
-    tooltip: tooltip,
-    onPressed: onPressed,
-    style: IconButton.styleFrom(hoverColor: brand.paperDeep, fixedSize: const Size.square(44)),
-    icon: GlyphIcon(glyph, size: 20, color: onPressed == null ? brand.fgFaint : brand.fg),
-  );
+  Widget build(BuildContext context) {
+    final p = brand.Surface.of(context);
+    return IconButton(
+      tooltip: tooltip,
+      onPressed: onPressed,
+      style: IconButton.styleFrom(hoverColor: p.held, fixedSize: const Size.square(44)),
+      icon: GlyphIcon(glyph, size: 20, color: onPressed == null ? p.fgFaint : p.fg),
+    );
+  }
 }
 
 /// A show the listener is in the middle of: its artwork, its name, with
@@ -361,6 +365,7 @@ final class _Resume extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = brand.Surface.of(context);
     final player = Services.of(context).player;
     final text = Theme.of(context).textTheme;
     final episode = card.episode;
@@ -389,7 +394,7 @@ final class _Resume extends StatelessWidget {
             label: playing || time == null ? action : '$action, $time',
             excludeSemantics: true,
             child: Material(
-              color: lit ? brand.lavender : brand.mist,
+              color: lit ? p.tintHover : p.tint,
               shape: const StadiumBorder(),
               clipBehavior: Clip.antiAlias,
               child: Ink(
@@ -415,11 +420,11 @@ final class _Resume extends StatelessWidget {
                         SizedBox.square(
                           dimension: 18,
                           child: loading
-                            ? const Padding(
-                                padding: EdgeInsets.all(2),
-                                child: CircularProgressIndicator(strokeWidth: 2, color: brand.accentHover),
+                            ? Padding(
+                                padding: const EdgeInsets.all(2),
+                                child: CircularProgressIndicator(strokeWidth: 2, color: p.onTint),
                               )
-                            : GlyphIcon(playing ? Glyphs.pause : Glyphs.play, size: 18, color: brand.accentHover),
+                            : GlyphIcon(playing ? Glyphs.pause : Glyphs.play, size: 18, color: p.onTint),
                         ),
                         const SizedBox(width: 8),
                         // At the largest text sizes it shrinks to fit: the
@@ -431,7 +436,7 @@ final class _Resume extends StatelessWidget {
                               time ?? action,
                               maxLines: 1,
                               style: text.labelLarge!.copyWith(
-                                color: brand.accentHover,
+                                color: p.onTint,
                                 fontSize: 14,
                                 fontFeatures: const [FontFeature.tabularFigures()],
                               ),
@@ -457,16 +462,19 @@ final class _RefreshButton extends StatelessWidget {
   final Future<void> Function() onPressed;
 
   @override
-  Widget build(BuildContext context) => Tooltip(
-    message: refreshing ? 'Checking for new episodes…' : 'Check for new episodes',
-    child: IconButton(
-      onPressed: refreshing ? null : () => unawaited(onPressed()),
-      style: IconButton.styleFrom(hoverColor: brand.paperDeep),
-      icon: refreshing
-        ? const SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2, color: brand.accent))
-        : const GlyphIcon(Glyphs.sync, color: brand.fgSoft),
-    ),
-  );
+  Widget build(BuildContext context) {
+    final p = brand.Surface.of(context);
+    return Tooltip(
+      message: refreshing ? 'Checking for new episodes…' : 'Check for new episodes',
+      child: IconButton(
+        onPressed: refreshing ? null : () => unawaited(onPressed()),
+        style: IconButton.styleFrom(hoverColor: p.held),
+        icon: refreshing
+          ? SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2, color: p.link))
+          : GlyphIcon(Glyphs.sync, color: p.fgSoft),
+      ),
+    );
+  }
 }
 
 /// The first run: a podcast player that's free, and the ways in.
@@ -475,6 +483,7 @@ final class _Welcome extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = brand.Surface.of(context);
     final navigation = Navigation.of(context);
     final text = Theme.of(context).textTheme;
     return brand.panel(
@@ -486,7 +495,7 @@ final class _Welcome extends StatelessWidget {
           child: Text(
             'Find a show, paste any podcast’s RSS link, or play a YouTube video as an episode. '
             'Following, downloading and listening are free, with no account.',
-            style: text.bodyMedium!.copyWith(color: brand.fgSoft),
+            style: text.bodyMedium!.copyWith(color: p.fgSoft),
           ),
         ),
         const SizedBox(height: 22),
@@ -494,14 +503,14 @@ final class _Welcome extends StatelessWidget {
           brand.accentShadow(
             enabled: true,
             child: TextButton.icon(
-              style: brand.button(brand.Tone.accent),
+              style: p.button(brand.Tone.accent),
               onPressed: () => navigation.openSearch(youtube: false),
               icon: const GlyphIcon(Glyphs.search, size: 20),
               label: const Text('Find a podcast'),
             ),
           ),
           TextButton.icon(
-            style: brand.button(brand.Tone.quiet),
+            style: p.button(brand.Tone.quiet),
             onPressed: () => navigation.openSearch(youtube: true),
             icon: const GlyphIcon(Glyphs.video, size: 20),
             label: const Text('Search YouTube'),

@@ -108,6 +108,32 @@ bool FlutterWindow::OnCreate() {
                                 : ES_CONTINUOUS);
     result->Success();
   });
+  // lib/appearance.dart: the title bar takes the mode chosen in Settings, or
+  // the system's again.
+  appearance_ =
+      std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+          flutter_controller_->engine()->messenger(), "listenjar/appearance",
+          &flutter::StandardMethodCodec::GetInstance());
+  appearance_->SetMethodCallHandler([this](const auto& call, auto result) {
+    const auto* arguments =
+        std::get_if<flutter::EncodableMap>(call.arguments());
+    if (call.method_name() != "set" || arguments == nullptr) {
+      result->NotImplemented();
+      return;
+    }
+    const auto chosen = arguments->find(flutter::EncodableValue("appearance"));
+    const auto* name = chosen == arguments->end()
+                           ? nullptr
+                           : std::get_if<std::string>(&chosen->second);
+    if (name != nullptr && *name == "dark") {
+      SetDark(true);
+    } else if (name != nullptr && *name == "light") {
+      SetDark(false);
+    } else {
+      SetDark(std::nullopt);
+    }
+    result->Success();
+  });
   // lib/youtube_sign_in.dart: "open" answers with the cookies, or with null
   // once the listener has closed the window.
   youtube_sign_in_ =

@@ -249,6 +249,7 @@ abstract final class Glyphs {
   static const feed = Glyph('M5 5a14 14 0 0 1 14 14M5 11a8 8 0 0 1 8 8M6 19h.01');
   static const power = Glyph('M12 4v7M7.5 6.8a7 7 0 1 0 9 0');
   static const clock = Glyph('M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z');
+  static const sun = Glyph('M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0zM12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4');
   static const moon = Glyph('M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z');
   // A speaker, with the sound it makes: none, a little, all of it, or struck
   // out when muted.

@@ -70,17 +70,18 @@ final class _Question extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = brand.Surface.of(context);
     final text = Theme.of(context).textTheme;
     // Neither answer is the one to press.
     Widget answer(String label, bool yes) => Expanded(
       child: TextButton(
-        style: brand.button(brand.Tone.quiet),
+        style: p.button(brand.Tone.quiet),
         onPressed: () => Navigator.pop(context, yes),
         child: Text(label),
       ),
     );
     return Dialog(
-      backgroundColor: brand.white,
+      backgroundColor: p.sheet,
       insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(brand.radiusCard)),
       child: ConstrainedBox(
@@ -106,7 +107,7 @@ final class _Question extends StatelessWidget {
                 Text(
                   'Lets Listenjar count $whatIsCounted. Turn it off any time in Settings.',
                   textAlign: TextAlign.center,
-                  style: text.bodyMedium!.copyWith(color: brand.fgSoft),
+                  style: text.bodyMedium!.copyWith(color: p.fgSoft),
                 ),
               ]),
             ),
@@ -120,7 +121,7 @@ final class _Question extends StatelessWidget {
                 child: TextButton(
                   style: TextButton.styleFrom(minimumSize: const Size(44, 44)),
                   onPressed: () => unawaited(openWhatIsCounted()),
-                  child: Text('What’s shared', style: text.bodySmall!.copyWith(color: brand.fgSoft, fontWeight: FontWeight.w500)),
+                  child: Text('What’s shared', style: text.bodySmall!.copyWith(color: p.fgSoft, fontWeight: FontWeight.w500)),
                 ),
               ),
             ]),

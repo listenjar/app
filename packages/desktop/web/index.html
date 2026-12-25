@@ -34,6 +34,27 @@
   <meta property="og:image:alt" content="The Listenjar app icon">
   <meta name="twitter:card" content="summary">
   <meta name="theme-color" content="#F5F4F0">
+  <script>
+    // The mode the app is drawn in (lib/theme.dart): the browser's, unless one
+    // was chosen in Settings. Kept here for the first paint, before the library
+    // that has it is open; the app says it again as it starts and whenever it
+    // changes (lib/appearance_web.dart).
+    (() => {
+      const system = matchMedia("(prefers-color-scheme: dark)")
+      const draw = () => {
+        const chosen = localStorage.getItem("appearance")
+        const dark = chosen === "dark" || (chosen !== "light" && system.matches)
+        document.documentElement.classList.toggle("dark", dark)
+        document.querySelector('meta[name="theme-color"]').content = dark ? "#0A0B0F" : "#F5F4F0"
+      }
+      window.listenjarAppearance = appearance => {
+        localStorage.setItem("appearance", appearance)
+        draw()
+      }
+      system.addEventListener("change", draw)
+      draw()
+    })()
+  </script>
 
   <!--
     Uncomment the tag below to lay the app out underneath the parts of the
@@ -59,19 +80,27 @@
   <title>Listenjar — Podcasts and YouTube in your browser</title>
   <link rel="manifest" href="manifest.json">
   <style>
-    /* The app's paper (lib/theme.dart), from the first paint. */
-    html, body { margin: 0; height: 100%; background: #F5F4F0; }
+    /* The app's paper or ink (lib/theme.dart), from the first paint. */
+    :root {
+      color-scheme: light;
+      --ground: #F5F4F0; --fg: #1C1D20; --soft: #5B5E69; --track: #E7E4FC;
+    }
+    :root.dark {
+      color-scheme: dark;
+      --ground: #0A0B0F; --fg: #F3F4F7; --soft: #A5A8B6; --track: rgb(255 255 255 / .09);
+    }
+    html, body { margin: 0; height: 100%; background: var(--ground); }
     #boot {
       position: fixed; inset: 0; z-index: 1;
       display: flex; align-items: center; justify-content: center;
       font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-      color: #1C1D20;
+      color: var(--fg);
     }
     #boot [hidden] { display: none; }
     /* Only once loading takes a moment, so a quick start doesn't flash it. */
     .spinner {
       width: 28px; height: 28px; box-sizing: border-box; border-radius: 50%;
-      border: 3px solid #E7E4FC; border-top-color: #5165EE;
+      border: 3px solid var(--track); border-top-color: #5165EE;
       animation: spin .8s linear infinite, appear .2s ease-out .3s both;
     }
     @keyframes spin { to { transform: rotate(1turn); } }
@@ -79,7 +108,7 @@
     @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2.4s, .2s; } }
     .elsewhere { max-width: 340px; padding: 24px; text-align: center; }
     .elsewhere h1 { margin: 0 0 6px; font-size: 17px; font-weight: 600; }
-    .elsewhere p { margin: 0 0 20px; color: #5B5E69; }
+    .elsewhere p { margin: 0 0 20px; color: var(--soft); }
     .elsewhere button, .elsewhere a {
       min-height: 44px; padding: 0 22px; border: 0; border-radius: 10px;
       background: #5165EE; color: #FFFFFF; font: inherit; font-weight: 600; cursor: pointer;

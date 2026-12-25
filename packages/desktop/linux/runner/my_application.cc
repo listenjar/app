@@ -34,6 +34,8 @@ struct _MyApplication {
   // lib/wakelock.dart: the session's idle inhibitor, while one is held.
   FlMethodChannel* wakelock;
   guint idle_inhibitor;
+  // lib/appearance.dart: the title bar's mode.
+  FlMethodChannel* appearance;
   // lib/updates.dart: whether the app quit to start again ("restart").
   FlMethodChannel* updates;
   gboolean restart;
@@ -102,6 +104,28 @@ static void wakelock_call_cb(FlMethodChannel* channel, FlMethodCall* call,
       gtk_application_uninhibit(app, self->idle_inhibitor);
       self->idle_inhibitor = 0;
     }
+    response = FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
+  } else {
+    response = FL_METHOD_RESPONSE(fl_method_not_implemented_response_new());
+  }
+  fl_method_call_respond(call, response, nullptr);
+}
+
+// Dart says whether the app is dark ("set"), as it starts and whenever that
+// changes: GTK's own title bar and menus are too, where the theme has both.
+static void appearance_call_cb(FlMethodChannel* channel, FlMethodCall* call,
+                               gpointer user_data) {
+  g_autoptr(FlMethodResponse) response = nullptr;
+  FlValue* args = fl_method_call_get_args(call);
+  if (strcmp(fl_method_call_get_name(call), "set") == 0 && args != nullptr &&
+      fl_value_get_type(args) == FL_VALUE_TYPE_MAP) {
+    FlValue* dark = fl_value_lookup_string(args, "dark");
+    g_object_set(gtk_settings_get_default(),
+                 "gtk-application-prefer-dark-theme",
+                 dark != nullptr &&
+                     fl_value_get_type(dark) == FL_VALUE_TYPE_BOOL &&
+                     fl_value_get_bool(dark),
+                 nullptr);
     response = FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
   } else {
     response = FL_METHOD_RESPONSE(fl_method_not_implemented_response_new());
@@ -222,6 +246,11 @@ static void my_application_activate(GApplication* application) {
       "listenjar/wakelock", FL_METHOD_CODEC(codec));
   fl_method_channel_set_method_call_handler(self->wakelock, wakelock_call_cb,
                                             self, nullptr);
+  self->appearance = fl_method_channel_new(
+      fl_engine_get_binary_messenger(fl_view_get_engine(view)),
+      "listenjar/appearance", FL_METHOD_CODEC(codec));
+  fl_method_channel_set_method_call_handler(
+      self->appearance, appearance_call_cb, self, nullptr);
   self->updates = fl_method_channel_new(
       fl_engine_get_binary_messenger(fl_view_get_engine(view)),
       "listenjar/updates", FL_METHOD_CODEC(codec));
@@ -345,6 +374,7 @@ static void my_application_dispose(GObject* object) {
   g_clear_pointer(&self->dart_entrypoint_arguments, g_strfreev);
   g_clear_object(&self->links);
   g_clear_object(&self->wakelock);
+  g_clear_object(&self->appearance);
   g_clear_object(&self->updates);
   g_clear_object(&self->youtube_sign_in);
   g_clear_pointer(&self->pending_links, g_ptr_array_unref);

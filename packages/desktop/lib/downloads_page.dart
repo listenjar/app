@@ -21,6 +21,7 @@ final class DownloadsPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = brand.Surface.of(context);
     final s = Services.of(context);
     return ListenableBuilder(
       listenable: s.library,
@@ -34,7 +35,7 @@ final class DownloadsPage extends StatelessWidget {
           pageTitle(context, 'Downloads', actions: [
             if (done.any((e) => e.played))
               TextButton(
-                style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm),
+                style: p.button(brand.Tone.quiet, brand.ButtonSize.sm),
                 onPressed: () async {
                   for (final e in done.where((e) => e.played)) {
                     await s.downloads.delete(e);
@@ -43,7 +44,7 @@ final class DownloadsPage extends StatelessWidget {
                 child: const Text('Delete played'),
               ),
             TextButton(
-              style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm),
+              style: p.button(brand.Tone.quiet, brand.ButtonSize.sm),
               onPressed: () => Navigator.of(context).push(pageRoute(const StoragePage(back: 'Downloads'))),
               child: const Text('Storage'),
             ),
@@ -51,7 +52,7 @@ final class DownloadsPage extends StatelessWidget {
           if (done.isNotEmpty)
             Text(
               '${done.length} ${done.length == 1 ? 'episode' : 'episodes'} · ${formatBytes(bytes)} on this device',
-              style: Theme.of(context).textTheme.bodySmall!.copyWith(color: brand.fgSoft),
+              style: Theme.of(context).textTheme.bodySmall!.copyWith(color: p.fgSoft),
             ),
           if (all.isEmpty) ...[
             const SizedBox(height: 16),
@@ -75,9 +76,12 @@ final class DownloadsPage extends StatelessWidget {
     );
   }
 
-  Widget _cancel(BuildContext context, PodcastEpisode e) => IconButton(
-    tooltip: e.downloadState == DownloadState.failed ? 'Remove' : 'Cancel',
-    onPressed: () => unawaited(Services.of(context).downloads.delete(e)),
-    icon: const GlyphIcon(Glyphs.close, size: 20, color: brand.fgSoft),
-  );
+  Widget _cancel(BuildContext context, PodcastEpisode e) {
+    final p = brand.Surface.of(context);
+    return IconButton(
+      tooltip: e.downloadState == DownloadState.failed ? 'Remove' : 'Cancel',
+      onPressed: () => unawaited(Services.of(context).downloads.delete(e)),
+      icon: GlyphIcon(Glyphs.close, size: 20, color: p.fgSoft),
+    );
+  }
 }

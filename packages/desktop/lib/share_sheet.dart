@@ -101,8 +101,8 @@ Future<void> presentWhiteSheet(BuildContext context, Widget sheet) {
     return showDialog<void>(
       context: context,
       builder: (context) => Dialog(
-        backgroundColor: brand.white,
-        surfaceTintColor: brand.white,
+        backgroundColor: brand.Surface.of(context).sheet,
+        surfaceTintColor: brand.Surface.of(context).sheet,
         insetPadding: const EdgeInsets.all(24),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(brand.radiusSheet)),
         child: ConstrainedBox(
@@ -112,7 +112,7 @@ Future<void> presentWhiteSheet(BuildContext context, Widget sheet) {
       ),
     );
   }
-  return showSheet(context, (context) => SingleChildScrollView(child: sheet), maxWidth: 520, backgroundColor: brand.white);
+  return showSheet(context, (context) => SingleChildScrollView(child: sheet), maxWidth: 520);
 }
 
 bool _isYouTubeUrl(String? url) => switch (Uri.tryParse(url ?? '')?.host) {
@@ -398,6 +398,7 @@ final class _ShareSheetState extends State<_ShareSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final p = brand.Surface.of(context);
     final text = Theme.of(context).textTheme;
     final quote = widget.quote;
     final chapter = widget.chapter;
@@ -442,14 +443,14 @@ final class _ShareSheetState extends State<_ShareSheet> {
           const SizedBox(height: 10),
           Text(
             'Its chapters stay in the app, so the link opens at ${formatClock(chapter.start)}.',
-            style: text.bodySmall!.copyWith(color: brand.fgSoft),
+            style: text.bodySmall!.copyWith(color: p.fgSoft),
           ),
         ],
         if (quote != null && quote.span == null && at != null) ...[
           const SizedBox(height: 10),
           Text(
             'This transcript stays in the app, so the link opens at ${formatClock(at)}.',
-            style: text.bodySmall!.copyWith(color: brand.fgSoft),
+            style: text.bodySmall!.copyWith(color: p.fgSoft),
           ),
         ],
         if (hasOptions) ...[
@@ -479,7 +480,8 @@ final class _ShareSheetState extends State<_ShareSheet> {
   /// The quote as a video: offered, being made, failed, or not made here
   /// and why. One line, under the link's buttons.
   Widget _videoLine(BuildContext context, SharedQuote quote) {
-    final soft = Theme.of(context).textTheme.bodySmall!.copyWith(color: brand.fgSoft);
+    final p = brand.Surface.of(context);
+    final soft = Theme.of(context).textTheme.bodySmall!.copyWith(color: p.fgSoft);
     final clip = quote.clip;
     final refused = quoteVideoRefused(clip);
     Widget line(List<Widget> children) => ConstrainedBox(
@@ -526,19 +528,22 @@ final class _ShareSheetState extends State<_ShareSheet> {
     };
   }
 
-  ButtonStyle _small(BuildContext context) => TextButton.styleFrom(
-    foregroundColor: brand.accent,
-    minimumSize: const Size(44, 44),
-    padding: const EdgeInsets.symmetric(horizontal: 10),
-    textStyle: Theme.of(context).textTheme.labelLarge!.copyWith(fontWeight: FontWeight.w600),
-  );
+  ButtonStyle _small(BuildContext context) {
+    final p = brand.Surface.of(context);
+    return TextButton.styleFrom(
+      foregroundColor: p.link,
+      minimumSize: const Size(44, 44),
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      textStyle: Theme.of(context).textTheme.labelLarge!.copyWith(fontWeight: FontWeight.w600),
+    );
+  }
 
   Widget _toggle(bool value, ValueChanged<bool>? onChanged) => _switch(value, onChanged);
 
   /// What the link's page does with the episode's audio.
   Widget _cloudRow(BuildContext context) => switch (_plays) {
     _Plays.asking => const _Row(glyph: Glyphs.upload, title: 'Checking where it plays…'),
-    _Plays.onPage => const _Row(glyph: Glyphs.globe, title: 'Plays on the page for anyone', tint: brand.accent),
+    _Plays.onPage => _Row(glyph: Glyphs.globe, title: 'Plays on the page for anyone', tint: brand.Surface.of(context).link),
     _Plays.uploading => switch (_s.feeds.statusOf(_cloudFeed!)) {
       // Failed, or done without it: YouTube wouldn't give it up.
       final FeedSync sync when sync.phase == FeedPhase.failed || sync.phase == FeedPhase.upToDate && sync.skipped > 0 => _Row(
@@ -556,7 +561,7 @@ final class _ShareSheetState extends State<_ShareSheet> {
     },
     _Plays.canUpload => _Row(
       glyph: Glyphs.upload,
-      tint: _adding ? brand.accent : null,
+      tint: _adding ? brand.Surface.of(context).link : null,
       title: 'Upload its audio',
       body: _adding ? 'Uploads from here, then it plays on the page for anyone.' : 'Until it’s uploaded, the link opens the web app.',
       trailing: _toggle(_adding, (on) {
@@ -654,6 +659,7 @@ final class _ShowShareSheetState extends State<_ShowShareSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final p = brand.Surface.of(context);
     final text = Theme.of(context).textTheme;
     return ListenableBuilder(
       listenable: Listenable.merge([_s.feeds, _s.account]),
@@ -755,7 +761,7 @@ final class _ShowShareSheetState extends State<_ShowShareSheet> {
               const SizedBox(height: 12),
               _Row(
                 glyph: public ? Glyphs.globe : Glyphs.lock,
-                tint: public ? brand.accent : null,
+                tint: public ? p.link : null,
                 title: 'Public on listenjar.com',
                 body: public ? 'Anyone with the link can listen.' : 'Private. Turn on to share a page on listenjar.com.',
                 trailing: _switch(public, _changingVisibility ? null : (on) => unawaited(_setVisibility(feed, on))),
@@ -763,7 +769,7 @@ final class _ShowShareSheetState extends State<_ShowShareSheet> {
               ),
               if (_visibilityError case final error?) ...[
                 const SizedBox(height: 6),
-                Text(error, style: text.bodySmall!.copyWith(color: brand.danger)),
+                Text(error, style: text.bodySmall!.copyWith(color: p.danger)),
               ],
             ],
             if (pageUrl != null || own) ...[
@@ -791,6 +797,7 @@ final class _SheetFrame extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = brand.Surface.of(context);
     final scaled = MediaQuery.textScalerOf(context).scale(14) > 16;
     return SafeArea(
       top: false,
@@ -806,7 +813,7 @@ final class _SheetFrame extends StatelessWidget {
           ),
           if (secondary.isNotEmpty) ...[
             const SizedBox(height: 16),
-            const Divider(height: 1, indent: 24, endIndent: 24, color: brand.line),
+            Divider(height: 1, indent: 24, endIndent: 24, color: p.line),
             const SizedBox(height: 10),
             LayoutBuilder(builder: (context, box) {
               if (secondary.length == 2 && !scaled && box.maxWidth >= 420) {
@@ -855,13 +862,14 @@ final class _SheetHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = brand.Surface.of(context);
     final wide = MediaQuery.sizeOf(context).width >= 760;
     final text = Theme.of(context).textTheme;
     return Row(children: [
       Expanded(
         child: Text(
           title,
-          style: text.titleLarge!.copyWith(color: brand.fg, fontWeight: FontWeight.w700, letterSpacing: -0.3),
+          style: text.titleLarge!.copyWith(color: p.fg, fontWeight: FontWeight.w700, letterSpacing: -0.3),
         ),
       ),
       if (wide)
@@ -871,7 +879,7 @@ final class _SheetHeader extends StatelessWidget {
             tooltip: 'Close',
             constraints: const BoxConstraints.tightFor(width: 44, height: 44),
             onPressed: () => Navigator.of(context).pop(),
-            icon: const GlyphIcon(Glyphs.close, size: 18, color: brand.fgSoft),
+            icon: GlyphIcon(Glyphs.close, size: 18, color: p.fgSoft),
           ),
         ),
     ]);
@@ -885,31 +893,34 @@ final class _PrimaryButtons extends StatelessWidget {
   final VoidCallback? onCopy;
 
   @override
-  Widget build(BuildContext context) => Row(children: [
-    Expanded(
-      child: brand.accentShadow(
-        enabled: onShare != null,
-        child: Builder(
-          builder: (button) => FilledButton.icon(
-            autofocus: onShare != null,
-            style: brand.button(brand.Tone.accent),
-            onPressed: onShare == null ? null : () => onShare!(button),
-            icon: GlyphIcon(Glyphs.share, size: 18),
-            label: const Text('Share…'),
+  Widget build(BuildContext context) {
+    final p = brand.Surface.of(context);
+    return Row(children: [
+      Expanded(
+        child: brand.accentShadow(
+          enabled: onShare != null,
+          child: Builder(
+            builder: (button) => FilledButton.icon(
+              autofocus: onShare != null,
+              style: p.button(brand.Tone.accent),
+              onPressed: onShare == null ? null : () => onShare!(button),
+              icon: GlyphIcon(Glyphs.share, size: 18),
+              label: const Text('Share…'),
+            ),
           ),
         ),
       ),
-    ),
-    const SizedBox(width: 10),
-    Expanded(
-      child: TextButton.icon(
-        style: brand.button(brand.Tone.quiet),
-        onPressed: onCopy,
-        icon: const GlyphIcon(Glyphs.link, size: 18),
-        label: const Text('Copy link'),
+      const SizedBox(width: 10),
+      Expanded(
+        child: TextButton.icon(
+          style: p.button(brand.Tone.quiet),
+          onPressed: onCopy,
+          icon: const GlyphIcon(Glyphs.link, size: 18),
+          label: const Text('Copy link'),
+        ),
       ),
-    ),
-  ]);
+    ]);
+  }
 }
 
 /// A secondary action button inside the Share dialog (44pt paired or 48pt full-width).
@@ -922,7 +933,8 @@ final class _ActionRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final rest = brand.mist.withAlpha(0);
+    final p = brand.Surface.of(context);
+    final rest = p.hover.withAlpha(0);
     return TextButton(
       onPressed: onTap,
       style: ButtonStyle(
@@ -935,18 +947,18 @@ final class _ActionRow extends StatelessWidget {
         )),
         backgroundColor: WidgetStateProperty.fromMap({
           WidgetState.disabled: rest,
-          WidgetState.pressed: brand.lavender,
-          WidgetState.hovered | WidgetState.focused: brand.mist,
+          WidgetState.pressed: p.press,
+          WidgetState.hovered | WidgetState.focused: p.hover,
           WidgetState.any: rest,
         }),
-        foregroundColor: const WidgetStateProperty.fromMap({
-          WidgetState.disabled: brand.fgSoft,
-          WidgetState.any: brand.fg,
+        foregroundColor: WidgetStateProperty.fromMap({
+          WidgetState.disabled: p.fgSoft,
+          WidgetState.any: p.fg,
         }),
         iconColor: WidgetStateProperty.fromMap({
-          WidgetState.disabled: brand.fgSoft,
-          WidgetState.hovered | WidgetState.focused: brand.accent,
-          WidgetState.any: brand.fgSoft,
+          WidgetState.disabled: p.fgSoft,
+          WidgetState.hovered | WidgetState.focused: p.link,
+          WidgetState.any: p.fgSoft,
         }),
         overlayColor: WidgetStatePropertyAll(rest),
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -984,6 +996,7 @@ final class _Row extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = brand.Surface.of(context);
     final text = Theme.of(context).textTheme;
     return InkWell(
       onTap: onTap,
@@ -993,14 +1006,14 @@ final class _Row extends StatelessWidget {
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 6),
           child: Row(children: [
-            GlyphIcon(glyph, size: 20, color: tint ?? brand.fgSoft),
+            GlyphIcon(glyph, size: 20, color: tint ?? p.fgSoft),
             const SizedBox(width: 12),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-                Text(title, style: text.bodyLarge!.copyWith(color: brand.fg, fontWeight: FontWeight.w600, fontSize: 15)),
+                Text(title, style: text.bodyLarge!.copyWith(color: p.fg, fontWeight: FontWeight.w600, fontSize: 15)),
                 if (body case final body?) ...[
                   const SizedBox(height: 2),
-                  Text(body, style: text.bodySmall!.copyWith(color: brand.fgSoft, fontSize: 13)),
+                  Text(body, style: text.bodySmall!.copyWith(color: p.fgSoft, fontSize: 13)),
                 ],
               ]),
             ),
@@ -1024,6 +1037,7 @@ final class _Preview extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = brand.Surface.of(context);
     final text = Theme.of(context).textTheme;
     return Row(children: [
       Artwork(url: artworkUrl, fallbackUrl: fallbackUrl, title: title, size: 48, radius: 12),
@@ -1034,7 +1048,7 @@ final class _Preview extends StatelessWidget {
             title,
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
-            style: text.titleMedium!.copyWith(color: brand.fg, fontSize: 15, fontWeight: FontWeight.w600, height: 1.25),
+            style: text.titleMedium!.copyWith(color: p.fg, fontSize: 15, fontWeight: FontWeight.w600, height: 1.25),
           ),
           if (subtitle case final subtitle? when subtitle.isNotEmpty) ...[
             const SizedBox(height: 2),
@@ -1042,7 +1056,7 @@ final class _Preview extends StatelessWidget {
               subtitle,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: text.bodySmall!.copyWith(color: brand.fgSoft, fontSize: 13),
+              style: text.bodySmall!.copyWith(color: p.fgSoft, fontSize: 13),
             ),
           ],
         ]),
@@ -1059,20 +1073,21 @@ final class _QuotePreview extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = brand.Surface.of(context);
     final type = Theme.of(context).textTheme;
     return Container(
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
       decoration: BoxDecoration(
-        color: brand.paper,
+        color: p.well,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: brand.line),
+        border: Border.all(color: p.line),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
         Text(
           '“$text”',
           maxLines: 4,
           overflow: TextOverflow.ellipsis,
-          style: type.bodyMedium!.copyWith(color: brand.fg, fontSize: 14.5, height: 1.4),
+          style: type.bodyMedium!.copyWith(color: p.fg, fontSize: 14.5, height: 1.4),
         ),
         if (source.isNotEmpty) ...[
           const SizedBox(height: 6),
@@ -1080,7 +1095,7 @@ final class _QuotePreview extends StatelessWidget {
             source,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: type.bodySmall!.copyWith(color: brand.fgSoft, fontSize: 12.5),
+            style: type.bodySmall!.copyWith(color: p.fgSoft, fontSize: 12.5),
           ),
         ],
       ]),

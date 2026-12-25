@@ -114,28 +114,31 @@ final class TurnstileView extends StatelessWidget {
   final TurnstileCheck check;
 
   @override
-  Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-    Semantics(
-      label: 'Cloudflare’s check that you’re a person',
-      child: SizedBox(height: _height, child: WebViewWidget(controller: check.controller)),
-    ),
-    ListenableBuilder(
-      listenable: check,
-      builder: (context, _) => !check.failed
-        ? const SizedBox.shrink()
-        : Row(children: [
-            Expanded(
-              child: Text(
-                'Cloudflare’s check didn’t load. Check your connection, then try again.',
-                style: Theme.of(context).textTheme.bodySmall!.copyWith(color: brand.fgSoft),
+  Widget build(BuildContext context) {
+    final p = brand.Surface.of(context);
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Semantics(
+        label: 'Cloudflare’s check that you’re a person',
+        child: SizedBox(height: _height, child: WebViewWidget(controller: check.controller)),
+      ),
+      ListenableBuilder(
+        listenable: check,
+        builder: (context, _) => !check.failed
+          ? const SizedBox.shrink()
+          : Row(children: [
+              Expanded(
+                child: Text(
+                  'Cloudflare’s check didn’t load. Check your connection, then try again.',
+                  style: Theme.of(context).textTheme.bodySmall!.copyWith(color: p.fgSoft),
+                ),
               ),
-            ),
-            TextButton(
-              style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm),
-              onPressed: check.retry,
-              child: const Text('Try again'),
-            ),
-          ]),
-    ),
-  ]);
+              TextButton(
+                style: p.button(brand.Tone.quiet, brand.ButtonSize.sm),
+                onPressed: check.retry,
+                child: const Text('Try again'),
+              ),
+            ]),
+      ),
+    ]);
+  }
 }

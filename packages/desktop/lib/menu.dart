@@ -3,8 +3,9 @@
 // [MenuDivider], so a menu looks and behaves the same wherever it opens.
 //
 // Two tones (DESIGN.md, "The Two-Tone Rule"): paper menus are white panels
-// on a soft tinted shadow; ink menus, opened from the player, are a step of
-// raised ink with a hairline where the shadow vanishes against ink. Rows are
+// on a soft tinted shadow; ink menus, opened from the player or anywhere in
+// dark mode, are a step of raised ink with a hairline where the shadow
+// vanishes against ink. Rows are
 // 36px, 8px corners inside the 14px panel's 6px padding, and highlight to
 // mist (or a white tint on ink) on hover and keyboard focus, their icon
 // turning to the accent.
@@ -29,18 +30,21 @@ final class Dropdown extends StatelessWidget {
     super.key,
     required this.items,
     required this.builder,
-    this.tone = MenuTone.paper,
+    this.tone,
     this.align = MenuAlign.start,
   });
 
   final List<Widget> items;
   final Widget Function(BuildContext context, MenuController menu) builder;
-  final MenuTone tone;
+
+  /// The surface's own when not given.
+  final MenuTone? tone;
   final MenuAlign align;
 
   @override
   Widget build(BuildContext context) {
     final ltr = Directionality.of(context);
+    final tone = this.tone ?? brand.Surface.of(context).menu;
     // MenuAnchor only lines a menu's start edge up with the anchor. Laid out
     // right-to-left, its start is its right edge, so an end-aligned menu is
     // an RTL anchor whose button and rows are set back to the ambient
@@ -85,7 +89,7 @@ final class _Tone extends InheritedWidget {
   const _Tone({required this.tone, required super.child});
   final MenuTone tone;
 
-  static MenuTone of(BuildContext context) => context.dependOnInheritedWidgetOfExactType<_Tone>()?.tone ?? MenuTone.paper;
+  static MenuTone of(BuildContext context) => context.dependOnInheritedWidgetOfExactType<_Tone>()?.tone ?? brand.Surface.of(context).menu;
 
   @override
   bool updateShouldNotify(_Tone old) => tone != old.tone;
@@ -130,7 +134,7 @@ _Palette _palette(MenuTone tone) => switch (tone) {
 };
 
 /// [base] with the menu panel and rows of [tone]; theme() installs the
-/// paper one app-wide, and [Dropdown] the one it opens with.
+/// mode's app-wide, and [Dropdown] the one it opens with.
 /// How wide a menu's panel gets at most, and the padding inside it.
 const _widest = 340.0;
 const _inset = 6.0;
@@ -193,10 +197,12 @@ ButtonStyle _row(_Palette p, Color rest, {bool danger = false}) {
 
 /// The "…" that opens a trailing menu, held down while the menu is open.
 final class MoreButton extends StatelessWidget {
-  const MoreButton({super.key, required this.menu, this.tooltip = 'More', this.tone = MenuTone.paper, this.compact = false, this.size});
+  const MoreButton({super.key, required this.menu, this.tooltip = 'More', this.tone, this.compact = false, this.size});
   final MenuController menu;
   final String tooltip;
-  final MenuTone tone;
+
+  /// The surface's own when not given.
+  final MenuTone? tone;
 
   /// Inside a pill of buttons: as tall as the pill and a little narrower,
   /// in the pill's own icon colour.
@@ -207,7 +213,7 @@ final class MoreButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ink = tone == MenuTone.ink;
+    final ink = (tone ?? brand.Surface.of(context).menu) == MenuTone.ink;
     final held = ink ? brand.inkTile : brand.paperDeep;
     final box = compact ? const BoxConstraints.tightFor(width: 42, height: 44) : size == null ? null : BoxConstraints.tightFor(width: size, height: size);
     return IconButton(

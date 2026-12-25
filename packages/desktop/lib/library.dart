@@ -470,6 +470,10 @@ enum EpisodeFilter { all, unplayed, downloaded }
 /// list of rows.
 enum ShowsView { covers, list }
 
+/// The mode the app is drawn in, on this device: the device's own, unless the
+/// listener chose one.
+enum Appearance { system, light, dark }
+
 /// The order of the shows the listener follows, in Library and the
 /// sidebar: newest episode first, by name, or most recently followed first.
 enum LibraryOrder { latest, name, followed }
@@ -506,6 +510,7 @@ final class Library extends ChangeNotifier {
   late double _volume;
   late bool _muted;
   late ShowsView _showsView;
+  late Appearance _appearance;
   late LibraryOrder _showOrder;
 
   /// The shows the listener follows, in [showOrder].
@@ -522,6 +527,7 @@ final class Library extends ChangeNotifier {
     ''').map(_podcast).toList();
     final kv = {for (final row in _db.select('select key, value from settings')) row['key'] as String: row['value'] as String};
     _showsView = ShowsView.values.asNameMap()[kv['shows_view']] ?? ShowsView.covers;
+    _appearance = Appearance.values.asNameMap()[kv['appearance']] ?? Appearance.system;
     _showOrder = LibraryOrder.values.asNameMap()[kv['show_order']] ?? LibraryOrder.latest;
     _followed = _ordered(_podcasts.where((p) => p.followed));
     _sidebarWidth = double.tryParse(kv['sidebar_width'] ?? '');
@@ -1737,6 +1743,14 @@ final class Library extends ChangeNotifier {
   set showsView(ShowsView view) {
     if (view == _showsView) return;
     _set('shows_view', (_showsView = view).name);
+    notifyListeners();
+  }
+
+  /// Whether the app is light, dark, or as the device is.
+  Appearance get appearance => _appearance;
+  set appearance(Appearance appearance) {
+    if (appearance == _appearance) return;
+    _set('appearance', (_appearance = appearance).name);
     notifyListeners();
   }
 

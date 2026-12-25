@@ -10,6 +10,7 @@ class SceneDelegate: FlutterSceneDelegate {
     if let scene = scene as? UIWindowScene {
       let window = UIWindow(windowScene: scene)
       window.rootViewController = AppDelegate.viewController()
+      Appearance.dress(window)
       window.makeKeyAndVisible()
       self.window = window
     }

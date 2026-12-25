@@ -2,9 +2,9 @@
 // listenjar root records it and apps/web/src/styles/app.css ships it. The
 // app's own layer on it is apps/desktop/DESIGN.md: paper pages take the
 // website's paper side (the dashboard: warm paper ground, white panels with
-// soft shadows), while show, episode and Now Playing pages are sleeves, their
-// artwork full-bleed over a ground sampled from it, under glass controls that
-// fold with the finger. One periwinkle accent for everything you can press,
+// soft shadows), or in dark mode the core's ink, while show, episode and Now
+// Playing pages are sleeves in both, their artwork full-bleed over a ground
+// sampled from it, under glass controls that fold with the finger. One periwinkle accent for everything you can press,
 // and the platform's own UI face set heavy and tight for headings. Import as
 // `brand`.
 import 'package:flutter/foundation.dart';
@@ -31,7 +31,8 @@ const danger = Color(0xFFD4483F);
 const white = Color(0xFFFFFFFF);
 
 // The ink side (DESIGN.md "Neutral", "The Two-Tone Rule"): the player's own
-// surfaces, where listening happens.
+// surfaces, where listening
+// happens; and every page's in dark mode.
 const inkRaised = Color(0xFF15161C);
 
 /// What floats over ink: menus opened from the player, a step above
@@ -65,11 +66,12 @@ const inkGlow = [
   RadialGradient(center: Alignment(1, 1.1), radius: 1.0, colors: [Color(0x408E79FD), Color(0x008E79FD)]),
 ];
 
-/// An ink surface with its glows, for the player.
-Widget inkSurface({required Widget child, BorderRadius? radius}) => bars(
+/// An ink surface with its glows, for the player; [ground] is what they glow
+/// on.
+Widget inkSurface({required Widget child, BorderRadius? radius, Color ground = ink}) => bars(
   Palette.ink,
   child: DecoratedBox(
-    decoration: BoxDecoration(color: ink, borderRadius: radius),
+    decoration: BoxDecoration(color: ground, borderRadius: radius),
     child: DecoratedBox(
       decoration: BoxDecoration(gradient: inkGlow[0], borderRadius: radius),
       child: DecoratedBox(
@@ -149,9 +151,11 @@ TextStyle _display(double size, double height, [double tracking = -0.03]) => Tex
 /// The platform's own face (SF Pro, Segoe UI, Roboto): no font ships.
 TextTheme _face() => Typography.material2021(platform: defaultTargetPlatform).black;
 
-ThemeData theme() => menuTheme(_theme(), MenuTone.paper);
+/// Material's theme for pages of [p]: [Palette.paper] in light mode,
+/// [Palette.ink] in dark.
+ThemeData theme(Palette p) => menuTheme(_theme(p), p.menu);
 
-ThemeData _theme() {
+ThemeData _theme(Palette p) {
   final text = _face()
     .merge(TextTheme(
       headlineMedium: _display(36, 1.1),
@@ -162,42 +166,68 @@ ThemeData _theme() {
       bodySmall: const TextStyle(fontSize: 14, height: 1.45, letterSpacing: 0),
       labelLarge: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, height: 1, letterSpacing: 0),
     ))
-    .apply(bodyColor: fg, displayColor: fg);
+    .apply(bodyColor: p.fg, displayColor: p.fg);
   return ThemeData(
     useMaterial3: true,
-    colorScheme: const ColorScheme(
-      brightness: Brightness.light,
-      primary: accent,
-      onPrimary: white,
-      secondary: accent,
-      onSecondary: white,
-      error: danger,
-      onError: white,
-      surface: paper,
-      onSurface: fg,
-      onSurfaceVariant: fgSoft,
-      outline: line,
-      outlineVariant: line,
+    colorScheme: ColorScheme(
+      brightness: p.brightness,
+      primary: p.link,
+      onPrimary: p.onInk ? ink : white,
+      secondary: p.link,
+      onSecondary: p.onInk ? ink : white,
+      error: p.danger,
+      onError: p.onInk ? ink : white,
+      surface: p.ground,
+      onSurface: p.fg,
+      onSurfaceVariant: p.fgSoft,
+      outline: p.line,
+      outlineVariant: p.line,
     ),
-    scaffoldBackgroundColor: paper,
+    scaffoldBackgroundColor: p.ground,
     textTheme: text,
     splashFactory: NoSplash.splashFactory,
-    textSelectionTheme: const TextSelectionThemeData(cursorColor: accent, selectionColor: lavender),
+    textSelectionTheme: TextSelectionThemeData(cursorColor: p.link, selectionColor: p.tintHover),
     scrollbarTheme: ScrollbarThemeData(
-      thumbColor: WidgetStateProperty.fromMap({WidgetState.hovered: fgSoft, WidgetState.any: fgFaint}),
+      thumbColor: WidgetStateProperty.fromMap({WidgetState.hovered: p.fgSoft, WidgetState.any: p.fgFaint}),
       radius: const Radius.circular(8),
       thickness: const WidgetStatePropertyAll(6),
     ),
+    // Material turns both inside out, white over ink: they float as menus do.
+    snackBarTheme: p.onInk
+      ? SnackBarThemeData(
+          backgroundColor: inkFloat,
+          contentTextStyle: text.bodyMedium,
+          actionTextColor: accentLight,
+          shape: const RoundedRectangleBorder(
+            borderRadius: BorderRadius.all(Radius.circular(4)),
+            side: BorderSide(color: inkLine),
+          ),
+        )
+      : null,
+    tooltipTheme: p.onInk
+      ? TooltipThemeData(
+          decoration: BoxDecoration(
+            color: inkFloat,
+            borderRadius: BorderRadius.circular(4),
+            border: Border.all(color: inkLine),
+          ),
+          textStyle: const TextStyle(color: snow),
+        )
+      : null,
   );
 }
 
-/// The Two-Tone Rule (DESIGN.md "Colors"): every colour that carries text
-/// or state, for paper and for ink. Pages set theirs with [Surface];
-/// components take [Surface.of] instead of the paper constants, so the
-/// same row reads on a paper page and on a show's sleeve.
+/// The Two-Tone Rule (DESIGN.md "Colors"): every colour a surface has, for
+/// paper and for ink. Sleeves set ink with [Surface]; every other page and
+/// sheet is [paper] in light mode and [ink] in dark. Components take
+/// [Surface.of] and never the constants above, so the same row reads on a
+/// page in both modes and on a show's sleeve.
 final class Palette {
   const Palette._({
     required this.onInk,
+    required this.ground,
+    required this.sheet,
+    required this.panelSheet,
     required this.fg,
     required this.fgSoft,
     required this.fgFaint,
@@ -205,14 +235,27 @@ final class Palette {
     required this.line,
     required this.hover,
     required this.held,
+    required this.press,
     required this.panel,
+    required this.well,
     required this.track,
-    required this.field,
+    required this.tint,
+    required this.tintHover,
+    required this.onTint,
     required this.ok,
     required this.danger,
   });
 
   final bool onInk;
+
+  /// A page.
+  final Color ground;
+
+  /// A sheet or a dialog.
+  final Color sheet;
+
+  /// A sheet that holds panels, as a page does.
+  final Color panelSheet;
   final Color fg;
   final Color fgSoft;
   final Color fgFaint;
@@ -224,17 +267,26 @@ final class Palette {
   /// A row or button under the pointer.
   final Color hover;
 
-  /// A button held down, or holding its menu open.
+  /// A button held down, or holding its menu open; a quiet one under the
+  /// pointer.
   final Color held;
 
-  /// The surface rows sit on.
+  /// A row held down.
+  final Color press;
+
+  /// The surface rows sit on, and a quiet control on the page itself.
   final Color panel;
+
+  /// A box inside a panel or a sheet: a text field, a link, a list.
+  final Color well;
 
   /// Empty progress and loading tracks.
   final Color track;
 
-  /// Text fields.
-  final Color field;
+  /// The accent as a wash, the same under the pointer, and what's on it.
+  final Color tint;
+  final Color tintHover;
+  final Color onTint;
   final Color ok;
   final Color danger;
 
@@ -242,10 +294,74 @@ final class Palette {
   static const ink = _inkPalette;
 
   MenuTone get menu => onInk ? MenuTone.ink : MenuTone.paper;
+  Brightness get brightness => onInk ? Brightness.dark : Brightness.light;
+
+  /// The web's `button(tone, size)` (apps/web/src/components/ui.ts): solid,
+  /// 600 weight, hover a step darker, deep paper when disabled; on ink a step
+  /// lighter, and dimmed. Accent is the one primary action per view; wrap it
+  /// in [accentShadow]. Ink is the solid button beside it, white on ink. Tint
+  /// is a second way on beside accent: periwinkle as a wash, with no shadow.
+  /// Danger does what can't be undone, once asked.
+  ButtonStyle button(Tone tone, [ButtonSize size = ButtonSize.md]) {
+    final (background, hover, foreground) = switch (tone) {
+      Tone.accent => (accent, accentHover, white),
+      Tone.ink => onInk ? (snow, white, _ink) : (_ink, const Color(0xFF23252D), white),
+      Tone.quiet => onInk ? (inkTile, held, snow) : (_paper, held, fg),
+      Tone.tint => (tint, tintHover, onInk ? snow : onTint),
+      Tone.danger => (_danger, const Color(0xFFBD3B33), white),
+    };
+    final (height, side, radius, font) = switch (size) {
+      ButtonSize.sm => (38.0, 18.0, 12.0, 14.0),
+      ButtonSize.md => (44.0, 20.0, 14.0, 15.0),
+    };
+    final content = WidgetStateProperty.fromMap({WidgetState.disabled: tone == Tone.danger ? white : fgFaint, WidgetState.any: foreground});
+    return ButtonStyle(
+      minimumSize: WidgetStatePropertyAll(Size(0, height)),
+      padding: WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: side)),
+      visualDensity: VisualDensity.standard,
+      textStyle: WidgetStatePropertyAll(_face().labelLarge!.copyWith(
+        fontSize: font,
+        fontWeight: FontWeight.w600,
+        height: 1,
+        letterSpacing: 0,
+      )),
+      backgroundColor: WidgetStateProperty.fromMap({
+        WidgetState.disabled: tone == Tone.danger ? _danger.withValues(alpha: 0.6) : onInk ? const Color(0x1FFFFFFF) : paperDeep,
+        WidgetState.hovered: hover,
+        WidgetState.any: background,
+      }),
+      foregroundColor: content,
+      iconColor: content,
+      overlayColor: const WidgetStatePropertyAll(Color(0x00000000)),
+      elevation: const WidgetStatePropertyAll(0),
+      shape: WidgetStateProperty.resolveWith((states) => RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(radius),
+        side: states.contains(WidgetState.focused) ? focusSide : focusSideOff,
+      )),
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      animationDuration: quick,
+    );
+  }
+
+  /// The solid circle that plays: ink on paper, white on ink.
+  ButtonStyle get play => IconButton.styleFrom(
+    backgroundColor: onInk ? white : _ink,
+    foregroundColor: onInk ? _ink : white,
+    hoverColor: onInk ? paperDeep : const Color(0xFF23252D),
+    shape: const CircleBorder(),
+  );
 }
+
+// What [Palette]'s own names hide in it.
+const _paper = paper;
+const _ink = ink;
+const _danger = danger;
 
 const _paperPalette = Palette._(
   onInk: false,
+  ground: paper,
+  sheet: white,
+  panelSheet: paper,
   fg: fg,
   fgSoft: fgSoft,
   fgFaint: fgFaint,
@@ -253,15 +369,22 @@ const _paperPalette = Palette._(
   line: line,
   hover: mist,
   held: paperDeep,
+  press: lavender,
   panel: white,
+  well: paper,
   track: paperDeep,
-  field: white,
+  tint: mist,
+  tintHover: lavender,
+  onTint: accentHover,
   ok: ok,
   danger: danger,
 );
 
 const _inkPalette = Palette._(
   onInk: true,
+  ground: ink,
+  sheet: inkRaised,
+  panelSheet: inkRaised,
   fg: snow,
   fgSoft: snowSoft,
   fgFaint: snowFaint,
@@ -269,21 +392,26 @@ const _inkPalette = Palette._(
   line: inkLine,
   hover: Color(0x14FFFFFF),
   held: Color(0x1AFFFFFF),
+  press: Color(0x1FFFFFFF),
   panel: inkTile,
+  well: inkTile,
   track: inkLine,
-  field: inkTile,
+  tint: tintOnInk,
+  tintHover: Color(0x615165EE),
+  onTint: accentLight,
   ok: okOnInk,
   danger: dangerOnInk,
 );
 
-
-/// Says which [Palette] the widgets under it draw with; paper when none.
+/// Says which [Palette] the widgets under it draw with, whatever the mode;
+/// under none, the mode's: paper in light, ink in dark.
 final class Surface extends InheritedWidget {
   const Surface({super.key, required this.palette, required super.child});
   final Palette palette;
 
   static Palette of(BuildContext context) =>
-    context.dependOnInheritedWidgetOfExactType<Surface>()?.palette ?? Palette.paper;
+    context.dependOnInheritedWidgetOfExactType<Surface>()?.palette
+      ?? (Theme.brightnessOf(context) == Brightness.dark ? Palette.ink : Palette.paper);
 
   @override
   bool updateShouldNotify(Surface oldWidget) => palette != oldWidget.palette;
@@ -317,54 +445,9 @@ Color glow(Color vivid) {
 /// How strongly a show's glow shines on ink.
 const glowAlpha = 0.32;
 
-enum Tone { accent, ink, quiet, quietOnInk, tint, tintOnInk }
+enum Tone { accent, ink, quiet, tint, danger }
 
 enum ButtonSize { sm, md }
-
-/// The web's `button(tone, size)` (apps/web/src/components/ui.ts): solid,
-/// 600 weight, hover a step darker, deep paper when disabled. Accent is the
-/// one primary action per view; wrap it in [accentShadow]. Tint is a second
-/// way on beside it: periwinkle as a wash, with no shadow.
-ButtonStyle button(Tone tone, [ButtonSize size = ButtonSize.md]) {
-  final (background, hover, foreground) = switch (tone) {
-    Tone.accent => (accent, accentHover, white),
-    Tone.ink => (ink, const Color(0xFF23252D), white),
-    Tone.quiet => (paper, paperDeep, fg),
-    Tone.quietOnInk => (inkTile, const Color(0x1AFFFFFF), snow),
-    Tone.tint => (mist, lavender, accentHover),
-    Tone.tintOnInk => (tintOnInk, const Color(0x615165EE), snow),
-  };
-  final (height, side, radius, font) = switch (size) {
-    ButtonSize.sm => (38.0, 18.0, 12.0, 14.0),
-    ButtonSize.md => (44.0, 20.0, 14.0, 15.0),
-  };
-  return ButtonStyle(
-    minimumSize: WidgetStatePropertyAll(Size(0, height)),
-    padding: WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: side)),
-    visualDensity: VisualDensity.standard,
-    textStyle: WidgetStatePropertyAll(_face().labelLarge!.copyWith(
-      fontSize: font,
-      fontWeight: FontWeight.w600,
-      height: 1,
-      letterSpacing: 0,
-    )),
-    backgroundColor: WidgetStateProperty.fromMap({
-      WidgetState.disabled: paperDeep,
-      WidgetState.hovered: hover,
-      WidgetState.any: background,
-    }),
-    foregroundColor: WidgetStateProperty.fromMap({WidgetState.disabled: fgFaint, WidgetState.any: foreground}),
-    iconColor: WidgetStateProperty.fromMap({WidgetState.disabled: fgFaint, WidgetState.any: foreground}),
-    overlayColor: const WidgetStatePropertyAll(Color(0x00000000)),
-    elevation: const WidgetStatePropertyAll(0),
-    shape: WidgetStateProperty.resolveWith((states) => RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(radius),
-      side: states.contains(WidgetState.focused) ? focusSide : focusSideOff,
-    )),
-    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-    animationDuration: quick,
-  );
-}
 
 /// The accent shadow under an enabled accent button.
 Widget accentShadow({required bool enabled, required Widget child}) => DecoratedBox(
@@ -375,12 +458,16 @@ Widget accentShadow({required bool enabled, required Widget child}) => Decorated
   child: child,
 );
 
-/// A dashboard panel: white, 28px corners, the soft shadow.
-Widget panel({required Widget child, double padding = 28}) => DecoratedBox(
-  decoration: BoxDecoration(
-    color: white,
-    borderRadius: BorderRadius.circular(radiusCard),
-    boxShadow: const [shadowSoft],
-  ),
-  child: Padding(padding: EdgeInsets.all(padding), child: child),
-);
+/// A dashboard panel: white, 28px corners, the soft shadow; on ink a faint
+/// tile, with none.
+Widget panel({required Widget child, double padding = 28}) => Builder(builder: (context) {
+  final p = Surface.of(context);
+  return DecoratedBox(
+    decoration: BoxDecoration(
+      color: p.panel,
+      borderRadius: BorderRadius.circular(radiusCard),
+      boxShadow: p.onInk ? null : const [shadowSoft],
+    ),
+    child: Padding(padding: EdgeInsets.all(padding), child: child),
+  );
+});

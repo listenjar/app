@@ -129,12 +129,13 @@ final class _RssSheetState extends State<_RssSheet> {
 
   // Before it has an RSS feed, on an RSS plan.
   List<Widget> _none(User user, Feed? feed) {
+    final p = brand.Surface.of(context);
     final text = Theme.of(context).textTheme;
     final show = widget.show;
     final channel = !show.isOwn && show.isChannel;
     final limit = user.storageLimitBytes ?? 0;
     final used = user.storageUsedBytes ?? 0;
-    final soft = text.bodyMedium!.copyWith(color: brand.fgSoft);
+    final soft = text.bodyMedium!.copyWith(color: p.fgSoft);
     return [
       _Head(show: show, title: 'Get an RSS feed for ${show.title}', sub: Text('Included in your ${planName(user)}', style: _subStyle(context))),
       const SizedBox(height: 16),
@@ -145,10 +146,10 @@ final class _RssSheetState extends State<_RssSheet> {
       ),
       const SizedBox(height: 16),
       Row(crossAxisAlignment: CrossAxisAlignment.baseline, textBaseline: TextBaseline.alphabetic, children: [
-        Expanded(child: Text('Your storage', style: text.bodyMedium!.copyWith(color: brand.fg, fontWeight: FontWeight.w600))),
+        Expanded(child: Text('Your storage', style: text.bodyMedium!.copyWith(color: p.fg, fontWeight: FontWeight.w600))),
         Text(
           '${formatBytes(used)} of ${formatBytes(limit)}',
-          style: text.bodySmall!.copyWith(color: brand.fgSoft, fontFeatures: const [FontFeature.tabularFigures()]),
+          style: text.bodySmall!.copyWith(color: p.fgSoft, fontFeatures: const [FontFeature.tabularFigures()]),
         ),
       ]),
       const SizedBox(height: 8),
@@ -157,17 +158,18 @@ final class _RssSheetState extends State<_RssSheet> {
       _BigButton(label: 'Get RSS feed', glyph: Glyphs.feed, busy: _getting, autofocus: true, onPressed: () => unawaited(_get(feed))),
       if (_problem case final problem?) ...[
         const SizedBox(height: 10),
-        Text(problem, style: text.bodySmall!.copyWith(color: brand.danger)),
+        Text(problem, style: text.bodySmall!.copyWith(color: p.danger)),
       ],
       if (channel) ...[
         const SizedBox(height: 10),
-        Text('You can add older episodes later.', textAlign: TextAlign.center, style: text.bodySmall!.copyWith(color: brand.fgSoft)),
+        Text('You can add older episodes later.', textAlign: TextAlign.center, style: text.bodySmall!.copyWith(color: p.fgSoft)),
       ],
     ];
   }
 
   // Its first episode uploading: no link yet.
   (List<Widget>, List<Widget>) _uploading(Feed feed) {
+    final p = brand.Surface.of(context);
     final text = Theme.of(context).textTheme;
     final sync = _s.feeds.statusOf(feed);
     final (status, failed) = feedStatus(feed, sync);
@@ -184,14 +186,14 @@ final class _RssSheetState extends State<_RssSheet> {
           sub: failed
             ? _StatusLine(feed: feed, sync: sync)
             : Row(children: [
-                const SizedBox.square(dimension: 12, child: CircularProgressIndicator(strokeWidth: 1.5, color: brand.accent)),
+                SizedBox.square(dimension: 12, child: CircularProgressIndicator(strokeWidth: 1.5, color: p.link)),
                 const SizedBox(width: 8),
                 Flexible(child: Text('Uploading the first episode', style: _subStyle(context))),
               ]),
         ),
         const SizedBox(height: 16),
         DecoratedBox(
-          decoration: BoxDecoration(color: brand.paper, borderRadius: BorderRadius.circular(14)),
+          decoration: BoxDecoration(color: p.well, borderRadius: BorderRadius.circular(14)),
           child: Padding(
             padding: const EdgeInsets.all(14),
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -199,18 +201,18 @@ final class _RssSheetState extends State<_RssSheet> {
                 Row(children: [
                   SizedBox.square(
                     dimension: 20,
-                    child: CircularProgressIndicator(value: fraction, strokeWidth: 2, color: brand.accent, backgroundColor: brand.line),
+                    child: CircularProgressIndicator(value: fraction, strokeWidth: 2, color: p.link, backgroundColor: p.line),
                   ),
                   const SizedBox(width: 12),
                   Expanded(
-                    child: Text('“$lead”', maxLines: 2, overflow: TextOverflow.ellipsis, style: text.bodyMedium!.copyWith(color: brand.fg)),
+                    child: Text('“$lead”', maxLines: 2, overflow: TextOverflow.ellipsis, style: text.bodyMedium!.copyWith(color: p.fg)),
                   ),
                   if (fraction != null) ...[
                     const SizedBox(width: 12),
                     Text(
                       '${(fraction * 100).floor()}%',
                       style: text.bodyMedium!.copyWith(
-                        color: brand.accent,
+                        color: p.link,
                         fontWeight: FontWeight.w600,
                         fontFeatures: const [FontFeature.tabularFigures()],
                       ),
@@ -218,9 +220,9 @@ final class _RssSheetState extends State<_RssSheet> {
                   ],
                 ])
               else
-                Text(status, style: text.bodyMedium!.copyWith(color: failed ? brand.danger : brand.fg)),
+                Text(status, style: text.bodyMedium!.copyWith(color: failed ? p.danger : p.fg)),
               const SizedBox(height: 8),
-              Text('Its link shows up here once the first episode is up.', style: text.bodySmall!.copyWith(color: brand.fgSoft)),
+              Text('Its link shows up here once the first episode is up.', style: text.bodySmall!.copyWith(color: p.fgSoft)),
             ]),
           ),
         ),
@@ -231,6 +233,7 @@ final class _RssSheetState extends State<_RssSheet> {
 
   // Its link, ready to paste into a podcast app.
   (List<Widget>, List<Widget>) _ready(Feed feed, String rss) {
+    final p = brand.Surface.of(context);
     final text = Theme.of(context).textTheme;
     final sync = _s.feeds.statusOf(feed);
     final steps = [
@@ -243,10 +246,10 @@ final class _RssSheetState extends State<_RssSheet> {
         _Head(show: widget.show, title: 'RSS feed of ${widget.show.title}', sub: _StatusLine(feed: feed, sync: sync)),
         const SizedBox(height: 16),
         DecoratedBox(
-          decoration: BoxDecoration(color: brand.paper, borderRadius: BorderRadius.circular(12)),
+          decoration: BoxDecoration(color: p.well, borderRadius: BorderRadius.circular(12)),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-            child: SelectableText(rss, maxLines: 1, style: text.bodyMedium!.copyWith(color: brand.fg, fontSize: 14)),
+            child: SelectableText(rss, maxLines: 1, style: text.bodyMedium!.copyWith(color: p.fg, fontSize: 14)),
           ),
         ),
         const SizedBox(height: 10),
@@ -261,7 +264,7 @@ final class _RssSheetState extends State<_RssSheet> {
           Wrap(spacing: 8, runSpacing: 8, children: [
             for (final app in _apps)
               TextButton.icon(
-                style: brand.button(brand.Tone.quiet),
+                style: p.button(brand.Tone.quiet),
                 onPressed: () => openInPodcastApp(app, rss),
                 icon: ClipRRect(
                   borderRadius: BorderRadius.circular(5),
@@ -272,14 +275,14 @@ final class _RssSheetState extends State<_RssSheet> {
           ]),
         ],
         const SizedBox(height: 18),
-        Text('In Apple Podcasts', style: text.bodyMedium!.copyWith(color: brand.fg, fontWeight: FontWeight.w600)),
+        Text('In Apple Podcasts', style: text.bodyMedium!.copyWith(color: p.fg, fontWeight: FontWeight.w600)),
         const SizedBox(height: 6),
         for (final (i, step) in steps.indexed)
           Padding(
             padding: const EdgeInsets.only(top: 3),
             child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              SizedBox(width: 20, child: Text('${i + 1}.', style: text.bodyMedium!.copyWith(color: brand.fgSoft))),
-              Expanded(child: Text(step, style: text.bodyMedium!.copyWith(color: brand.fgSoft))),
+              SizedBox(width: 20, child: Text('${i + 1}.', style: text.bodyMedium!.copyWith(color: p.fgSoft))),
+              Expanded(child: Text(step, style: text.bodyMedium!.copyWith(color: p.fgSoft))),
             ]),
           ),
       ],
@@ -305,6 +308,7 @@ final class _RssSheetState extends State<_RssSheet> {
 
   // Local YouTube: what an RSS plan adds, and its price.
   List<Widget> _offer(User? user) {
+    final p = brand.Surface.of(context);
     final text = Theme.of(context).textTheme;
     final show = widget.show;
     final plan = smallestRssPlan;
@@ -319,17 +323,17 @@ final class _RssSheetState extends State<_RssSheet> {
       Text(
         'Local YouTube plays it here, in Listenjar. ${planTitle(plan)} also gives it an RSS feed, '
           'for Apple Podcasts, Overcast or Pocket Casts.',
-        style: text.bodyMedium!.copyWith(color: brand.fgSoft),
+        style: text.bodyMedium!.copyWith(color: p.fgSoft),
       ),
       const SizedBox(height: 16),
       DecoratedBox(
-        decoration: BoxDecoration(color: brand.mist, borderRadius: BorderRadius.circular(14)),
+        decoration: BoxDecoration(color: p.tint, borderRadius: BorderRadius.circular(14)),
         child: Padding(
           padding: const EdgeInsets.all(14),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(planTitle(plan), style: text.bodyLarge!.copyWith(color: brand.fg, fontWeight: FontWeight.w700, fontSize: 15)),
+            Text(planTitle(plan), style: text.bodyLarge!.copyWith(color: p.fg, fontWeight: FontWeight.w700, fontSize: 15)),
             const SizedBox(height: 2),
-            Text('${planOffer(plan)} · everything in Local YouTube', style: text.bodySmall!.copyWith(color: brand.fgSoft, fontSize: 13)),
+            Text('${planOffer(plan)} · everything in Local YouTube', style: text.bodySmall!.copyWith(color: p.fgSoft, fontSize: 13)),
           ]),
         ),
       ),
@@ -389,6 +393,7 @@ final class _WelcomeState extends State<_Welcome> {
 
   @override
   Widget build(BuildContext context) {
+    final p = brand.Surface.of(context);
     final text = Theme.of(context).textTheme;
     final plan = catalogPlan(widget.user);
     return ListenableBuilder(
@@ -401,37 +406,37 @@ final class _WelcomeState extends State<_Welcome> {
               width: 44,
               height: 44,
               alignment: Alignment.center,
-              decoration: BoxDecoration(color: brand.mist, borderRadius: BorderRadius.circular(14)),
-              child: const GlyphIcon(Glyphs.feed, size: 22, color: brand.accent),
+              decoration: BoxDecoration(color: p.tint, borderRadius: BorderRadius.circular(14)),
+              child: GlyphIcon(Glyphs.feed, size: 22, color: p.link),
             ),
           ),
           const SizedBox(height: 12),
           Text(
             plan == null ? 'Listenjar RSS is on' : 'You’re on ${planTitle(plan)}',
-            style: text.titleLarge!.copyWith(color: brand.fg, fontWeight: FontWeight.w700, letterSpacing: -0.3),
+            style: text.titleLarge!.copyWith(color: p.fg, fontWeight: FontWeight.w700, letterSpacing: -0.3),
           ),
           const SizedBox(height: 6),
           Text(
             'Get an RSS feed for any YouTube channel or playlist, for Apple Podcasts or any podcast app.',
-            style: text.bodyMedium!.copyWith(color: brand.fgSoft),
+            style: text.bodyMedium!.copyWith(color: p.fgSoft),
           ),
           const SizedBox(height: 16),
           if (_shows.isEmpty)
             DecoratedBox(
-              decoration: BoxDecoration(color: brand.paper, borderRadius: BorderRadius.circular(14)),
+              decoration: BoxDecoration(color: p.well, borderRadius: BorderRadius.circular(14)),
               child: Padding(
                 padding: const EdgeInsets.all(14),
                 child: Text(
                   'Find a YouTube channel or playlist. Tap + and pick Follow with RSS feed. '
                     'Once the first episode is up, tap RSS on its page and copy the link.',
-                  style: text.bodyMedium!.copyWith(color: brand.fgSoft),
+                  style: text.bodyMedium!.copyWith(color: p.fgSoft),
                 ),
               ),
             )
           else ...[
             Text(
               'YouTube channels and playlists you follow',
-              style: text.labelSmall!.copyWith(color: brand.fgFaint, fontWeight: FontWeight.w700, letterSpacing: 0.4),
+              style: text.labelSmall!.copyWith(color: p.fgFaint, fontWeight: FontWeight.w700, letterSpacing: 0.4),
             ),
             const SizedBox(height: 6),
             for (final show in _shows) _show(show),
@@ -449,9 +454,9 @@ final class _WelcomeState extends State<_Welcome> {
           ),
           const SizedBox(height: 4),
           TextButton(
-            style: brand.button(brand.Tone.quiet).copyWith(
+            style: p.button(brand.Tone.quiet).copyWith(
               backgroundColor: const WidgetStatePropertyAll(Colors.transparent),
-              foregroundColor: const WidgetStatePropertyAll(brand.fgSoft),
+              foregroundColor: WidgetStatePropertyAll(p.fgSoft),
             ),
             onPressed: () => Navigator.of(context).pop(),
             child: const Text('Done'),
@@ -463,6 +468,7 @@ final class _WelcomeState extends State<_Welcome> {
   }
 
   Widget _show(Podcast show) {
+    final p = brand.Surface.of(context);
     final text = Theme.of(context).textTheme;
     final feed = feedOf(_s.feeds, show);
     final has = feed?.inCloud ?? false;
@@ -474,24 +480,24 @@ final class _WelcomeState extends State<_Welcome> {
         const SizedBox(width: 12),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-            Text(show.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.bodyMedium!.copyWith(color: brand.fg, fontWeight: FontWeight.w600)),
+            Text(show.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.bodyMedium!.copyWith(color: p.fg, fontWeight: FontWeight.w600)),
             Text(
               problem ?? (!has ? 'In Listenjar only' : feed!.rssUrl == null ? 'Uploading the first episode' : 'Has an RSS feed'),
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
-              style: text.bodySmall!.copyWith(color: problem != null ? brand.danger : brand.fgSoft),
+              style: text.bodySmall!.copyWith(color: problem != null ? p.danger : p.fgSoft),
             ),
           ]),
         ),
         const SizedBox(width: 8),
         if (has)
-          const SizedBox.square(dimension: 44, child: Center(child: GlyphIcon(Glyphs.check, size: 20, color: brand.accent)))
+          SizedBox.square(dimension: 44, child: Center(child: GlyphIcon(Glyphs.check, size: 20, color: p.link)))
         else
           TextButton(
-            style: brand.button(brand.Tone.quiet),
+            style: p.button(brand.Tone.quiet),
             onPressed: _getting.contains(show.id) ? null : () => unawaited(_get(show)),
             child: _getting.contains(show.id)
-              ? const SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2, color: brand.accent))
+              ? SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2, color: p.link))
               : const Text('Get RSS feed'),
           ),
       ]),
@@ -570,10 +576,11 @@ final class _KeepSheetState extends State<_KeepSheet> {
     final sure = await showDialog<bool>(
       context: context,
       builder: (context) {
+        final p = brand.Surface.of(context);
         final text = Theme.of(context).textTheme;
         return Dialog(
-          backgroundColor: brand.white,
-          surfaceTintColor: brand.white,
+          backgroundColor: p.sheet,
+          surfaceTintColor: p.sheet,
           insetPadding: const EdgeInsets.all(24),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(brand.radiusSheet)),
           child: ConstrainedBox(
@@ -586,7 +593,7 @@ final class _KeepSheetState extends State<_KeepSheet> {
                 Text(
                   '${one ? '1 older episode leaves' : '${leaving.length} older episodes leave'} your storage now, which frees $frees. '
                     '${one ? 'It still plays' : 'They still play'} here, from YouTube. The RSS feed link stays the same.',
-                  style: text.bodyMedium!.copyWith(color: brand.fgSoft),
+                  style: text.bodyMedium!.copyWith(color: p.fgSoft),
                 ),
                 const SizedBox(height: 20),
                 _BigButton(label: 'Keep latest $latest', autofocus: true, onPressed: () => Navigator.pop(context, true)),
@@ -602,42 +609,46 @@ final class _KeepSheetState extends State<_KeepSheet> {
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: _s.feeds,
-    builder: (context, _) {
-      final text = Theme.of(context).textTheme;
-      final feed = feedOf(_s.feeds, widget.show);
-      return _Frame(
-        content: [
-          Row(children: [
-            Expanded(child: Text('Episodes to keep', style: _titleStyle(context))),
-            if (MediaQuery.sizeOf(context).width >= 760) const _Close(),
-          ]),
-          const SizedBox(height: 4),
-          Text('When a new one arrives, the oldest leaves your storage.', style: text.bodyMedium!.copyWith(color: brand.fgSoft)),
-          const SizedBox(height: 16),
-          Material(
-            color: brand.paper,
-            borderRadius: BorderRadius.circular(16),
-            clipBehavior: Clip.antiAlias,
-            child: Column(children: [
-              for (final (i, latest) in _keeps.indexed) ...[
-                if (i > 0) const Divider(height: 1, thickness: 1, color: brand.line),
-                _choice(feed, latest),
-              ],
+  Widget build(BuildContext context) {
+    final p = brand.Surface.of(context);
+    return ListenableBuilder(
+      listenable: _s.feeds,
+      builder: (context, _) {
+        final text = Theme.of(context).textTheme;
+        final feed = feedOf(_s.feeds, widget.show);
+        return _Frame(
+          content: [
+            Row(children: [
+              Expanded(child: Text('Episodes to keep', style: _titleStyle(context))),
+              if (MediaQuery.sizeOf(context).width >= 760) const _Close(),
             ]),
-          ),
-          if (_problem case final problem?) ...[
-            const SizedBox(height: 10),
-            Text(problem, style: text.bodySmall!.copyWith(color: brand.danger)),
+            const SizedBox(height: 4),
+            Text('When a new one arrives, the oldest leaves your storage.', style: text.bodyMedium!.copyWith(color: p.fgSoft)),
+            const SizedBox(height: 16),
+            Material(
+              color: p.well,
+              borderRadius: BorderRadius.circular(16),
+              clipBehavior: Clip.antiAlias,
+              child: Column(children: [
+                for (final (i, latest) in _keeps.indexed) ...[
+                  if (i > 0) Divider(height: 1, thickness: 1, color: p.line),
+                  _choice(feed, latest),
+                ],
+              ]),
+            ),
+            if (_problem case final problem?) ...[
+              const SizedBox(height: 10),
+              Text(problem, style: text.bodySmall!.copyWith(color: p.danger)),
+            ],
           ],
-        ],
-        rows: const [],
-      );
-    },
-  );
+          rows: const [],
+        );
+      },
+    );
+  }
 
   Widget _choice(Feed? feed, int? latest) {
+    final p = brand.Surface.of(context);
     final chosen = feed != null && feed.keep == latest;
     return Semantics(
       inMutuallyExclusiveGroup: true,
@@ -648,8 +659,8 @@ final class _KeepSheetState extends State<_KeepSheet> {
           minimumSize: const Size(double.infinity, 48),
           padding: const EdgeInsets.symmetric(horizontal: 16),
           alignment: Alignment.centerLeft,
-          foregroundColor: brand.fg,
-          disabledForegroundColor: brand.fg,
+          foregroundColor: p.fg,
+          disabledForegroundColor: p.fg,
           shape: const RoundedRectangleBorder(),
           textStyle: Theme.of(context).textTheme.bodyMedium!.copyWith(
             fontSize: 15,
@@ -660,9 +671,9 @@ final class _KeepSheetState extends State<_KeepSheet> {
         child: Row(children: [
           Expanded(child: Text(keepLabel(latest))),
           if (_picking case (latest: final picking) when picking == latest)
-            const SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2, color: brand.accent))
+            SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2, color: p.link))
           else if (chosen)
-            const GlyphIcon(Glyphs.check, size: 20, color: brand.accent),
+            GlyphIcon(Glyphs.check, size: 20, color: p.link),
         ]),
       ),
     );
@@ -670,7 +681,7 @@ final class _KeepSheetState extends State<_KeepSheet> {
 }
 
 TextStyle _titleStyle(BuildContext context) => Theme.of(context).textTheme.titleMedium!.copyWith(
-  color: brand.fg,
+  color: brand.Surface.of(context).fg,
   fontSize: 17,
   fontWeight: FontWeight.w700,
   height: 1.25,
@@ -678,7 +689,7 @@ TextStyle _titleStyle(BuildContext context) => Theme.of(context).textTheme.title
 );
 
 TextStyle _subStyle(BuildContext context) =>
-  Theme.of(context).textTheme.bodySmall!.copyWith(color: brand.fgSoft, fontSize: 13);
+  Theme.of(context).textTheme.bodySmall!.copyWith(color: brand.Surface.of(context).fgSoft, fontSize: 13);
 
 /// The sheet's frame: [content] at a 24px inset, then [rows] below a line.
 final class _Frame extends StatelessWidget {
@@ -687,27 +698,30 @@ final class _Frame extends StatelessWidget {
   final List<Widget> rows;
 
   @override
-  Widget build(BuildContext context) => SafeArea(
-    top: false,
-    child: Padding(
-      padding: EdgeInsets.only(top: 4, bottom: rows.isEmpty ? 22 : 14),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 24),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: content),
-        ),
-        if (rows.isNotEmpty) ...[
-          const SizedBox(height: 18),
-          const Divider(height: 1, indent: 24, endIndent: 24, color: brand.line),
-          const SizedBox(height: 8),
+  Widget build(BuildContext context) {
+    final p = brand.Surface.of(context);
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: EdgeInsets.only(top: 4, bottom: rows.isEmpty ? 22 : 14),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: rows),
+            padding: const EdgeInsets.symmetric(horizontal: 24),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: content),
           ),
-        ],
-      ]),
-    ),
-  );
+          if (rows.isNotEmpty) ...[
+            const SizedBox(height: 18),
+            Divider(height: 1, indent: 24, endIndent: 24, color: p.line),
+            const SizedBox(height: 8),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: rows),
+            ),
+          ],
+        ]),
+      ),
+    );
+  }
 }
 
 /// The show's artwork, the sheet's title and a line under it; a close
@@ -745,15 +759,18 @@ final class _Close extends StatelessWidget {
   const _Close();
 
   @override
-  Widget build(BuildContext context) => Transform.translate(
-    offset: const Offset(10, 0),
-    child: IconButton(
-      tooltip: 'Close',
-      constraints: const BoxConstraints.tightFor(width: 44, height: 44),
-      onPressed: () => Navigator.of(context).pop(),
-      icon: const GlyphIcon(Glyphs.close, size: 18, color: brand.fgSoft),
-    ),
-  );
+  Widget build(BuildContext context) {
+    final p = brand.Surface.of(context);
+    return Transform.translate(
+      offset: const Offset(10, 0),
+      child: IconButton(
+        tooltip: 'Close',
+        constraints: const BoxConstraints.tightFor(width: 44, height: 44),
+        onPressed: () => Navigator.of(context).pop(),
+        icon: GlyphIcon(Glyphs.close, size: 18, color: p.fgSoft),
+      ),
+    );
+  }
 }
 
 /// What the RSS feed's sync is doing, beside a dot.
@@ -764,6 +781,7 @@ final class _StatusLine extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = brand.Surface.of(context);
     final (status, failed) = feedStatus(feed, sync, size: true);
     return Row(children: [
       Container(
@@ -772,10 +790,10 @@ final class _StatusLine extends StatelessWidget {
         decoration: BoxDecoration(
           shape: BoxShape.circle,
           color: switch (sync?.phase) {
-            FeedPhase.failed when failed => brand.danger,
-            FeedPhase.upToDate => brand.ok,
-            FeedPhase.syncing || FeedPhase.scanning => brand.accent,
-            _ => brand.fgFaint,
+            FeedPhase.failed when failed => p.danger,
+            FeedPhase.upToDate => p.ok,
+            FeedPhase.syncing || FeedPhase.scanning => p.link,
+            _ => p.fgFaint,
           },
         ),
       ),
@@ -785,7 +803,7 @@ final class _StatusLine extends StatelessWidget {
           status,
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
-          style: _subStyle(context).copyWith(color: failed ? brand.danger : brand.fgSoft),
+          style: _subStyle(context).copyWith(color: failed ? p.danger : p.fgSoft),
         ),
       ),
     ]);
@@ -817,14 +835,15 @@ final class _BigButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = quiet ? brand.fg : brand.white;
+    final p = brand.Surface.of(context);
+    final color = quiet ? p.fg : brand.white;
     final icon = busy
       ? SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2, color: color))
       : switch (glyph) {
           final glyph? => GlyphIcon(glyph, size: 18, color: color),
           null => null,
         };
-    final style = brand.button(quiet ? brand.Tone.quiet : brand.Tone.accent).copyWith(
+    final style = p.button(quiet ? brand.Tone.quiet : brand.Tone.accent).copyWith(
       minimumSize: const WidgetStatePropertyAll(Size(double.infinity, 50)),
       shape: WidgetStatePropertyAll(RoundedRectangleBorder(borderRadius: BorderRadius.circular(16))),
     );
@@ -856,7 +875,8 @@ final class _Row extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = onTap == null ? brand.fgFaint : danger ? brand.danger : brand.fg;
+    final p = brand.Surface.of(context);
+    final color = onTap == null ? p.fgFaint : danger ? p.danger : p.fg;
     return TextButton(
       onPressed: onTap,
       style: TextButton.styleFrom(
@@ -868,21 +888,21 @@ final class _Row extends StatelessWidget {
         textStyle: Theme.of(context).textTheme.bodyMedium!.copyWith(fontSize: 15, fontWeight: FontWeight.w500),
       ),
       child: Row(children: [
-        GlyphIcon(glyph, size: 18, color: danger ? brand.danger : onTap == null ? brand.fgFaint : brand.fgSoft),
+        GlyphIcon(glyph, size: 18, color: danger ? p.danger : onTap == null ? p.fgFaint : p.fgSoft),
         const SizedBox(width: 12),
         Expanded(child: Text(label)),
         if (value case final value?)
           DecoratedBox(
-            decoration: BoxDecoration(color: brand.mist, borderRadius: BorderRadius.circular(12)),
+            decoration: BoxDecoration(color: p.tint, borderRadius: BorderRadius.circular(12)),
             child: Padding(
               padding: const EdgeInsets.fromLTRB(12, 7, 8, 7),
               child: Row(mainAxisSize: MainAxisSize.min, children: [
                 Text(
                   value,
-                  style: const TextStyle(color: brand.accentHover, fontSize: 13.5, fontFeatures: [FontFeature.tabularFigures()]),
+                  style: TextStyle(color: p.onTint, fontSize: 13.5, fontFeatures: const [FontFeature.tabularFigures()]),
                 ),
                 const SizedBox(width: 4),
-                const GlyphIcon(Glyphs.unfold, size: 16, color: brand.accentHover),
+                GlyphIcon(Glyphs.unfold, size: 16, color: p.onTint),
               ]),
             ),
           ),

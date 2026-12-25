@@ -51,6 +51,9 @@ class FlutterWindow : public Win32Window {
   // lib/wakelock.dart.
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> wakelock_;
 
+  // The title bar's mode, for lib/appearance.dart.
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> appearance_;
+
   // YouTube's sign-in page, for lib/youtube_sign_in.dart, while it's open.
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
       youtube_sign_in_;

@@ -124,27 +124,6 @@ final class _SignInFormState extends State<SignInForm> {
   Account get _account => widget.account;
   brand.Palette get _p => brand.Surface.of(context);
 
-  /// [brand.button] for the surface: on ink the dark button turns white, the
-  /// quiet one an ink tile, and a disabled one dims instead of turning to paper.
-  ButtonStyle _button(brand.Tone tone, [brand.ButtonSize size = brand.ButtonSize.md]) {
-    if (!_p.onInk) return brand.button(tone, size);
-    final style = brand.button(tone == brand.Tone.quiet ? brand.Tone.quietOnInk : tone, size);
-    final (background, hover, foreground) = switch (tone) {
-      brand.Tone.ink => (brand.snow, brand.white, brand.ink),
-      _ => (style.backgroundColor!.resolve({})!, style.backgroundColor!.resolve({WidgetState.hovered})!, style.foregroundColor!.resolve({})!),
-    };
-    final content = WidgetStateProperty.fromMap({WidgetState.disabled: brand.snowFaint, WidgetState.any: foreground});
-    return style.copyWith(
-      backgroundColor: WidgetStateProperty.fromMap({
-        WidgetState.disabled: const Color(0x1FFFFFFF),
-        WidgetState.hovered: hover,
-        WidgetState.any: background,
-      }),
-      foregroundColor: content,
-      iconColor: content,
-    );
-  }
-
   @override
   void initState() {
     super.initState();
@@ -349,7 +328,7 @@ final class _SignInFormState extends State<SignInForm> {
     Align(
       alignment: AlignmentDirectional.centerStart,
       child: TextButton(
-        style: _button(brand.Tone.quiet, brand.ButtonSize.sm),
+        style: _p.button(brand.Tone.quiet, brand.ButtonSize.sm),
         onPressed: token.cancel,
         child: const Text('Cancel'),
       ),
@@ -375,7 +354,7 @@ final class _SignInFormState extends State<SignInForm> {
         child: brand.accentShadow(
           enabled: true,
           child: TextButton(
-            style: _button(brand.Tone.accent, brand.ButtonSize.sm),
+            style: _p.button(brand.Tone.accent, brand.ButtonSize.sm),
             onPressed: () {
               if (sent.mode == _Mode.forgot) _password.clear();
               _switch(_Mode.signIn);
@@ -422,7 +401,7 @@ final class _SignInFormState extends State<SignInForm> {
           _LastUsed(
             shown: last == SignInMethod.apple,
             child: TextButton.icon(
-              style: _button(brand.Tone.ink),
+              style: _p.button(brand.Tone.ink),
               onPressed: _busy ? null : () => unawaited(_apple()),
               icon: const AppleMark(),
               label: Text(appleBusy ? 'Waiting for Apple…' : 'Continue with Apple'),
@@ -432,7 +411,7 @@ final class _SignInFormState extends State<SignInForm> {
           _LastUsed(
             shown: last == SignInMethod.google,
             child: TextButton.icon(
-              style: _button(brand.Tone.ink),
+              style: _p.button(brand.Tone.ink),
               onPressed: _busy ? null : () => unawaited(_google()),
               icon: const GoogleMark(),
               label: const Text('Continue with Google'),
@@ -443,7 +422,7 @@ final class _SignInFormState extends State<SignInForm> {
             _LastUsed(
               shown: last == SignInMethod.passkey,
               child: TextButton.icon(
-                style: _button(brand.Tone.quiet),
+                style: _p.button(brand.Tone.quiet),
                 onPressed: _busy ? null : () => unawaited(_account.signInWithPasskey()),
                 icon: const KeyMark(),
                 label: Text(passkeyBusy ? 'Waiting for your passkey…' : 'Sign in with a passkey'),
@@ -498,7 +477,7 @@ final class _SignInFormState extends State<SignInForm> {
           child: brand.accentShadow(
             enabled: !_busy,
             child: TextButton(
-              style: _button(brand.Tone.accent),
+              style: _p.button(brand.Tone.accent),
               onPressed: _busy ? null : () => unawaited(_submit()),
               child: Text(switch ((_mode, passwordBusy)) {
                 (_Mode.signIn, true) => 'Signing in…',
@@ -612,7 +591,7 @@ final class _SignInFormState extends State<SignInForm> {
       keyboardAppearance: _p.onInk ? Brightness.dark : Brightness.light,
       decoration: InputDecoration(
         filled: true,
-        fillColor: _p.onInk ? _p.field : brand.paper,
+        fillColor: _p.well,
         isDense: true,
         contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         suffixIcon: suffix,
@@ -648,7 +627,7 @@ final class _LastUsed extends StatelessWidget {
                 borderRadius: BorderRadius.circular(999),
                 // A ring of the surface's own colour, cutting the tag out of the button.
                 border: Border.all(
-                  color: brand.Surface.of(context).onInk ? brand.ink : brand.white,
+                  color: brand.Surface.of(context).sheet,
                   width: 3,
                   strokeAlign: BorderSide.strokeAlignOutside,
                 ),

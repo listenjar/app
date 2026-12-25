@@ -200,10 +200,10 @@ Future<void> manageBilling(BuildContext context) async {
 }
 
 /// A quiet button on paper or mist: white, deep paper under the pointer.
-ButtonStyle whiteButton() => brand.button(brand.Tone.quiet, brand.ButtonSize.sm).copyWith(
+ButtonStyle whiteButton(brand.Palette p) => p.button(brand.Tone.quiet, brand.ButtonSize.sm).copyWith(
   backgroundColor: WidgetStateProperty.fromMap({
-    WidgetState.hovered: brand.paperDeep,
-    WidgetState.any: brand.white,
+    WidgetState.hovered: p.held,
+    WidgetState.any: p.panel,
   }),
 );
 
@@ -216,6 +216,7 @@ final class StorageMeter extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = brand.Surface.of(context);
     final fraction = limit <= 0 ? 0.0 : (used / limit).clamp(0.0, 1.0);
     return Semantics(
       label: 'Storage',
@@ -223,14 +224,14 @@ final class StorageMeter extends StatelessWidget {
       child: Container(
         width: width,
         height: 6,
-        decoration: BoxDecoration(color: brand.paperDeep, borderRadius: BorderRadius.circular(3)),
+        decoration: BoxDecoration(color: p.track, borderRadius: BorderRadius.circular(3)),
         alignment: Alignment.centerLeft,
         child: FractionallySizedBox(
           // A sliver shows even a little use.
           widthFactor: used > 0 ? fraction.clamp(0.03, 1.0) : 0,
           child: Container(
             decoration: BoxDecoration(
-              color: fraction >= 1 ? brand.danger : brand.accent,
+              color: fraction >= 1 ? p.danger : p.link,
               borderRadius: BorderRadius.circular(3),
             ),
           ),
@@ -252,21 +253,22 @@ final class Notice extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = brand.Surface.of(context);
     final text = Theme.of(context).textTheme;
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: danger ? brand.white : brand.mist,
+        color: danger ? p.panel : p.tint,
         borderRadius: BorderRadius.circular(brand.radiusTile),
-        boxShadow: danger ? const [brand.shadowSoft] : null,
+        boxShadow: danger && !p.onInk ? const [brand.shadowSoft] : null,
       ),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(20, 18, 18, 18),
         child: Row(children: [
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(title, style: text.titleMedium!.copyWith(fontSize: 15, color: danger ? brand.danger : brand.fg)),
+              Text(title, style: text.titleMedium!.copyWith(fontSize: 15, color: danger ? p.danger : p.fg)),
               const SizedBox(height: 4),
-              Text(body, style: text.bodySmall!.copyWith(color: brand.fgSoft)),
+              Text(body, style: text.bodySmall!.copyWith(color: p.fgSoft)),
             ]),
           ),
           if (actions.isNotEmpty) ...[
@@ -283,10 +285,11 @@ final class Notice extends StatelessWidget {
 bool _narrow(BuildContext context) => MediaQuery.sizeOf(context).width < 480;
 
 Widget _sheet({required BuildContext context, required Widget child, double width = 520}) {
+  final p = brand.Surface.of(context);
   final narrow = _narrow(context);
   return Dialog(
-    backgroundColor: brand.white,
-    surfaceTintColor: brand.white,
+    backgroundColor: p.sheet,
+    surfaceTintColor: p.sheet,
     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(brand.radiusSheet)),
     insetPadding: EdgeInsets.all(narrow ? 16 : 24),
     child: ConstrainedBox(
@@ -346,7 +349,7 @@ const _billedElsewhere = 'You bought your plan outside the App Store, so it chan
 const _otherAccount = 'This Apple Account’s plan belongs to another Listenjar account. Sign in to that one to use it.';
 
 /// A quiet button on the ink, at least 44 points tall.
-final _quietOnInk = brand.button(brand.Tone.quietOnInk, brand.ButtonSize.sm).copyWith(
+final _quietOnInk = brand.Palette.ink.button(brand.Tone.quiet, brand.ButtonSize.sm).copyWith(
   minimumSize: const WidgetStatePropertyAll(Size(0, 44)),
 );
 
@@ -663,6 +666,7 @@ final class _PlansSheetState extends State<_PlansSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final p = brand.Surface.of(context);
     final text = Theme.of(context).textTheme;
     if (_signingIn) return _signIn();
     final narrow = _narrow(context);
@@ -688,7 +692,7 @@ final class _PlansSheetState extends State<_PlansSheet> {
       enabled: !_opening && (store == null || store.priceOf(_price) != null),
       child: TextButton.icon(
         // Waiting, it dims on the ink instead of turning to paper.
-        style: brand.button(brand.Tone.accent).copyWith(
+        style: p.button(brand.Tone.accent).copyWith(
           minimumSize: WidgetStatePropertyAll(Size(0, narrow ? 52 : 46)),
           backgroundColor: WidgetStateProperty.fromMap({
             WidgetState.disabled: const Color(0x1FFFFFFF),
@@ -939,7 +943,7 @@ final class _PlansSheetState extends State<_PlansSheet> {
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
             TextButton.icon(
-              style: brand.button(brand.Tone.quietOnInk, brand.ButtonSize.sm),
+              style: brand.Palette.ink.button(brand.Tone.quiet, brand.ButtonSize.sm),
               onPressed: () => setState(() => _signingIn = false),
               icon: const GlyphIcon(Glyphs.back, size: 16),
               label: const Text('Plans'),
@@ -1251,24 +1255,25 @@ final class _NewPodcastSheetState extends State<_NewPodcastSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final p = brand.Surface.of(context);
     final text = Theme.of(context).textTheme;
     final ready = _title.text.trim().isNotEmpty;
     final narrow = _narrow(context);
     final cancel = TextButton(
-      style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm),
+      style: p.button(brand.Tone.quiet, brand.ButtonSize.sm),
       onPressed: () => Navigator.pop(context),
       child: const Text('Cancel'),
     );
     final create = widget.cloud
       ? TextButton(
-          style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm),
+          style: p.button(brand.Tone.quiet, brand.ButtonSize.sm),
           onPressed: ready ? _done : null,
           child: const Text('Create'),
         )
       : brand.accentShadow(
           enabled: ready,
           child: TextButton(
-            style: brand.button(brand.Tone.accent, brand.ButtonSize.sm),
+            style: p.button(brand.Tone.accent, brand.ButtonSize.sm),
             onPressed: ready ? _done : null,
             child: const Text('Create'),
           ),
@@ -1276,7 +1281,7 @@ final class _NewPodcastSheetState extends State<_NewPodcastSheet> {
     final inCloud = brand.accentShadow(
       enabled: ready,
       child: TextButton.icon(
-        style: brand.button(brand.Tone.accent, brand.ButtonSize.sm),
+        style: p.button(brand.Tone.accent, brand.ButtonSize.sm),
         onPressed: ready ? () => _done(inCloud: true) : null,
         icon: const GlyphIcon(Glyphs.feed, size: 17),
         label: const Text('Create with RSS feed'),
@@ -1299,7 +1304,7 @@ final class _NewPodcastSheetState extends State<_NewPodcastSheet> {
                   ? 'Any videos you pick, as one podcast. Its page searches YouTube for them. '
                     'With an RSS feed, their audio is kept, for any podcast app.'
                   : 'Any videos you pick, as one podcast. Its page searches YouTube for them.',
-                style: text.bodySmall!.copyWith(color: brand.fgSoft),
+                style: text.bodySmall!.copyWith(color: p.fgSoft),
               ),
               const SizedBox(height: 16),
               TextField(
@@ -1310,21 +1315,21 @@ final class _NewPodcastSheetState extends State<_NewPodcastSheet> {
                 textInputAction: TextInputAction.done,
                 onSubmitted: (_) => _done(),
                 style: text.bodyMedium,
-                cursorColor: brand.accent,
+                cursorColor: p.link,
                 decoration: InputDecoration(
                   hintText: 'Name it, like “Long walks”',
-                  hintStyle: text.bodyMedium!.copyWith(color: brand.fgFaint),
+                  hintStyle: text.bodyMedium!.copyWith(color: p.fgFaint),
                   counterText: '',
                   filled: true,
-                  fillColor: brand.paper,
+                  fillColor: p.well,
                   contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                   enabledBorder: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(12),
-                    borderSide: const BorderSide(color: brand.line),
+                    borderSide: BorderSide(color: p.line),
                   ),
                   focusedBorder: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(12),
-                    borderSide: BorderSide(color: brand.accent.withValues(alpha: 0.6), width: 1.5),
+                    borderSide: BorderSide(color: p.link.withValues(alpha: 0.6), width: 1.5),
                   ),
                 ),
               ),
@@ -1395,98 +1400,102 @@ final class _MakeRoomSheetState extends State<_MakeRoomSheet> {
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: _shown,
-    builder: (context, _) {
-      final text = Theme.of(context).textTheme;
-      final user = widget.account.user;
-      final used = user?.storageUsedBytes ?? 0;
-      final limit = user?.storageLimitBytes ?? 0;
-      final waiting = widget.feeds.waitingForRoom;
-      final feeds = [...widget.feeds.cloud]..sort((a, b) => (b.heldBytes ?? 0).compareTo(a.heldBytes ?? 0));
-      return _sheet(
-        context: context,
-        width: 560,
-        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Row(children: [
-            Expanded(child: Text('Make room', style: text.titleLarge)),
-            // Its glyph's edge on the sheet's, as the title's is on the left.
-            Transform.translate(
-              offset: const Offset(10, 0),
-              child: IconButton(
-                tooltip: 'Close',
-                onPressed: () => Navigator.pop(context),
-                icon: const GlyphIcon(Glyphs.close, size: 18, color: brand.fgSoft),
+  Widget build(BuildContext context) {
+    final p = brand.Surface.of(context);
+    return ListenableBuilder(
+      listenable: _shown,
+      builder: (context, _) {
+        final text = Theme.of(context).textTheme;
+        final user = widget.account.user;
+        final used = user?.storageUsedBytes ?? 0;
+        final limit = user?.storageLimitBytes ?? 0;
+        final waiting = widget.feeds.waitingForRoom;
+        final feeds = [...widget.feeds.cloud]..sort((a, b) => (b.heldBytes ?? 0).compareTo(a.heldBytes ?? 0));
+        return _sheet(
+          context: context,
+          width: 560,
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Row(children: [
+              Expanded(child: Text('Make room', style: text.titleLarge)),
+              // Its glyph's edge on the sheet's, as the title's is on the left.
+              Transform.translate(
+                offset: const Offset(10, 0),
+                child: IconButton(
+                  tooltip: 'Close',
+                  onPressed: () => Navigator.pop(context),
+                  icon: GlyphIcon(Glyphs.close, size: 18, color: p.fgSoft),
+                ),
               ),
-            ),
-          ]),
-          const SizedBox(height: 8),
-          if (limit > 0) ...[
-            StorageMeter(used: used, limit: limit, width: double.infinity),
+            ]),
             const SizedBox(height: 8),
-            Text(
-              [
-                '${formatBytes(used)} of ${formatBytes(limit)} used',
-                if (waiting > 0) waiting == 1 ? '1 episode waiting for room' : '$waiting episodes waiting for room',
-              ].join(' · '),
-              style: text.bodySmall!.copyWith(
-                color: used >= limit ? brand.danger : brand.fg,
-                fontWeight: FontWeight.w500,
-                fontFeatures: const [FontFeature.tabularFigures()],
+            if (limit > 0) ...[
+              StorageMeter(used: used, limit: limit, width: double.infinity),
+              const SizedBox(height: 8),
+              Text(
+                [
+                  '${formatBytes(used)} of ${formatBytes(limit)} used',
+                  if (waiting > 0) waiting == 1 ? '1 episode waiting for room' : '$waiting episodes waiting for room',
+                ].join(' · '),
+                style: text.bodySmall!.copyWith(
+                  color: used >= limit ? p.danger : p.fg,
+                  fontWeight: FontWeight.w500,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
               ),
+              const SizedBox(height: 10),
+            ],
+            Text(
+              'A show whose RSS feed you remove stays followed and plays from YouTube; a shared video’s link opens the web app. '
+              'A video’s audio counts once, however many of your shows have it.',
+              style: text.bodySmall!.copyWith(color: p.fgSoft, fontSize: 13),
             ),
-            const SizedBox(height: 10),
-          ],
-          Text(
-            'A show whose RSS feed you remove stays followed and plays from YouTube; a shared video’s link opens the web app. '
-            'A video’s audio counts once, however many of your shows have it.',
-            style: text.bodySmall!.copyWith(color: brand.fgSoft, fontSize: 13),
-          ),
-          const SizedBox(height: 16),
-          if (_error case final error?)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: Text('Couldn’t remove it: $error', style: text.bodySmall!.copyWith(color: brand.danger)),
-            ),
-          Flexible(
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(brand.radiusTile),
-              child: ColoredBox(
-                color: brand.paper,
-                child: ListView(
-                  shrinkWrap: true,
-                  padding: const EdgeInsets.symmetric(vertical: 4),
-                  children: [
-                    for (final (i, feed) in feeds.indexed) ...[
-                      if (i > 0) const Divider(height: 1, thickness: 1, indent: 68, endIndent: 12, color: brand.line),
-                      _feed(context, text, feed),
+            const SizedBox(height: 16),
+            if (_error case final error?)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Text('Couldn’t remove it: $error', style: text.bodySmall!.copyWith(color: p.danger)),
+              ),
+            Flexible(
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(brand.radiusTile),
+                child: ColoredBox(
+                  color: p.well,
+                  child: ListView(
+                    shrinkWrap: true,
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    children: [
+                      for (final (i, feed) in feeds.indexed) ...[
+                        if (i > 0) Divider(height: 1, thickness: 1, indent: 68, endIndent: 12, color: p.line),
+                        _feed(context, text, feed),
+                      ],
+                      if (feeds.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: Text('Nothing uses your storage.', style: text.bodySmall!.copyWith(color: p.fgSoft)),
+                        ),
                     ],
-                    if (feeds.isEmpty)
-                      Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: Text('Nothing uses your storage.', style: text.bodySmall!.copyWith(color: brand.fgSoft)),
-                      ),
-                  ],
+                  ),
                 ),
               ),
             ),
-          ),
-          if (biggerPlan(user!) case final bigger?) ...[
-            const SizedBox(height: 18),
-            _bigger(context, text, bigger),
-          ],
-        ]),
-      );
-    },
-  );
+            if (biggerPlan(user!) case final bigger?) ...[
+              const SizedBox(height: 18),
+              _bigger(context, text, bigger),
+            ],
+          ]),
+        );
+      },
+    );
+  }
 
   /// The bigger plan, beside its offer; on a phone the offer gets the width
   /// and the button goes under it.
   Widget _bigger(BuildContext context, TextTheme text, pricing.Plan bigger) {
+    final p = brand.Surface.of(context);
     final narrow = _narrow(context);
-    final offer = Text('Or move to ${_size(bigger)} and keep everything.', style: text.bodySmall!.copyWith(color: brand.fgSoft));
+    final offer = Text('Or move to ${_size(bigger)} and keep everything.', style: text.bodySmall!.copyWith(color: p.fgSoft));
     final change = TextButton.icon(
-      style: brand.button(brand.Tone.ink, narrow ? brand.ButtonSize.md : brand.ButtonSize.sm),
+      style: p.button(brand.Tone.ink, narrow ? brand.ButtonSize.md : brand.ButtonSize.sm),
       onPressed: () {
         Navigator.pop(context);
         unawaited(manageBilling(context));
@@ -1504,6 +1513,7 @@ final class _MakeRoomSheetState extends State<_MakeRoomSheet> {
   /// much it holds and what it is, and a short Remove, so on a phone the
   /// name keeps the room.
   Widget _feed(BuildContext context, TextTheme text, Feed feed) {
+    final p = brand.Surface.of(context);
     final count = feed.episodeCount ?? 0;
     final episodes = count == 1 ? '1 episode' : '$count episodes';
     final kind = switch (feed.source) {
@@ -1531,7 +1541,7 @@ final class _MakeRoomSheetState extends State<_MakeRoomSheet> {
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(
               feed.title,
-              style: text.bodySmall!.copyWith(color: removing ? brand.fgFaint : brand.fg, fontWeight: FontWeight.w600, height: 1.3),
+              style: text.bodySmall!.copyWith(color: removing ? p.fgFaint : p.fg, fontWeight: FontWeight.w600, height: 1.3),
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
             ),
@@ -1541,20 +1551,20 @@ final class _MakeRoomSheetState extends State<_MakeRoomSheet> {
                 TextSpan(
                   text: formatBytes(feed.heldBytes ?? 0),
                   style: TextStyle(
-                    color: removing ? brand.fgFaint : brand.fg,
+                    color: removing ? p.fgFaint : p.fg,
                     fontWeight: FontWeight.w600,
                     fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
                 TextSpan(text: ' · $kind'),
               ]),
-              style: text.bodySmall!.copyWith(color: brand.fgSoft, fontSize: 12.5, height: 1.35),
+              style: text.bodySmall!.copyWith(color: p.fgSoft, fontSize: 12.5, height: 1.35),
             ),
           ]),
         ),
         const SizedBox(width: 10),
         TextButton(
-          style: whiteButton().copyWith(
+          style: whiteButton(p).copyWith(
             minimumSize: const WidgetStatePropertyAll(Size(0, 44)),
             padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 14)),
           ),
@@ -1562,7 +1572,7 @@ final class _MakeRoomSheetState extends State<_MakeRoomSheet> {
           // The spinner in the word's place, so the button keeps its width.
           child: Stack(alignment: Alignment.center, children: [
             Opacity(opacity: removing ? 0 : 1, child: const Text('Remove')),
-            if (removing) const SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2, color: brand.fgFaint)),
+            if (removing) SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2, color: p.fgFaint)),
           ]),
         ),
       ]),

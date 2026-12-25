@@ -1,6 +1,8 @@
 package com.listenjar.desktop
 
+import android.app.UiModeManager
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.core.view.WindowCompat
@@ -12,8 +14,8 @@ import java.lang.ref.WeakReference
 // AudioServiceActivity shares one Flutter engine with the playback service,
 // so the player keeps going when the activity goes away.
 //
-// `listenjar/wakelock` and `listenjar/updates` answer Dart from the newest
-// activity to show the engine.
+// `listenjar/wakelock`, `listenjar/appearance` and `listenjar/updates` answer
+// Dart from the newest activity to show the engine.
 //
 // Links shared to Listenjar wait in SharedLinks.java for
 // lib/shared_links.dart, which takes them over JNI.
@@ -53,6 +55,26 @@ class MainActivity : AudioServiceActivity() {
             val window = activity.get()?.window
             val flag = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
             if (call.arguments == true) window?.addFlags(flag) else window?.clearFlags(flag)
+            result.success(null)
+        }
+        // lib/appearance.dart: the mode chosen in Settings, which Android keeps
+        // for the launch screen and the system's own parts. Before Android 12
+        // those stay as the device is.
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "listenjar/appearance").setMethodCallHandler { call, result ->
+            if (call.method != "set") {
+                result.notImplemented()
+                return@setMethodCallHandler
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                activity.get()?.getSystemService(UiModeManager::class.java)?.setApplicationNightMode(
+                    when (call.argument<String>("appearance")) {
+                        "light" -> UiModeManager.MODE_NIGHT_NO
+                        "dark" -> UiModeManager.MODE_NIGHT_YES
+                        // The app's own is unset: the device's.
+                        else -> UiModeManager.MODE_NIGHT_AUTO
+                    },
+                )
+            }
             result.success(null)
         }
         // lib/updates.dart: this runner starts the app again (Restart.java),

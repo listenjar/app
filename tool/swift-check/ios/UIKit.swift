@@ -7,7 +7,10 @@ open class UIApplication: UIResponder {
   public struct LaunchOptionsKey: Hashable { public let rawValue: String }
   open class var shared: UIApplication { UIApplication() }
   open var isIdleTimerDisabled = false
+  open var connectedScenes: Set<UIScene> { [] }
 }
+
+public enum UIUserInterfaceStyle { case unspecified, light, dark }
 
 open class UISceneSession: NSObject {}
 
@@ -30,12 +33,15 @@ open class UIScene: UIResponder {
   }
 }
 
-open class UIWindowScene: UIScene {}
+open class UIWindowScene: UIScene {
+  open var windows: [UIWindow] { [] }
+}
 
 open class UIViewController: UIResponder {}
 
 open class UIWindow: UIResponder {
   public init(windowScene: UIWindowScene) {}
   open var rootViewController: UIViewController?
+  open var overrideUserInterfaceStyle: UIUserInterfaceStyle = .unspecified
   open func makeKeyAndVisible() {}
 }

@@ -208,22 +208,23 @@ class _UpdatePromptState extends State<UpdatePrompt> {
   }
 
   Widget _ask(BuildContext context, ApkRelease release) {
+    final p = brand.Surface.of(context);
     final text = Theme.of(context).textTheme;
     final current = updates.value?.version ?? '';
     Widget answer(_Answer answer, brand.Tone tone, String label) => TextButton(
-      style: brand.button(tone),
+      style: p.button(tone),
       onPressed: () => Navigator.pop(context, answer),
       child: Text(label),
     );
     return AlertDialog(
-      backgroundColor: brand.white,
+      backgroundColor: p.sheet,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(brand.radiusSheet)),
       title: Text('Listenjar ${release.version} is out', style: text.titleLarge),
       content: Text(
         '${current.isEmpty ? '' : 'You have $current. '}'
         'It downloads here (${formatBytes(release.length)}), then Android asks you to install it. '
         'Playback stops while it installs.',
-        style: text.bodyMedium!.copyWith(color: brand.fgSoft),
+        style: text.bodyMedium!.copyWith(color: p.fgSoft),
       ),
       // A phone's width: one full-width button each, the update first.
       actions: [

@@ -28,6 +28,7 @@ var _sheet = false;
 Future<void> _showSheet(BuildContext context) => showSheet(
   context,
   maxWidth: 720,
+  panels: true,
   (context) {
     final library = Services.of(context).library;
     return ListenableBuilder(
@@ -208,7 +209,7 @@ final class UpNextSliver extends StatelessWidget {
   }
 
   static ButtonStyle _clear(brand.Palette p) =>
-    brand.button(p.onInk ? brand.Tone.quietOnInk : brand.Tone.quiet, brand.ButtonSize.sm).copyWith(
+    p.button(brand.Tone.quiet, brand.ButtonSize.sm).copyWith(
       minimumSize: const WidgetStatePropertyAll(Size(44, 44)),
       padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 14)),
       backgroundColor: WidgetStateProperty.fromMap({

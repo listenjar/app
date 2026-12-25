@@ -294,7 +294,7 @@ final class Artwork extends StatelessWidget {
     final cacheWidth = (size * MediaQuery.devicePixelRatioOf(context)).round();
     Widget loading(BuildContext _, Widget child, int? frame, bool sync) => sync || frame != null
       ? child
-      : const ColoredBox(color: brand.paperDeep);
+      : ColoredBox(color: brand.Surface.of(context).track);
     Widget picture(String? url, Widget otherwise) => switch (url) {
       // A podcast of the listener's own on this device keeps its artwork
       // beside the library.
@@ -402,9 +402,7 @@ final class PlayButton extends StatelessWidget {
         final current = player.holds(episode);
         final playing = current && player.playing;
         final loading = current && player.loading;
-        final light = onInk || brand.Surface.of(context).onInk;
-        final background = light ? brand.white : brand.ink;
-        final foreground = light ? brand.ink : brand.white;
+        final p = onInk ? brand.Palette.ink : brand.Surface.of(context);
         return Tooltip(
           message: playing ? 'Pause' : (episode.started ? 'Resume' : 'Play'),
           waitDuration: const Duration(milliseconds: 500),
@@ -412,12 +410,7 @@ final class PlayButton extends StatelessWidget {
             dimension: size,
             child: IconButton(
               padding: EdgeInsets.zero,
-              style: IconButton.styleFrom(
-                backgroundColor: background,
-                foregroundColor: foreground,
-                hoverColor: light ? brand.paperDeep : const Color(0xFF23252D),
-                shape: const CircleBorder(),
-              ),
+              style: p.play,
               onPressed: () {
                 if (playing) return unawaited(player.pause());
                 doneTyping();
@@ -426,7 +419,7 @@ final class PlayButton extends StatelessWidget {
               icon: loading
                 ? SizedBox.square(
                     dimension: size * 0.4,
-                    child: CircularProgressIndicator(strokeWidth: 2, color: foreground),
+                    child: CircularProgressIndicator(strokeWidth: 2, color: p.onInk ? brand.ink : brand.white),
                   )
                 : GlyphIcon(playing ? Glyphs.pause : Glyphs.play, size: size * 0.55),
             ),
@@ -1055,7 +1048,7 @@ final class EmptyState extends StatelessWidget {
         const SizedBox(height: 8),
         ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 560),
-          child: Text(body, style: text.bodyMedium!.copyWith(color: brand.fgSoft)),
+          child: Text(body, style: text.bodyMedium!.copyWith(color: brand.Surface.of(context).fgSoft)),
         ),
         if (actions.isNotEmpty) ...[
           const SizedBox(height: 22),
@@ -1093,7 +1086,7 @@ Widget problem(BuildContext context, String message, {Object? error, bool youtub
       ?way,
       if (retry != null)
         TextButton(
-          style: brand.button(p.onInk ? brand.Tone.quietOnInk : brand.Tone.quiet, brand.ButtonSize.md),
+          style: p.button(brand.Tone.quiet, brand.ButtonSize.md),
           onPressed: retry,
           child: const Text('Try again'),
         ),
@@ -1134,7 +1127,7 @@ Widget problem(BuildContext context, String message, {Object? error, bool youtub
 /// Settings' account page, which signs in: a session needs no word from
 /// Cloudflare that a person is here, so it's the way past [notAPerson].
 Widget signInInstead(BuildContext context, {bool onInk = false}) => TextButton(
-  style: brand.button(onInk ? brand.Tone.quietOnInk : brand.Tone.accent, brand.ButtonSize.md),
+  style: onInk ? brand.Palette.ink.button(brand.Tone.quiet) : brand.Surface.of(context).button(brand.Tone.accent),
   onPressed: _toSignIn(context),
   child: const Text('Sign in'),
 );
@@ -1157,7 +1150,7 @@ VoidCallback _toSignIn(BuildContext context) {
 Widget youTubeSignInButton(BuildContext context, {String label = 'Sign in to YouTube', bool onInk = false, VoidCallback? then}) {
   final p = onInk ? brand.Palette.ink : brand.Surface.of(context);
   return TextButton(
-    style: brand.button(p.onInk ? brand.Tone.tintOnInk : brand.Tone.tint, brand.ButtonSize.md)
+    style: p.button(brand.Tone.tint, brand.ButtonSize.md)
       .copyWith(padding: const WidgetStatePropertyAll(EdgeInsets.fromLTRB(14, 0, 16, 0))),
     onPressed: () => unawaited(_toYouTube(context, then)),
     child: Row(mainAxisSize: MainAxisSize.min, children: [
@@ -1194,12 +1187,12 @@ final class YouTubeSignInCard extends StatelessWidget {
           elevation: const WidgetStatePropertyAll(0),
           overlayColor: const WidgetStatePropertyAll(Color(0x00000000)),
           backgroundColor: WidgetStateProperty.fromMap({
-            WidgetState.hovered: p.onInk ? p.hover : brand.lavender,
-            WidgetState.any: p.onInk ? p.panel : brand.mist,
+            WidgetState.hovered: p.onInk ? p.hover : p.tintHover,
+            WidgetState.any: p.onInk ? p.panel : p.tint,
           }),
           shape: WidgetStateProperty.resolveWith((states) => RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(brand.radiusTile),
-            side: states.contains(WidgetState.focused) ? brand.focusSide : BorderSide(color: p.onInk ? p.line : brand.mist),
+            side: states.contains(WidgetState.focused) ? brand.focusSide : BorderSide(color: p.onInk ? p.line : p.tint),
           )),
         ),
         onPressed: () => unawaited(_toYouTube(context, then)),
@@ -1207,7 +1200,7 @@ final class YouTubeSignInCard extends StatelessWidget {
           Container(
             width: 44,
             height: 44,
-            decoration: BoxDecoration(color: p.onInk ? brand.tintOnInk : brand.white, shape: BoxShape.circle),
+            decoration: BoxDecoration(color: p.onInk ? p.tint : brand.white, shape: BoxShape.circle),
             child: Center(child: YouTubeMark(size: 24, color: p.link)),
           ),
           const SizedBox(width: 12),
@@ -1243,7 +1236,7 @@ void openDownload() => unawaited(launchUrl(currentConfig().web.resolve('/downloa
 Widget getTheApp(BuildContext context, {String label = 'Get the app'}) => brand.accentShadow(
   enabled: true,
   child: TextButton(
-    style: brand.button(brand.Tone.accent, brand.ButtonSize.md),
+    style: brand.Surface.of(context).button(brand.Tone.accent),
     onPressed: openDownload,
     child: Row(mainAxisSize: MainAxisSize.min, children: [
       const GlyphIcon(Glyphs.download, size: 17, color: brand.white),
@@ -1408,29 +1401,56 @@ Future<void> _showEpisode(BuildContext context, PodcastEpisode episode) {
     return showDialog<void>(
       context: context,
       builder: (context) => Dialog(
-        backgroundColor: brand.paper,
+        backgroundColor: brand.Surface.of(context).panelSheet,
         insetPadding: const EdgeInsets.all(40),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(brand.radiusSheet)),
         child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 680, maxHeight: 760), child: sheet),
       ),
     );
   }
-  return showSheet(context, (context) => FractionallySizedBox(heightFactor: 0.9, child: sheet));
+  return showSheet(context, (context) => FractionallySizedBox(heightFactor: 0.9, child: sheet), panels: true);
 }
 
-/// A sheet of paper from the bottom of the window, to its very end: what's
-/// in it pads itself by the bottom inset.
-Future<void> showSheet(BuildContext context, WidgetBuilder builder, {double maxWidth = double.infinity, Color backgroundColor = brand.paper}) => showModalBottomSheet<void>(
-  context: context,
-  useRootNavigator: true,
-  isScrollControlled: true,
-  useSafeArea: true,
-  backgroundColor: backgroundColor,
-  showDragHandle: true,
-  constraints: BoxConstraints(maxWidth: maxWidth),
-  shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(brand.radiusSheet))),
-  builder: (context) => brand.bars(brand.Palette.paper, child: builder(context)),
-);
+/// A sheet from the bottom of the window, to its very end: what's in it pads
+/// itself by the bottom inset. One that holds [panels] has a page's ground.
+Future<void> showSheet(BuildContext context, WidgetBuilder builder, {double maxWidth = double.infinity, bool panels = false}) {
+  final navigator = Navigator.of(context, rootNavigator: true);
+  final words = MaterialLocalizations.of(context);
+  return navigator.push(_SheetRoute(
+    panels: panels,
+    capturedThemes: InheritedTheme.capture(from: context, to: navigator.context),
+    barrierLabel: words.scrimLabel,
+    barrierOnTapHint: words.scrimOnTapHint(words.bottomSheetLabel),
+    constraints: BoxConstraints(maxWidth: maxWidth),
+    builder: (context) => brand.bars(brand.Surface.of(context), child: builder(context)),
+  ));
+}
+
+/// [showModalBottomSheet]'s route, whose ground follows the mode while it's
+/// open: that one keeps the colour it opened in.
+final class _SheetRoute extends ModalBottomSheetRoute<void> {
+  _SheetRoute({
+    required super.builder,
+    required super.capturedThemes,
+    required super.barrierLabel,
+    required super.barrierOnTapHint,
+    required super.constraints,
+    required this.panels,
+  }) : super(
+    isScrollControlled: true,
+    useSafeArea: true,
+    showDragHandle: true,
+    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(brand.radiusSheet))),
+  );
+  final bool panels;
+
+  @override
+  Color get backgroundColor {
+    // The window's, not the page's it opened from: a sleeve is always ink.
+    final p = brand.Surface.of(navigator!.context);
+    return panels ? p.panelSheet : p.sheet;
+  }
+}
 
 /// Opens a video that doesn't play here where it does.
 final class OpenOnYouTube extends StatelessWidget {
@@ -1442,20 +1462,23 @@ final class OpenOnYouTube extends StatelessWidget {
   final bool pill;
 
   @override
-  Widget build(BuildContext context) => TextButton.icon(
-    style: pill
-      ? brand.button(tone).copyWith(
-          minimumSize: const WidgetStatePropertyAll(Size(0, 48)),
-          visualDensity: VisualDensity.standard,
-          shape: WidgetStateProperty.resolveWith((states) => StadiumBorder(
-            side: states.contains(WidgetState.focused) ? brand.focusSide : brand.focusSideOff,
-          )),
-        )
-      : brand.button(tone, brand.ButtonSize.sm),
-    onPressed: () => unawaited(launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication)),
-    icon: const GlyphIcon(Glyphs.external, size: 18),
-    label: const Text('Open on YouTube'),
-  );
+  Widget build(BuildContext context) {
+    final p = brand.Surface.of(context);
+    return TextButton.icon(
+      style: pill
+        ? p.button(tone).copyWith(
+            minimumSize: const WidgetStatePropertyAll(Size(0, 48)),
+            visualDensity: VisualDensity.standard,
+            shape: WidgetStateProperty.resolveWith((states) => StadiumBorder(
+              side: states.contains(WidgetState.focused) ? brand.focusSide : brand.focusSideOff,
+            )),
+          )
+        : p.button(tone, brand.ButtonSize.sm),
+      onPressed: () => unawaited(launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication)),
+      icon: const GlyphIcon(Glyphs.external, size: 18),
+      label: const Text('Open on YouTube'),
+    );
+  }
 }
 
 final class EpisodeSheet extends StatefulWidget {
@@ -1506,6 +1529,7 @@ final class _EpisodeSheetState extends State<EpisodeSheet> {
       listenable: s.library,
       builder: (context, _) {
         final e = s.library.episode(widget.episodeId);
+        final p = brand.Surface.of(context);
         if (e == null) return const SizedBox(height: 200);
         final show = s.library.podcast(e.podcastId);
         final single = show?.isYouTube ?? false;
@@ -1527,7 +1551,7 @@ final class _EpisodeSheetState extends State<EpisodeSheet> {
                     },
                     child: Text(
                       e.from,
-                      style: text.titleMedium!.copyWith(color: brand.accent),
+                      style: text.titleMedium!.copyWith(color: p.link),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                     ),
@@ -1539,7 +1563,7 @@ final class _EpisodeSheetState extends State<EpisodeSheet> {
               const SizedBox(height: 8),
               Text(
                 episodeMeta(e),
-                style: text.bodySmall!.copyWith(color: brand.fgSoft, fontFeatures: const [FontFeature.tabularFigures()]),
+                style: text.bodySmall!.copyWith(color: p.fgSoft, fontFeatures: const [FontFeature.tabularFigures()]),
               ),
               // A playlist's videos are their channels'.
               if (!single && hasChannel(e, show) && e.channel != null && e.channel != e.from)
@@ -1548,7 +1572,7 @@ final class _EpisodeSheetState extends State<EpisodeSheet> {
                   child: TextButton(
                     onPressed: () => unawaited(openChannelOf(context, e)),
                     style: TextButton.styleFrom(
-                      foregroundColor: brand.accent,
+                      foregroundColor: p.link,
                       padding: EdgeInsets.zero,
                       minimumSize: const Size(0, 44),
                       textStyle: text.titleMedium!.copyWith(fontSize: 14),
@@ -1571,7 +1595,7 @@ final class _EpisodeSheetState extends State<EpisodeSheet> {
                 EpisodeMenu(episode: e),
               ]),
               const SizedBox(height: 18),
-              const Divider(height: 1, color: brand.line),
+              Divider(height: 1, color: p.line),
               const SizedBox(height: 18),
             ]),
           ),
@@ -1600,6 +1624,8 @@ final class ShowNotes extends StatefulWidget {
   const ShowNotes({super.key, required this.html, this.episode, this.onInk = false});
   final String html;
   final PodcastEpisode? episode;
+
+  /// In the player, whose ink no [brand.Surface] says.
   final bool onInk;
 
   @override
@@ -1607,6 +1633,8 @@ final class ShowNotes extends StatefulWidget {
 }
 
 final class _ShowNotesState extends State<ShowNotes> {
+  brand.Palette get _p => widget.onInk ? brand.Palette.ink : brand.Surface.of(context);
+
   final _recognizers = <TapGestureRecognizer>[];
 
   /// Each link's address, by its span.
@@ -1674,10 +1702,10 @@ final class _ShowNotesState extends State<ShowNotes> {
     _recognizers.clear();
     _links = Expando<Uri>();
     final text = Theme.of(context).textTheme;
-    final base = text.bodyMedium!.copyWith(color: widget.onInk ? brand.snow : brand.fg, height: 1.6);
+    final base = text.bodyMedium!.copyWith(color: _p.fg, height: 1.6);
     final source = widget.html.trim();
     if (source.isEmpty) {
-      return Text('No show notes.', style: base.copyWith(color: widget.onInk ? brand.snowSoft : brand.fgSoft));
+      return Text('No show notes.', style: base.copyWith(color: _p.fgSoft));
     }
     final looksHtml = RegExp(r'<[a-zA-Z][^>]*>').hasMatch(source);
     final fragment = looksHtml ? html.parseFragment(source) : null;
@@ -1741,7 +1769,7 @@ final class _ShowNotesState extends State<ShowNotes> {
   /// A link: Apple Podcasts and YouTube ones open here, the rest in the
   /// browser.
   TextSpan _link(String label, Uri url, TextStyle style) {
-    final color = widget.onInk ? brand.accentLight : brand.accent;
+    final color = _p.link;
     // A long press copies, never opens: when the selection's own long press
     // takes the gesture, its menu offers Copy link (_menu); when it doesn't,
     // a held press lets go here.
@@ -1809,7 +1837,7 @@ final class _ShowNotesState extends State<ShowNotes> {
       out.add(TextSpan(
         text: m.group(0),
         style: style.copyWith(
-          color: widget.onInk ? brand.accentLight : brand.accent,
+          color: _p.link,
           fontWeight: FontWeight.w600,
           fontFeatures: const [FontFeature.tabularFigures()],
         ),

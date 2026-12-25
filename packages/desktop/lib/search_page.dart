@@ -327,6 +327,7 @@ final class _SearchPageState extends State<SearchPage> {
   }
 
   Widget _searchField(BuildContext context) {
+    final p = brand.Surface.of(context);
     final text = Theme.of(context).textTheme;
     final focused = _focus.hasFocus;
     return ListenableBuilder(
@@ -337,20 +338,20 @@ final class _SearchPageState extends State<SearchPage> {
         height: 52,
         padding: const EdgeInsets.only(left: 16, right: 6),
         decoration: BoxDecoration(
-          color: _focus.hasFocus ? brand.white : const Color(0xFFEFEDE8),
+          color: _focus.hasFocus ? (p.onInk ? p.held : p.panel) : (p.onInk ? p.well : const Color(0xFFEFEDE8)),
           borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: _focus.hasFocus ? brand.accent.withValues(alpha: 0.6) : brand.line, width: _focus.hasFocus ? 1.5 : 1),
-          boxShadow: _focus.hasFocus ? const [BoxShadow(color: Color(0x1F5165EE), offset: Offset(0, 6), blurRadius: 18, spreadRadius: -6)] : null,
+          border: Border.all(color: _focus.hasFocus ? p.link.withValues(alpha: 0.6) : p.line, width: _focus.hasFocus ? 1.5 : 1),
+          boxShadow: _focus.hasFocus && !p.onInk ? const [BoxShadow(color: Color(0x1F5165EE), offset: Offset(0, 6), blurRadius: 18, spreadRadius: -6)] : null,
         ),
         child: Row(children: [
           SizedBox.square(
             dimension: 20,
             child: _searching != null || _youtube.busy
-              ? const Padding(padding: EdgeInsets.all(2), child: CircularProgressIndicator(strokeWidth: 2, color: brand.accent))
+              ? Padding(padding: const EdgeInsets.all(2), child: CircularProgressIndicator(strokeWidth: 2, color: p.link))
               : GlyphIcon(
                   _youtubeLink != null || _feed != null ? Glyphs.link : Glyphs.search,
                   size: 20,
-                  color: focused ? brand.accent : brand.fgSoft,
+                  color: focused ? p.link : p.fgSoft,
                 ),
           ),
           const SizedBox(width: 12),
@@ -367,12 +368,12 @@ final class _SearchPageState extends State<SearchPage> {
                 textInputAction: TextInputAction.search,
                 onSubmitted: (_) => unawaited(_search(now: true)),
                 style: text.bodyLarge!.copyWith(height: 1.2),
-                cursorColor: brand.accent,
+                cursorColor: p.link,
                 decoration: InputDecoration(
                   isCollapsed: true,
                   border: InputBorder.none,
                   hintText: _mode == _Mode.podcasts ? 'Shows, episodes, or an RSS link' : 'Videos, channels, playlists, or a YouTube link',
-                  hintStyle: text.bodyLarge!.copyWith(color: brand.fgSoft, height: 1.2),
+                  hintStyle: text.bodyLarge!.copyWith(color: p.fgSoft, height: 1.2),
                 ),
               ),
             ),
@@ -384,7 +385,7 @@ final class _SearchPageState extends State<SearchPage> {
                 _field.clear();
                 _focus.requestFocus();
               },
-              icon: const GlyphIcon(Glyphs.close, size: 20, color: brand.fgSoft),
+              icon: GlyphIcon(Glyphs.close, size: 20, color: p.fgSoft),
             ),
         ]),
       ),
@@ -452,16 +453,19 @@ final class _SearchPageState extends State<SearchPage> {
   }
 
   /// Nothing of the kind asked for, and another to ask for [instead].
-  Widget _nothing(String what, {String? instead, VoidCallback? onInstead}) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      Text(what, style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: brand.fgSoft)),
-      if (instead != null) ...[
-        const SizedBox(height: 16),
-        TextButton(style: _plainButton, onPressed: onInstead, child: Text(instead)),
+  Widget _nothing(String what, {String? instead, VoidCallback? onInstead}) {
+    final p = brand.Surface.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(what, style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: p.fgSoft)),
+        if (instead != null) ...[
+          const SizedBox(height: 16),
+          TextButton(style: _plainButton(p), onPressed: onInstead, child: Text(instead)),
+        ],
       ],
-    ],
-  );
+    );
+  }
 
   Widget _couldNot(String what, Object error, {bool youtube = false}) =>
     problem(context, what, error: error, youtube: youtube, retry: () => unawaited(_search(now: true)));
@@ -586,6 +590,7 @@ final class _SearchPageState extends State<SearchPage> {
   /// episode, play is the same button every episode has: it pauses while
   /// this one plays and resumes it.
   Widget _videoActions(BuildContext context, YouTubeLink link, SearchResult? r, PodcastEpisode? episode) {
+    final p = brand.Surface.of(context);
     final kept = _kept(context, episode);
     return Row(mainAxisSize: MainAxisSize.min, children: [
       Dropdown(
@@ -594,7 +599,7 @@ final class _SearchPageState extends State<SearchPage> {
         builder: (context, menu) => IconButton(
           tooltip: 'Add to Library or a podcast',
           onPressed: menu.toggle,
-          icon: GlyphIcon(kept ? Glyphs.saved : Glyphs.save, color: kept ? brand.accent : brand.fgSoft),
+          icon: GlyphIcon(kept ? Glyphs.saved : Glyphs.save, color: kept ? p.link : p.fgSoft),
         ),
       ),
       const SizedBox(width: 4),
@@ -625,16 +630,19 @@ final class _SearchPageState extends State<SearchPage> {
   };
 
   /// Plays what isn't in the library yet, drawn as [PlayButton] is.
-  Widget _playButton(VoidCallback onPressed) => SizedBox.square(
-    dimension: 40,
-    child: IconButton(
-      tooltip: 'Play',
-      padding: EdgeInsets.zero,
-      style: IconButton.styleFrom(backgroundColor: brand.ink, foregroundColor: brand.white, hoverColor: const Color(0xFF23252D)),
-      onPressed: onPressed,
-      icon: const GlyphIcon(Glyphs.play, size: 22),
-    ),
-  );
+  Widget _playButton(VoidCallback onPressed) {
+    final p = brand.Surface.of(context);
+    return SizedBox.square(
+      dimension: 40,
+      child: IconButton(
+        tooltip: 'Play',
+        padding: EdgeInsets.zero,
+        style: p.play,
+        onPressed: onPressed,
+        icon: const GlyphIcon(Glyphs.play, size: 22),
+      ),
+    );
+  }
 
   /// Follow: it lists here at once. On a plan with the Cloud, a menu asks
   /// whether it goes in the Cloud too. Without a plan, says what following
@@ -657,16 +665,17 @@ final class _SearchPageState extends State<SearchPage> {
   /// playlist from YouTube: a + that turns to a check, with its word beside
   /// it where there's room.
   Widget _followLook({required bool following, required VoidCallback onPressed, required bool compact}) {
+    final p = brand.Surface.of(context);
     final label = following ? 'Following' : 'Follow';
     final icon = following ? Glyphs.check : Glyphs.plus;
     return compact
       ? IconButton(
           tooltip: label,
           onPressed: onPressed,
-          icon: GlyphIcon(icon, color: following ? brand.accent : brand.fgSoft),
+          icon: GlyphIcon(icon, color: following ? p.link : p.fgSoft),
         )
       : TextButton.icon(
-          style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm),
+          style: p.button(brand.Tone.quiet, brand.ButtonSize.sm),
           onPressed: onPressed,
           icon: GlyphIcon(icon, size: 18),
           label: Text(label),
@@ -674,6 +683,7 @@ final class _SearchPageState extends State<SearchPage> {
   }
 
   Widget _linkCard(BuildContext context, YouTubeLink link) {
+    final p = brand.Surface.of(context);
     final text = Theme.of(context).textTheme;
     final video = link.kind == SourceKind.video;
     return brand.panel(
@@ -682,8 +692,8 @@ final class _SearchPageState extends State<SearchPage> {
         Container(
           width: 52,
           height: 52,
-          decoration: BoxDecoration(color: brand.mist, borderRadius: BorderRadius.circular(14)),
-          child: const Center(child: YouTubeMark(size: 24, color: brand.accent)),
+          decoration: BoxDecoration(color: p.tint, borderRadius: BorderRadius.circular(14)),
+          child: Center(child: YouTubeMark(size: 24, color: p.link)),
         ),
         const SizedBox(width: 16),
         Expanded(
@@ -696,7 +706,7 @@ final class _SearchPageState extends State<SearchPage> {
                 : hasCloud(Services.of(context).account.user)
                   ? 'Open it to listen here, or follow it, with an RSS feed for any podcast app if you like.'
                   : 'Open it to listen. Its videos stream from YouTube.',
-              style: text.bodySmall!.copyWith(color: brand.fgSoft),
+              style: text.bodySmall!.copyWith(color: p.fgSoft),
             ),
           ]),
         ),
@@ -706,9 +716,9 @@ final class _SearchPageState extends State<SearchPage> {
         else if (video) ...[
           _videoActions(context, link, null, videoEpisode(context, link)),
           const SizedBox(width: 8),
-          TextButton(style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm), onPressed: () => _openYouTube(link), child: const Text('Open')),
+          TextButton(style: p.button(brand.Tone.quiet, brand.ButtonSize.sm), onPressed: () => _openYouTube(link), child: const Text('Open')),
         ] else ...[
-          TextButton(style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm), onPressed: () => _openYouTube(link), child: const Text('Open')),
+          TextButton(style: p.button(brand.Tone.quiet, brand.ButtonSize.sm), onPressed: () => _openYouTube(link), child: const Text('Open')),
           const SizedBox(width: 8),
           _followButton(context, link.url, kindLabel(link.kind)),
         ],
@@ -717,6 +727,7 @@ final class _SearchPageState extends State<SearchPage> {
   }
 
   Widget _feedCard(BuildContext context, Uri url) {
+    final p = brand.Surface.of(context);
     final text = Theme.of(context).textTheme;
     final apple = parseApplePodcastsLink('$url') != null;
     return brand.panel(
@@ -725,27 +736,27 @@ final class _SearchPageState extends State<SearchPage> {
         Container(
           width: 52,
           height: 52,
-          decoration: BoxDecoration(color: brand.mist, borderRadius: BorderRadius.circular(14)),
-          child: GlyphIcon(apple ? Glyphs.podcast : Glyphs.feed, color: brand.accent),
+          decoration: BoxDecoration(color: p.tint, borderRadius: BorderRadius.circular(14)),
+          child: GlyphIcon(apple ? Glyphs.podcast : Glyphs.feed, color: p.link),
         ),
         const SizedBox(width: 16),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(apple ? 'Apple Podcasts link' : 'Podcast RSS feed', style: text.titleMedium),
             const SizedBox(height: 4),
-            Text('$url', maxLines: 1, overflow: TextOverflow.ellipsis, style: text.bodySmall!.copyWith(color: brand.fgSoft)),
+            Text('$url', maxLines: 1, overflow: TextOverflow.ellipsis, style: text.bodySmall!.copyWith(color: p.fgSoft)),
           ]),
         ),
         const SizedBox(width: 12),
         if (_busy.contains('$url'))
           const ResultSpinner()
         else ...[
-          TextButton(style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm), onPressed: () => unawaited(_openFeed('$url')), child: const Text('Open')),
+          TextButton(style: p.button(brand.Tone.quiet, brand.ButtonSize.sm), onPressed: () => unawaited(_openFeed('$url')), child: const Text('Open')),
           const SizedBox(width: 8),
           brand.accentShadow(
             enabled: true,
             child: TextButton(
-              style: brand.button(brand.Tone.accent, brand.ButtonSize.sm),
+              style: p.button(brand.Tone.accent, brand.ButtonSize.sm),
               onPressed: () => unawaited(_openFeed('$url', follow: true)),
               child: const Text('Follow'),
             ),
@@ -756,6 +767,7 @@ final class _SearchPageState extends State<SearchPage> {
   }
 
   Widget _youtubeIntro(BuildContext context) {
+    final p = brand.Surface.of(context);
     final text = Theme.of(context).textTheme;
     final signedIn = Services.of(context).account.user != null;
     return brand.panel(
@@ -767,13 +779,13 @@ final class _SearchPageState extends State<SearchPage> {
           child: Text(
             'Search YouTube or paste a link. Any video plays here as an episode, free, straight from YouTube to this device. '
             'Following a playlist or a channel makes it a show here with Local YouTube, and an RSS feed for any podcast app with Listenjar RSS.',
-            style: text.bodyMedium!.copyWith(color: brand.fgSoft),
+            style: text.bodyMedium!.copyWith(color: p.fgSoft),
           ),
         ),
         if (!signedIn) ...[
           const SizedBox(height: 20),
           TextButton.icon(
-            style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm),
+            style: p.button(brand.Tone.quiet, brand.ButtonSize.sm),
             onPressed: () => Navigation.of(context).openSettings(SettingsPane.account),
             icon: const GlyphIcon(Glyphs.feed, size: 18),
             label: const Text('About Listenjar RSS'),
@@ -795,8 +807,8 @@ String _kindName(SourceRefKind? kind) => switch (kind) {
 };
 
 /// A quiet button on the page's own paper: white, as a panel is.
-final _plainButton = brand.button(brand.Tone.quiet, brand.ButtonSize.sm).copyWith(
-  backgroundColor: const WidgetStateProperty.fromMap({WidgetState.hovered: brand.paperDeep, WidgetState.any: brand.white}),
+ButtonStyle _plainButton(brand.Palette p) => p.button(brand.Tone.quiet, brand.ButtonSize.sm).copyWith(
+  backgroundColor: WidgetStateProperty.fromMap({WidgetState.hovered: p.held, WidgetState.any: p.panel}),
 );
 
 /// The kinds a source can be asked for, one at a time: quieter than
@@ -809,51 +821,55 @@ final class _KindChips extends StatelessWidget {
   final ValueChanged<int> onChanged;
 
   @override
-  Widget build(BuildContext context) => SingleChildScrollView(
-    scrollDirection: Axis.horizontal,
-    // Focus rings reach past it.
-    clipBehavior: Clip.none,
-    child: Row(children: [
-      for (final (i, label) in labels.indexed) ...[
-        if (i > 0) const SizedBox(width: 6),
-        Semantics(
-          selected: i == chosen,
-          child: TextButton(
-            onPressed: () => onChanged(i),
-            style: ButtonStyle(
-              // 34px to look at, 48px to press; as wide as that too, so the first
-              // stands at the page's edge.
-              minimumSize: const WidgetStatePropertyAll(Size(48, 34)),
-              tapTargetSize: MaterialTapTargetSize.padded,
-              visualDensity: VisualDensity.standard,
-              padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 14)),
-              animationDuration: brand.quick,
-              backgroundColor: i == chosen
-                ? const WidgetStatePropertyAll(brand.mist)
-                : const WidgetStateProperty.fromMap({WidgetState.hovered: brand.paperDeep, WidgetState.any: brand.paper}),
-              overlayColor: const WidgetStatePropertyAll(Color(0x00FFFFFF)),
-              foregroundColor: i == chosen
-                ? const WidgetStatePropertyAll(brand.accentHover)
-                : const WidgetStateProperty.fromMap({WidgetState.hovered: brand.fg, WidgetState.any: brand.fgSoft}),
-              textStyle: WidgetStatePropertyAll(Theme.of(context).textTheme.labelLarge!.copyWith(fontSize: 14)),
-              shape: WidgetStateProperty.resolveWith((states) => StadiumBorder(
-                side: states.contains(WidgetState.focused)
-                  ? brand.focusSide
-                  : i == chosen
-                    ? brand.focusSideOff
-                    : const BorderSide(color: brand.line),
-              )),
+  Widget build(BuildContext context) {
+    final p = brand.Surface.of(context);
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      // Focus rings reach past it.
+      clipBehavior: Clip.none,
+      child: Row(children: [
+        for (final (i, label) in labels.indexed) ...[
+          if (i > 0) const SizedBox(width: 6),
+          Semantics(
+            selected: i == chosen,
+            child: TextButton(
+              onPressed: () => onChanged(i),
+              style: ButtonStyle(
+                // 34px to look at, 48px to press; as wide as that too, so the first
+                // stands at the page's edge.
+                minimumSize: const WidgetStatePropertyAll(Size(48, 34)),
+                tapTargetSize: MaterialTapTargetSize.padded,
+                visualDensity: VisualDensity.standard,
+                padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 14)),
+                animationDuration: brand.quick,
+                backgroundColor: i == chosen
+                  ? WidgetStatePropertyAll(p.tint)
+                  : WidgetStateProperty.fromMap({WidgetState.hovered: p.held, WidgetState.any: p.well}),
+                overlayColor: const WidgetStatePropertyAll(Color(0x00FFFFFF)),
+                foregroundColor: i == chosen
+                  ? WidgetStatePropertyAll(p.onTint)
+                  : WidgetStateProperty.fromMap({WidgetState.hovered: p.fg, WidgetState.any: p.fgSoft}),
+                textStyle: WidgetStatePropertyAll(Theme.of(context).textTheme.labelLarge!.copyWith(fontSize: 14)),
+                shape: WidgetStateProperty.resolveWith((states) => StadiumBorder(
+                  side: states.contains(WidgetState.focused)
+                    ? brand.focusSide
+                    : i == chosen
+                      ? brand.focusSideOff
+                      : BorderSide(color: p.line),
+                )),
+              ),
+              child: Text(label),
             ),
-            child: Text(label),
           ),
-        ),
-      ],
-    ]),
-  );
+        ],
+      ]),
+    );
+  }
 }
 
 /// The two places search asks, as one control: a track with the chosen
-/// source held on a white thumb that slides between them.
+/// source held on a thumb that slides between them: white on paper, a lighter
+/// wash on ink.
 final class _SourceSwitch extends StatelessWidget {
   const _SourceSwitch({required this.youtube, required this.onChanged});
   final bool youtube;
@@ -861,10 +877,11 @@ final class _SourceSwitch extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = brand.Surface.of(context);
     final still = MediaQuery.disableAnimationsOf(context);
     Widget segment(bool isYouTube, String label) {
       final on = youtube == isYouTube;
-      final color = on ? brand.fg : brand.fgSoft;
+      final color = on ? p.fg : p.fgSoft;
       return Semantics(
         selected: on,
         child: TextButton(
@@ -874,7 +891,7 @@ final class _SourceSwitch extends StatelessWidget {
             padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 16)),
             backgroundColor: const WidgetStatePropertyAll(Color(0x00FFFFFF)),
             overlayColor: const WidgetStatePropertyAll(Color(0x00FFFFFF)),
-            foregroundColor: WidgetStateProperty.fromMap({WidgetState.hovered: brand.fg, WidgetState.any: color}),
+            foregroundColor: WidgetStateProperty.fromMap({WidgetState.hovered: p.fg, WidgetState.any: color}),
             textStyle: WidgetStatePropertyAll(Theme.of(context).textTheme.labelLarge!.copyWith(fontSize: 14)),
             shape: WidgetStateProperty.resolveWith((states) => StadiumBorder(side: states.contains(WidgetState.focused) ? brand.focusSide : brand.focusSideOff)),
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -883,8 +900,8 @@ final class _SourceSwitch extends StatelessWidget {
             AnimatedSwitcher(
               duration: still ? Duration.zero : brand.quick,
               child: isYouTube
-                ? YouTubeMark(key: ValueKey(on), size: 18, color: on ? brand.accent : brand.fgSoft)
-                : GlyphIcon(Glyphs.podcast, key: ValueKey(on), size: 18, color: on ? brand.accent : brand.fgSoft),
+                ? YouTubeMark(key: ValueKey(on), size: 18, color: on ? p.link : p.fgSoft)
+                : GlyphIcon(Glyphs.podcast, key: ValueKey(on), size: 18, color: on ? p.link : p.fgSoft),
             ),
             const SizedBox(width: 8),
             Text(label),
@@ -896,7 +913,7 @@ final class _SourceSwitch extends StatelessWidget {
     return Align(
       alignment: Alignment.centerLeft,
       child: DecoratedBox(
-        decoration: BoxDecoration(color: brand.paperDeep, borderRadius: BorderRadius.circular(999)),
+        decoration: BoxDecoration(color: p.onInk ? p.well : p.held, borderRadius: BorderRadius.circular(999)),
         child: Padding(
           padding: const EdgeInsets.all(4),
           child: IntrinsicWidth(
@@ -911,9 +928,9 @@ final class _SourceSwitch extends StatelessWidget {
                     heightFactor: 1,
                     child: DecoratedBox(
                       decoration: BoxDecoration(
-                        color: brand.white,
+                        color: p.onInk ? p.press : p.sheet,
                         borderRadius: BorderRadius.circular(999),
-                        boxShadow: const [BoxShadow(color: Color(0x1F171A38), offset: Offset(0, 2), blurRadius: 6, spreadRadius: -1)],
+                        boxShadow: p.onInk ? null : const [BoxShadow(color: Color(0x1F171A38), offset: Offset(0, 2), blurRadius: 6, spreadRadius: -1)],
                       ),
                     ),
                   ),

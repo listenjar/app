@@ -20,6 +20,7 @@ import 'package:nativeapi_flutter/nativeapi_flutter.dart' show Application, Wind
 
 import 'account.dart';
 import 'addresses.dart';
+import 'appearance.dart' if (dart.library.js_interop) 'appearance_web.dart';
 import 'apple_transcripts.dart';
 import 'analytics.dart';
 import 'backend/api.dart' show FeedVisibility, Plan;
@@ -116,7 +117,8 @@ final class _CouldNotStart extends StatelessWidget {
   Widget build(BuildContext context) => MaterialApp(
     title: 'Listenjar',
     debugShowCheckedModeBanner: false,
-    theme: brand.theme(),
+    theme: brand.theme(brand.Palette.paper),
+    darkTheme: brand.theme(brand.Palette.ink),
     home: Scaffold(
       body: Center(
         child: ConstrainedBox(
@@ -728,7 +730,7 @@ class App extends StatefulWidget {
 /// The app's one Navigation, which `ext.listenjar.control` drives too.
 final appNavigation = Navigation();
 
-class _AppState extends State<App> {
+class _AppState extends State<App> with WidgetsBindingObserver {
   final _navigation = appNavigation;
 
   // Android asks about updates over the window (updates.dart). Where the law
@@ -738,17 +740,45 @@ class _AppState extends State<App> {
   /// A browser's address bar and history, under Flutter's Router.
   late final _router = kIsWeb ? AddressRouter(_home) : null;
 
+  Library get _library => widget.services.library;
+  late Appearance _appearance = _library.appearance;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _library.addListener(_libraryChanged);
+    _dress();
+  }
+
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _library.removeListener(_libraryChanged);
     _router?.dispose();
     super.dispose();
   }
+
+  void _libraryChanged() {
+    if (_library.appearance == _appearance) return;
+    setState(() => _appearance = _library.appearance);
+    _dress();
+  }
+
+  @override
+  void didChangePlatformBrightness() => _dress();
+
+  void _dress() => unawaited(dressWindow(_appearance, isDark: switch (_appearance) {
+    Appearance.system => WidgetsBinding.instance.platformDispatcher.platformBrightness == Brightness.dark,
+    Appearance.light => false,
+    Appearance.dark => true,
+  }));
 
   // macOS's window buttons are the status bar (shell.dart).
   Widget _window(BuildContext context, Widget? child) => windowInsets(
     context,
     brand.bars(
-      brand.Palette.paper,
+      brand.Surface.of(context),
       child: kDebugMode && WidgetsApp.debugAllowBannerOverride ? Banner(message: 'DEBUG', location: BannerLocation.topEnd, child: child!) : child!,
     ),
   );
@@ -756,6 +786,11 @@ class _AppState extends State<App> {
   @override
   Widget build(BuildContext context) {
     final s = widget.services;
+    final mode = switch (_appearance) {
+      Appearance.system => ThemeMode.system,
+      Appearance.light => ThemeMode.light,
+      Appearance.dark => ThemeMode.dark,
+    };
     return Services(
       youtube: s.youtube,
       account: s.account,
@@ -779,8 +814,11 @@ class _AppState extends State<App> {
               title: 'Listenjar',
               debugShowCheckedModeBanner: false,
               builder: _window,
-              // Light only, like listenjar.com: paper is the ground (DESIGN.md).
-              theme: brand.theme(),
+              theme: brand.theme(brand.Palette.paper),
+              darkTheme: brand.theme(brand.Palette.ink),
+              themeMode: mode,
+              // At once: the palettes the pages draw with don't fade.
+              themeAnimationStyle: AnimationStyle.noAnimation,
               routerDelegate: router,
               routeInformationParser: const AddressParser(),
             ),
@@ -788,7 +826,10 @@ class _AppState extends State<App> {
               title: 'Listenjar',
               debugShowCheckedModeBanner: false,
               builder: _window,
-              theme: brand.theme(),
+              theme: brand.theme(brand.Palette.paper),
+              darkTheme: brand.theme(brand.Palette.ink),
+              themeMode: mode,
+              themeAnimationStyle: AnimationStyle.noAnimation,
               home: _home,
             ),
           },

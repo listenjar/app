@@ -204,7 +204,7 @@ final class _OwnSearchResultsState extends State<OwnSearchResults> {
           ),
         ),
         const SizedBox(width: 12),
-        TextButton(style: brand.button(brand.Tone.quietOnInk, brand.ButtonSize.sm), onPressed: widget.onDone, child: const Text('Done')),
+        TextButton(style: brand.Palette.ink.button(brand.Tone.quiet, brand.ButtonSize.sm), onPressed: widget.onDone, child: const Text('Done')),
       ]),
       const SizedBox(height: 16),
       switch ((search.results, search.error)) {
@@ -264,6 +264,7 @@ final class _OwnSearchResultsState extends State<OwnSearchResults> {
   }
 
   Widget _addButton(YouTubeLink link, SearchResult found) {
+    final p = brand.Surface.of(context);
     final source = canonicalSourceUrl(link.url);
     final title = widget.title;
     if (widget.has.contains(source) || _added.contains(source)) {
@@ -288,7 +289,7 @@ final class _OwnSearchResultsState extends State<OwnSearchResults> {
       label: 'Add to “$title”',
       excludeSemantics: true,
       child: TextButton.icon(
-        style: brand.button(brand.Tone.accent, brand.ButtonSize.sm),
+        style: p.button(brand.Tone.accent, brand.ButtonSize.sm),
         onPressed: () => unawaited(_add(link, found)),
         icon: const GlyphIcon(Glyphs.plus, size: 18),
         label: const Text('Add'),

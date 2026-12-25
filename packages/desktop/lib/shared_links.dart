@@ -619,27 +619,30 @@ Future<void> _guard(BuildContext context, Future<void> Function() action, {bool 
 /// Offers to sign in; yes closes Now Playing, if it's open, for Settings,
 /// whose account panel has the ways to sign in.
 Future<void> _askToSignIn(BuildContext context, {required String title, required String body}) async {
-  final text = Theme.of(context).textTheme;
   final navigation = Navigation.of(context);
   final root = Navigator.of(context, rootNavigator: true);
   final go = await showDialog<bool>(
     context: context,
-    builder: (context) => AlertDialog(
-      backgroundColor: brand.white,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(brand.radiusSheet)),
-      title: Text(title, style: text.titleLarge),
-      content: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 440),
-        child: Text(
-          body,
-          style: text.bodyMedium!.copyWith(color: brand.fgSoft),
+    builder: (context) {
+      final p = brand.Surface.of(context);
+      final text = Theme.of(context).textTheme;
+      return AlertDialog(
+        backgroundColor: p.sheet,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(brand.radiusSheet)),
+        title: Text(title, style: text.titleLarge),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 440),
+          child: Text(
+            body,
+            style: text.bodyMedium!.copyWith(color: p.fgSoft),
+          ),
         ),
-      ),
-      actions: [
-        TextButton(style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm), onPressed: () => Navigator.pop(context, false), child: const Text('Not now')),
-        TextButton(style: brand.button(brand.Tone.accent, brand.ButtonSize.sm), onPressed: () => Navigator.pop(context, true), child: const Text('Sign in')),
-      ],
-    ),
+        actions: [
+          TextButton(style: p.button(brand.Tone.quiet, brand.ButtonSize.sm), onPressed: () => Navigator.pop(context, false), child: const Text('Not now')),
+          TextButton(style: p.button(brand.Tone.accent, brand.ButtonSize.sm), onPressed: () => Navigator.pop(context, true), child: const Text('Sign in')),
+        ],
+      );
+    },
   );
   if (go != true || !context.mounted) return;
   root.popUntil((route) => route.isFirst);

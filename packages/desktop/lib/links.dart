@@ -180,7 +180,7 @@ const appSections = {'/', '/library', '/search', '/up-next', '/downloads', '/set
 
 /// Settings' own pages, at `/settings/<name>` (settings_page.dart's
 /// SettingsPane).
-const settingsPages = {'account', 'playback', 'downloads', 'shows', 'updates', 'privacy'};
+const settingsPages = {'account', 'playback', 'downloads', 'appearance', 'shows', 'updates', 'privacy'};
 
 /// What one of the app's addresses names.
 sealed class AppAddress {

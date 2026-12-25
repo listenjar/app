@@ -13,6 +13,9 @@ colors:
   glass-dark: "rgb(14 15 20 / 0.82)"
   glass-light: "rgb(255 255 255 / 0.80)"
   glass-clear: "rgb(14 15 20 / 0.40)"
+  ink-raised: "#15161c"
+  ink-float: "#1d1e27"
+  ink-line: "rgb(255 255 255 / 0.09)"
   # The app's own.
   glass-on-ink: "rgb(255 255 255 / 0.12)"
   glow-fallback: "#6a55f0"
@@ -131,7 +134,7 @@ At rest, a show is its sleeve: the artwork runs full-bleed to the top of the scr
 
 The two states are one design driven by the listener's finger. The artwork owns the page while the listener is looking; the glass takes over while they are reading, scrolling or choosing. What drives a morph is the finger's motion (which way it moves, how far, how fast), not where the page happens to be and not a timer. Push the content up and the chrome folds as far as the finger has pushed; pull it back and it unfolds; let go and it settles with the finger's own speed into the state the motion was heading for.
 
-The app keeps the core's split of ink and paper, and adds the sleeve. Sleeve pages (a show, an episode, Now Playing) are the core's ink, lit by their artwork's glow. Paper pages (Home, Library, Search, Downloads, Settings) stay on the core's working surfaces, the dashboard's paper side. The tab bar and the controls carry glass over both, and switch tone with the page under them.
+The app keeps the core's split of ink and paper, and adds the sleeve. Sleeve pages (a show, an episode, Now Playing) are the core's ink, lit by their artwork's glow. Paper pages (Home, Library, Search, Downloads, Settings) stay on the core's working surfaces, the dashboard's paper side; in dark mode they're ink too, with no glow (Light and dark). The tab bar and the controls carry glass over both, and switch tone with the page under them.
 
 **Key Characteristics:**
 - Full-bleed artwork at the top of every show and episode page, under the status bar, fading into ink lit by a glow in the artwork's colour.
@@ -159,8 +162,32 @@ The core's palette, plus one light per show, sampled from its artwork.
 - **Glass** (glass-clear, glass-dark, glass-light): the core's glass. Clear over artwork, dark over sleeves and ink, light over paper.
 - Text on sleeves is snow, snow-soft and accent-light, as on the core's ink. No other colours are needed.
 
+### Light and dark
+The app is light or dark as the device is, or as the listener chose in Settings' Appearance: System, Light or Dark, kept on that device. Dark mode isn't a third set of colours: a paper page, panel, sheet, dialog or menu draws with the ink palette sleeves already use, so every part has the two tones it had. What's always ink (sleeves, Now Playing, video, the plans sheet, shared cards) is the same in both modes.
+
+| Role (`Palette` in theme.dart) | Paper | Ink |
+|---|---|---|
+| Page ground (`ground`) | paper | ink |
+| Sheet and dialog (`sheet`) | white | ink-raised |
+| Sheet that holds panels (`panelSheet`) | paper | ink-raised |
+| Panel, card (`panel`) | white, soft shadow | ink-tile, no shadow |
+| Field, inset box (`well`) | paper | ink-tile |
+| Menu, tooltip, message | white, shadow | ink-float, ink-line hairline |
+| Text (`fg`, `fgSoft`) | fg, fg-soft | snow, snow-soft |
+| Link, chosen icon (`link`) | accent | accent-light |
+| Tint and its label (`tint`, `onTint`) | mist, accent-hover | accent at 26%, accent-light |
+| Dark button, play circle | ink, white label | snow, ink label |
+
+- **Depth on ink is lightness, never shadow:** ink, then ink-raised, then ink-float. The mini player is on ink-float with an ink-line hairline over a dark page, its glows the same; over a light one it stays ink.
+- **The change is at once,** everywhere, also in a sheet, dialog or menu that's open; only the sidebar's glass crossfades, as it does between pages.
+- **The accent button, switches and artwork** are the same in both.
+- **The storage ring's colours** are chosen for each ground, at least 3:1 on it, never one set dimmed.
+- **What the system draws** follows the app's mode: the title bar, its menus and share sheet, and the ground a window opens on.
+
 ### Named Rules
 **The Artwork Is Light Rule.** A show's colour is only ever light on ink: its glow. It never fills a ground, a panel, a button, a chip, a progress bar or text: actions stay periwinkle on every sleeve, so the app looks like one app across a thousand shows.
+
+**The Surface Rule.** Nothing on a page, sheet or dialog names a paper colour: it asks `Surface.of(context)` for the palette, from its own context, never its opener's (a sheet opened from a sleeve is still the page's mode). A colour with no role gets one in `Palette`, with both tones.
 
 **The Sampled-Not-Picked Rule.** Every glow comes from the same sampling and lifting, never a per-show choice or a fixed list. If a glow looks wrong, fix the rule.
 
@@ -195,7 +222,7 @@ Two widths, split at 760px (`wideWidth` in shell.dart).
 The app has three depths, from the bottom: the page (paper, or a sleeve with its artwork), the glass floating on it, and sheets and menus over both. Glass is the core's three kinds; only the floating controls, the title bar, the tab pill and the mini player accessory use it. Sheets and menus keep the core's solid surfaces and shadows.
 
 ### Named Rules
-**The Paper Sheet Rule.** A sheet is paper: white, 22px corners, whatever page it opens over. The one exception is the plans sheet and its steps (choosing a plan, signing in to get it), which are the core's ink panel with its two glows and a hairline, since ink carries what sells listening and every other sheet is work. A component shown in both, like the sign-in form, draws in its surface's tone (`Surface`), as menus do.
+**The Paper Sheet Rule.** A sheet is paper: white, 22px corners, whatever page it opens over; in dark mode it's ink-raised, plain, with no glow. The one exception is the plans sheet and its steps (choosing a plan, signing in to get it), which are the core's ink panel with its two glows and a hairline, since ink carries what sells listening and every other sheet is work. A component shown in both, like the sign-in form, draws in its surface's tone (`Surface`), as menus do.
 
 **The One Layer of Glass Rule.** Glass never sits on glass. When the back button and the action cluster become part of the title bar, they lose their own clear glass and the bar's glass carries them. When the mini player folds into the tab pill, they share one glass row, not two stacked.
 
@@ -282,7 +309,7 @@ The phone's navigation: Listen Now, Library, Search and, always last, Settings, 
 - **Unfolding:** the finger pulling the content back down unfolds it at the same rate, anywhere on the page, not only at the top. It doesn't matter how far down the page is: a short pull shows the tabs again.
 - **Letting go and flicks:** on release it settles with the finger's speed toward the way it was moving; a flick folds or unfolds it in one go, and momentum scrolling carries on driving it. A finger that stops mid-fold leaves it to settle to the nearer state.
 - **Taps:** tapping the folded tab circle, or changing pages, unfolds it on a timed 360ms ease-out-expo, the one timed path, since no finger is moving.
-- **Tone:** dark glass over sleeves and Now Playing, light glass over paper, swapping at the core's tone speed.
+- **Tone:** dark glass over sleeves, Now Playing and every page in dark mode, light glass over paper, swapping at the core's tone speed.
 - Tapping the mini player in either state opens Now Playing.
 - **Playback stops with Now Playing open:** it closes, from under whatever is over it (an episode's notes), which stays.
 - **Nothing loaded, episodes waiting** (queued before anything plays, or left by the sleep timer), on every width: the mini player is the first of them, its artwork and title under "Up Next · 5", with play, which starts it, and no scrubber. A tap or a swipe up opens the list in a paper sheet headed Up Next, since there's no Now Playing to hold it; a tap on an episode there plays it and closes the sheet.
@@ -291,7 +318,7 @@ The phone's navigation: Listen Now, Library, Search and, always last, Settings, 
 The mini player becomes Now Playing, not a sheet that covers it. On opening, the accessory's pill grows into the full screen (its corners easing from full to the sheet's 22px, then to the screen's own), its artwork flies to Now Playing's cover, and its title and buttons crossfade into Now Playing's. 420ms, ease-out-expo. Dragging Now Playing down follows the finger and shrinks it back toward the mini player; let go past halfway or on a flick (400px/s, as today) and it lands there, otherwise it springs back open.
 
 ### System bars
-The status bar and Android's navigation bar have no colour of their own, on every version: every page and sheet runs on under them, to the screen's edges, and pads its start and end by them so its first and last lines clear them. Never a page cut off at them (a `SafeArea` around a scroll view). Their icons are light over ink and dark over paper, and it's the ground that says so (`bars` in theme.dart): the ink surface, the sleeve, the paper page, the tab bar, the sheet. No page sets them by hand.
+The status bar and Android's navigation bar have no colour of their own, on every version: every page and sheet runs on under them, to the screen's edges, and pads its start and end by them so its first and last lines clear them. Never a page cut off at them (a `SafeArea` around a scroll view). Their icons are light over ink, dark mode's pages with it, and dark over paper, and it's the ground that says so (`bars` in theme.dart): the ink surface, the sleeve, the paper page, the tab bar, the sheet. No page sets them by hand.
 
 ### Now Playing
 Narrow, it fills the screen edge to edge, as a sleeve does: its page runs on under the status bar, its top bar and the home indicator, and pads its start and end by them, so the player stays clear of them in the first screenful and the last line scrolls clear. The status bar is light.
@@ -341,7 +368,7 @@ A show opened from Library, as a cover or a row, grows out of its cover: the cov
 
 ### Sidebar (glass)
 Wide windows only. A glass panel 216px wide until the listener makes it wider or narrower, inset 10px from the window's top, left and bottom edges, with 18px corners and a hairline; it floats over the page rather than standing beside it, so there is no seam between two grounds.
-- **Tone follows the page.** Light glass (white at 72%, the paper hairline, a faint shadow) over paper; dark glass (ink at 45%, the ink hairline, a deeper shadow) over a sleeve, so its glow shows through. Pages say which they are while in front (`Shown` in shell.dart); the panel crossfades over 300ms (instantly with reduced motion).
+- **Tone follows the page.** Light glass (white at 72%, the paper hairline, a faint shadow) over paper; dark glass (ink at 45%, the ink hairline, a deeper shadow) over a sleeve, so its glow shows through, and over every page in dark mode. Pages say which they are while in front (`Shown` in shell.dart); the panel crossfades over 300ms (instantly with reduced motion).
 - **Width.** Its right edge drags it from 180px to 400px, under a resize cursor; double-clicked, it's 216px again. The page beside it keeps at least the 544px it has in the narrowest wide window, so a narrow window shows less of a wide sidebar, and all of it once widened. The edge stays under the pointer, and the width is kept on this device. At rest there's no handle: hover or a drag shows a 4×36px pill in the faint colour, just past the panel, in the page's gutter.
 - **Top.** On macOS the window buttons sit in the panel's top, which is also the window's handle; elsewhere a 20px mark. No large logo.
 - **Rows.** 34px rows with 10px corners: an 18px icon (or the show's artwork at 22px with 5px corners) and a 13.5px label in the primary colour, weight 500. The row in front gets a soft held pill (ink at 7% on paper, white at 12% on ink), weight 600 and a periwinkle icon; hover is half that pill. No white tile, no shadow. The count (Downloads) is a plain tabular number in the faint colour, never a chip.
@@ -351,10 +378,10 @@ Wide windows only. A glass panel 216px wide until the listener makes it wider or
 - **Settings** is the panel's last row.
 
 ### Paper pages
-Home, Library, Search, Downloads and Settings keep the core's paper surfaces, panels and rows, with two changes: artwork leads wherever a show appears (shelves of 160px squares; 56px in rows), and a page's large title at the top folds into the light-glass title bar on scroll, the same way a sleeve does.
+Home, Library, Search, Downloads and Settings keep the core's paper surfaces, panels and rows (their ink ones in dark mode), with two changes: artwork leads wherever a show appears (shelves of 160px squares; 56px in rows), and a page's large title at the top folds into the light-glass title bar on scroll, the same way a sleeve does.
 - **Title actions on a phone:** at most two icons beside the large title, held together in one 44px white pill with the paper hairline; the rest go in its More menu. Library's pill is New podcast and More, and More holds the way to Downloads (counting downloads under way, as the sidebar does), then Library's View and Sort by. Importing and exporting shows (OPML) and writing to support live in Settings, a tab of its own. Wide windows reach Downloads and Settings through the sidebar, so Library keeps its labelled New podcast button there, with a More of its own holding View and Sort by.
 - **An update is a card, on Listen Now, Library and Settings alike,** under the title: a mist notice, so nobody has to look for it. On Android a version that's out ("Listenjar 0.3.31 is out", the version they have and the download's size, Update) stays there once its dialog is answered Not now, until it's installed or skipped; while it downloads, the same card says how far it is, with Stop. Everywhere, one that waits for a restart says so, with Restart to update where the app can start itself again. One card at a time, the version that's out first. Its button is 44px on a phone.
-- **Settings is a short list, not one long page.** At the top, the Listenjar account is a card in a panel of its own: the listener's 48px picture, name and plan with how much of its storage is used (that line in the danger colour once full); signed out, a mist circle with a person, "Sign in to Listenjar" and what that's for. Under it, two panels of rows, each a 20px icon, the part's name, what it's set to now in the soft colour at the row's end where one thing says it, and a chevron: Playback (the speed), Downloads (the space downloads take), Import and export, YouTube account (Signed in, or Signed out by YouTube; not in a browser, which can't sign in); then Updates (the version, where the app updates itself) and Privacy ("Sharing usage" while it is). A value with no room beside its name goes under it, so a large text size wraps rows instead of cutting them. Last, support's panel acts at once rather than opening a page: Email support (the mail app, with Copy address) and Save a diagnostic log.
+- **Settings is a short list, not one long page.** At the top, the Listenjar account is a card in a panel of its own: the listener's 48px picture, name and plan with how much of its storage is used (that line in the danger colour once full); signed out, a mist circle with a person, "Sign in to Listenjar" and what that's for. Under it, two panels of rows, each a 20px icon, the part's name, what it's set to now in the soft colour at the row's end where one thing says it, and a chevron: Playback (the speed), Downloads (the space downloads take), Appearance (System, Light or Dark), Import and export, YouTube account (Signed in, or Signed out by YouTube; not in a browser, which can't sign in); then Updates (the version, where the app updates itself) and Privacy ("Sharing usage" while it is). A value with no room beside its name goes under it, so a large text size wraps rows instead of cutting them. Last, support's panel acts at once rather than opening a page: Email support (the mail app, with Copy address) and Save a diagnostic log.
 - **Each part is a page of its own,** pushed over the list on every window size; a wide window never puts the list beside it. Its back button says Settings, it slides in as the platform's pages do, iOS's edge swipe and Android's back take it away, and in a browser it has its own address (`/settings/playback`). The card opens the Listenjar account: the sign-in form while nobody is signed in, otherwise the account, its plan and its sign-in methods. Every Sign in elsewhere in the app, and coming back from Google, opens that page straight over the list; Settings… in the Mac's menu opens Settings as it was left. Storage opens from the Downloads page in Settings and from the Downloads section, its back saying Downloads either way.
 
 ### Listen Now
@@ -380,7 +407,7 @@ The shelf the listener reaches into for a show they already have in mind; what's
 - **Sort by:** Newest episode (the default), Name (a leading "The" doesn't count) or Recently followed, in More beside View. The sidebar's Following list keeps the same order.
 
 ### Search
-- **Source switch:** Podcasts and YouTube as one 44px segmented pill under the field: a paper-deep track, the chosen source on a white thumb that slides between them (300ms, ease-out-expo; instant with reduced motion). The chosen source's icon is periwinkle, its label the primary colour; the other is soft. YouTube is drawn as the app's own mark (`YouTubeMark`: a rounded screen with the play triangle cut out), in periwinkle or soft, never YouTube's red.
+- **Source switch:** Podcasts and YouTube as one 44px segmented pill under the field: a paper-deep track, the chosen source on a white thumb (on ink an ink-tile track and white at 12%, as Now Playing's Video and Audio) that slides between them (300ms, ease-out-expo; instant with reduced motion). The chosen source's icon is periwinkle, its label the primary colour; the other is soft. YouTube is drawn as the app's own mark (`YouTubeMark`: a rounded screen with the play triangle cut out), in periwinkle or soft, never YouTube's red.
 - **Kind chips:** under the switch once something is typed, gone for a pasted link: Shows and Episodes for Podcasts; All, Videos, Channels and Playlists for YouTube. Quiet 34px pills, 6px apart, pressed over 48px: the chosen one mist with a periwinkle-deep label and no border, the rest the paper itself with a hairline and a soft label, so they never read as a second switch. They scroll sideways where they don't fit. Choosing a source or a kind keeps the query and asks at once. Search opens on the source, and Shows or Episodes, last asked; YouTube starts at All.
 - **Episode rows:** the 60px artwork of the episode, its title over two lines, its show, when and how long; below 480px when and how long get a line of their own. The row opens the episode over its show; play sits beside it, a spinner while the show's feed comes.
 - **Video rows:** the frame leads, 16:9 with 12px corners: 160px wide, 120px where the row is under 480px. Its length sits on it as a small ink tag (white, tabular figures, 6px corners) at the bottom right; a playlist's tag carries its size, a playing video's turns periwinkle and says Playing. A started video's progress runs along the frame's foot in periwinkle. Below 480px the row itself plays or opens and only an icon stays beside it, the add menu or a playlist's or channel's follow, so titles keep two lines.

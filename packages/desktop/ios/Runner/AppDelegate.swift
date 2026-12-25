@@ -18,6 +18,9 @@ import UIKit
     if let registrar = engine.registrar(forPlugin: "Wakelock") {
       Wakelock.register(with: registrar)
     }
+    if let registrar = engine.registrar(forPlugin: "Appearance") {
+      Appearance.register(with: registrar)
+    }
     if let registrar = engine.registrar(forPlugin: "YouTubeSignIn") {
       YouTubeSignIn.register(with: registrar)
     }
@@ -41,6 +44,37 @@ enum Wakelock {
         guard call.method == "keep" else { return result(FlutterMethodNotImplemented) }
         UIApplication.shared.isIdleTimerDisabled = call.arguments as? Bool ?? false
         result(nil)
+      }
+  }
+}
+
+/// The mode chosen in Settings, for lib/appearance.dart: every window takes
+/// it, with the system's sheets, menus and keyboard in it, and so does the next
+/// launch's. Flutter hears the window's own mode, which is the device's again
+/// under System.
+enum Appearance {
+  private static let key = "appearance"
+
+  static func register(with registrar: FlutterPluginRegistrar) {
+    FlutterMethodChannel(name: "listenjar/appearance", binaryMessenger: registrar.messenger())
+      .setMethodCallHandler { call, result in
+        guard call.method == "set", let args = call.arguments as? [String: Any] else {
+          return result(FlutterMethodNotImplemented)
+        }
+        UserDefaults.standard.set(args["appearance"] as? String, forKey: key)
+        for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+          scene.windows.forEach(dress)
+        }
+        result(nil)
+      }
+  }
+
+  static func dress(_ window: UIWindow) {
+    window.overrideUserInterfaceStyle =
+      switch UserDefaults.standard.string(forKey: key) {
+      case "light": .light
+      case "dark": .dark
+      default: .unspecified
       }
   }
 }

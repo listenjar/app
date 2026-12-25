@@ -192,7 +192,7 @@ final class VideoOpening extends StatelessWidget {
       meta: '',
       actions: [
         if (unavailable != null || error != null)
-          OpenOnYouTube(url: link.url, tone: brand.Tone.quietOnInk, pill: true),
+          OpenOnYouTube(url: link.url, tone: brand.Tone.quiet, pill: true),
       ],
       under: [
         if (unavailable case final reason?) ...[const SizedBox(height: 16), problem(context, 'YouTube says: $reason')],

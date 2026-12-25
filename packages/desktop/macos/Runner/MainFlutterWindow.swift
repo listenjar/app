@@ -9,10 +9,11 @@ class MainFlutterWindow: NSWindow {
     let flutterViewController = FlutterViewController()
     // Flutter's view is black until Dart draws its first frame, which waits
     // for the library, the player and the media controls (lib/main.dart), so
-    // the window opened black. It opens on paper, lib/theme.dart's ground.
-    let paper = NSColor(srgbRed: 0xF5 / 255, green: 0xF4 / 255, blue: 0xF0 / 255, alpha: 1)
-    flutterViewController.backgroundColor = paper
-    backgroundColor = paper
+    // the window opened black. It opens on lib/theme.dart's ground, paper or
+    // ink, in the mode last chosen in Settings.
+    Appearance.apply(UserDefaults.standard.string(forKey: Appearance.key))
+    flutterViewController.backgroundColor = Appearance.ground
+    backgroundColor = Appearance.ground
     let windowFrame = self.frame
     self.contentViewController = flutterViewController
     self.setFrame(windowFrame, display: true)
@@ -61,6 +62,21 @@ class MainFlutterWindow: NSWindow {
         default:
           result(FlutterMethodNotImplemented)
         }
+      }
+
+    // lib/appearance.dart: the mode chosen in Settings, for the titlebar and
+    // the system's menus, and for the next launch. Flutter hears the Mac's own
+    // whatever NSApp's is, so System still follows it.
+    FlutterMethodChannel(name: "listenjar/appearance", binaryMessenger: flutterViewController.engine.binaryMessenger)
+      .setMethodCallHandler { [weak flutterViewController] call, result in
+        guard call.method == "set", let args = call.arguments as? [String: Any] else {
+          return result(FlutterMethodNotImplemented)
+        }
+        let chosen = args["appearance"] as? String
+        UserDefaults.standard.set(chosen, forKey: Appearance.key)
+        Appearance.apply(chosen)
+        flutterViewController?.backgroundColor = Appearance.ground
+        result(nil)
       }
 
     // Links opened with the app (AppDelegate.swift).
@@ -308,5 +324,27 @@ private final class ToastView: NSView {
     field.preferredMaxLayoutWidth = 300
     field.setAccessibilityElement(false)
     return field
+  }
+}
+
+/// The app's mode: the Mac's, unless one was chosen in Settings.
+private enum Appearance {
+  static let key = "appearance"
+
+  static func apply(_ chosen: String?) {
+    NSApp.appearance =
+      switch chosen {
+      case "light": NSAppearance(named: .aqua)
+      case "dark": NSAppearance(named: .darkAqua)
+      default: nil
+      }
+  }
+
+  /// lib/theme.dart's paper or ink. One colour, as Flutter's view keeps the
+  /// one it's given.
+  static var ground: NSColor {
+    NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+      ? NSColor(srgbRed: 0x0A / 255, green: 0x0B / 255, blue: 0x0F / 255, alpha: 1)
+      : NSColor(srgbRed: 0xF5 / 255, green: 0xF4 / 255, blue: 0xF0 / 255, alpha: 1)
   }
 }

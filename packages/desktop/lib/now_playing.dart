@@ -302,6 +302,7 @@ final class MiniPlayer extends StatelessWidget {
     final text = Theme.of(context).textTheme;
     void open() => showUpNext(context);
     return _ground(
+      context,
       onTap: open,
       content: Row(children: [
         Artwork(url: e.artwork, title: e.podcastTitle, size: wide ? 48 : 44, radius: wide ? 10 : 9),
@@ -396,6 +397,7 @@ final class MiniPlayer extends StatelessWidget {
         ]),
     };
     return _ground(
+      context,
       onTap: open,
       content: content,
       // The seek strip sits over the bar's bottom edge, above the InkWell, so a
@@ -408,33 +410,45 @@ final class MiniPlayer extends StatelessWidget {
 
   /// The bar [content] sits on, with [over] on top of it, and [past] too,
   /// which may reach past its edges; a swipe up lifts it as [lift] says.
-  Widget _ground({required Widget content, required VoidCallback onTap, Widget? over, Widget? past, required Widget Function(Widget bar) lift}) => Padding(
-    padding: wide ? const EdgeInsets.fromLTRB(16, 0, 16, 14) : const EdgeInsets.fromLTRB(8, 0, 8, 8),
-    child: lift(Stack(clipBehavior: Clip.none, children: [
-      DecoratedBox(
-        decoration: BoxDecoration(borderRadius: BorderRadius.circular(20), boxShadow: const [brand.shadowFloat]),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(20),
-          child: brand.inkSurface(
-            child: Material(
-              type: MaterialType.transparency,
-              child: Stack(children: [
-                InkWell(
-                  onTap: onTap,
-                  child: Column(mainAxisSize: MainAxisSize.min, children: [
-                    Padding(padding: EdgeInsets.fromLTRB(10, wide ? 10 : 8, 10, wide ? 8 : 6), child: content),
-                    const SizedBox(height: _SeekLine.rest),
-                  ]),
-                ),
-                ?over,
-              ]),
+  Widget _ground(BuildContext context, {required Widget content, required VoidCallback onTap, Widget? over, Widget? past, required Widget Function(Widget bar) lift}) {
+    // Over a dark page its shadow doesn't show: it's a step above, as a menu
+    // is, with a hairline round it.
+    final onInk = brand.Surface.of(context).onInk;
+    return Padding(
+      padding: wide ? const EdgeInsets.fromLTRB(16, 0, 16, 14) : const EdgeInsets.fromLTRB(8, 0, 8, 8),
+      child: lift(Stack(clipBehavior: Clip.none, children: [
+        DecoratedBox(
+          decoration: BoxDecoration(borderRadius: BorderRadius.circular(20), boxShadow: const [brand.shadowFloat]),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(20),
+            child: brand.inkSurface(
+              ground: onInk ? brand.inkFloat : brand.ink,
+              child: Material(
+                type: MaterialType.transparency,
+                child: Stack(children: [
+                  InkWell(
+                    onTap: onTap,
+                    child: Column(mainAxisSize: MainAxisSize.min, children: [
+                      Padding(padding: EdgeInsets.fromLTRB(10, wide ? 10 : 8, 10, wide ? 8 : 6), child: content),
+                      const SizedBox(height: _SeekLine.rest),
+                    ]),
+                  ),
+                  ?over,
+                  if (onInk)
+                    Positioned.fill(
+                      child: IgnorePointer(
+                        child: DecoratedBox(decoration: BoxDecoration(borderRadius: BorderRadius.circular(20), border: Border.all(color: brand.inkLine))),
+                      ),
+                    ),
+                ]),
+              ),
             ),
           ),
         ),
-      ),
-      ?past,
-    ])),
-  );
+        ?past,
+      ])),
+    );
+  }
 }
 
 /// A swipe up on the mini player lifts Now Playing out of it under the
@@ -2655,8 +2669,8 @@ Future<void> _showSaveVideoSheet(BuildContext context, PodcastEpisode episode) {
     return showDialog<void>(
       context: context,
       builder: (context) => Dialog(
-        backgroundColor: brand.white,
-        surfaceTintColor: brand.white,
+        backgroundColor: brand.Surface.of(context).sheet,
+        surfaceTintColor: brand.Surface.of(context).sheet,
         insetPadding: const EdgeInsets.all(40),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(brand.radiusSheet)),
         child: ConstrainedBox(
@@ -2666,7 +2680,7 @@ Future<void> _showSaveVideoSheet(BuildContext context, PodcastEpisode episode) {
       ),
     );
   }
-  return showSheet(context, (context) => SingleChildScrollView(child: sheet), maxWidth: 520, backgroundColor: brand.white);
+  return showSheet(context, (context) => SingleChildScrollView(child: sheet), maxWidth: 520);
 }
 
 final class _SaveVideoSheet extends StatelessWidget {
@@ -2676,6 +2690,7 @@ final class _SaveVideoSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = brand.Surface.of(context);
     final s = Services.of(context);
     final text = Theme.of(context).textTheme;
     final wide = MediaQuery.sizeOf(context).width >= 760;
@@ -2717,7 +2732,7 @@ final class _SaveVideoSheet extends StatelessWidget {
                   Expanded(
                     child: Text(
                       'Save video',
-                      style: text.titleLarge!.copyWith(color: brand.fg, fontWeight: FontWeight.w700, letterSpacing: -0.3),
+                      style: text.titleLarge!.copyWith(color: p.fg, fontWeight: FontWeight.w700, letterSpacing: -0.3),
                     ),
                   ),
                   if (wide)
@@ -2727,7 +2742,7 @@ final class _SaveVideoSheet extends StatelessWidget {
                         tooltip: 'Close',
                         constraints: const BoxConstraints.tightFor(width: 44, height: 44),
                         onPressed: () => Navigator.of(context).pop(),
-                        icon: const GlyphIcon(Glyphs.close, size: 18, color: brand.fgSoft),
+                        icon: GlyphIcon(Glyphs.close, size: 18, color: p.fgSoft),
                       ),
                     ),
                 ]),
@@ -2737,7 +2752,7 @@ final class _SaveVideoSheet extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(horizontal: 14),
                 child: kept
                   ? _SaveSheetRow(
-                      leading: iconTile(Glyphs.check, brand.ok, brand.ok.withValues(alpha: 0.12)),
+                      leading: iconTile(Glyphs.check, p.ok, p.ok.withValues(alpha: 0.12)),
                       title: 'In your Library',
                       subtitle: show != null && !show.isYouTube ? 'From “${show.title}”' : null,
                       onTap: null,
@@ -2746,13 +2761,13 @@ final class _SaveVideoSheet extends StatelessWidget {
                   ? const SizedBox.shrink()
                   : ofFeed
                   ? _SaveSheetRow(
-                      leading: iconTile(Glyphs.plus, brand.accent, brand.mist),
+                      leading: iconTile(Glyphs.plus, p.link, p.tint),
                       title: 'Follow “${show.title}”',
                       subtitle: 'Keep new episodes in your Library',
                       onTap: busy ? null : () => closeAnd((c) => followShow(c, show)),
                     )
                   : _SaveSheetRow(
-                      leading: iconTile(Glyphs.save, brand.accent, brand.mist),
+                      leading: iconTile(Glyphs.save, p.link, p.tint),
                       title: 'Add to Library',
                       subtitle: 'Keep this video on this device',
                       onTap: busy
@@ -2765,13 +2780,13 @@ final class _SaveVideoSheet extends StatelessWidget {
                     ),
               ),
               const SizedBox(height: 8),
-              const Divider(height: 1, indent: 24, endIndent: 24, color: brand.line),
+              Divider(height: 1, indent: 24, endIndent: 24, color: p.line),
               const SizedBox(height: 14),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 24),
                 child: Text(
                   'Add to a podcast of yours',
-                  style: text.labelMedium!.copyWith(color: brand.fgSoft, fontWeight: FontWeight.w600, fontSize: 13),
+                  style: text.labelMedium!.copyWith(color: p.fgSoft, fontWeight: FontWeight.w600, fontSize: 13),
                 ),
               ),
               const SizedBox(height: 6),
@@ -2787,24 +2802,24 @@ final class _SaveVideoSheet extends StatelessWidget {
                           title: own.title,
                           trailing: alreadyIn
                             ? Row(mainAxisSize: MainAxisSize.min, children: [
-                                const GlyphIcon(Glyphs.check, size: 16, color: brand.ok),
+                                GlyphIcon(Glyphs.check, size: 16, color: p.ok),
                                 const SizedBox(width: 4),
-                                Text('Added', style: text.labelMedium!.copyWith(color: brand.ok, fontWeight: FontWeight.w600)),
+                                Text('Added', style: text.labelMedium!.copyWith(color: p.ok, fontWeight: FontWeight.w600)),
                               ])
-                            : const GlyphIcon(Glyphs.plus, size: 18, color: brand.fgFaint),
+                            : GlyphIcon(Glyphs.plus, size: 18, color: p.fgFaint),
                           onTap: busy || alreadyIn ? null : () => closeAnd((c) => addVideoToOwnPodcast(c, url, own, title: episode.title)),
                         );
                       }),
                     ],
                     _SaveSheetRow(
-                      leading: iconTile(Glyphs.plus, brand.accent, brand.mist),
+                      leading: iconTile(Glyphs.plus, p.link, p.tint),
                       title: 'New podcast…',
-                      titleColor: brand.accent,
+                      titleColor: p.link,
                       onTap: busy ? null : () => closeAnd((c) => addVideoToOwnPodcast(c, url, null, title: episode.title)),
                     ),
                   ] else
                     _SaveSheetRow(
-                      leading: iconTile(Glyphs.plus, brand.accent, brand.mist),
+                      leading: iconTile(Glyphs.plus, p.link, p.tint),
                       title: 'New podcast…',
                       subtitle: 'Gather YouTube videos under your own name and artwork.',
                       onTap: busy ? null : () => closeAnd((c) => addVideoToOwnPodcast(c, url, null, title: episode.title)),
@@ -2830,8 +2845,9 @@ final class _SaveSheetRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = brand.Surface.of(context);
     final text = Theme.of(context).textTheme;
-    final rest = brand.mist.withAlpha(0);
+    final rest = p.hover.withAlpha(0);
     final body = Row(children: [
       SizedBox(width: 36, child: Center(child: leading)),
       const SizedBox(width: 12),
@@ -2841,7 +2857,7 @@ final class _SaveSheetRow extends StatelessWidget {
             title,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: text.bodyLarge!.copyWith(color: titleColor ?? brand.fg, fontWeight: FontWeight.w600, fontSize: 15),
+            style: text.bodyLarge!.copyWith(color: titleColor ?? p.fg, fontWeight: FontWeight.w600, fontSize: 15),
           ),
           if (subtitle case final subtitle?) ...[
             const SizedBox(height: 2),
@@ -2849,7 +2865,7 @@ final class _SaveSheetRow extends StatelessWidget {
               subtitle,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
-              style: text.bodySmall!.copyWith(color: brand.fgSoft, fontSize: 13),
+              style: text.bodySmall!.copyWith(color: p.fgSoft, fontSize: 13),
             ),
           ],
         ]),
@@ -2876,8 +2892,8 @@ final class _SaveSheetRow extends StatelessWidget {
           side: states.contains(WidgetState.focused) ? brand.focusSide : brand.focusSideOff,
         )),
         backgroundColor: WidgetStateProperty.fromMap({
-          WidgetState.pressed: brand.lavender,
-          WidgetState.hovered | WidgetState.focused: brand.mist,
+          WidgetState.pressed: p.press,
+          WidgetState.hovered | WidgetState.focused: p.hover,
           WidgetState.any: rest,
         }),
         overlayColor: WidgetStatePropertyAll(rest),

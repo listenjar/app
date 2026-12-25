@@ -62,9 +62,10 @@ Future<bool> _playOne(BuildContext context) async {
   final play = await showDialog<bool>(
     context: context,
     builder: (context) {
+      final p = brand.Surface.of(context);
       final text = Theme.of(context).textTheme;
       return AlertDialog(
-        backgroundColor: brand.white,
+        backgroundColor: p.sheet,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(brand.radiusSheet)),
         title: Text('Play this one episode?', style: text.titleLarge),
         content: ConstrainedBox(
@@ -72,28 +73,28 @@ Future<bool> _playOne(BuildContext context) async {
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
             Text(
               'Free plays one episode at a time from a channel or playlist. A plan adds:',
-              style: text.bodyMedium!.copyWith(color: brand.fgSoft),
+              style: text.bodyMedium!.copyWith(color: p.fgSoft),
             ),
             const SizedBox(height: 14),
             for (final perk in _planAdds)
               Padding(
                 padding: const EdgeInsets.only(bottom: 6),
                 child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  const Padding(padding: EdgeInsets.only(top: 1), child: GlyphIcon(Glyphs.check, size: 17, color: brand.accent)),
+                  Padding(padding: const EdgeInsets.only(top: 1), child: GlyphIcon(Glyphs.check, size: 17, color: p.link)),
                   const SizedBox(width: 10),
-                  Expanded(child: Text(perk, style: text.bodySmall!.copyWith(color: brand.fg))),
+                  Expanded(child: Text(perk, style: text.bodySmall!.copyWith(color: p.fg))),
                 ]),
               ),
           ]),
         ),
         actions: [
           TextButton(
-            style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm),
+            style: p.button(brand.Tone.quiet, brand.ButtonSize.sm),
             onPressed: () => Navigator.pop(context, true),
             child: const Text('Play this episode'),
           ),
           TextButton(
-            style: brand.button(brand.Tone.accent, brand.ButtonSize.sm),
+            style: p.button(brand.Tone.accent, brand.ButtonSize.sm),
             onPressed: () => Navigator.pop(context, false),
             child: const Text('See plans'),
           ),

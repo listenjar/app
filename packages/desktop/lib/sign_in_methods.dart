@@ -233,6 +233,7 @@ final class _SignInMethodsState extends State<SignInMethodsSection> {
 
   @override
   Widget build(BuildContext context) {
+    final p = brand.Surface.of(context);
     final methods = _methods;
     final passkeys = methods?.passkeys ?? const <Passkey>[];
     final google = methods?.google ?? const <GoogleAccount>[];
@@ -253,12 +254,12 @@ final class _SignInMethodsState extends State<SignInMethodsSection> {
         if (_loadFailed)
           rowsPanel([
             _Method(
-              icon: const GlyphIcon(Glyphs.alert, size: 20, color: brand.fgSoft),
+              icon: GlyphIcon(Glyphs.alert, size: 20, color: p.fgSoft),
               title: 'Couldn’t load your sign-in methods',
               detail: 'Check your connection, then try again.',
               actions: [
                 TextButton(
-                  style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm),
+                  style: p.button(brand.Tone.quiet, brand.ButtonSize.sm),
                   onPressed: () {
                     setState(() => _loadFailed = false);
                     unawaited(_load());
@@ -271,7 +272,7 @@ final class _SignInMethodsState extends State<SignInMethodsSection> {
         else
           rowsPanel([
             _Method(
-              icon: const KeyMark(color: brand.fg),
+              icon: KeyMark(color: p.fg),
               title: 'Passkeys',
               detail: switch ((passkeys.isEmpty, _passkeys)) {
                 (_, false) when methods != null =>
@@ -282,7 +283,7 @@ final class _SignInMethodsState extends State<SignInMethodsSection> {
               actions: [
                 if (_passkeys)
                   TextButton(
-                    style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm),
+                    style: p.button(brand.Tone.quiet, brand.ButtonSize.sm),
                     onPressed: busy ? null : _addPasskey,
                     child: Text(_busy == 'passkey:add' ? 'Waiting for your passkey…' : 'Add a passkey'),
                   ),
@@ -304,12 +305,12 @@ final class _SignInMethodsState extends State<SignInMethodsSection> {
               ],
             ),
             _Method(
-              icon: const AppleMark(color: brand.fg),
+              icon: AppleMark(color: p.fg),
               title: 'Apple',
               detail: apple.isEmpty ? 'Sign in with your Apple Account, without a password.' : 'Continue with Apple signs you in.',
               actions: [
                 TextButton(
-                  style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm),
+                  style: p.button(brand.Tone.quiet, brand.ButtonSize.sm),
                   onPressed: busy ? null : _connectApple,
                   child: Text(switch (_busy) {
                     'apple:add' => 'Waiting for Apple…',
@@ -337,7 +338,7 @@ final class _SignInMethodsState extends State<SignInMethodsSection> {
               detail: google.isEmpty ? 'Sign in with your Google account, without a password.' : 'Continue with Google signs you in.',
               actions: [
                 TextButton(
-                  style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm),
+                  style: p.button(brand.Tone.quiet, brand.ButtonSize.sm),
                   onPressed: busy ? null : _connectGoogle,
                   child: Text(switch (_busy) {
                     'google:add' => 'Waiting for Google…',
@@ -360,7 +361,7 @@ final class _SignInMethodsState extends State<SignInMethodsSection> {
               ],
             ),
             _Method(
-              icon: const GlyphIcon(Glyphs.lock, size: 20, color: brand.fg),
+              icon: GlyphIcon(Glyphs.lock, size: 20, color: p.fg),
               title: 'Password',
               detail: switch (methods?.hasPassword) {
                 null => 'Sign in with your email and a password.',
@@ -370,7 +371,7 @@ final class _SignInMethodsState extends State<SignInMethodsSection> {
               actions: [
                 if (methods != null && _confirming != 'password')
                   TextButton(
-                    style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm),
+                    style: p.button(brand.Tone.quiet, brand.ButtonSize.sm),
                     onPressed: busy ? null : () => _emailLink(methods),
                     child: Text(switch (_busy) {
                       'password:link' => 'Sending…',
@@ -393,7 +394,7 @@ final class _SignInMethodsState extends State<SignInMethodsSection> {
           const SizedBox(height: 10),
           Text(
             'Every way here signs in to ${methods.email}, on every device.',
-            style: text.bodySmall!.copyWith(color: brand.fgSoft, fontSize: 13.5),
+            style: text.bodySmall!.copyWith(color: p.fgSoft, fontSize: 13.5),
           ),
         ],
       ]),
@@ -409,9 +410,10 @@ final class _SignInMethodsState extends State<SignInMethodsSection> {
     required Future<void> Function(CancellationToken) remove,
     required String removed,
   }) {
+    final p = brand.Surface.of(context);
     final text = Theme.of(context).textTheme;
     return DecoratedBox(
-      decoration: BoxDecoration(color: brand.paper, borderRadius: BorderRadius.circular(12)),
+      decoration: BoxDecoration(color: p.well, borderRadius: BorderRadius.circular(12)),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(14, 8, 6, 8),
         child: Wrap(
@@ -424,7 +426,7 @@ final class _SignInMethodsState extends State<SignInMethodsSection> {
               child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text(title, style: text.titleMedium!.copyWith(fontSize: 15), maxLines: 1, overflow: TextOverflow.ellipsis),
                 const SizedBox(height: 2),
-                Text(meta, style: text.bodySmall!.copyWith(color: brand.fgSoft, fontSize: 13)),
+                Text(meta, style: text.bodySmall!.copyWith(color: p.fgSoft, fontSize: 13)),
               ]),
             ),
             Row(mainAxisSize: MainAxisSize.min, children: _removal(key, name: title, what: what, remove: remove, removed: removed)),
@@ -447,7 +449,7 @@ final class _SignInMethodsState extends State<SignInMethodsSection> {
     if (_confirming != key && !removing) {
       return [
         TextButton.icon(
-          style: _plain,
+          style: _plain(brand.Surface.of(context)),
           onPressed: _busy != null ? null : () => setState(() => _confirming = key),
           icon: const GlyphIcon(Glyphs.trash, size: 16),
           label: Text('Remove', semanticsLabel: 'Remove $name'),
@@ -456,7 +458,7 @@ final class _SignInMethodsState extends State<SignInMethodsSection> {
     }
     return [
       TextButton(
-        style: _danger,
+        style: _danger(brand.Surface.of(context)),
         onPressed: removing ? null : () => unawaited(_run(key, what, remove, () => removed)),
         child: Text(removing ? 'Removing…' : 'Remove', semanticsLabel: removing ? null : 'Yes, remove $name'),
       ),
@@ -467,7 +469,7 @@ final class _SignInMethodsState extends State<SignInMethodsSection> {
     ];
   }
 
-  Widget _quiet(String label, VoidCallback onPressed) => TextButton(style: _plain, onPressed: onPressed, child: Text(label));
+  Widget _quiet(String label, VoidCallback onPressed) => TextButton(style: _plain(brand.Surface.of(context)), onPressed: onPressed, child: Text(label));
 }
 
 /// Added today, yesterday, Tuesday, Nov 3.
@@ -479,31 +481,25 @@ String _when(String date) {
 }
 
 /// A button with no ground until it is pointed at.
-final _plain = brand.button(brand.Tone.quiet, brand.ButtonSize.sm).copyWith(
+ButtonStyle _plain(brand.Palette p) => p.button(brand.Tone.quiet, brand.ButtonSize.sm).copyWith(
   padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 12)),
   backgroundColor: WidgetStateProperty.fromMap({
-    WidgetState.hovered | WidgetState.focused | WidgetState.pressed: brand.paperDeep,
+    WidgetState.hovered | WidgetState.focused | WidgetState.pressed: p.held,
     WidgetState.any: Colors.transparent,
   }),
   foregroundColor: WidgetStateProperty.fromMap({
-    WidgetState.disabled: brand.fgSoft.withValues(alpha: 0.5),
-    WidgetState.any: brand.fgSoft,
+    WidgetState.disabled: p.fgSoft.withValues(alpha: 0.5),
+    WidgetState.any: p.fgSoft,
   }),
   iconColor: WidgetStateProperty.fromMap({
-    WidgetState.disabled: brand.fgSoft.withValues(alpha: 0.5),
-    WidgetState.any: brand.fgSoft,
+    WidgetState.disabled: p.fgSoft.withValues(alpha: 0.5),
+    WidgetState.any: p.fgSoft,
   }),
 );
 
 /// The second Remove, which does it.
-final _danger = brand.button(brand.Tone.ink, brand.ButtonSize.sm).copyWith(
+ButtonStyle _danger(brand.Palette p) => p.button(brand.Tone.danger, brand.ButtonSize.sm).copyWith(
   padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 14)),
-  backgroundColor: WidgetStateProperty.fromMap({
-    WidgetState.disabled: brand.danger.withValues(alpha: 0.6),
-    WidgetState.hovered: const Color(0xFFBD3B33),
-    WidgetState.any: brand.danger,
-  }),
-  foregroundColor: const WidgetStatePropertyAll(brand.white),
 );
 
 /// A way to sign in: what it is, what to do about it, and what there is of it.
@@ -517,6 +513,7 @@ final class _Method extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = brand.Surface.of(context);
     final text = Theme.of(context).textTheme;
     final buttons = Wrap(spacing: 4, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: actions);
     return LayoutBuilder(
@@ -530,7 +527,7 @@ final class _Method extends StatelessWidget {
                 width: 40,
                 height: 40,
                 alignment: Alignment.center,
-                decoration: BoxDecoration(color: brand.paper, borderRadius: BorderRadius.circular(12)),
+                decoration: BoxDecoration(color: p.well, borderRadius: BorderRadius.circular(12)),
                 child: icon,
               ),
               const SizedBox(width: 14),
@@ -538,7 +535,7 @@ final class _Method extends StatelessWidget {
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text(title, style: text.titleMedium!.copyWith(fontSize: 15)),
                   const SizedBox(height: 3),
-                  Text(detail, style: text.bodySmall!.copyWith(color: brand.fgSoft, fontSize: 13.5)),
+                  Text(detail, style: text.bodySmall!.copyWith(color: p.fgSoft, fontSize: 13.5)),
                 ]),
               ),
               if (!narrow && actions.isNotEmpty) ...[const SizedBox(width: 16), buttons],
@@ -558,31 +555,36 @@ final class _Message extends StatelessWidget {
   final _Said said;
 
   @override
-  Widget build(BuildContext context) => Semantics(
-    liveRegion: true,
-    child: DecoratedBox(
-      decoration: BoxDecoration(
-        color: said.ok ? const Color(0xFFE9F3EA) : brand.danger.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          if (said.ok) ...[
-            const Padding(padding: EdgeInsets.only(top: 1), child: GlyphIcon(Glyphs.check, size: 18, color: brand.ok)),
-            const SizedBox(width: 10),
-          ],
-          Expanded(
-            child: Text(
-              said.text,
-              style: Theme.of(context).textTheme.bodySmall!.copyWith(
-                fontSize: 14,
-                color: said.ok ? brand.ok : const Color(0xFF9E2F28),
+  Widget build(BuildContext context) {
+    final p = brand.Surface.of(context);
+    return Semantics(
+      liveRegion: true,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: said.ok
+            ? (p.onInk ? p.ok.withValues(alpha: 0.12) : const Color(0xFFE9F3EA))
+            : p.danger.withValues(alpha: p.onInk ? 0.14 : 0.08),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            if (said.ok) ...[
+              Padding(padding: const EdgeInsets.only(top: 1), child: GlyphIcon(Glyphs.check, size: 18, color: p.ok)),
+              const SizedBox(width: 10),
+            ],
+            Expanded(
+              child: Text(
+                said.text,
+                style: Theme.of(context).textTheme.bodySmall!.copyWith(
+                  fontSize: 14,
+                  color: said.ok ? p.ok : p.onInk ? p.danger : const Color(0xFF9E2F28),
+                ),
               ),
             ),
-          ),
-        ]),
+          ]),
+        ),
       ),
-    ),
-  );
+    );
+  }
 }

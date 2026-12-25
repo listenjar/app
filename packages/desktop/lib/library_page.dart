@@ -30,6 +30,7 @@ final class LibraryPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = brand.Surface.of(context);
     final s = Services.of(context);
     final wide = MediaQuery.sizeOf(context).width >= wideWidth;
     return ListenableBuilder(
@@ -48,7 +49,7 @@ final class LibraryPage extends StatelessWidget {
           pageTitle(context, 'Library', actions: [
             if (wide) ...[
               TextButton.icon(
-                style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm),
+                style: p.button(brand.Tone.quiet, brand.ButtonSize.sm),
                 onPressed: () => unawaited(createPodcast(context)),
                 icon: const GlyphIcon(Glyphs.plus, size: 18),
                 label: const Text('New podcast'),
@@ -81,13 +82,13 @@ final class LibraryPage extends StatelessWidget {
                 brand.accentShadow(
                   enabled: true,
                   child: TextButton(
-                    style: brand.button(brand.Tone.accent),
+                    style: p.button(brand.Tone.accent),
                     onPressed: () => Navigation.of(context).openSearch(youtube: false),
                     child: const Text('Find a podcast'),
                   ),
                 ),
                 TextButton(
-                  style: brand.button(brand.Tone.quiet),
+                  style: p.button(brand.Tone.quiet),
                   onPressed: () => importOpml(context),
                   child: const Text('Import from another app'),
                 ),
@@ -96,7 +97,7 @@ final class LibraryPage extends StatelessWidget {
           ] else ...[
             Text(
               '$count ${count == 1 ? 'show' : 'shows'}',
-              style: Theme.of(context).textTheme.bodySmall!.copyWith(color: brand.fgSoft),
+              style: Theme.of(context).textTheme.bodySmall!.copyWith(color: p.fgSoft),
             ),
             SizedBox(height: wide ? 20 : 14),
             switch (s.library.showsView) {
@@ -287,6 +288,7 @@ final class _Lines extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = brand.Surface.of(context);
     final style = Theme.of(context).textTheme.bodySmall!.copyWith(fontSize: size, color: soft, height: 1.3);
     final e = entry;
     Widget line(InlineSpan span) => Text.rich(span, maxLines: 1, overflow: TextOverflow.ellipsis, style: style);
@@ -307,7 +309,7 @@ final class _Lines extends StatelessWidget {
       // since a phone's cover has no room for it beside how many are new.
       if (e.status case (final said, final failed)) ...[
         SizedBox(height: gap),
-        line(TextSpan(text: said, style: failed ? const TextStyle(color: brand.danger) : null)),
+        line(TextSpan(text: said, style: failed ? TextStyle(color: p.danger) : null)),
       ],
       if (facts != null) ...[
         SizedBox(height: gap),
@@ -318,7 +320,7 @@ final class _Lines extends StatelessWidget {
             if (e.when case final day?) TextSpan(text: '$day · '),
             TextSpan(
               text: '${e.count} new',
-              style: const TextStyle(color: brand.accent, fontWeight: FontWeight.w600, fontFeatures: [FontFeature.tabularFigures()]),
+              style: TextStyle(color: p.link, fontWeight: FontWeight.w600, fontFeatures: const [FontFeature.tabularFigures()]),
             ),
           ],
         ])),
@@ -369,6 +371,7 @@ final class _ShowTileState extends State<_ShowTile> {
 
   @override
   Widget build(BuildContext context) {
+    final p = brand.Surface.of(context);
     final text = Theme.of(context).textTheme;
     final e = widget.entry;
     final compact = widget.compact;
@@ -419,7 +422,7 @@ final class _ShowTileState extends State<_ShowTile> {
                 overflow: TextOverflow.ellipsis,
                 style: text.titleMedium!.copyWith(fontSize: compact ? 13.5 : 14.5, height: 1.25),
               ),
-              _Lines(entry: e, size: compact ? 12 : 12.5, soft: brand.fgSoft, gap: 1),
+              _Lines(entry: e, size: compact ? 12 : 12.5, soft: p.fgSoft, gap: 1),
             ]),
           ),
         ),
@@ -516,17 +519,18 @@ final class _PhoneActions extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = brand.Surface.of(context);
     final library = Services.of(context).library;
     final downloading = library.unfinishedDownloads().length;
     return DecoratedBox(
-      decoration: const ShapeDecoration(
-        color: brand.white,
-        shape: StadiumBorder(side: BorderSide(color: brand.line)),
+      decoration: ShapeDecoration(
+        color: p.panel,
+        shape: StadiumBorder(side: BorderSide(color: p.line)),
       ),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 2),
         child: IconTheme.merge(
-          data: const IconThemeData(color: brand.fg, size: 22),
+          data: IconThemeData(color: p.fg, size: 22),
           child: Row(mainAxisSize: MainAxisSize.min, children: [
             IconButton(
               tooltip: 'New podcast',

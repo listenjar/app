@@ -565,7 +565,7 @@ final class _ShowPageState extends State<ShowPage> {
         ),
         const SizedBox(width: 8),
         TextButton(
-          style: brand.button(brand.Tone.quietOnInk, brand.ButtonSize.sm),
+          style: brand.Palette.ink.button(brand.Tone.quiet, brand.ButtonSize.sm),
           onPressed: signedIn
             ? () => unawaited(showPlans(context, title: 'Keep getting new videos'))
             : () => Navigation.of(context).openSettings(SettingsPane.account),
@@ -810,7 +810,7 @@ final class _ShowPageState extends State<ShowPage> {
           (false, false) => 'Newest first',
         },
         child: TextButton.icon(
-          style: brand.button(brand.Tone.quietOnInk, brand.ButtonSize.sm).copyWith(
+          style: brand.Palette.ink.button(brand.Tone.quiet, brand.ButtonSize.sm).copyWith(
             backgroundColor: WidgetStateProperty.fromMap({WidgetState.hovered: brand.inkTile, WidgetState.any: brand.inkTile.withAlpha(0)}),
           ),
           onPressed: () => setState(() => _oldestFirst = !oldestFirst),

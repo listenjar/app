@@ -46,21 +46,23 @@ Future<bool> signInToYouTube(BuildContext context) async {
     ? await showDialog<bool>(
         context: context,
         barrierDismissible: false,
-        builder: (context) => Dialog(
-          backgroundColor: brand.paper,
-          clipBehavior: Clip.antiAlias,
-          insetPadding: const EdgeInsets.all(24),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(brand.radiusSheet)),
-          child: ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: 480, maxHeight: _embeds ? 720 : 300),
-            child: const YouTubeSignInPage(),
-          ),
-        ),
+        builder: (context) {
+          final p = brand.Surface.of(context);
+          return Dialog(
+            backgroundColor: p.panelSheet,
+            clipBehavior: Clip.antiAlias,
+            insetPadding: const EdgeInsets.all(24),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(brand.radiusSheet)),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: 480, maxHeight: _embeds ? 720 : 300),
+              child: const YouTubeSignInPage(),
+            ),
+          );
+        },
       )
     : await Navigator.of(context, rootNavigator: true).push<bool>(MaterialPageRoute(
         fullscreenDialog: true,
-        builder: (context) => brand.bars(brand.Palette.paper, child: const Scaffold(
-          backgroundColor: brand.paper,
+        builder: (context) => brand.bars(brand.Surface.of(context), child: const Scaffold(
           body: SafeArea(child: YouTubeSignInPage()),
         )),
       ));
@@ -223,31 +225,35 @@ final class _YouTubeSignInPageState extends State<YouTubeSignInPage> {
   }
 
   @override
-  Widget build(BuildContext context) => Column(children: [
-    _header(context),
-    Expanded(
-      child: switch (_step) {
-        _OnPage(:final loading) => switch (_page) {
-          final page? => Stack(children: [
-            Positioned.fill(child: WebViewWidget(controller: page)),
-            if (loading)
-              const Positioned(
-                top: 0,
-                left: 0,
-                right: 0,
-                child: LinearProgressIndicator(minHeight: 2, color: brand.accent, backgroundColor: Color(0x00000000)),
-              ),
-          ]),
-          null when _embeds => const SizedBox.shrink(),
-          null => _said(context, 'Sign in to YouTube in the window that opened.', busy: true),
+  Widget build(BuildContext context) {
+    final p = brand.Surface.of(context);
+    return Column(children: [
+      _header(context),
+      Expanded(
+        child: switch (_step) {
+          _OnPage(:final loading) => switch (_page) {
+            final page? => Stack(children: [
+              Positioned.fill(child: WebViewWidget(controller: page)),
+              if (loading)
+                Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  child: LinearProgressIndicator(minHeight: 2, color: p.link, backgroundColor: const Color(0x00000000)),
+                ),
+            ]),
+            null when _embeds => const SizedBox.shrink(),
+            null => _said(context, 'Sign in to YouTube in the window that opened.', busy: true),
+          },
+          _Checking() => _said(context, 'Signing in…', busy: true),
+          _Failed(:final message) => _said(context, message),
         },
-        _Checking() => _said(context, 'Signing in…', busy: true),
-        _Failed(:final message) => _said(context, message),
-      },
-    ),
-  ]);
+      ),
+    ]);
+  }
 
   Widget _header(BuildContext context) {
+    final p = brand.Surface.of(context);
     final text = Theme.of(context).textTheme;
     final host = switch (_step) {
       _OnPage(:final host) when _embeds && host.isNotEmpty => host,
@@ -255,7 +261,7 @@ final class _YouTubeSignInPageState extends State<YouTubeSignInPage> {
     };
     return Container(
       padding: const EdgeInsets.fromLTRB(20, 8, 8, 8),
-      decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: brand.line))),
+      decoration: BoxDecoration(border: Border(bottom: BorderSide(color: p.line))),
       child: Row(children: [
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
@@ -263,10 +269,10 @@ final class _YouTubeSignInPageState extends State<YouTubeSignInPage> {
             // Whose page the password goes into.
             if (host != null)
               Row(children: [
-                const GlyphIcon(Glyphs.lock, size: 13, color: brand.fgSoft),
+                GlyphIcon(Glyphs.lock, size: 13, color: p.fgSoft),
                 const SizedBox(width: 4),
                 Flexible(
-                  child: Text(host, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.bodySmall!.copyWith(color: brand.fgSoft)),
+                  child: Text(host, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.bodySmall!.copyWith(color: p.fgSoft)),
                 ),
               ]),
           ]),
@@ -276,32 +282,35 @@ final class _YouTubeSignInPageState extends State<YouTubeSignInPage> {
           tooltip: 'Close',
           constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
           onPressed: () => Navigator.of(context).pop(false),
-          icon: const GlyphIcon(Glyphs.close, size: 20, color: brand.fgSoft),
+          icon: GlyphIcon(Glyphs.close, size: 20, color: p.fgSoft),
         ),
       ]),
     );
   }
 
-  Widget _said(BuildContext context, String message, {bool busy = false}) => Center(
-    child: Padding(
-      padding: const EdgeInsets.all(28),
-      child: Column(mainAxisSize: MainAxisSize.min, children: [
-        if (busy) ...[
-          const SizedBox.square(dimension: 26, child: CircularProgressIndicator(strokeWidth: 2.4, color: brand.accent)),
-          const SizedBox(height: 18),
-        ],
-        Text(message, textAlign: TextAlign.center, style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: brand.fg)),
-        if (!busy) ...[
-          const SizedBox(height: 18),
-          TextButton(
-            style: brand.button(brand.Tone.accent, brand.ButtonSize.md),
-            onPressed: () => unawaited(_open()),
-            child: const Text('Try again'),
-          ),
-        ],
-      ]),
-    ),
-  );
+  Widget _said(BuildContext context, String message, {bool busy = false}) {
+    final p = brand.Surface.of(context);
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(28),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          if (busy) ...[
+            SizedBox.square(dimension: 26, child: CircularProgressIndicator(strokeWidth: 2.4, color: p.link)),
+            const SizedBox(height: 18),
+          ],
+          Text(message, textAlign: TextAlign.center, style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: p.fg)),
+          if (!busy) ...[
+            const SizedBox(height: 18),
+            TextButton(
+              style: p.button(brand.Tone.accent, brand.ButtonSize.md),
+              onPressed: () => unawaited(_open()),
+              child: const Text('Try again'),
+            ),
+          ],
+        ]),
+      ),
+    );
+  }
 }
 
 /// The system web view's user agent, as Safari has it: Google turns away a

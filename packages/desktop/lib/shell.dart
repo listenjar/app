@@ -987,7 +987,8 @@ final class _Sidebar extends StatelessWidget {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: showing,
     builder: (context, _) => TweenAnimationBuilder<double>(
-      tween: Tween(end: showing.onInk ? 1 : 0),
+      // In dark mode every page is ink.
+      tween: Tween(end: showing.onInk || brand.Surface.of(context).onInk ? 1 : 0),
       duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : brand.toneSpeed,
       curve: brand.easeOutExpo,
       builder: (context, t, _) {
@@ -1262,20 +1263,21 @@ final class _PhoneBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = brand.Surface.of(context);
     final index = _phoneSections.indexOf(section);
     // The page it's over may be a sleeve, and Android's bar is under this one.
-    return brand.bars(brand.Palette.paper, child: MediaQuery(
+    return brand.bars(p, child: MediaQuery(
       data: MediaQuery.of(context).copyWith(textScaler: _labelScale(context)),
       child: NavigationBarTheme(
         data: NavigationBarThemeData(
-          backgroundColor: brand.white,
-          indicatorColor: brand.mist,
-          surfaceTintColor: brand.white,
+          backgroundColor: p.sheet,
+          indicatorColor: p.tint,
+          surfaceTintColor: p.sheet,
           labelTextStyle: WidgetStateProperty.resolveWith((states) => states.contains(WidgetState.selected)
-            ? _selected
-            : const TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: brand.fgSoft)),
+            ? _selected.copyWith(color: p.fg)
+            : TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: p.fgSoft)),
           iconTheme: WidgetStateProperty.resolveWith((states) => IconThemeData(
-            color: states.contains(WidgetState.selected) ? brand.accent : brand.fgSoft,
+            color: states.contains(WidgetState.selected) ? p.link : p.fgSoft,
           )),
         ),
         child: NavigationBar(
@@ -1292,7 +1294,7 @@ final class _PhoneBar extends StatelessWidget {
     ));
   }
 
-  static const _selected = TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: brand.fg);
+  static const _selected = TextStyle(fontSize: 12, fontWeight: FontWeight.w700);
 
   /// The listener's text size, as far as every label still fits its tab on
   /// one line: a small phone gives each of them hardly more than its width.
@@ -1386,25 +1388,31 @@ Route<void> pageRoute(Widget page) => MaterialPageRoute<void>(
 // painted under every section, and a hidden page's stuck highlight showed
 // through the others as grey bars. Opaque, so a page sliding or fading in
 // covers the one under it instead of showing it through.
-Widget pageSurface(Widget page) => brand.bars(brand.Palette.paper, child: Material(color: brand.paper, child: page));
+Widget pageSurface(Widget page) => Builder(builder: (context) {
+  final p = brand.Surface.of(context);
+  return brand.bars(p, child: Material(color: p.ground, child: page));
+});
 
 /// A back button for pages pushed onto a section.
-Widget backButton(BuildContext context, String label) => Align(
-  alignment: Alignment.centerLeft,
-  child: Padding(
-    padding: const EdgeInsets.only(bottom: 12),
-    child: TextButton.icon(
-      style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm).copyWith(
-        minimumSize: const WidgetStatePropertyAll(Size(0, 32)),
-        padding: const WidgetStatePropertyAll(EdgeInsets.only(left: 6, right: 12)),
-        backgroundColor: WidgetStateProperty.fromMap({WidgetState.hovered: brand.paperDeep, WidgetState.any: const Color(0x00000000)}),
+Widget backButton(BuildContext context, String label) {
+  final p = brand.Surface.of(context);
+  return Align(
+    alignment: Alignment.centerLeft,
+    child: Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: TextButton.icon(
+        style: p.button(brand.Tone.quiet, brand.ButtonSize.sm).copyWith(
+          minimumSize: const WidgetStatePropertyAll(Size(0, 32)),
+          padding: const WidgetStatePropertyAll(EdgeInsets.only(left: 6, right: 12)),
+          backgroundColor: WidgetStateProperty.fromMap({WidgetState.hovered: p.held, WidgetState.any: const Color(0x00000000)}),
+        ),
+        onPressed: () => Navigator.of(context).maybePop(),
+        icon: const GlyphIcon(Glyphs.chevronLeft, size: 20),
+        label: Text(label),
       ),
-      onPressed: () => Navigator.of(context).maybePop(),
-      icon: const GlyphIcon(Glyphs.chevronLeft, size: 20),
-      label: Text(label),
     ),
-  ),
-);
+  );
+}
 
 const _windowChannel = MethodChannel('listenjar/window');
 

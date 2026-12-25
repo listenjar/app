@@ -46,31 +46,34 @@ Future<bool> confirm(
   required String act,
   String stay = 'Keep it',
 }) async {
-  final text = Theme.of(context).textTheme;
   final sure = await showDialog<bool>(
     context: context,
-    builder: (context) => AlertDialog(
-      backgroundColor: brand.white,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(brand.radiusSheet)),
-      title: Text(title, style: text.titleLarge),
-      // As wide as a few lines read well, not as the window.
-      content: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 440),
-        child: Text(body, style: text.bodyMedium!.copyWith(color: brand.fgSoft)),
-      ),
-      actions: [
-        TextButton(
-          style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm),
-          onPressed: () => Navigator.pop(context, false),
-          child: Text(stay),
+    builder: (context) {
+      final p = brand.Surface.of(context);
+      final text = Theme.of(context).textTheme;
+      return AlertDialog(
+        backgroundColor: p.sheet,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(brand.radiusSheet)),
+        title: Text(title, style: text.titleLarge),
+        // As wide as a few lines read well, not as the window.
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 440),
+          child: Text(body, style: text.bodyMedium!.copyWith(color: p.fgSoft)),
         ),
-        TextButton(
-          style: brand.button(brand.Tone.ink, brand.ButtonSize.sm),
-          onPressed: () => Navigator.pop(context, true),
-          child: Text(act),
-        ),
-      ],
-    ),
+        actions: [
+          TextButton(
+            style: p.button(brand.Tone.quiet, brand.ButtonSize.sm),
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(stay),
+          ),
+          TextButton(
+            style: p.button(brand.Tone.ink, brand.ButtonSize.sm),
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(act),
+          ),
+        ],
+      );
+    },
   );
   return sure ?? false;
 }
@@ -202,6 +205,7 @@ final class StorageFullNotice extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = brand.Surface.of(context);
     final s = Services.of(context);
     final user = s.account.user;
     if (user == null) return const SizedBox.shrink();
@@ -220,12 +224,12 @@ final class StorageFullNotice extends StatelessWidget {
       actions: [
         if (bigger != null)
           TextButton(
-            style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm),
+            style: p.button(brand.Tone.quiet, brand.ButtonSize.sm),
             onPressed: () => manageBilling(context),
             child: Text('Move to ${bigger.name.replaceFirst('Listenjar ', '')}'),
           ),
         TextButton(
-          style: brand.button(brand.Tone.ink, brand.ButtonSize.sm),
+          style: p.button(brand.Tone.ink, brand.ButtonSize.sm),
           onPressed: () => unawaited(showMakeRoom(context, account: s.account, feeds: s.feeds)),
           child: const Text('Make room'),
         ),
@@ -264,7 +268,8 @@ final class _AccountPanelState extends State<AccountPanel> {
   /// Who and what plan, in a card: the storage it holds when it has some.
   /// Then the plan's rows, and what syncing does under them.
   Widget _signedIn(TextTheme text, Services s, User user) {
-    final soft = text.bodySmall!.copyWith(color: brand.fgSoft, fontSize: 13.5);
+    final p = brand.Surface.of(context);
+    final soft = text.bodySmall!.copyWith(color: p.fgSoft, fontSize: 13.5);
     final limit = user.storageLimitBytes;
     final used = user.storageUsedBytes ?? 0;
     final full = limit != null && used >= limit;
@@ -305,7 +310,7 @@ final class _AccountPanelState extends State<AccountPanel> {
                   style: text.titleLarge!.copyWith(
                     fontSize: 28,
                     height: 1.1,
-                    color: full ? brand.danger : brand.fg,
+                    color: full ? p.danger : p.fg,
                     fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
@@ -324,7 +329,7 @@ final class _AccountPanelState extends State<AccountPanel> {
                 (true, null) => 'Your storage is full. Make room, and what waits goes up by itself.',
                 (false, _) => 'Only YouTube audio counts. Classic podcasts play from their publishers and don’t use your storage.',
               },
-              style: soft.copyWith(color: full ? brand.danger : brand.fgSoft),
+              style: soft.copyWith(color: full ? p.danger : p.fgSoft),
             ),
           ] else ...[
             Text(
@@ -342,7 +347,7 @@ final class _AccountPanelState extends State<AccountPanel> {
                 alignment: Alignment.centerLeft,
                 child: brand.accentShadow(
                   enabled: true,
-                  child: TextButton(style: brand.button(brand.Tone.accent, brand.ButtonSize.md), onPressed: _plans, child: const Text('See plans')),
+                  child: TextButton(style: p.button(brand.Tone.accent, brand.ButtonSize.md), onPressed: _plans, child: const Text('See plans')),
                 ),
               ),
             ],
@@ -357,21 +362,21 @@ final class _AccountPanelState extends State<AccountPanel> {
           _row(
             title: 'Make room',
             body: 'What uses your storage, biggest first',
-            trailing: const GlyphIcon(Glyphs.chevronRight, color: brand.fgSoft),
+            trailing: GlyphIcon(Glyphs.chevronRight, color: p.fgSoft),
             onPressed: () => unawaited(showMakeRoom(context, account: s.account, feeds: s.feeds)),
           ),
         if (user.plan != Plan.free && trialEnds(user) == null)
           _row(
             title: 'Manage plan',
-            trailing: const GlyphIcon(Glyphs.external, size: 20, color: brand.fgSoft),
+            trailing: GlyphIcon(Glyphs.external, size: 20, color: p.fgSoft),
             onPressed: () => unawaited(manageBilling(context)),
           ),
         _row(
           title: 'Sync now',
           body: s.feeds.summary,
           trailing: s.feeds.loading
-            ? const SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2, color: brand.fgFaint))
-            : const GlyphIcon(Glyphs.sync, size: 20, color: brand.fgSoft),
+            ? SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2, color: p.fgFaint))
+            : GlyphIcon(Glyphs.sync, size: 20, color: p.fgSoft),
           onPressed: s.feeds.loading ? null : s.feeds.syncNow,
         ),
       ]),
@@ -385,20 +390,21 @@ final class _AccountPanelState extends State<AccountPanel> {
   }
 
   Widget _signIn(TextTheme text, Account account) {
+    final p = brand.Surface.of(context);
     if (account.restoring) return Text('Signing in…', style: text.titleMedium);
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       SignInForm(account: account, describe: (error) => failure('Couldn’t sign in', error, other: 'Try again.')),
       if (account.signingIn == null) ...[
         const SizedBox(height: 20),
-        const Divider(color: brand.line, height: 1),
+        Divider(color: p.line, height: 1),
         const SizedBox(height: 16),
         Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 12, runSpacing: 8, children: [
           Text(
             'This device fetches videos from YouTube and uploads them; the plans pay for the storage.',
-            style: text.bodySmall!.copyWith(color: brand.fgSoft),
+            style: text.bodySmall!.copyWith(color: p.fgSoft),
           ),
           TextButton(
-            style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm),
+            style: p.button(brand.Tone.quiet, brand.ButtonSize.sm),
             onPressed: () => _plans('Listenjar plans'),
             child: const Text('See plans'),
           ),
@@ -422,7 +428,7 @@ final class AccountExits extends StatelessWidget {
         _row(
           title: 'Delete account…',
           body: 'Deletes everything Listenjar keeps for you.',
-          color: brand.danger,
+          danger: true,
           onPressed: () => unawaited(deleteAccount(context)),
         ),
       ]),
@@ -454,15 +460,17 @@ Future<void> signOut(BuildContext context) async {
 /// A row of the account's page that acts: a [TextButton] laid out as
 /// Settings' rows are (settings_page.dart's settingRow), its [title] over a
 /// line of [body], and what it opens or does at the end.
-Widget _row({required String title, String? body, Widget? trailing, Color color = brand.fg, VoidCallback? onPressed}) =>
+Widget _row({required String title, String? body, Widget? trailing, bool danger = false, VoidCallback? onPressed}) =>
   Builder(builder: (context) {
+    final p = brand.Surface.of(context);
     final text = Theme.of(context).textTheme;
+    final color = danger ? p.danger : p.fg;
     return TextButton(
       style: TextButton.styleFrom(
         padding: const EdgeInsets.fromLTRB(14, 14, 12, 14),
         alignment: Alignment.centerLeft,
         foregroundColor: color,
-        overlayColor: brand.fg,
+        overlayColor: p.fg,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
         minimumSize: const Size.fromHeight(52),
       ),
@@ -473,7 +481,7 @@ Widget _row({required String title, String? body, Widget? trailing, Color color 
             Text(title, style: text.titleMedium!.copyWith(fontSize: 15, color: color)),
             if (body != null) ...[
               const SizedBox(height: 3),
-              Text(body, style: text.bodySmall!.copyWith(color: brand.fgSoft, fontSize: 13.5)),
+              Text(body, style: text.bodySmall!.copyWith(color: p.fgSoft, fontSize: 13.5)),
             ],
           ]),
         ),
@@ -485,6 +493,7 @@ Widget _row({required String title, String? body, Widget? trailing, Color color 
 /// The Google account's picture, or the listener's initial without one:
 /// Settings' account card and its page.
 Widget accountAvatar(BuildContext context, User user, {double size = 40}) {
+  final p = brand.Surface.of(context);
   final name = user.name.isEmpty ? user.email : user.name;
   final initial = Container(
     alignment: Alignment.center,
@@ -497,7 +506,7 @@ Widget accountAvatar(BuildContext context, User user, {double size = 40}) {
   return Container(
     width: size,
     height: size,
-    foregroundDecoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: brand.line)),
+    foregroundDecoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: p.line)),
     child: ClipOval(
       child: switch (user.pictureUrl) {
         null => initial,
@@ -511,19 +520,6 @@ Widget accountAvatar(BuildContext context, User user, {double size = 40}) {
     ),
   );
 }
-
-/// The confirming button of [deleteAccount]'s question: the danger colour,
-/// a step darker on hover.
-final _dangerSolid = brand.button(brand.Tone.ink, brand.ButtonSize.sm).copyWith(
-  backgroundColor: WidgetStateProperty.resolveWith(
-    (states) => switch (states) {
-      _ when states.contains(WidgetState.disabled) => brand.danger.withValues(alpha: 0.6),
-      _ when states.contains(WidgetState.hovered) => const Color(0xFFBD3B33),
-      _ => brand.danger,
-    },
-  ),
-  foregroundColor: const WidgetStatePropertyAll(brand.white),
-);
 
 /// Asks, saying what goes with the account, and deletes it (account.dart)
 /// only once the listener types its email exactly, as nothing after this
@@ -605,15 +601,16 @@ final class _DeleteAccountDialogState extends State<_DeleteAccountDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final p = brand.Surface.of(context);
     final text = Theme.of(context).textTheme;
     final body = text.bodyMedium!;
-    final soft = body.copyWith(color: brand.fgSoft);
+    final soft = body.copyWith(color: p.fgSoft);
     Widget point(String line) => Padding(
       padding: const EdgeInsets.only(top: 6),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Padding(
           padding: const EdgeInsets.only(top: 8, right: 10),
-          child: Container(width: 5, height: 5, decoration: const BoxDecoration(color: brand.danger, shape: BoxShape.circle)),
+          child: Container(width: 5, height: 5, decoration: BoxDecoration(color: p.danger, shape: BoxShape.circle)),
         ),
         Expanded(child: Text(line, style: soft)),
       ]),
@@ -621,7 +618,7 @@ final class _DeleteAccountDialogState extends State<_DeleteAccountDialog> {
     return PopScope(
       canPop: !_deleting,
       child: AlertDialog(
-        backgroundColor: brand.white,
+        backgroundColor: p.sheet,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(brand.radiusSheet)),
         title: Text('Delete your Listenjar account?', style: text.titleLarge),
         content: ConstrainedBox(
@@ -667,43 +664,43 @@ final class _DeleteAccountDialogState extends State<_DeleteAccountDialog> {
                 textInputAction: TextInputAction.done,
                 onSubmitted: (_) => _delete(),
                 style: body,
-                cursorColor: brand.danger,
+                cursorColor: p.danger,
                 decoration: InputDecoration(
                   hintText: widget.user.email,
-                  hintStyle: body.copyWith(color: brand.fgFaint),
+                  hintStyle: body.copyWith(color: p.fgFaint),
                   filled: true,
-                  fillColor: brand.paper,
+                  fillColor: p.well,
                   isDense: true,
                   contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                   enabledBorder: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(12),
-                    borderSide: const BorderSide(color: brand.line),
+                    borderSide: BorderSide(color: p.line),
                   ),
                   disabledBorder: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(12),
-                    borderSide: const BorderSide(color: brand.line),
+                    borderSide: BorderSide(color: p.line),
                   ),
                   focusedBorder: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(12),
-                    borderSide: BorderSide(color: brand.danger.withValues(alpha: 0.6), width: 1.5),
+                    borderSide: BorderSide(color: p.danger.withValues(alpha: 0.6), width: 1.5),
                   ),
                 ),
               ),
               if (_error case final error?) ...[
                 const SizedBox(height: 14),
-                Text(error, style: body.copyWith(color: brand.danger)),
+                Text(error, style: body.copyWith(color: p.danger)),
               ],
             ]),
           ),
         ),
         actions: [
           TextButton(
-            style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm),
+            style: p.button(brand.Tone.quiet, brand.ButtonSize.sm),
             onPressed: _deleting ? null : () => Navigator.pop(context, false),
             child: const Text('Cancel'),
           ),
           TextButton(
-            style: _dangerSolid,
+            style: p.button(brand.Tone.danger, brand.ButtonSize.sm),
             onPressed: _deleting || !_confirmed ? null : _delete,
             child: Text(_deleting ? 'Deleting…' : 'Delete account'),
           ),

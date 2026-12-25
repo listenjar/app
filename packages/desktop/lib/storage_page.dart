@@ -20,14 +20,14 @@ import 'ui.dart';
 /// The ring's colours, in a fixed order by size: the dataviz skill's
 /// categorical slots 1 to 5, validated on white (scripts/validate_palette.js:
 /// adjacent pairs pass for colour-blind and full-colour readers; aqua,
-/// yellow and magenta sit under 3:1, so the rows below name every part).
+/// yellow and magenta sit under 3:1, so the rows below name every part), and
+/// its dark steps, validated on ink's panel (#17181C), where all pass.
 const _series = [Color(0xFF2A78D6), Color(0xFFEB6834), Color(0xFF1BAF7A), Color(0xFFEDA100), Color(0xFFE87BA4)];
+const _seriesOnInk = [Color(0xFF338CED), Color(0xFFE76624), Color(0xFF00A888), Color(0xFFD28E05), Color(0xFFE24D8B)];
 
 /// Shows past the fifth, folded into one part.
 const _other = Color(0xFFC3C2B7);
-
-/// A part left out of a deletion.
-const _unpicked = brand.paperDeep;
+const _otherOnInk = Color(0xFF7D7F8C);
 
 /// Maximum sizes to pick from; null for no limit.
 const _limits = <int?>[2000000000, 5000000000, 10000000000, 25000000000, null];
@@ -47,8 +47,10 @@ int storedBytes(Library library) {
 /// A part of the ring: one show, or the shows past the fifth.
 typedef _Part = ({int key, String title, Color color, int bytes, int shows, List<PodcastEpisode> episodes});
 
-/// Downloads by show, largest first, the sixth on folded into "other shows".
-List<_Part> _parts(Library library) {
+/// Downloads by show, largest first, the sixth on folded into "other shows",
+/// in the ring's colours on [surface].
+List<_Part> _parts(Library library, brand.Palette surface) {
+  final series = surface.onInk ? _seriesOnInk : _series;
   final byShow = <int, ({String title, int bytes, List<PodcastEpisode> episodes})>{};
   for (final d in library.storedDownloads()) {
     final e = d.episode;
@@ -61,15 +63,15 @@ List<_Part> _parts(Library library) {
   }
   final shows = byShow.entries.toList()..sort((a, b) => b.value.bytes.compareTo(a.value.bytes));
   final parts = <_Part>[
-    for (final (i, show) in shows.take(_series.length).indexed)
-      (key: show.key, title: show.value.title, color: _series[i], bytes: show.value.bytes, shows: 1, episodes: show.value.episodes),
+    for (final (i, show) in shows.take(series.length).indexed)
+      (key: show.key, title: show.value.title, color: series[i], bytes: show.value.bytes, shows: 1, episodes: show.value.episodes),
   ];
-  final rest = shows.skip(_series.length).toList();
+  final rest = shows.skip(series.length).toList();
   if (rest.isNotEmpty) {
     parts.add((
       key: -1,
       title: rest.length == 1 ? rest.single.value.title : '${rest.length} other shows',
-      color: _other,
+      color: surface.onInk ? _otherOnInk : _other,
       bytes: rest.fold(0, (sum, show) => sum + show.value.bytes),
       shows: rest.length,
       episodes: [for (final show in rest) ...show.value.episodes],
@@ -102,7 +104,7 @@ final class _StoragePageState extends State<StoragePage> {
       listenable: s.library,
       builder: (context, _) {
         final settings = s.library.settings;
-        final parts = _parts(s.library);
+        final parts = _parts(s.library, brand.Surface.of(context));
         final total = parts.fold(0, (sum, p) => sum + p.bytes);
         void set(PlayerSettings next) {
           s.library.updateSettings(next);
@@ -200,25 +202,29 @@ final class _StoragePageState extends State<StoragePage> {
   Widget _caption(BuildContext context, String text, {TextAlign? align}) => Text(
     text,
     textAlign: align,
-    style: Theme.of(context).textTheme.bodySmall!.copyWith(color: brand.fgSoft),
+    style: Theme.of(context).textTheme.bodySmall!.copyWith(color: brand.Surface.of(context).fgSoft),
   );
 
-  Widget _panel(Widget child) => DecoratedBox(
-    decoration: BoxDecoration(
-      color: brand.white,
-      borderRadius: BorderRadius.circular(brand.radiusTile + 4),
-      boxShadow: const [brand.shadowSoft],
-    ),
-    child: child,
-  );
+  Widget _panel(Widget child) {
+    final p = brand.Surface.of(context);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: p.panel,
+        borderRadius: BorderRadius.circular(brand.radiusTile + 4),
+        boxShadow: p.onInk ? null : const [brand.shadowSoft],
+      ),
+      child: child,
+    );
+  }
 
   Widget _overview(BuildContext context, List<_Part> parts, int total) {
+    final p = brand.Surface.of(context);
     final text = Theme.of(context).textTheme;
-    final picked = [for (final p in parts) if (!_left.contains(p.key)) p];
-    final pickedBytes = picked.fold(0, (sum, p) => sum + p.bytes);
+    final picked = [for (final part in parts) if (!_left.contains(part.key)) part];
+    final pickedBytes = picked.fold(0, (sum, part) => sum + part.bytes);
     final all = picked.length == parts.length;
-    final episodes = parts.fold(0, (sum, p) => sum + p.episodes.length);
-    final shows = parts.fold(0, (sum, p) => sum + p.shows);
+    final episodes = parts.fold(0, (sum, part) => sum + part.episodes.length);
+    final shows = parts.fold(0, (sum, part) => sum + part.shows);
     return _panel(Padding(
       padding: const EdgeInsets.fromLTRB(6, 24, 6, 6),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -227,7 +233,7 @@ final class _StoragePageState extends State<StoragePage> {
             dimension: 176,
             child: CustomPaint(
               painter: _Ring([
-                for (final p in parts) (total == 0 ? 0.0 : p.bytes / total, _left.contains(p.key) ? _unpicked : p.color),
+                for (final part in parts) (total == 0 ? 0.0 : part.bytes / total, _left.contains(part.key) ? p.track : part.color),
               ]),
               child: Center(
                 child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -236,7 +242,7 @@ final class _StoragePageState extends State<StoragePage> {
                     style: text.titleLarge!.copyWith(fontSize: 26, fontFeatures: const [FontFeature.tabularFigures()]),
                   ),
                   const SizedBox(height: 2),
-                  Text(all ? 'downloaded' : 'picked', style: text.bodySmall!.copyWith(color: brand.fgSoft)),
+                  Text(all ? 'downloaded' : 'picked', style: text.bodySmall!.copyWith(color: p.fgSoft)),
                 ]),
               ),
             ),
@@ -249,16 +255,16 @@ final class _StoragePageState extends State<StoragePage> {
           align: TextAlign.center,
         ),
         const SizedBox(height: 16),
-        const Divider(height: 1, thickness: 1, indent: 12, endIndent: 12, color: brand.line),
-        for (final (i, p) in parts.indexed) ...[
-          if (i > 0) const Divider(height: 1, thickness: 1, indent: 56, endIndent: 12, color: brand.line),
-          _partRow(context, p, total),
+        Divider(height: 1, thickness: 1, indent: 12, endIndent: 12, color: p.line),
+        for (final (i, part) in parts.indexed) ...[
+          if (i > 0) Divider(height: 1, thickness: 1, indent: 56, endIndent: 12, color: p.line),
+          _partRow(context, part, total),
         ],
         Padding(
           padding: const EdgeInsets.fromLTRB(8, 10, 8, 8),
           child: TextButton(
-            style: brand.button(brand.Tone.quiet).copyWith(
-              foregroundColor: WidgetStateProperty.fromMap({WidgetState.disabled: brand.fgFaint, WidgetState.any: brand.danger}),
+            style: p.button(brand.Tone.quiet).copyWith(
+              foregroundColor: WidgetStateProperty.fromMap({WidgetState.disabled: p.fgFaint, WidgetState.any: p.danger}),
             ),
             onPressed: picked.isEmpty ? null : () => unawaited(_delete(context, picked)),
             child: Text(
@@ -275,15 +281,16 @@ final class _StoragePageState extends State<StoragePage> {
     ));
   }
 
-  Widget _partRow(BuildContext context, _Part p, int total) {
+  Widget _partRow(BuildContext context, _Part part, int total) {
+    final p = brand.Surface.of(context);
     final text = Theme.of(context).textTheme;
-    final on = !_left.contains(p.key);
-    final share = total == 0 ? 0.0 : p.bytes / total * 100;
+    final on = !_left.contains(part.key);
+    final share = total == 0 ? 0.0 : part.bytes / total * 100;
     final figures = text.bodySmall!.copyWith(fontFeatures: const [FontFeature.tabularFigures()]);
-    void toggle() => setState(() => on ? _left.add(p.key) : _left.remove(p.key));
+    void toggle() => setState(() => on ? _left.add(part.key) : _left.remove(part.key));
     return Semantics(
       checked: on,
-      label: '${p.title}, ${formatBytes(p.bytes)}',
+      label: '${part.title}, ${formatBytes(part.bytes)}',
       child: InkWell(
         borderRadius: BorderRadius.circular(14),
         onTap: toggle,
@@ -295,24 +302,24 @@ final class _StoragePageState extends State<StoragePage> {
               onChanged: (_) => toggle(),
               activeColor: brand.accent,
               checkColor: brand.white,
-              side: const BorderSide(color: brand.fgFaint, width: 1.5),
+              side: BorderSide(color: p.fgFaint, width: 1.5),
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5)),
             ),
             const SizedBox(width: 6),
             DecoratedBox(
-              decoration: BoxDecoration(color: p.color, shape: BoxShape.circle),
+              decoration: BoxDecoration(color: part.color, shape: BoxShape.circle),
               child: const SizedBox.square(dimension: 10),
             ),
             const SizedBox(width: 12),
             Expanded(
-              child: Text(p.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.titleMedium!.copyWith(fontSize: 15)),
+              child: Text(part.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.titleMedium!.copyWith(fontSize: 15)),
             ),
             const SizedBox(width: 12),
             SizedBox(
               width: 44,
-              child: Text(share < 1 ? '<1%' : '${share.round()}%', textAlign: TextAlign.right, style: figures.copyWith(color: brand.fgSoft)),
+              child: Text(share < 1 ? '<1%' : '${share.round()}%', textAlign: TextAlign.right, style: figures.copyWith(color: p.fgSoft)),
             ),
-            SizedBox(width: 72, child: Text(formatBytes(p.bytes), textAlign: TextAlign.right, style: figures)),
+            SizedBox(width: 72, child: Text(formatBytes(part.bytes), textAlign: TextAlign.right, style: figures)),
           ]),
         ),
       ),
@@ -321,36 +328,39 @@ final class _StoragePageState extends State<StoragePage> {
 
   Future<void> _delete(BuildContext context, List<_Part> picked) async {
     final s = Services.of(context);
-    final text = Theme.of(context).textTheme;
     final playing = s.library.nowPlaying;
     final episodes = [for (final p in picked) ...p.episodes];
     final going = [for (final e in episodes) if (e.id != playing) e];
     final bytes = picked.fold(0, (sum, p) => sum + p.bytes);
     final sure = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: brand.white,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(brand.radiusSheet)),
-        title: Text(
-          going.length == 1 ? 'Delete 1 download?' : 'Delete ${going.length} downloads?',
-          style: text.titleLarge,
-        ),
-        content: Text(
-          [
-            'About ${formatBytes(bytes)} leaves this device. The episodes stay in their shows to download again.',
-            if (going.length < episodes.length) 'The episode playing stays.',
-          ].join(' '),
-          style: text.bodyMedium!.copyWith(color: brand.fgSoft),
-        ),
-        actions: [
-          TextButton(style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm), onPressed: () => Navigator.pop(context, false), child: const Text('Keep them')),
-          TextButton(
-            style: brand.button(brand.Tone.ink, brand.ButtonSize.sm),
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Delete'),
+      builder: (context) {
+        final p = brand.Surface.of(context);
+        final text = Theme.of(context).textTheme;
+        return AlertDialog(
+          backgroundColor: p.sheet,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(brand.radiusSheet)),
+          title: Text(
+            going.length == 1 ? 'Delete 1 download?' : 'Delete ${going.length} downloads?',
+            style: text.titleLarge,
           ),
-        ],
-      ),
+          content: Text(
+            [
+              'About ${formatBytes(bytes)} leaves this device. The episodes stay in their shows to download again.',
+              if (going.length < episodes.length) 'The episode playing stays.',
+            ].join(' '),
+            style: text.bodyMedium!.copyWith(color: p.fgSoft),
+          ),
+          actions: [
+            TextButton(style: p.button(brand.Tone.quiet, brand.ButtonSize.sm), onPressed: () => Navigator.pop(context, false), child: const Text('Keep them')),
+            TextButton(
+              style: p.button(brand.Tone.ink, brand.ButtonSize.sm),
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Delete'),
+            ),
+          ],
+        );
+      },
     );
     if (sure != true) return;
     for (final e in going) {
@@ -360,6 +370,7 @@ final class _StoragePageState extends State<StoragePage> {
   }
 
   Widget _limit(BuildContext context, PlayerSettings settings, int total, void Function(PlayerSettings) set) {
+    final p = brand.Surface.of(context);
     final text = Theme.of(context).textTheme;
     final at = _dragging ?? _stop(settings.storageLimit);
     final limit = _limits[at];
@@ -374,12 +385,12 @@ final class _StoragePageState extends State<StoragePage> {
         SliderTheme(
           data: SliderTheme.of(context).copyWith(
             trackHeight: 4,
-            activeTrackColor: brand.accent,
-            inactiveTrackColor: brand.paperDeep,
-            activeTickMarkColor: brand.white,
-            inactiveTickMarkColor: brand.fgFaint,
-            thumbColor: brand.accent,
-            overlayColor: brand.accent.withValues(alpha: 0.12),
+            activeTrackColor: p.link,
+            inactiveTrackColor: p.track,
+            activeTickMarkColor: p.onInk ? brand.ink : brand.white,
+            inactiveTickMarkColor: p.fgFaint,
+            thumbColor: p.link,
+            overlayColor: p.link.withValues(alpha: 0.12),
             thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 9),
             trackShape: const RoundedRectSliderTrackShape(),
             showValueIndicator: ShowValueIndicator.never,
@@ -413,7 +424,7 @@ final class _StoragePageState extends State<StoragePage> {
                     textAlign: i == 0 ? TextAlign.left : i == _limits.length - 1 ? TextAlign.right : TextAlign.center,
                     style: text.bodySmall!.copyWith(
                       fontSize: 13,
-                      color: i == at ? brand.fg : brand.fgSoft,
+                      color: i == at ? p.fg : p.fgSoft,
                       fontWeight: i == at ? FontWeight.w600 : null,
                       fontFeatures: const [FontFeature.tabularFigures()],
                     ),
