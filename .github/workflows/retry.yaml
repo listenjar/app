@@ -77,10 +77,15 @@ jobs:
               echo "::error::That's neither a release's run nor one of libmpv on master"; exit 1
             fi
             echo "$what, run $attempt times: $conclusion"
-            case $conclusion in
-              success) echo 'All of it is built.'; exit ;;
-              cancelled) echo 'Somebody cancelled it.'; exit ;;
-            esac
+            if [ "$conclusion" = success ]; then echo 'All of it is built.'; exit; fi
+            jobs=$(try gh api "$api/jobs?per_page=100")
+            # Cancelled by somebody, or with nothing left but a build GitHub
+            # dropped in the run before, as 0.3.39's Mac app: its retry job
+            # then ran, as it doesn't in a run somebody cancelled.
+            if [ "$conclusion" = cancelled ] \
+              && ! jq -e 'any(.jobs[]; .name == "retry" and .conclusion == "success")' <<< "$jobs" > /dev/null; then
+              echo 'Somebody cancelled it.'; exit
+            fi
             if [ "$what" = libmpv ]; then
               # One at a time there: this one, run again, would cancel it.
               newest=$(try gh run list --repo "$GITHUB_REPOSITORY" --workflow libmpv.yaml --branch master --limit 1 \
@@ -91,7 +96,6 @@ jobs:
                 | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
               if [ "$newest" != "$ref" ]; then echo "$newest takes its place."; exit; fi
             fi
-            jobs=$(try gh api "$api/jobs?per_page=100")
             dropped=$(jq -r '[.jobs[] | select(.conclusion == "cancelled" and (.steps | length) == 0)]
               | sort_by(.name != "macos") | .[].id' <<< "$jobs")
             failed=$(jq '[.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out"
