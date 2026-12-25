@@ -654,14 +654,18 @@ jobs:
           node tool/kaput.ts android ${{ needs.android.outputs.patch }}
           node tool/kaput.ts ios ${{ needs.ios.outputs.patch }}
 
-  # GitHub drops a job it has no machine for in 15 minutes, a Mac's most often:
-  # cancelled, with the run going on. retry.yaml runs it again once this run is
-  # over. A patch's isn't: the next version takes its place, below.
+  # GitHub drops a job it has no machine for in 15 minutes, a Mac's most often,
+  # with the run going on. The job is listed as cancelled, but needs doesn't say
+  # so: 0.3.39's dropped Mac app was never run again, as this asked for
+  # 'cancelled' alone. So this starts for one that failed, too, and retry.yaml
+  # tells them apart: it runs what was dropped again once this run is over, and
+  # nothing that failed by itself. A patch's isn't run again: the next version
+  # takes its place, below.
   retry:
     if: >-
       always() && !cancelled()
       && github.ref_type == 'tag' && !contains(github.ref_name, '-patch.')
-      && contains(needs.*.result, 'cancelled')
+      && (contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'failure'))
     needs: [generate, macos, windows-libmpv, windows, linux, android, web, ios]
     runs-on: ubuntu-24.04
     permissions:
