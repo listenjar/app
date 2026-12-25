@@ -87,8 +87,16 @@ const cloudLatest = 10;
 /// listener takes the show whole.
 const _beforeStart = 'before the show’s start in its RSS feed';
 
-/// A channel's video from before the show's start in the listener's Cloud:
-/// not theirs, and neither is any older one.
+/// Why the journal skips a video too old for [feed]: as [_beforeStart], or
+/// for a show that keeps only its latest, of how many, so it's asked for
+/// again once that changes.
+String _tooOld(Feed feed) => switch (feed.keep) {
+  final keep? => '$_beforeStart, at its latest $keep',
+  null => _beforeStart,
+};
+
+/// A video from before the show's start in the listener's Cloud, or the latest
+/// they keep of it: not theirs, and neither is any older one.
 final class _BeforeStart implements Exception {
   const _BeforeStart();
 }
@@ -302,6 +310,13 @@ final class SyncEngine {
   void _syncFeeds(Iterable<String> ids) {
     _some.addAll(ids);
     if (_some.isNotEmpty) _kick();
+  }
+
+  /// Syncs the feed [id] over, now: how much of its show it keeps changed, so
+  /// what was on its way may not belong there.
+  void syncOver(String id) {
+    _syncing[id]?.cancel();
+    _syncFeeds([id]);
   }
 
   /// Starts a pass, or has the round running start what was asked for.
@@ -678,31 +693,44 @@ final class SyncEngine {
     }
 
     status.episodes = live.keys.where((url) => !snapshot.canRemove || present.contains(url)).length;
+    String? skipped(String id) => journal.skipped(_key(feed, youTubeVideoUrl(id)), _skipMemory);
     bool wanted(String id) {
-      final url = youTubeVideoUrl(id);
-      final skipped = journal.skipped(_key(feed, url), _skipMemory);
-      final whole = feed.startsAfter == null && feed.latest == null;
-      return !live.containsKey(url) && (skipped == null || skipped == _beforeStart && whole);
+      if (live.containsKey(youTubeVideoUrl(id))) return false;
+      return switch (skipped(id)) {
+        null => true,
+        final why when why == _tooOld(feed) => feed.startsAfter == null && feed.latest == null,
+        final why => why.startsWith(_beforeStart),
+      };
     }
+
+    // One YouTube doesn't play is none of the latest a show keeps: the next
+    // older one is.
+    final videos = feed.keep == null
+      ? snapshot.videos
+      : [
+          for (final v in snapshot.videos)
+            if (live.containsKey(youTubeVideoUrl(v.id)) || (skipped(v.id)?.startsWith(_beforeStart) ?? true)) v,
+        ];
 
     // Of a channel, no Shorts; the ones its feed has from before stay.
     final start = DateTime.tryParse(feed.startsAfter ?? '');
     final afterStart = start == null
       ? null
       : {
-          for (final v in snapshot.videos)
+          for (final v in videos)
             if (v.published == null || v.published!.at.add(v.published!.within).isAfter(start)) v.id,
         };
     final shorts = source.kind == SourceRefKind.channel
       ? await youtube.shortsAmong(
           source.id,
-          snapshot.videos,
+          videos,
           known: (id) => !wanted(id) || (afterStart != null && !afterStart.contains(id)),
+          first: start == null ? feed.latest : feed.keep,
           token: token,
         )
       : const <String>{};
     final listed = [
-      for (final video in snapshot.videos)
+      for (final video in videos)
         // Live, it comes once it has ended; with no title, once it's out:
         // not a day after, as a skipped one would.
         if (video.live == null && video.title != null && !shorts.contains(video.id)) video,
@@ -713,21 +741,45 @@ final class SyncEngine {
     ];
   }
 
-  /// Of [listed], a show's videos newest first, the ones the listener's Cloud
-  /// has it from: after its start, as near as the listing dates them, or its
-  /// latest few until it has a start. All of a show they took whole.
+  /// Of [listed], a show's videos as YouTube lists them, the ones the
+  /// listener's Cloud has it from: after its start, as near as the listing
+  /// dates them, or its latest few until it has a start. Of a show that keeps
+  /// only its latest, as many. All of a show they took whole.
   List<Video> _inCloud(Feed feed, List<Video> listed) {
-    if (DateTime.tryParse(feed.startsAfter ?? '') case final start?) {
-      return [
-        for (final video in listed)
-          // Undated, or as likely after it as not, the backend says.
-          if (video.published == null || video.published!.at.add(video.published!.within).isAfter(start)) video,
-      ];
-    }
-    return switch (feed.latest) {
-      final latest? => listed.take(latest).toList(),
-      null => listed,
+    // A playlist lists in an order of its own, a channel newest first.
+    final videos = feed.keep != null && feed.source?.kind == SourceKind.playlist ? _newestFirst(listed) : listed;
+    final start = DateTime.tryParse(feed.startsAfter ?? '');
+    final after = start == null
+      ? videos
+      : [
+          for (final video in videos)
+            // Undated, or as likely after it as not, the backend says.
+            if (video.published == null || video.published!.at.add(video.published!.within).isAfter(start)) video,
+        ];
+    return switch (start == null ? feed.latest : feed.keep) {
+      final latest? => after.take(latest).toList(),
+      null => after,
     };
+  }
+
+  /// [listed], a playlist's videos, by when each came out, as near as the
+  /// listing says. It says the same of many (`9mo ago`): those go the way the
+  /// rest of the playlist runs, from its end if it adds new ones there. The
+  /// undated go last.
+  List<Video> _newestFirst(List<Video> listed) {
+    final order = [
+      for (final (i, video) in listed.indexed) (at: video.published?.at.millisecondsSinceEpoch ?? 0, i: i, video: video),
+    ];
+    final dated = [for (final o in order) if (o.at > 0) o.at];
+    var rising = 0;
+    for (var i = 1; i < dated.length; i++) {
+      rising += dated[i].compareTo(dated[i - 1]);
+    }
+    order.sort((a, b) {
+      if (a.at != b.at) return b.at.compareTo(a.at);
+      return rising > 0 ? b.i.compareTo(a.i) : a.i.compareTo(b.i);
+    });
+    return [for (final o in order) o.video];
   }
 
   /// What the listener added here to [feed], a podcast of their own, and
@@ -783,7 +835,8 @@ final class SyncEngine {
         try {
           await _transferVideo(feed, channel, additions[next++], youtube, journal, status, work);
         } on _BeforeStart {
-          past = true;
+          // A playlist dates its videos too roughly to say so of the rest.
+          past = channel;
         } on _FeedGone {
           gone = true;
         } on PlanLimit catch (e) {
@@ -891,7 +944,7 @@ final class SyncEngine {
           }
           // Not asked again for a day, nor are the older ones after it.
           if (episode.beforeStart == true) {
-            journal.skip(key, _beforeStart);
+            journal.skip(key, _tooOld(feed));
             throw const _BeforeStart();
           }
         }
@@ -933,7 +986,8 @@ final class SyncEngine {
                   } on ApiStatusException catch (e) {
                     // 409: another device's upload landed first, and the episode is live.
                     if (e.statusCode == HttpStatus.conflict) return null;
-                    // 404: the listener removed it meanwhile.
+                    // 404: the listener removed it meanwhile, or no longer
+                    // keeps it.
                     if (e.statusCode == HttpStatus.notFound) {
                       removed = true;
                       return null;
@@ -945,6 +999,10 @@ final class SyncEngine {
                   try {
                     return await _api.completeEpisode(feedId: feed.id, episodeId: episodeId);
                   } on ApiStatusException catch (e) {
+                    if (e.statusCode == HttpStatus.notFound) {
+                      removed = true;
+                      return null;
+                    }
                     throw PlanLimit.of(e) ?? e;
                   }
                 },

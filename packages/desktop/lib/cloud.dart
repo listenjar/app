@@ -94,8 +94,9 @@ Future<void> takeOutOfCloud(BuildContext context, Feed feed) async {
 }
 
 /// Whether the listener's Cloud has [feed] from some point on, not all of it:
-/// it went in at its latest episodes, or older ones left a full storage.
-bool startsLate(Feed feed) => feed.inCloud && (feed.latest != null || feed.startsAfter != null);
+/// it went in at its latest episodes, or older ones left a full storage. Not
+/// one that keeps only its latest: it has no older ones to add.
+bool startsLate(Feed feed) => feed.inCloud && feed.keep == null && (feed.latest != null || feed.startsAfter != null);
 
 /// Asks, then has the listener's Cloud take all of [feed], which it has from
 /// its latest episodes on.
@@ -123,8 +124,10 @@ final podcastApps = installedPodcastApps();
 
 DateTime? _time(String? date) => date == null ? null : DateTime.tryParse(date);
 
-/// What syncing is doing with a feed, in a line, and whether it failed.
-(String, bool) feedStatus(Feed feed, FeedSync? sync) {
+/// What syncing is doing with a feed, in a line, and whether it failed. Once
+/// it's done, when that was, or with [size], how much of the listener's storage
+/// it takes instead.
+(String, bool) feedStatus(Feed feed, FeedSync? sync, {bool size = false}) {
   String episodes(int n) => n == 1 ? '1 episode' : '$n episodes';
   switch (sync) {
     case FeedSync(phase: FeedPhase.failed, error: PlanLimit(storageFull: true), :final waiting):
@@ -159,11 +162,15 @@ DateTime? _time(String? date) => date == null ? null : DateTime.tryParse(date);
     ),
     FeedPhase.upToDate => (
       [
+        if (size) 'Up to date',
         episodes(sync!.episodes),
-        ...switch (syncStamps(changed: _time(feed.changedAt), checked: sync.checkedAt ?? _time(feed.checkedAt))) {
-          [] => ['up to date'],
-          final stamps => stamps,
-        },
+        if (size)
+          if (feed.heldBytes case final held? when held > 0) formatBytes(held),
+        if (!size)
+          ...switch (syncStamps(changed: _time(feed.changedAt), checked: sync.checkedAt ?? _time(feed.checkedAt))) {
+            [] => ['up to date'],
+            final stamps => stamps,
+          },
         if (sync.skipped > 0) '${sync.skipped} unavailable',
       ].join(' · '),
       false,

@@ -1408,12 +1408,26 @@ final class YouTube {
   /// are Shorts: its uploads don't tell them from videos. Only those it isn't
   /// [known] of are asked for, and only if any is short enough: first the
   /// newest hundred Shorts at once, then the rest of the channel's Shorts as
-  /// far as those that are left.
-  Future<Set<String>> shortsAmong(String id, List<Video> listed, {required bool Function(String id) known, required CancellationToken token}) async {
-    final asked = [
-      for (final v in listed)
-        if (v.live == null && (v.durationSeconds ?? 0) <= _longestShort && !known(v.id)) v.id,
-    ];
+  /// far as those that are left. With [first], only as far as that many
+  /// that are none for sure: whoever wants the newest few needs no more.
+  Future<Set<String>> shortsAmong(
+    String id,
+    List<Video> listed, {
+    required bool Function(String id) known,
+    int? first,
+    required CancellationToken token,
+  }) async {
+    final asked = <String>[];
+    var none = 0;
+    for (final v in listed) {
+      if (none == first) break;
+      if (v.live != null || v.title == null) continue;
+      if ((v.durationSeconds ?? 0) > _longestShort || known(v.id)) {
+        none++;
+      } else {
+        asked.add(v.id);
+      }
+    }
     if (asked.isEmpty) return const {};
     return traced(
       _log,

@@ -258,8 +258,9 @@ Where YouTube asks the listener to sign in, it's YouTube asking, not the app fai
 White, from the bottom on a phone, a 460px dialog on a wide window; the show's artwork, a title and a line under it head it. What it holds follows the show:
 - **No RSS feed yet, on an RSS plan:** "Get an RSS feed for …", what uploads (a channel's 10 newest episodes, a playlist's videos) and that any podcast app can then follow it, the storage used on a meter, then the accent Get RSS feed, 50px tall. The sheet stays open and turns into the next state.
 - **First episode uploading:** in a paper box where the link will be, that episode's progress ring, its title and its percentage, then "Its link shows up here once the first episode is up."
-- **RSS feed ready:** its sync line with a dot, the link on paper, the accent Copy RSS feed link (it reads "Copied" for two seconds), then the three Apple Podcasts steps, numbered, which stay on screen while the listener goes to paste.
-- Below a line: Sync now, Add older episodes (when it starts at the latest ones), and Remove RSS feed in the danger colour, 48px rows.
+- **RSS feed ready:** its sync line with a dot ("Up to date · 23 episodes · 1.6 GB"), the link on paper, the accent Copy RSS feed link (it reads "Copied" for two seconds), then the three Apple Podcasts steps, numbered, which stay on screen while the listener goes to paste.
+- Below a line: Keep (a YouTube playlist or channel), Sync now, Add older episodes (when it starts at the latest ones and keeps all that fit), and Remove RSS feed in the danger colour, 48px rows. Keep ends in a mist pill with an accent-hover label and the unfold glyph: "All that fit", or "Latest 5".
+- **Keep:** a white sheet of its own over this one, "Episodes to keep", with one paper list of 48px rows between hairlines: Latest 5, 10, 25 and 50, and All that fit, an accent check on the one chosen. Picking closes it. Only when episodes would leave right away it asks first, centred: how many leave, the space that frees, that they still play here from YouTube, and that the link stays the same; Keep latest 5 in accent over a quiet Cancel, both 50px and full width.
 - **Local YouTube:** "Listen to … in any podcast app", what RSS 10 GB adds, its prices and hours on mist, and See RSS plans, which opens the plans with only the RSS ones.
 
 ### RSS welcome

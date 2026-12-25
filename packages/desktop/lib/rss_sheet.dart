@@ -4,8 +4,10 @@
 // getting one does and how much of the storage is used, with Get RSS feed.
 // While the first episode uploads, how far that has got stands where the
 // link will be. Then: the link, a big Copy button and the Apple Podcasts
-// steps, which stay on screen while the listener switches apps. Sync now,
-// Add older episodes and Remove RSS feed sit below a line. On Local YouTube,
+// steps, which stay on screen while the listener switches apps. Keep, Sync
+// now, Add older episodes and Remove RSS feed sit below a line. Keep opens a
+// sheet of its own over this one, how many of the show's latest episodes stay
+// ([_KeepSheet]), and asks before any leave. On Local YouTube,
 // which has no RSS feeds, it says what RSS 10 GB adds and costs, and opens
 // the plans.
 //
@@ -16,7 +18,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'backend/api.dart' show Feed, User;
+import 'backend/api.dart' show Episode, Feed, SourceKind, User;
 import 'cloud.dart' show addOlderEpisodes, failure, feedStatus, podcastApps, startsLate, takeOutOfCloud;
 import 'cloud_shows.dart' show feedOf;
 import 'features.dart' show listenInOtherApps;
@@ -285,8 +287,17 @@ final class _RssSheetState extends State<_RssSheet> {
     );
   }
 
-  /// Below the line: syncing, older episodes, and removing it.
+  /// Below the line: how many episodes it keeps, syncing, older episodes, and
+  /// removing it.
   List<Widget> _manage(Feed feed, {required bool older}) => [
+    // A podcast of the listener's own has what they put in it.
+    if (feed.source?.kind case SourceKind.channel || SourceKind.playlist)
+      _Row(
+        glyph: Glyphs.layers,
+        label: 'Keep',
+        value: keepLabel(feed.keep),
+        onTap: () => unawaited(presentWhiteSheet(context, _KeepSheet(show: widget.show))),
+      ),
     _Row(glyph: Glyphs.sync, label: 'Sync now', onTap: _s.feeds.loading ? null : _s.feeds.syncNow),
     if (older) _Row(glyph: Glyphs.clock, label: 'Add older episodes', onTap: () => _after((outer) => addOlderEpisodes(outer, feed))),
     _Row(glyph: Glyphs.trash, label: 'Remove RSS feed', danger: true, onTap: () => _after((outer) => takeOutOfCloud(outer, feed))),
@@ -488,6 +499,184 @@ final class _WelcomeState extends State<_Welcome> {
   }
 }
 
+/// How many of a show's latest episodes its RSS feed can keep; null for all the
+/// storage has room for.
+const _keeps = <int?>[5, 10, 25, 50, null];
+
+/// What keeping the [latest] episodes is called; null for all that fit.
+String keepLabel(int? latest) => latest == null ? 'All that fit' : 'Latest $latest';
+
+/// The uploaded episodes of [episodes], a feed's, that leave the listener's
+/// storage once it keeps only the [latest]: those with as many newer ones
+/// uploaded, as the backend has it (let_go_of_older.sql).
+List<Episode> _leaving(List<Episode> episodes, int latest) {
+  final held = [
+    for (final e in episodes)
+      if (e.waiting != true && e.uploadedAt != null) (at: DateTime.parse(e.publishedAt), episode: e),
+  ]..sort((a, b) => b.at.compareTo(a.at));
+  return [for (final h in held.skip(latest)) h.episode];
+}
+
+/// How many episodes the RSS feed of [show] keeps, over its RSS feed sheet:
+/// picking a number closes it, once the listener is sure if any leave now.
+final class _KeepSheet extends StatefulWidget {
+  const _KeepSheet({required this.show});
+  final Podcast show;
+
+  @override
+  State<_KeepSheet> createState() => _KeepSheetState();
+}
+
+final class _KeepSheetState extends State<_KeepSheet> {
+  late final Services _s = Services.of(context);
+
+  /// The choice being made, in a record as null is one too.
+  ({int? latest})? _picking;
+  String? _problem;
+
+  Future<void> _pick(Feed feed, int? latest) async {
+    if (latest == feed.keep) return Navigator.of(context).pop();
+    void picking() => setState(() {
+      _picking = (latest: latest);
+      _problem = null;
+    });
+    picking();
+    try {
+      if (latest != null && (feed.episodeCount ?? 0) > latest) {
+        final leaving = _leaving(await _s.feeds.episodes(feed), latest);
+        if (!mounted) return;
+        if (leaving.isNotEmpty) {
+          // Nothing goes on while it asks.
+          setState(() => _picking = null);
+          if (!await _sure(feed, latest, leaving) || !mounted) return;
+          picking();
+        }
+      }
+      await _s.feeds.keepLatest(feed, latest);
+      if (mounted) Navigator.of(context).pop();
+    } catch (e) {
+      if (mounted) setState(() => _problem = failure('Couldn’t change how many it keeps', e, other: 'Try again.'));
+    } finally {
+      if (mounted) setState(() => _picking = null);
+    }
+  }
+
+  /// Asks before [leaving] go from the listener's storage.
+  Future<bool> _sure(Feed feed, int latest, List<Episode> leaving) async {
+    final one = leaving.length == 1;
+    final bytes = formatBytes(leaving.fold(0, (sum, e) => sum + (e.byteLength ?? 0)));
+    // A video another of their shows has stays for it.
+    final frees = _s.feeds.cloud.length > 1 ? 'up to $bytes' : bytes;
+    final sure = await showDialog<bool>(
+      context: context,
+      builder: (context) {
+        final text = Theme.of(context).textTheme;
+        return Dialog(
+          backgroundColor: brand.white,
+          surfaceTintColor: brand.white,
+          insetPadding: const EdgeInsets.all(24),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(brand.radiusSheet)),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 360),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(24),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+                Text('Keep the latest $latest?', style: _titleStyle(context)),
+                const SizedBox(height: 8),
+                Text(
+                  '${one ? '1 older episode leaves' : '${leaving.length} older episodes leave'} your storage now, which frees $frees. '
+                    '${one ? 'It still plays' : 'They still play'} here, from YouTube. The RSS feed link stays the same.',
+                  style: text.bodyMedium!.copyWith(color: brand.fgSoft),
+                ),
+                const SizedBox(height: 20),
+                _BigButton(label: 'Keep latest $latest', autofocus: true, onPressed: () => Navigator.pop(context, true)),
+                const SizedBox(height: 8),
+                _BigButton(label: 'Cancel', quiet: true, onPressed: () => Navigator.pop(context, false)),
+              ]),
+            ),
+          ),
+        );
+      },
+    );
+    return sure ?? false;
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: _s.feeds,
+    builder: (context, _) {
+      final text = Theme.of(context).textTheme;
+      final feed = feedOf(_s.feeds, widget.show);
+      return _Frame(
+        content: [
+          Row(children: [
+            Expanded(child: Text('Episodes to keep', style: _titleStyle(context))),
+            if (MediaQuery.sizeOf(context).width >= 760) const _Close(),
+          ]),
+          const SizedBox(height: 4),
+          Text('When a new one arrives, the oldest leaves your storage.', style: text.bodyMedium!.copyWith(color: brand.fgSoft)),
+          const SizedBox(height: 16),
+          Material(
+            color: brand.paper,
+            borderRadius: BorderRadius.circular(16),
+            clipBehavior: Clip.antiAlias,
+            child: Column(children: [
+              for (final (i, latest) in _keeps.indexed) ...[
+                if (i > 0) const Divider(height: 1, thickness: 1, color: brand.line),
+                _choice(feed, latest),
+              ],
+            ]),
+          ),
+          if (_problem case final problem?) ...[
+            const SizedBox(height: 10),
+            Text(problem, style: text.bodySmall!.copyWith(color: brand.danger)),
+          ],
+        ],
+        rows: const [],
+      );
+    },
+  );
+
+  Widget _choice(Feed? feed, int? latest) {
+    final chosen = feed != null && feed.keep == latest;
+    return Semantics(
+      inMutuallyExclusiveGroup: true,
+      checked: chosen,
+      child: TextButton(
+        onPressed: feed == null || _picking != null ? null : () => unawaited(_pick(feed, latest)),
+        style: TextButton.styleFrom(
+          minimumSize: const Size(double.infinity, 48),
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          alignment: Alignment.centerLeft,
+          foregroundColor: brand.fg,
+          disabledForegroundColor: brand.fg,
+          shape: const RoundedRectangleBorder(),
+          textStyle: Theme.of(context).textTheme.bodyMedium!.copyWith(
+            fontSize: 15,
+            fontWeight: FontWeight.w500,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
+        child: Row(children: [
+          Expanded(child: Text(keepLabel(latest))),
+          if (_picking case (latest: final picking) when picking == latest)
+            const SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2, color: brand.accent))
+          else if (chosen)
+            const GlyphIcon(Glyphs.check, size: 20, color: brand.accent),
+        ]),
+      ),
+    );
+  }
+}
+
+TextStyle _titleStyle(BuildContext context) => Theme.of(context).textTheme.titleMedium!.copyWith(
+  color: brand.fg,
+  fontSize: 17,
+  fontWeight: FontWeight.w700,
+  height: 1.25,
+  letterSpacing: -0.2,
+);
+
 TextStyle _subStyle(BuildContext context) =>
   Theme.of(context).textTheme.bodySmall!.copyWith(color: brand.fgSoft, fontSize: 13);
 
@@ -531,7 +720,6 @@ final class _Head extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final text = Theme.of(context).textTheme;
     final wide = MediaQuery.sizeOf(context).width >= 760;
     return Row(children: [
       Artwork(url: show.artworkUrl, title: show.title, size: 48, radius: 12),
@@ -542,23 +730,30 @@ final class _Head extends StatelessWidget {
             title,
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
-            style: text.titleMedium!.copyWith(color: brand.fg, fontSize: 17, fontWeight: FontWeight.w700, height: 1.25, letterSpacing: -0.2),
+            style: _titleStyle(context),
           ),
           if (sub case final sub?) ...[const SizedBox(height: 3), sub],
         ]),
       ),
-      if (wide)
-        Transform.translate(
-          offset: const Offset(10, 0),
-          child: IconButton(
-            tooltip: 'Close',
-            constraints: const BoxConstraints.tightFor(width: 44, height: 44),
-            onPressed: () => Navigator.of(context).pop(),
-            icon: const GlyphIcon(Glyphs.close, size: 18, color: brand.fgSoft),
-          ),
-        ),
+      if (wide) const _Close(),
     ]);
   }
+}
+
+/// Closes the sheet on a wide window, where it's a dialog.
+final class _Close extends StatelessWidget {
+  const _Close();
+
+  @override
+  Widget build(BuildContext context) => Transform.translate(
+    offset: const Offset(10, 0),
+    child: IconButton(
+      tooltip: 'Close',
+      constraints: const BoxConstraints.tightFor(width: 44, height: 44),
+      onPressed: () => Navigator.of(context).pop(),
+      icon: const GlyphIcon(Glyphs.close, size: 18, color: brand.fgSoft),
+    ),
+  );
 }
 
 /// What the RSS feed's sync is doing, beside a dot.
@@ -569,7 +764,7 @@ final class _StatusLine extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final (status, failed) = feedStatus(feed, sync);
+    final (status, failed) = feedStatus(feed, sync, size: true);
     return Row(children: [
       Container(
         width: 7,
@@ -601,7 +796,7 @@ final class _StatusLine extends StatelessWidget {
 final class _BigButton extends StatelessWidget {
   const _BigButton({
     required this.label,
-    required this.glyph,
+    this.glyph,
     required this.onPressed,
     this.busy = false,
     this.quiet = false,
@@ -609,7 +804,7 @@ final class _BigButton extends StatelessWidget {
     this.autofocus = false,
   });
   final String label;
-  final Glyph glyph;
+  final Glyph? glyph;
   final VoidCallback? onPressed;
   final bool busy;
   final bool quiet;
@@ -625,7 +820,10 @@ final class _BigButton extends StatelessWidget {
     final color = quiet ? brand.fg : brand.white;
     final icon = busy
       ? SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2, color: color))
-      : GlyphIcon(glyph, size: 18, color: color);
+      : switch (glyph) {
+          final glyph? => GlyphIcon(glyph, size: 18, color: color),
+          null => null,
+        };
     final style = brand.button(quiet ? brand.Tone.quiet : brand.Tone.accent).copyWith(
       minimumSize: const WidgetStatePropertyAll(Size(double.infinity, 50)),
       shape: WidgetStatePropertyAll(RoundedRectangleBorder(borderRadius: BorderRadius.circular(16))),
@@ -637,20 +835,22 @@ final class _BigButton extends StatelessWidget {
         style: style,
         onPressed: busy ? null : onPressed,
         child: Row(mainAxisSize: MainAxisSize.min, children: [
-          if (!trailingGlyph) ...[icon, const SizedBox(width: 8)],
+          if (icon != null && !trailingGlyph) ...[icon, const SizedBox(width: 8)],
           Flexible(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis)),
-          if (trailingGlyph) ...[const SizedBox(width: 8), icon],
+          if (icon != null && trailingGlyph) ...[const SizedBox(width: 8), icon],
         ]),
       ),
     );
   }
 }
 
-/// A row below the line: a glyph and what it does, 48pt tall.
+/// A row below the line: a glyph and what it does, 48pt tall, with the
+/// [value] it's set to at its end, where it changes one.
 final class _Row extends StatelessWidget {
-  const _Row({required this.glyph, required this.label, required this.onTap, this.danger = false});
+  const _Row({required this.glyph, required this.label, this.value, required this.onTap, this.danger = false});
   final Glyph glyph;
   final String label;
+  final String? value;
   final VoidCallback? onTap;
   final bool danger;
 
@@ -671,6 +871,21 @@ final class _Row extends StatelessWidget {
         GlyphIcon(glyph, size: 18, color: danger ? brand.danger : onTap == null ? brand.fgFaint : brand.fgSoft),
         const SizedBox(width: 12),
         Expanded(child: Text(label)),
+        if (value case final value?)
+          DecoratedBox(
+            decoration: BoxDecoration(color: brand.mist, borderRadius: BorderRadius.circular(12)),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 7, 8, 7),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Text(
+                  value,
+                  style: const TextStyle(color: brand.accentHover, fontSize: 13.5, fontFeatures: [FontFeature.tabularFigures()]),
+                ),
+                const SizedBox(width: 4),
+                const GlyphIcon(Glyphs.unfold, size: 16, color: brand.accentHover),
+              ]),
+            ),
+          ),
       ]),
     );
   }

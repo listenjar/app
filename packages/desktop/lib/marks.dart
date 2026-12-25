@@ -301,6 +301,9 @@ abstract final class Glyphs {
     'M6 4.5h3.5A1.5 1.5 0 0 1 11 6v3.5A1.5 1.5 0 0 1 9.5 11H6a1.5 1.5 0 0 1-1.5-1.5V6A1.5 1.5 0 0 1 6 4.5zM14.5 4.5H18A1.5 1.5 0 0 1 19.5 6v3.5A1.5 1.5 0 0 1 18 11h-3.5A1.5 1.5 0 0 1 13 9.5V6a1.5 1.5 0 0 1 1.5-1.5zM6 13h3.5a1.5 1.5 0 0 1 1.5 1.5V18a1.5 1.5 0 0 1-1.5 1.5H6A1.5 1.5 0 0 1 4.5 18v-3.5A1.5 1.5 0 0 1 6 13zM14.5 13H18a1.5 1.5 0 0 1 1.5 1.5V18a1.5 1.5 0 0 1-1.5 1.5h-3.5A1.5 1.5 0 0 1 13 18v-3.5a1.5 1.5 0 0 1 1.5-1.5z',
   );
 
+  /// How many episodes a show keeps: layers, one on another.
+  static const layers = Glyph('M12 4 20.5 8.5 12 13 3.5 8.5zM3.5 12.5 12 17l8.5-4.5M3.5 16.5 12 21l8.5-4.5');
+
   /// Up Next, and playing something next: the list with a play mark.
   static const queue = Glyph('M4.5 6.5h15M4.5 12h15M4.5 17.5h7.5M15.5 15v5l4.5-2.5z');
 

@@ -128,6 +128,13 @@ info:
     own publishers' servers, and artwork and the library are free.
 
 
+    How many of a show's episodes stay is theirs too. `putInCloud` with `keep`
+    has a playlist or channel keep only its latest that many (`Feed.keep`), by
+    when they came out: an older one leaves the listener's storage, and the
+    RSS unless someone else holds it, once as many newer ones are live, and is
+    `beforeStart` from then. Without it a show keeps all there's room for.
+
+
     Two syncs, both the app's own doing: nothing is pushed to it, and the
     server keeps no connection open.
 
@@ -373,7 +380,7 @@ paths:
   /me/feeds/{feedId}/cloud:
     put:
       operationId: putInCloud
-      summary: Put a podcast of the listener's own in their Cloud, or take all of a show
+      summary: Put a podcast of the listener's own in their Cloud, or say how much of a show it keeps
       description: >-
         Its episodes are held as there's room, and uploaded by the devices
         that have them; its RSS comes with its first live episode, at the
@@ -381,7 +388,9 @@ paths:
         is in the Cloud while the listener has it: `addFeed` puts one there.
         With `whole`, a show in the listener's Cloud that started at its
         latest episodes (`Feed.startsAfter`, `Feed.latest`) takes the older
-        ones too, as there's room.
+        ones too, as there's room. With `keep`, a playlist or channel there
+        keeps only its latest that many: the older ones leave at once, and
+        those it lacks are for the listener's devices to upload.
       parameters:
         - $ref: "#/components/parameters/feedId"
       requestBody:
@@ -397,6 +406,10 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Feed"
+        "400":
+          description: >-
+            `keep` is out of range, came with `whole`, or is for neither a
+            playlist nor a channel.
         "401":
           description: The token is missing, revoked or expired.
         "402":
@@ -669,11 +682,16 @@ paths:
         "402":
           description: The listener's plan has no Cloud.
         "404":
-          description: The listener has no such episode.
+          description: >-
+            The listener has no such episode, or it's no longer among the
+            latest they keep of the show (`Feed.keep`).
         "409":
           description: The video's audio is already uploaded, or landed in the bucket and is now; the episode is live.
         "507":
-          description: The audio would take the listener past their plan's storage.
+          description: >-
+            The audio would take the listener past their plan's storage, or
+            is of an episode from before the show's start in their Cloud
+            (`Feed.startsAfter`).
   /me/feeds/{feedId}/episodes/{episodeId}/complete:
     post:
       operationId: completeEpisode
@@ -701,7 +719,9 @@ paths:
         "401":
           description: The token is missing, revoked or expired.
         "404":
-          description: The listener has no such episode.
+          description: >-
+            The listener has no such episode, or it's no longer among the
+            latest they keep of the show (`Feed.keep`).
   /desktop/google/url:
     get:
       operationId: desktopGoogleAuthUrl
@@ -1719,7 +1739,15 @@ components:
           minimum: 1
           description: >-
             The listener asked for the show from its latest this many
-            episodes on (`NewFeed.latest`). Absent when they take all of it.
+            episodes on (`NewFeed.latest`), or keeps only as many (`keep`).
+            Absent when they take all of it.
+        keep:
+          type: integer
+          minimum: 1
+          description: >-
+            The listener keeps only the show's latest this many episodes
+            (`CloudChange.keep`). Absent while it keeps all their storage has
+            room for.
         heldBytes:
           type: integer
           minimum: 0
@@ -1759,7 +1787,18 @@ components:
       properties:
         whole:
           type: boolean
-          description: Take all of the show, its older episodes too.
+          description: >-
+            Take all of the show, its older episodes too, and keep all there's
+            room for.
+        keep:
+          type: integer
+          minimum: 0
+          maximum: 1000
+          description: >-
+            Keep only the show's latest this many episodes from now on
+            (`Feed.keep`), or, with 0, all the storage has room for: of a
+            channel from the oldest it has on, of a playlist all of it. For a
+            playlist or channel, and not with `whole`.
     VisibilityChange:
       type: object
       required: [visibility]
@@ -1883,7 +1922,8 @@ components:
           type: boolean
           description: >-
             It came out before the show's start in the listener's Cloud
-            (`Feed.startsAfter`), so it isn't theirs to hold: an app leaves it
+            (`Feed.startsAfter`), or before the latest they keep of it
+            (`Feed.keep`), so it isn't theirs to hold: an app leaves it
             and every older one alone. `waiting` too, which stops the apps
             from before this. Absent otherwise.
     NewEpisode:

@@ -434,6 +434,24 @@ final class Feeds extends ChangeNotifier {
     return updated;
   }
 
+  /// [feed], a YouTube playlist or channel, keeps only its [latest] episodes
+  /// from now on, or all the storage has room for: the older ones leave it at
+  /// once, and the sync brings up the ones it lacks.
+  Future<Feed> keepLatest(Feed feed, int? latest) async {
+    final Feed updated;
+    try {
+      updated = await _account.api.putInCloud(feedId: feed.id, body: CloudChange(keep: latest ?? 0)).asCancellable(_timeout());
+    } on ApiStatusException catch (e) {
+      throw PlanLimit.of(e) ?? e;
+    }
+    edits++;
+    _changed(updated);
+    _sync?.updateFeeds(cloud);
+    _sync?.syncOver(feed.id);
+    _madeRoom();
+    return updated;
+  }
+
   /// Takes [feed] out of the listener's Cloud, still followed: its audio
   /// stops counting, and is deleted when nobody else holds it. A podcast of
   /// their own stays theirs; a YouTube feed leaves the list.
