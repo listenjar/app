@@ -656,16 +656,23 @@ jobs:
 
   # GitHub drops a job it has no machine for in 15 minutes, a Mac's most often,
   # with the run going on. The job is listed as cancelled, but needs doesn't say
-  # so: 0.3.39's dropped Mac app was never run again, as this asked for
-  # 'cancelled' alone. So this starts for one that failed, too, and retry.yaml
-  # tells them apart: it runs what was dropped again once this run is over, and
-  # nothing that failed by itself. A patch's isn't run again: the next version
-  # takes its place, below.
+  # so: asking it for 'cancelled' (0.3.39's Mac app), then for 'failure' too
+  # (0.3.40's ios), ran neither again. So this starts unless every build
+  # succeeded, as libmpv.yaml's does, and retry.yaml tells them apart: it runs
+  # what was dropped again once this run is over, and nothing that failed by
+  # itself. A patch's isn't run again: the next version takes its place, below.
   retry:
     if: >-
       always() && !cancelled()
       && github.ref_type == 'tag' && !contains(github.ref_name, '-patch.')
-      && (contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'failure'))
+      && !(needs.generate.result == 'success'
+      && needs.macos.result == 'success'
+      && needs.windows-libmpv.result == 'success'
+      && needs.windows.result == 'success'
+      && needs.linux.result == 'success'
+      && needs.android.result == 'success'
+      && needs.web.result == 'success'
+      && needs.ios.result == 'success')
     needs: [generate, macos, windows-libmpv, windows, linux, android, web, ios]
     runs-on: ubuntu-24.04
     permissions:
