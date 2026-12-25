@@ -135,12 +135,13 @@ type Build = {
   external?: string
 }
 
-// Every build that hasn't expired, newest first.
+// The newest builds that haven't expired, newest first: 50, as Apple says what
+// testers see of no more than that in one answer, and left out the newest's.
 async function allBuilds(): Promise<Build[]> {
   const document = (await api("GET", `/v1/builds?filter[app]=${app.id}&filter[expired]=false&sort=-uploadedDate`
     + `&fields[builds]=version,processingState,preReleaseVersion,buildBetaDetail,betaAppReviewSubmission`
     + `&include=preReleaseVersion,buildBetaDetail,betaAppReviewSubmission&fields[preReleaseVersions]=version`
-    + `&fields[buildBetaDetails]=externalBuildState&fields[betaAppReviewSubmissions]=betaReviewState&limit=200`))! as
+    + `&fields[buildBetaDetails]=externalBuildState&fields[betaAppReviewSubmissions]=betaReviewState&limit=50`))! as
     { data: Linked[]; included?: Linked[] }
   const included = new Map((document.included ?? []).map(each => [`${each.type}/${each.id}`, each.attributes]))
   const linked = (each: Linked, name: string, type: string) => included.get(`${type}/${each.relationships?.[name]?.data?.id}`)
