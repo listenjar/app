@@ -653,6 +653,16 @@ final class Podcasts {
   Uri feedOf(String title, {String? link, bool video = false, bool transcript = false, int episodes = 1}) =>
     feedAt(env.Address.podcasts.port, title, link: link, video: video, transcript: transcript, episodes: episodes);
 
+  /// Puts out the next episode of the show titled [title], which no other
+  /// test may have, and answers with its title.
+  Future<String> publish(String title) async {
+    _published[title] = (_published[title] ?? 1) + 1;
+    await publishAt(env.Address.podcasts.port, title);
+    return publishedTitle(_published[title]!);
+  }
+
+  static final _published = <String, int>{};
+
   /// What to search Apple's directory for to find the show titled [title]
   /// and its episode; [gone], an episode its feed no longer has.
   String search(String title, {bool gone = false}) => searchFor(title, gone: gone);

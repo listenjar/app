@@ -77,11 +77,16 @@
 	<!-- SharedLinks.swift takes the app's links; Flutter would open them as routes too. -->
 	<key>FlutterDeepLinkingEnabled</key>
 	<false/>
-	<!-- Plays on with the screen locked; downloads finish in the background. -->
+	<!-- Plays on with the screen locked; downloads finish in the background,
+	     and the podcasts refresh there (BackgroundRefresh.swift). -->
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>
 		<string>fetch</string>
+	</array>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>$(PRODUCT_BUNDLE_IDENTIFIER).refresh</string>
 	</array>
 	<!-- HTTPS and the system's own encryption only: TestFlight asks no export compliance questions. -->
 	<key>ITSAppUsesNonExemptEncryption</key>

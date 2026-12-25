@@ -39,11 +39,27 @@ struct _MyApplication {
   // lib/updates.dart: whether the app quit to start again ("restart").
   FlMethodChannel* updates;
   gboolean restart;
+  // lib/notifications.dart: new episodes' notifications.
+  FlMethodChannel* notifications;
   // lib/youtube_sign_in.dart: YouTube's sign-in page (youtube_sign_in.h).
   FlMethodChannel* youtube_sign_in;
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
+
+// The action a notification's click runs, with its link.
+static constexpr char kOpenLinkAction[] = "open-link";
+
+// The icon CMake installed next to the executable, in data/; null if the
+// executable can't be found.
+static gchar* icon_path() {
+  g_autofree gchar* executable = g_file_read_link("/proc/self/exe", nullptr);
+  if (executable == nullptr) {
+    return nullptr;
+  }
+  g_autofree gchar* directory = g_path_get_dirname(executable);
+  return g_build_filename(directory, "data", "app_icon.png", nullptr);
+}
 
 // Called when first Flutter frame received.
 static void first_frame_cb(MyApplication* self, FlView* view) {
@@ -170,6 +186,53 @@ static void updates_call_cb(FlMethodChannel* channel, FlMethodCall* call,
   fl_method_call_respond(call, response, nullptr);
 }
 
+// |arguments|' string under |key|, or an empty one.
+static const gchar* text_in(FlValue* arguments, const gchar* key) {
+  FlValue* text = fl_value_lookup_string(arguments, key);
+  return text != nullptr && fl_value_get_type(text) == FL_VALUE_TYPE_STRING
+             ? fl_value_get_string(text)
+             : "";
+}
+
+// Posts a new episode's notification ("show"), whose click opens its link as
+// any link opened with Listenjar. The desktop asks the listener nothing, and
+// says neither whether it shows them nor where to change that.
+static void notifications_call_cb(FlMethodChannel* channel, FlMethodCall* call,
+                                  gpointer user_data) {
+  g_autoptr(FlMethodResponse) response = nullptr;
+  const gchar* method = fl_method_call_get_name(call);
+  FlValue* args = fl_method_call_get_args(call);
+  if (strcmp(method, "access") == 0) {
+    g_autoptr(FlValue) access = fl_value_new_string("on");
+    response = FL_METHOD_RESPONSE(fl_method_success_response_new(access));
+  } else if (strcmp(method, "ask") == 0) {
+    g_autoptr(FlValue) may = fl_value_new_bool(TRUE);
+    response = FL_METHOD_RESPONSE(fl_method_success_response_new(may));
+  } else if (strcmp(method, "show") == 0 && args != nullptr &&
+             fl_value_get_type(args) == FL_VALUE_TYPE_MAP) {
+    const gchar* link = text_in(args, "link");
+    g_autoptr(GNotification) notification =
+        g_notification_new(text_in(args, "title"));
+    g_notification_set_body(notification, text_in(args, "body"));
+    g_autofree gchar* path = icon_path();
+    if (path != nullptr) {
+      g_autoptr(GFile) file = g_file_new_for_path(path);
+      g_autoptr(GIcon) icon = g_file_icon_new(file);
+      g_notification_set_icon(notification, icon);
+    }
+    g_autofree gchar* action = g_strdup_printf("app.%s", kOpenLinkAction);
+    g_notification_set_default_action_and_target(notification, action, "s",
+                                                 link);
+    // The same link again takes the place of the one there.
+    g_application_send_notification(G_APPLICATION(user_data), link,
+                                    notification);
+    response = FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
+  } else {
+    response = FL_METHOD_RESPONSE(fl_method_not_implemented_response_new());
+  }
+  fl_method_call_respond(call, response, nullptr);
+}
+
 static void youtube_sign_in_call_cb(FlMethodChannel* channel,
                                     FlMethodCall* call, gpointer user_data) {
   GList* windows = gtk_application_get_windows(GTK_APPLICATION(user_data));
@@ -205,12 +268,8 @@ static void my_application_activate(GApplication* application) {
 
   gtk_window_set_title(window, "Listenjar");
 
-  // The icon CMake installed next to the executable, in data/.
-  g_autofree gchar* executable = g_file_read_link("/proc/self/exe", nullptr);
-  if (executable != nullptr) {
-    g_autofree gchar* directory = g_path_get_dirname(executable);
-    g_autofree gchar* icon =
-        g_build_filename(directory, "data", "app_icon.png", nullptr);
+  g_autofree gchar* icon = icon_path();
+  if (icon != nullptr) {
     gtk_window_set_icon_from_file(window, icon, nullptr);
   }
 
@@ -256,6 +315,12 @@ static void my_application_activate(GApplication* application) {
       "listenjar/updates", FL_METHOD_CODEC(codec));
   fl_method_channel_set_method_call_handler(self->updates, updates_call_cb,
                                             self, nullptr);
+
+  self->notifications = fl_method_channel_new(
+      fl_engine_get_binary_messenger(fl_view_get_engine(view)),
+      "listenjar/notifications", FL_METHOD_CODEC(codec));
+  fl_method_channel_set_method_call_handler(
+      self->notifications, notifications_call_cb, self, nullptr);
 
   self->youtube_sign_in = fl_method_channel_new(
       fl_engine_get_binary_messenger(fl_view_get_engine(view)),
@@ -352,11 +417,23 @@ static void register_url_scheme() {
   }
 }
 
+// A notification was clicked: presents the window and hands its link to Dart.
+static void open_link_cb(GSimpleAction* action, GVariant* link,
+                         gpointer user_data) {
+  my_application_activate(G_APPLICATION(user_data));
+  send_link(MY_APPLICATION(user_data), g_variant_get_string(link, nullptr));
+}
+
 // Implements GApplication::startup: runs in the primary instance only.
 static void my_application_startup(GApplication* application) {
   register_url_scheme();
 
   G_APPLICATION_CLASS(my_application_parent_class)->startup(application);
+
+  g_autoptr(GSimpleAction) open =
+      g_simple_action_new(kOpenLinkAction, G_VARIANT_TYPE_STRING);
+  g_signal_connect(open, "activate", G_CALLBACK(open_link_cb), application);
+  g_action_map_add_action(G_ACTION_MAP(application), G_ACTION(open));
 }
 
 // Implements GApplication::shutdown.
@@ -376,6 +453,7 @@ static void my_application_dispose(GObject* object) {
   g_clear_object(&self->wakelock);
   g_clear_object(&self->appearance);
   g_clear_object(&self->updates);
+  g_clear_object(&self->notifications);
   g_clear_object(&self->youtube_sign_in);
   g_clear_pointer(&self->pending_links, g_ptr_array_unref);
   G_OBJECT_CLASS(my_application_parent_class)->dispose(object);

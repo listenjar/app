@@ -8,9 +8,14 @@ open class UIApplication: UIResponder {
   open class var shared: UIApplication { UIApplication() }
   open var isIdleTimerDisabled = false
   open var connectedScenes: Set<UIScene> { [] }
+  open var backgroundRefreshStatus: UIBackgroundRefreshStatus { .available }
+  open func open(_ url: URL) {}
+  public static let openSettingsURLString = ""
+  public static let openNotificationSettingsURLString = ""
 }
 
 public enum UIUserInterfaceStyle { case unspecified, light, dark }
+public enum UIBackgroundRefreshStatus { case restricted, denied, available }
 
 open class UISceneSession: NSObject {}
 

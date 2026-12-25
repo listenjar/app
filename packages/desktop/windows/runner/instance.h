@@ -13,12 +13,15 @@
 inline constexpr wchar_t kUrlScheme[] = L"listenjar-dev";
 inline constexpr wchar_t kWindowClassName[] = L"ListenjarDevWindow";
 inline constexpr wchar_t kAppMutex[] = L"Local\\ListenjarDev";
+inline constexpr wchar_t kNotifierId[] = L"com.listenjar.desktop.dev";
 #else
 inline constexpr wchar_t kUrlScheme[] = L"listenjar";
 inline constexpr wchar_t kWindowClassName[] = L"ListenjarWindow";
 // Held while the app runs: the installer (tool/windows-installer.iss) waits
 // for it to go before replacing the app.
 inline constexpr wchar_t kAppMutex[] = L"Local\\Listenjar";
+// Whom Windows knows the app's notifications as from (notifications.h).
+inline constexpr wchar_t kNotifierId[] = L"com.listenjar.desktop";
 #endif
 
 #include <windows.h>
@@ -29,8 +32,9 @@ inline constexpr wchar_t kAppMutex[] = L"Local\\Listenjar";
 // WM_COPYDATA's dwData for a link handed to the running window: UTF-8.
 inline constexpr ULONG_PTR kOpenLink = 0x4C4A4C4B;  // "LJLK"
 
-// Hands [links] to the running window and brings it to the front. Returns
-// false when there is none.
+// Hands [links] to the running window and brings it to the front, back from
+// the tray if its closing hid it (lib/tray.dart). Returns false when there is
+// none.
 bool FocusRunningInstance(const std::vector<std::string>& links);
 
 // Starts this executable again, with no arguments, for an app that is on its
@@ -40,5 +44,9 @@ bool StartAgain();
 // Points kUrlScheme at this executable for the current user
 // (HKCU\Software\Classes), so the link works however the app was installed.
 void RegisterUrlScheme();
+
+// Gives kNotifierId's notifications the app's name and icon, for the current
+// user: Windows takes both from there, as the app is no package.
+void RegisterNotifier();
 
 #endif  // RUNNER_INSTANCE_H_

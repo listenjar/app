@@ -2,6 +2,8 @@
 # Compiles the Windows runner (packages/desktop/windows/runner) for
 # x86_64-windows-gnu (and its release updater for aarch64 too) with zig, against the Win32 headers zig ships and the
 # Flutter Windows embedder and C++ wrapper headers in the Flutter checkout.
+# include/ has what the runner uses of the WinRT headers zig doesn't ship:
+# update it when it uses more.
 # Nothing links and nothing runs: it catches what a compiler catches, off
 # Windows. MSVC on Windows still has the last word.
 set -euo pipefail
@@ -24,7 +26,7 @@ unzip -q winsparkle.zip 'WinSparkle-0.9.4/include/*'
 curl -fsSL -o webview2.zip https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.4258.31/microsoft.web.webview2.1.0.4258.31.nupkg
 echo "56f7f4b8bf9aee4b8efefbbdd4f67d5f74ebd1b100ed0806da71bf76af481aa9  webview2.zip" | shasum -a 256 -c --status
 unzip -q webview2.zip 'build/native/include/*' -d webview2
-# The one Windows SDK header it takes that zig doesn't ship.
+# The one Windows SDK header it takes that zig doesn't ship either.
 echo 'typedef struct EventRegistrationToken { __int64 value; } EventRegistrationToken;' >webview2/build/native/include/EventToken.h
 target=x86_64-windows-gnu
 compile() { # source [defines...]
@@ -32,7 +34,7 @@ compile() { # source [defines...]
   # zig's -fsyntax-only fails on Windows targets; compile to a throwaway object instead.
   "$zig" c++ -target "$target" -std=c++17 -c -o "$cache/$(basename "$source" .cpp).obj" -DUNICODE -D_UNICODE "$@" \
     -I "$windows/runner" -I "$windows" -I "$cache/WinSparkle-0.9.4/include" \
-    -isystem "$cache/webview2/build/native/include" \
+    -isystem "$cache/webview2/build/native/include" -isystem "$here/include" \
     -I "$platform/windows/public" -I "$platform/common/public" \
     -I "$platform/common/client_wrapper/include" -I "$platform/common/client_wrapper/include/flutter" \
     -I "$platform/windows/client_wrapper/include" -I "$platform/windows/client_wrapper/include/flutter" \

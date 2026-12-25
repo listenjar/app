@@ -1,7 +1,8 @@
 // Following shows and keeping them fresh: opens a feed from search or a
 // pasted link, follows and unfollows, refreshes every followed feed (four
 // at a time, about hourly and at launch, see schedule.dart), downloads new
-// episodes of shows set to, keeps YouTube videos as shows of one episode,
+// episodes of shows set to and tells the listener of those they asked to hear
+// of (notifications.dart), keeps YouTube videos as shows of one episode,
 // imports and exports OPML, and follows the signed-in listener's own
 // Listenjar feeds, so they play here like any podcast. The library
 // (library.dart) holds the results. No widgets here.
@@ -23,6 +24,7 @@ import 'library.dart';
 import 'links.dart';
 import 'log.dart';
 import 'net.dart';
+import 'notifications.dart' show tellOfNew;
 import 'rss.dart';
 import 'signin.dart' show apiClient;
 import 'youtube.dart';
@@ -301,8 +303,28 @@ final class Podcasts extends ChangeNotifier {
     return pass;
   }
 
+  /// Once nothing is being refreshed any more, nor waits to know the plan.
+  Future<void> settled() async {
+    while (paid() == null || refreshingAll || refreshing.isNotEmpty) {
+      final change = Completer<void>();
+      void changed() {
+        if (!change.isCompleted) change.complete();
+      }
+
+      addListener(changed);
+      await change.future;
+      removeListener(changed);
+    }
+  }
+
   Future<void> _refreshAll() async {
-    final shows = library.podcasts.where((p) => p.refreshes).toList();
+    // Those the listener waits to hear of first: iOS gives a refresh in the
+    // background half a minute.
+    final (telling, quiet) = (
+      library.podcasts.where((p) => p.refreshes && p.notify),
+      library.podcasts.where((p) => p.refreshes && !p.notify),
+    );
+    final shows = [...telling, ...quiet];
     var next = 0;
     Future<void> worker() async {
       while (next < shows.length && !_life.isCancelled) {
@@ -315,8 +337,9 @@ final class Podcasts extends ChangeNotifier {
     library.forgetUnfollowed();
   }
 
-  /// Refreshes [podcast]'s feed and downloads its new episodes if it's set
-  /// to. Failures are kept on the show, not thrown.
+  /// Refreshes [podcast]'s feed, tells the listener of its new episodes and
+  /// downloads them if it's set to. Failures are kept on the show, not
+  /// thrown.
   Future<void> refresh(Podcast podcast) async {
     // A playlist or channel here waits for a plan ([paused]), or for the
     // account to be known.
@@ -332,15 +355,18 @@ final class Podcasts extends ChangeNotifier {
       final whole = first || podcast.kind == PodcastKind.youtubeFeed && !library.youtubeDated(podcast.id);
       final token = _life.merge(TimeoutCancellationToken(Duration(minutes: whole ? 15 : 2)));
       if (podcast.kind == PodcastKind.youtubeFeed) {
-        await _refreshYouTube(podcast.id, parseYouTubeLink(podcast.feedUrl)!, token, named: true, first: first, whole: whole);
+        final added = await _refreshYouTube(podcast.id, parseYouTubeLink(podcast.feedUrl)!, token, named: true, first: first, whole: whole);
         _reached(podcast.id, true);
+        if (!first) await tellOfNew(library, added);
         return;
       }
       if (podcast.feedUrl.startsWith('listenjar:public/')) {
         final hostedId = podcast.feedUrl.substring('listenjar:public/'.length);
+        final had = {for (final e in library.episodes(podcast.id)) e.id};
         await openHosted(hostedId, hostedFeed(hostedId), token, follow: podcast.followed);
         answered = true;
         _reached(podcast.id, true);
+        await tellOfNew(library, [for (final e in library.episodes(podcast.id)) if (!had.contains(e.id)) e]);
         return;
       }
       final (etag, modified) = library.validators(podcast.id);
@@ -349,6 +375,7 @@ final class Podcasts extends ChangeNotifier {
       _reached(podcast.id, true);
       final added = library.refreshed(podcast.id, fetch);
       unawaited(_appleArtwork(podcast.id));
+      await tellOfNew(library, added);
       if (added.isNotEmpty) await _downloads.downloadNew(added);
     } on CancelledException {
       if (!_life.isCancelled) {
@@ -697,8 +724,8 @@ final class Podcasts extends ChangeNotifier {
   /// what's still live or has no title yet, and a channel's Shorts; the
   /// [first] time, all of them,
   /// its back catalogue. A playlist [named] by YouTube takes its name, owner
-  /// and picture from there.
-  Future<void> _refreshYouTube(int podcast, YouTubeLink link, CancellationToken token, {required bool named, required bool first, required bool whole}) async {
+  /// and picture from there. Returns the episodes it hadn't.
+  Future<List<PodcastEpisode>> _refreshYouTube(int podcast, YouTubeLink link, CancellationToken token, {required bool named, required bool first, required bool whole}) async {
     final session = await _youtube.session(token);
     final channel = link.kind == SourceKind.channel;
     final snapshot = await session.snapshot(sourceOf(link), token, pages: channel && !whole ? 1 : null);
@@ -721,7 +748,7 @@ final class Podcasts extends ChangeNotifier {
         tabs: page.tabs,
       );
     }
-    library.youtubeFeedRefreshed(
+    return library.youtubeFeedRefreshed(
       podcast,
       title: named && !channel ? snapshot.title : null,
       artworkUrl: named && !channel ? snapshot.artworkUrl : null,

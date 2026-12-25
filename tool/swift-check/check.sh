@@ -31,6 +31,8 @@ mkdir -p "$out/ios" "$out/macos"
 module ios UIKit
 module ios Flutter
 module ios WebKit
+module ios BackgroundTasks
+module ios UserNotifications
 module ios webview_flutter_wkwebview
 module macos Cocoa
 module macos FlutterMacOS
@@ -38,5 +40,5 @@ module macos IOKit
 module macos Sparkle
 module macos passkeys_darwin
 check ios ios/Runner/AppDelegate.swift ios/Runner/SceneDelegate.swift ios/Runner/SharedLinks.swift \
-  ios/Runner/YouTubeSignIn.swift
+  ios/Runner/YouTubeSignIn.swift ios/Runner/Notifications.swift ios/Runner/BackgroundRefresh.swift
 check macos macos/Runner/AppDelegate.swift

@@ -16,6 +16,8 @@ bool FocusRunningInstance(const std::vector<std::string>& links) {
   }
   if (::IsIconic(window)) {
     ::ShowWindow(window, SW_RESTORE);
+  } else if (!::IsWindowVisible(window)) {
+    ::ShowWindow(window, SW_SHOW);
   }
   // The browser that opened the link is in the foreground and started this
   // process, which may therefore hand the foreground on.
@@ -75,4 +77,19 @@ void RegisterUrlScheme() {
   SetValue(HKEY_CURRENT_USER, key, L"URL Protocol", L"");
   SetValue(HKEY_CURRENT_USER, key + L"\\shell\\open\\command", nullptr,
            L"\"" + std::wstring(path, length) + L"\" \"%1\"");
+}
+
+void RegisterNotifier() {
+  wchar_t path[MAX_PATH];
+  DWORD length = ::GetModuleFileNameW(nullptr, path, MAX_PATH);
+  if (length == 0 || length == MAX_PATH) {
+    return;
+  }
+  const std::wstring exe(path, length);
+  const std::wstring key =
+      std::wstring(L"Software\\Classes\\AppUserModelId\\") + kNotifierId;
+  SetValue(HKEY_CURRENT_USER, key, L"DisplayName", L"Listenjar");
+  // The icon CMake installed in data/.
+  SetValue(HKEY_CURRENT_USER, key, L"IconUri",
+           exe.substr(0, exe.find_last_of(L'\\')) + L"\\data\\app_icon.png");
 }

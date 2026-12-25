@@ -12,6 +12,7 @@ analyzer:
     # JNIgen's (tool/jnigen.dart) and FFIgen's (tool/ffigen.dart).
     - lib/android_app.g.dart
     - lib/apk_installer.g.dart
+    - lib/notifications.g.dart
     - lib/shared_links.g.dart
     - lib/runner_ios.g.dart
     - ios/**

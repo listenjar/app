@@ -47,6 +47,7 @@ release older than the bundle in use, or one that fails to evaluate, is never ru
 | [downloads.dart](packages/desktop/lib/downloads.dart) | Episode downloads ([background_downloader](https://pub.dev/packages/background_downloader)), YouTube's through youtubei, its sound and picture as a file each, and the storage rules (`tidyDownloads`) |
 | [card.dart](packages/desktop/lib/card.dart) | Downloads on an Android phone's SD card: they arrive on the phone as everywhere, and `settleDownloads` moves each finished one to the app's folder on the card, or back; a card that's out keeps its downloads |
 | [storage_page.dart](packages/desktop/lib/storage_page.dart) | Settings → Storage: the space downloads take, show by show, the rules for it, and the SD card |
+| [notifications.dart](packages/desktop/lib/notifications.dart) | New episodes' [notifications](#notifications), for the shows the listener turned them on for: on the show's page or in Settings → Notifications ([notifications_page.dart](packages/desktop/lib/notifications_page.dart)) |
 
 The media session is the platform's own: Android's and iOS's through audio_service, macOS's
 Now Playing, MPRIS on Linux ([audio_service_mpris](https://pub.dev/packages/audio_service_mpris))
@@ -155,7 +156,7 @@ There are two:
 | Sync | Files | What | When |
 | --- | --- | --- | --- |
 | With Listenjar's backend | [backend_sync.dart](packages/desktop/lib/backend_sync.dart) | One call (`POST /me/sync`): the account, its feeds and, on a paid plan, the shows followed and where the listener is in each episode | The app has reason to: launch, sign-in, coming to the front or going away with changes, back online, a change to what's followed, a pause, every five minutes of playback, every hour in front, Sync now |
-| With YouTube | [schedule.dart](packages/desktop/lib/schedule.dart), [feeds.dart](packages/desktop/lib/feeds.dart), [sync.dart](packages/desktop/lib/sync.dart) | Local: the library and the device, against YouTube. RSS plans: each feed's RSS in its bucket, against YouTube; the backend is called to change something, and once a round to say what was checked | Every hour, in the tray and Android's background job too; a feed the network failed again after 5 seconds, doubling to 15 minutes |
+| With YouTube | [schedule.dart](packages/desktop/lib/schedule.dart), [feeds.dart](packages/desktop/lib/feeds.dart), [sync.dart](packages/desktop/lib/sync.dart) | Local: the library and the device, against YouTube. RSS plans: each feed's RSS in its bucket, against YouTube; the backend is called to change something, and once a round to say what was checked | Every hour, in the tray and Android's background job too; on iOS, while a show notifies, the podcasts also when the system wakes the app; a feed the network failed again after 5 seconds, doubling to 15 minutes |
 
 The server pushes nothing. What plays, Up Next, downloads and settings are each device's own. The
 newest change of a show or an episode wins, by the server's say; a place pulled from another device
@@ -451,6 +452,30 @@ platforms the same path at the app's scheme, `listenjar://podcasts/youtube/video
 | Linux | Command-line arguments |
 
 A Windows share target (which needs MSIX packaging) is still to come.
+
+## Notifications
+
+A show the listener turned notifications on for (`podcasts.notify`, this device's own choice) tells
+them of its new episodes: `Podcasts.refresh` hands what it found to `tellOfNew`
+([notifications.dart](packages/desktop/lib/notifications.dart)), which leaves out what came out before the
+show's newest, and says nothing while the app is in front. One episode is a notification of its own,
+several of a show are one. There's no server in it: they come as the schedule's refresh finds them.
+
+A notification carries a link into the app, and a click on it opens that as any other
+[shared link](#shared-links). The system is asked whether Listenjar may notify when the listener turns on
+their first show, never at launch. Each platform posts them on the `listenjar/notifications` channel, but for Android:
+
+| Platform | How | When |
+| --- | --- | --- |
+| iOS | `UNUserNotificationCenter` ([Notifications.swift](packages/desktop/ios/Runner/Notifications.swift)) | As iOS sees fit: a `BGAppRefreshTask` ([BackgroundRefresh.swift](packages/desktop/ios/Runner/BackgroundRefresh.swift)) runs the app's engine with no window for up to half a minute, the shows that notify first |
+| macOS | `UNUserNotificationCenter` ([Notifications.swift](packages/desktop/macos/Runner/Notifications.swift)) | Every hour while it runs, its window closed too |
+| Windows | A toast from an unpackaged app, whose name and icon are in the registry ([notifications.cpp](packages/desktop/windows/runner/notifications.cpp), `RegisterNotifier`) | Every hour while it runs, its window closed too |
+| Linux | `GNotification` ([my_application.cc](packages/desktop/linux/runner/my_application.cc)) | Every hour while it's open |
+| Android | A channel of its own, "New episodes" ([Notifications.java](packages/desktop/android/app/src/main/java/com/listenjar/desktop/Notifications.java)), over JNI: the hourly job has no activity to answer a method channel | Every hour, by the background job |
+
+A simulator never runs a `BGAppRefreshTask`. On an iPhone, with the app started from Xcode and then
+sent to the background, pause it and have iOS run one:
+`e -l objc -- (void)[[BGTaskScheduler sharedScheduler] _simulateLaunchForTaskWithIdentifier:@"<bundle id>.refresh"]`.
 
 ## Debugging
 

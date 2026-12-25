@@ -22,8 +22,15 @@ import java.lang.ref.WeakReference
 class MainActivity : AudioServiceActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Notifications.shownBy(this)
         // A recreated activity has already passed its intent on.
         if (savedInstanceState == null) SharedLinks.add(intent)
+    }
+
+    // Whether Listenjar may notify, which Notifications.java asked for.
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == Notifications.REQUEST) Notifications.answered()
     }
 
     // Under the status and navigation bars on every Android, as 15 and later

@@ -54,6 +54,11 @@ class FlutterWindow : public Win32Window {
   // The title bar's mode, for lib/appearance.dart.
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> appearance_;
 
+  // New episodes' notifications (notifications.h), for
+  // lib/notifications.dart.
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
+      notifications_;
+
   // YouTube's sign-in page, for lib/youtube_sign_in.dart, while it's open.
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
       youtube_sign_in_;

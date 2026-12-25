@@ -90,6 +90,8 @@ class MainFlutterWindow: NSWindow {
 
     // The display stays on while a video plays full screen (AppDelegate.swift).
     Wakelock.shared = Wakelock(messenger: flutterViewController.engine.binaryMessenger)
+    // New episodes' notifications (Notifications.swift).
+    Notifications.register(with: flutterViewController.engine.binaryMessenger)
     // Google's page to sign in to YouTube (YouTubeSignIn.swift).
     YouTubeSignIn.register(with: flutterViewController)
     // Apple Podcasts' transcripts (AppleTranscripts.swift).

@@ -1,0 +1,19 @@
+<!-- The app's mark (resources/icon.svg) with no tile, for the status bar,
+     which takes only its shape. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="126"
+    android:viewportHeight="126">
+    <group android:translateX="-39" android:translateY="-36.75">
+        <path
+            android:pathData="M60,96A44,44 0,0 1,104 140H144A84,84 0,0 0,60 56"
+            android:strokeColor="#FFFFFFFF"
+            android:strokeWidth="21"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"/>
+        <path
+            android:pathData="M46,140a14,14 0,1 0,28 0a14,14 0,1 0,-28 0"
+            android:fillColor="#FFFFFFFF"/>
+    </group>
+</vector>

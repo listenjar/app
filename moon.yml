@@ -275,8 +275,9 @@ tasks:
     description: >-
       Regenerate the JNI bindings Dart calls the Android app's Java helpers through, after changing
       one: packages/desktop/lib/apk_installer.g.dart (ApkInstaller.java, for the updater in
-      lib/apk_updates.dart), lib/shared_links.g.dart (SharedLinks.java, for lib/shared_links.dart) and
-      lib/android_app.g.dart (App.java, for lib/player.dart).
+      lib/apk_updates.dart), lib/shared_links.g.dart (SharedLinks.java, for lib/shared_links.dart),
+      lib/android_app.g.dart (App.java, for lib/player.dart) and lib/notifications.g.dart
+      (Notifications.java, for lib/notifications.dart).
     script: cd packages/desktop && dart run tool/jnigen.dart
     inputs: []
     options:

@@ -10,3 +10,11 @@ String? androidVersion() => null;
 void androidPlayerStarts() {}
 
 String? androidCookies(String url) => null;
+
+bool androidNotifies() => false;
+
+Future<bool> androidAskToNotify() async => false;
+
+void androidNotify({required String title, required String body, required String link}) {}
+
+void androidNotificationSettings() {}

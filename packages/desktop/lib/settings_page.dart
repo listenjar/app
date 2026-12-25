@@ -2,7 +2,8 @@
 // pages"). The Listenjar account leads it as a card (cloud.dart's
 // AccountPanel and the ways to sign in, sign_in_methods.dart, on its page);
 // under it how the player plays and downloads (the space downloads take is
-// storage_page.dart), moving shows in and out, on Android whether YouTube
+// storage_page.dart), which shows notify of new episodes
+// (notifications_page.dart), moving shows in and out, on Android whether YouTube
 // links tapped in other apps open here (Android's settings say, and
 // SharedLinks.java tells), updates (updates.dart), and what the app sends
 // where, with the switch for counting its use (analytics.dart). Each row
@@ -25,6 +26,8 @@ import 'library.dart';
 import 'log.dart' show diagnosticLog;
 import 'marks.dart';
 import 'menu.dart';
+import 'notifications.dart' show canNotify;
+import 'notifications_page.dart';
 import 'now_playing.dart' show speedLabel;
 import 'os.dart';
 import 'patch_notice.dart';
@@ -50,6 +53,7 @@ enum SettingsPane {
   account('Listenjar account', Glyphs.channel),
   playback('Playback', Glyphs.gauge),
   downloads('Downloads', Glyphs.download),
+  notifications('Notifications', Glyphs.bell),
   appearance('Appearance', Glyphs.sun),
   shows('Import and export', Glyphs.feed),
   youtube('YouTube account', Glyphs.video),
@@ -93,6 +97,12 @@ final class SettingsPage extends StatelessWidget {
           rowsPanel([
             row(SettingsPane.playback, speedLabel(s.library.settings.speed)),
             row(SettingsPane.downloads, bytes == 0 ? null : formatBytes(bytes)),
+            if (canNotify)
+              row(SettingsPane.notifications, switch (s.library.podcasts.where((p) => p.notify).length) {
+                0 => null,
+                1 => '1 show',
+                final shows => '$shows shows',
+              }),
             row(SettingsPane.appearance, _appearanceName(s.library.appearance)),
             row(SettingsPane.shows),
             if (!kIsWeb)
@@ -290,6 +300,7 @@ final class SettingsPanePage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (pane == SettingsPane.notifications) return const NotificationsPage();
     final s = Services.of(context);
     return ListenableBuilder(
       listenable: Listenable.merge([s.library, s.account, s.analytics, s.youtube.account.state, _youTubeLinks]),
@@ -313,6 +324,8 @@ final class SettingsPanePage extends StatelessWidget {
               _action(context, 'Export for another podcast app', 'Saves every podcast you follow, and your RSS feeds, as an OPML file.', () => unawaited(exportOpml(context))),
             ]),
           ],
+          // NotificationsPage, above.
+          SettingsPane.notifications => const [],
           SettingsPane.youtube => _youTube(context, s),
           SettingsPane.links => _links(context),
           SettingsPane.updates => [const _Updates()],

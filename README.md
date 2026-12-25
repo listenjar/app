@@ -34,6 +34,8 @@ arrive by themselves on all of them, and on x64 Linux.
 - **Listening.** Up Next, chapters, searchable captions, exact-second resume, variable playback
   speed, a fade-out [sleep timer](https://listenjar.com/youtube-sleep-timer), and skipping back and
   forward. Your keyboard's media keys, your headphones' buttons and the lock screen control it too.
+- **Notifications you choose.** Turn them on for the shows you never want to miss, and the rest of
+  your library stays quiet.
 - **Audio-only & background playback.** Video podcasts and YouTube videos play with their picture
   in Now Playing, full screen or the mini player, or in
   [audio-only mode](https://listenjar.com/youtube-audio-only). Each show remembers whether you

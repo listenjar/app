@@ -10,6 +10,7 @@ add_executable(${BINARY_NAME} WIN32
   "flutter_window.cpp"
   "instance.cpp"
   "main.cpp"
+  "notifications.cpp"
   "updates.cpp"
   "utils.cpp"
   "win32_window.cpp"
@@ -47,7 +48,7 @@ target_link_directories(${BINARY_NAME} PRIVATE "${WINSPARKLE_DIR}/${WINSPARKLE_A
 target_include_directories(${BINARY_NAME} PRIVATE "${WINSPARKLE_DIR}/include")
 target_link_libraries(${BINARY_NAME} PRIVATE "${WEBVIEW2_DIR}/build/native/${WEBVIEW2_ARCH}/WebView2LoaderStatic.lib")
 target_include_directories(${BINARY_NAME} SYSTEM PRIVATE "${WEBVIEW2_DIR}/build/native/include")
-target_link_libraries(${BINARY_NAME} PRIVATE "dwmapi.lib" "advapi32.lib" "version.lib")
+target_link_libraries(${BINARY_NAME} PRIVATE "dwmapi.lib" "advapi32.lib" "version.lib" "runtimeobject.lib")
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 
 # Run the Flutter tool portions of the build. This must not be removed.

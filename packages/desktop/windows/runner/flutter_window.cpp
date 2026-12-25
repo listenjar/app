@@ -8,6 +8,7 @@
 
 #include "flutter/generated_plugin_registrant.h"
 #include "instance.h"
+#include "notifications.h"
 #include "updates.h"
 #include "utils.h"
 
@@ -134,6 +135,37 @@ bool FlutterWindow::OnCreate() {
     }
     result->Success();
   });
+  // lib/notifications.dart. Windows asks the listener nothing: it shows an
+  // app's notifications until they turn them off.
+  notifications_ =
+      std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+          flutter_controller_->engine()->messenger(), "listenjar/notifications",
+          &flutter::StandardMethodCodec::GetInstance());
+  notifications_->SetMethodCallHandler([](const auto& call, auto result) {
+    const std::string& method = call.method_name();
+    const auto* arguments =
+        std::get_if<flutter::EncodableMap>(call.arguments());
+    if (method == "access") {
+      result->Success(flutter::EncodableValue(
+          std::string(NotificationsAllowed() ? "on" : "off")));
+    } else if (method == "ask") {
+      result->Success(flutter::EncodableValue(NotificationsAllowed()));
+    } else if (method == "settings") {
+      OpenNotificationSettings();
+      result->Success();
+    } else if (method == "show" && arguments != nullptr) {
+      const HRESULT shown =
+          ShowNotification(TextIn(*arguments, "title"),
+                           TextIn(*arguments, "body"), TextIn(*arguments, "link"));
+      if (SUCCEEDED(shown)) {
+        result->Success();
+      } else {
+        result->Error("show", "Windows has no toast: " + std::to_string(shown));
+      }
+    } else {
+      result->NotImplemented();
+    }
+  });
   // lib/youtube_sign_in.dart: "open" answers with the cookies, or with null
   // once the listener has closed the window.
   youtube_sign_in_ =
@@ -194,6 +226,7 @@ void FlutterWindow::OnDestroy() {
   StopUpdates();
   CloseYouTubeSignIn();
   youtube_sign_in_ = nullptr;
+  notifications_ = nullptr;
   updates_ = nullptr;
   links_ = nullptr;
   // Dart, which would let the display sleep again, goes with the window.

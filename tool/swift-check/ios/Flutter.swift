@@ -65,6 +65,10 @@ open class FlutterViewController: UIViewController {
 
 open class FlutterAppDelegate: UIResponder {
   public required override init() {}
+  open func application(
+    _ application: UIApplication,
+    didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
+  ) -> Bool { true }
   // @main's entry point, which UIApplicationMain provides on iOS.
   public static func main() {}
 }

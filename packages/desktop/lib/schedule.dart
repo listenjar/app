@@ -14,7 +14,11 @@
 //   off until the app's engine starts its player.
 //
 // - iOS: the OS suspends the app; it refreshes when opened and on resume
-//   (shell.dart), and while it plays, the hourly timer runs.
+//   (shell.dart), and while it plays, the hourly timer runs. While a show
+//   notifies of its new episodes (notifications.dart), iOS also wakes the app
+//   for half a minute now and then, when it sees fit, starting it if it isn't
+//   running (ios/Runner/BackgroundRefresh.swift): enough to refresh the
+//   podcasts, not to sync the feeds.
 //
 // The job never assumes which: it syncs the app's Feeds and refreshes its
 // Podcasts when this isolate has them, hands off to the isolate that does
@@ -25,6 +29,7 @@ import 'dart:isolate';
 import 'dart:ui' show IsolateNameServer;
 
 import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/services.dart' show MethodChannel, MissingPluginException, PlatformException;
 import 'package:workmanager/workmanager.dart';
 
 import 'account.dart';
@@ -35,9 +40,12 @@ import 'download_records.dart';
 import 'downloads.dart';
 import 'feeds.dart';
 import 'library.dart';
+import 'log.dart';
 import 'os.dart';
 import 'podcasts.dart';
 import 'youtube.dart';
+
+final _log = Logger('schedule');
 
 const _every = Duration(hours: 1);
 
@@ -53,7 +61,11 @@ const _answer = Duration(seconds: 10);
 
 abstract interface class SyncSchedule {
   /// This platform's clock.
-  factory SyncSchedule() => Platform.isAndroid ? _WorkManagerSchedule() : _TimerSchedule();
+  factory SyncSchedule() => Platform.isAndroid
+    ? _WorkManagerSchedule()
+    : Platform.isIOS
+    ? _WokenSchedule()
+    : _TimerSchedule();
 
   /// Sends this process's sync jobs to [feeds], and has [runSyncJob] run
   /// about every hour from now on, for as long as the platform keeps the
@@ -141,7 +153,7 @@ Future<bool> _handOff(SendPort app) async {
   }
 }
 
-final class _TimerSchedule implements SyncSchedule {
+base class _TimerSchedule implements SyncSchedule {
   Timer? _timer;
 
   @override
@@ -153,6 +165,40 @@ final class _TimerSchedule implements SyncSchedule {
     }
     _serve(feeds, podcasts);
     _timer ??= Timer.periodic(_every, (_) => unawaited(runSyncJob().catchError((_) {})));
+  }
+}
+
+/// The timer while the app runs, and iOS waking it while it doesn't.
+final class _WokenSchedule extends _TimerSchedule {
+  static const _channel = MethodChannel('listenjar/refresh');
+
+  /// Whether iOS was last asked to wake the app.
+  bool? _asked;
+
+  @override
+  Future<void> start(Feeds feeds, Podcasts podcasts) async {
+    await super.start(feeds, podcasts);
+    // iOS suspends the app again once this answers, or runs out of patience.
+    _channel.setMethodCallHandler((call) async {
+      if (call.method != 'refresh') throw MissingPluginException();
+      await podcasts.refreshAll(force: true);
+      await podcasts.settled();
+    });
+    void ask() => unawaited(_wake(podcasts.library.podcasts.any((p) => p.refreshes && p.notify)));
+    podcasts.library.addListener(ask);
+    ask();
+  }
+
+  /// Asks iOS to wake the app, or to let it be. The first time says that Dart
+  /// answers from now on, too: iOS may have started the app to refresh.
+  Future<void> _wake(bool wanted) async {
+    if (wanted == _asked) return;
+    _asked = wanted;
+    try {
+      await _channel.invokeMethod<void>('wake', wanted);
+    } on PlatformException catch (e) {
+      _log.warning('iOS won’t wake the app', e);
+    }
   }
 }
 

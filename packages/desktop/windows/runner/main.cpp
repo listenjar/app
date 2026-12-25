@@ -17,6 +17,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     return EXIT_SUCCESS;
   }
   RegisterUrlScheme();
+  RegisterNotifier();
   // Released by Windows when the process exits, however it exits.
   ::CreateMutexW(nullptr, FALSE, kAppMutex);
 

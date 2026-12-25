@@ -26,6 +26,7 @@ Podcast _podcast(Row r) => Podcast(
   refreshError: r['refresh_error'] as String?,
   cloudFeedId: r['cloud_feed_id'] as String?,
   autoDownload: r['auto_download'] == 1,
+  notify: r['notify'] == 1,
   followed: r['followed'] == 1,
   unplayed: r['unplayed'] as int? ?? 0,
   latestAt: _time(r['latest_at']),

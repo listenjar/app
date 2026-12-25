@@ -1353,10 +1353,11 @@ final class _EveryMinuteState extends State<EveryMinute> {
   Widget build(BuildContext context) => widget.builder(context);
 }
 
-/// Says what happened, at the bottom of the window; what went wrong, when
+/// Says what happened, at the bottom of the window, with the [next] step to
+/// take if there's one; what went wrong, when
 /// given an [error] the installed app wouldn't have ([wantsApp]) or one of
 /// Cloudflare's ([notAPerson]), as [problem] does.
-void tell(BuildContext context, String message, {Object? error, bool youtube = false}) {
+void tell(BuildContext context, String message, {Object? error, bool youtube = false, SnackBarAction? next}) {
   final (said, action) = switch (error) {
     final e when notAPerson(e) => (notConfirmed, SnackBarAction(label: 'Sign in', onPressed: _toSignIn(context))),
     final e when wantsApp(e, youtube: youtube) => (
@@ -1367,7 +1368,7 @@ void tell(BuildContext context, String message, {Object? error, bool youtube = f
       youTubeSignInNote(e),
       SnackBarAction(label: 'Sign in', textColor: brand.accentLight, onPressed: () => unawaited(_toYouTube(context))),
     ),
-    _ => (message, null),
+    _ => (message, next),
   };
   ScaffoldMessenger.maybeOf(context)
     ?..hideCurrentSnackBar()
@@ -1496,6 +1497,16 @@ final class _EpisodeSheetState extends State<EpisodeSheet> {
   void initState() {
     super.initState();
     unawaited(_ask());
+    WidgetsBinding.instance.addPostFrameCallback((_) => _takeFocus());
+  }
+
+  /// A link opens the show's page in the same frame, under this
+  /// (shared_links.dart), and that page is built last and has the focus: the
+  /// keys, escape too, would go to it.
+  void _takeFocus() {
+    if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+    final scope = FocusScope.of(context);
+    if (!scope.hasFocus) scope.requestFocus();
   }
 
   /// Asks YouTube for a video's own page when its date or notes aren't

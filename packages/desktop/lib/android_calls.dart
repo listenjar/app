@@ -1,8 +1,11 @@
 // The few calls Dart makes into Android itself, over JNI.
+import 'dart:async';
+
 import 'package:jni/jni.dart';
 import 'package:jni_flutter/jni_flutter.dart';
 
 import 'android_app.g.dart' as android;
+import 'notifications.g.dart' as notifications;
 
 /// The ID Android gives this app alone on this device, which a reinstall
 /// doesn't change (analytics.dart).
@@ -103,3 +106,33 @@ String? androidCookies(String url) {
 
 /// Tells the app's Android side the player is starting (player.dart).
 void androidPlayerStarts() => android.App.playerStarts();
+
+// Notifications.java, for notifications.dart.
+
+notifications.Context get _context => androidApplicationContext.as(notifications.Context.type);
+
+/// Whether Android shows the app's notifications of new episodes.
+bool androidNotifies() => notifications.Notifications.allowed(_context);
+
+/// Whether it does, once the listener has answered Android, which asks them
+/// at most twice.
+Future<bool> androidAskToNotify() async {
+  final answer = Completer<void>();
+  notifications.Notifications.ask(_context, notifications.Notifications$Listener.implement(
+    notifications.$Notifications$Listener(answered: answer.complete, answered$async: true),
+  ));
+  await answer.future;
+  return androidNotifies();
+}
+
+/// Posts a notification that opens [link], one of the app's own.
+void androidNotify({required String title, required String body, required String link}) {
+  final texts = [for (final text in [title, body, link]) text.toJString()];
+  notifications.Notifications.show(_context, texts[0], texts[1], texts[2]);
+  for (final text in texts) {
+    text.release();
+  }
+}
+
+/// Opens the app's notifications in Android's settings.
+void androidNotificationSettings() => notifications.Notifications.openSettings(_context);

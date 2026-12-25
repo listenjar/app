@@ -24,8 +24,27 @@ import UIKit
     if let registrar = engine.registrar(forPlugin: "YouTubeSignIn") {
       YouTubeSignIn.register(with: registrar)
     }
+    if let registrar = engine.registrar(forPlugin: "Notifications") {
+      Notifications.register(with: registrar)
+    }
+    if let registrar = engine.registrar(forPlugin: "BackgroundRefresh") {
+      BackgroundRefresh.register(with: registrar)
+    }
     return engine
   }()
+
+  /// A tap on a notification or a background refresh may be what iOS launches
+  /// the app for: it wants both taken before the launch is over.
+  override func application(
+    _ application: UIApplication,
+    didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
+  ) -> Bool {
+    Notifications.start()
+    // With no window Flutter says the app is `detached`, which lib/analytics.dart
+    // doesn't count as opened.
+    BackgroundRefresh.start { _ = Self.engine }
+    return super.application(application, didFinishLaunchingWithOptions: launchOptions)
+  }
 
   /// What a scene shows (SceneDelegate.swift): the engine has one at a time.
   static func viewController() -> FlutterViewController {

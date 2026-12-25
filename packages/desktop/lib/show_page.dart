@@ -40,6 +40,8 @@ import 'log.dart';
 import 'marks.dart';
 import 'menu.dart';
 import 'net.dart';
+import 'notifications.dart' show canNotify;
+import 'notifications_page.dart' show setNotify;
 import 'own_search.dart';
 import 'plans.dart' show hasCloud, isPaid, showPlans;
 import 'rss_sheet.dart' show showRssSheet;
@@ -726,13 +728,20 @@ final class _ShowPageState extends State<ShowPage> {
   List<Widget> _menu(BuildContext context, Podcast? show, Feed? feed, bool own) {
     final s = Services.of(context);
     return menuGroups([
-      if (show != null && show.followed && show.kind == PodcastKind.rss)
+      if (show != null && show.followed)
         [
-          MenuEntry(
-            'Download new episodes',
-            checked: show.autoDownload,
-            onPressed: () => s.library.setAutoDownload(show.id, !show.autoDownload),
-          ),
+          if (canNotify && show.refreshes && !s.podcasts.paused(show))
+            MenuEntry(
+              'Notify on new episodes',
+              checked: show.notify,
+              onPressed: () => unawaited(setNotify(context, show, !show.notify)),
+            ),
+          if (show.kind == PodcastKind.rss)
+            MenuEntry(
+              'Download new episodes',
+              checked: show.autoDownload,
+              onPressed: () => s.library.setAutoDownload(show.id, !show.autoDownload),
+            ),
         ],
       if (own)
         [

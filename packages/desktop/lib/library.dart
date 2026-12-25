@@ -70,6 +70,7 @@ final class Podcast {
     required this.refreshError,
     required this.cloudFeedId,
     required this.autoDownload,
+    required this.notify,
     required this.followed,
     required this.unplayed,
     required this.latestAt,
@@ -104,6 +105,10 @@ final class Podcast {
   /// The Listenjar feed a podcast of the listener's own is, once it has one.
   final String? cloudFeedId;
   final bool autoDownload;
+
+  /// The system tells the listener of its new episodes (notifications.dart),
+  /// on this device.
+  final bool notify;
 
   /// False for a show looked at from search, or a YouTube video played from
   /// it, that the listener hasn't followed: kept while something of it is
@@ -940,6 +945,13 @@ final class Library extends ChangeNotifier {
     return [for (final id in added) ?episode(id)];
   }
 
+  /// When the latest of [podcast]'s episodes that are out came out, leaving
+  /// out those [added]; null when none of them says.
+  DateTime? latestBefore(int podcast, Iterable<PodcastEpisode> added) => _time(_db.select('''
+    select max(published_at) as latest from episodes
+    where podcast_id = ? and published_at <= ? and id not in (select value from json_each(?))
+  ''', [podcast, DateTime.now().millisecondsSinceEpoch, jsonEncode([for (final e in added) e.id])]).first['latest']);
+
   void _changedNow(int podcast, int now) => _db.execute('update podcasts set changed_at = ? where id = ?', [now, podcast]);
 
   String? podcastFeedUrl(int podcast) =>
@@ -1358,6 +1370,11 @@ final class Library extends ChangeNotifier {
 
   void setAutoDownload(int podcast, bool on) {
     _db.execute('update podcasts set auto_download = ? where id = ?', [on ? 1 : 0, podcast]);
+    _changed();
+  }
+
+  void setNotify(int podcast, bool on) {
+    _db.execute('update podcasts set notify = ? where id = ?', [on ? 1 : 0, podcast]);
     _changed();
   }
 
