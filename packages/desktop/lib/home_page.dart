@@ -1,10 +1,10 @@
 // Listen Now: one card for each show the listener is in the middle of, what
-// they'd play next of it, then what's new from the shows they follow. A
-// series they go through in order keeps its card with the next part until
-// it's done, however old it is; a half-heard episode of any other show
-// leaves two weeks after they last played it. Nothing they only looked at or
-// played from search is here. Before they follow anything, it shows how to
-// start.
+// they'd play next of it, then what's new from the shows they follow, each
+// episode there until it's played, with how far they are in it. A series
+// they go through in order keeps its card with the next part until it's
+// done, however old it is; a half-heard episode of any other show leaves two
+// weeks after they last played it. Nothing they only looked at or played
+// from search is here. Before they follow anything, it shows how to start.
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -20,9 +20,6 @@ import 'shell.dart';
 import 'theme.dart' as brand;
 import 'ui.dart';
 
-/// How long an episode is new on Listen Now after it came out.
-const _newFor = Duration(days: 14);
-
 final class HomePage extends StatelessWidget {
   const HomePage({super.key});
 
@@ -33,52 +30,67 @@ final class HomePage extends StatelessWidget {
       listenable: Listenable.merge([s.library, s.podcasts]),
       builder: (context, _) {
         final library = s.library;
-        final current = s.player.current?.id;
         final cards = library.continueListening();
-        // An episode with a card isn't new as well.
-        final carded = {for (final c in cards) c.episode.id};
-        final cardedVideos = {for (final c in cards) ?c.episode.sourceUrl};
+        // A video in several shows is there once.
+        final videos = <String>{};
         final latest = [
-          for (final e in library.latest(since: DateTime.now().subtract(_newFor)))
-            if (e.id != current && !e.started && !carded.contains(e.id) && !cardedVideos.contains(e.sourceUrl)) e,
+          for (final e in library.latest())
+            if (switch (e.sourceUrl) { null => true, final url => videos.add(url) }) e,
         ];
         final following = library.podcasts.isNotEmpty;
         return RefreshIndicator(
           color: brand.accent,
           onRefresh: () => s.podcasts.refreshAll(force: true),
-          child: PageBody(children: [
-            pageTitle(context, 'Listen Now', actions: [
-              if (following) _RefreshButton(refreshing: s.podcasts.refreshingAll, onPressed: () => s.podcasts.refreshAll(force: true)),
-            ]),
-            const UpdateNotice(padding: EdgeInsets.only(top: 12)),
-            if (!following) ...[
-              const SizedBox(height: 16),
-              const _Welcome(),
+          child: PageBody(
+            // As many as there are, so built as they scroll into view.
+            rows: !following || latest.isEmpty
+              ? null
+              : sliverRowsPanel(
+                  count: latest.length,
+                  indexOf: (key) => switch (key) {
+                    ValueKey<int>(value: final id) => switch (latest.indexWhere((e) => e.id == id)) {
+                      -1 => null,
+                      final i => i,
+                    },
+                    _ => null,
+                  },
+                  row: (context, i) => EpisodeRow(key: ValueKey(latest[i].id), episode: latest[i], withShow: true),
+                ),
+            children: [
+              pageTitle(context, 'Listen Now', actions: [
+                if (following) _RefreshButton(refreshing: s.podcasts.refreshingAll, onPressed: () => s.podcasts.refreshAll(force: true)),
+              ]),
+              const UpdateNotice(padding: EdgeInsets.only(top: 12)),
+              if (!following) ...[
+                const SizedBox(height: 16),
+                const _Welcome(),
+              ],
+              if (cards.isNotEmpty) _ContinueListening(cards: cards),
+              if (following) ...[
+                sectionHeading(
+                  context,
+                  'New episodes',
+                  // The cards' row leaves room under it for their shadow.
+                  top: cards.isEmpty ? 20 : 16,
+                  action: latest.length > 1
+                    ? TextButton(
+                        style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm),
+                        onPressed: () => unawaited(queueEpisodes(context, [
+                          for (final e in latest)
+                            if (!s.player.holds(e)) e,
+                        ].take(20).toList())),
+                        child: const Text('Add all to Up Next'),
+                      )
+                    : null,
+                ),
+                if (latest.isEmpty)
+                  Text(
+                    s.podcasts.refreshingAll ? 'Checking your shows for new episodes…' : 'You’re all caught up.',
+                    style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: brand.fgSoft),
+                  ),
+              ],
             ],
-            if (cards.isNotEmpty) _ContinueListening(cards: cards),
-            if (following) ...[
-              sectionHeading(
-                context,
-                'New episodes',
-                // The cards' row leaves room under it for their shadow.
-                top: cards.isEmpty ? 20 : 16,
-                action: latest.length > 1
-                  ? TextButton(
-                      style: brand.button(brand.Tone.quiet, brand.ButtonSize.sm),
-                      onPressed: () => unawaited(queueEpisodes(context, latest.take(20).toList())),
-                      child: const Text('Add all to Up Next'),
-                    )
-                  : null,
-              ),
-              if (latest.isEmpty)
-                Text(
-                  s.podcasts.refreshingAll ? 'Checking your shows for new episodes…' : 'You’re all caught up.',
-                  style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: brand.fgSoft),
-                )
-              else
-                rowsPanel([for (final e in latest) EpisodeRow(episode: e, withShow: true)]),
-            ],
-          ]),
+          ),
         );
       },
     );
@@ -208,9 +220,9 @@ final class _PageArrow extends StatelessWidget {
   );
 }
 
-/// A show the listener is in the middle of: its artwork, its name, the
-/// episode they'd play next, and a play button that says how long it has
-/// left, or which part it is of a show they go through in order. Clicking it
+/// A show the listener is in the middle of: its artwork, its name, with
+/// which part they're on if they go through it in order, the episode they'd
+/// play next, and a play button that says how long it has left. Clicking it
 /// opens the episode's notes.
 final class _Card extends StatefulWidget {
   const _Card({super.key, required this.card});
@@ -260,12 +272,7 @@ final class _CardState extends State<_Card> {
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Text(
-                        card.show.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: text.bodySmall!.copyWith(color: p.fgSoft, fontSize: 13),
-                      ),
+                      _ShowLine(card: card, color: p.fgSoft),
                       const SizedBox(height: 2),
                       Text(
                         e.title,
@@ -304,10 +311,46 @@ final class _CardState extends State<_Card> {
   }
 }
 
-/// A card's play button: a mist pill in periwinkle, with how far the
-/// listener got in the episode and how long it has left, or how long it is;
-/// in a series, which part it is too. A pause while it plays, a spinner while
-/// it loads.
+/// A card's show, and which part of it the card is in a series: a long name
+/// is cut, the part never is.
+final class _ShowLine extends StatelessWidget {
+  const _ShowLine({required this.card, required this.color});
+  final ContinueCard card;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = Theme.of(context).textTheme.bodySmall!.copyWith(
+      color: color,
+      fontSize: 13,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
+    // Past twice its size the part alone would outgrow the line.
+    final scaler = MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 2);
+    return Row(children: [
+      Flexible(
+        child: Text(
+          card.show.title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          // Cut, it ends at its ellipsis, with the part right after it.
+          textWidthBasis: TextWidthBasis.longestLine,
+          textScaler: scaler,
+          style: style,
+        ),
+      ),
+      if (card.part case (final n, final total)) Text(' · $n of $total', maxLines: 1, textScaler: scaler, style: style),
+    ]);
+  }
+}
+
+/// The part of a [_Resume] pill already played, over either of its grounds.
+const _playedWash = Color(0x1F5165EE);
+
+/// A card's play button: a mist pill in periwinkle that says how long the
+/// episode has left, or how long it is, and nothing else; the part of it
+/// already played is washed darker from the left, as on a sleeve's Play
+/// pill. A pause while it plays, a spinner while it loads.
 final class _Resume extends StatelessWidget {
   const _Resume({required this.card, required this.lit});
   final ContinueCard card;
@@ -321,84 +364,82 @@ final class _Resume extends StatelessWidget {
     final player = Services.of(context).player;
     final text = Theme.of(context).textTheme;
     final episode = card.episode;
-    return ListenableBuilder(
-      listenable: player,
-      builder: (context, _) {
+    return PlaceBuilder(
+      episode: episode,
+      builder: (context, position) {
         final current = player.holds(episode);
         final playing = current && player.playing;
         final loading = current && player.loading;
-        final position = current ? player.position : episode.position;
         final duration = episode.duration;
         final fraction = switch (duration) {
           final d? when position > Duration.zero && d > Duration.zero => (position.inMilliseconds / d.inMilliseconds).clamp(0.0, 1.0),
-          _ => null,
+          _ => 0.0,
         };
-        final label = [
-          switch ((fraction, duration, card.part)) {
-            (_?, final d?, _) => '${spokenDuration(d - position)} left',
-            (null, _, _?) => card.isNew ? 'New' : 'Next',
-            (null, final d?, null) => spokenDuration(d),
-            _ => playing ? 'Pause' : 'Play',
-          },
-          if (card.part case (final n, final total)) '$n of $total',
-        ].join(' · ');
+        final action = playing ? 'Pause' : (fraction > 0 ? 'Resume' : 'Play');
+        final time = switch (duration) {
+          null => null,
+          final d when fraction > 0 => '${spokenDuration(d - position)} left',
+          final d => spokenDuration(d),
+        };
         return Tooltip(
-          message: playing ? 'Pause' : (fraction != null ? 'Resume' : 'Play'),
+          message: action,
           waitDuration: const Duration(milliseconds: 500),
           child: Semantics(
             button: true,
-            label: playing ? 'Pause' : '${fraction != null ? 'Resume' : 'Play'}, $label',
+            label: playing || time == null ? action : '$action, $time',
             excludeSemantics: true,
             child: Material(
               color: lit ? brand.lavender : brand.mist,
               shape: const StadiumBorder(),
               clipBehavior: Clip.antiAlias,
-              child: InkWell(
-                hoverColor: brand.lavender,
-                onTap: () {
-                  if (playing) return unawaited(player.pause());
-                  doneTyping();
-                  unawaited(startEpisode(context, episode));
-                },
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(minHeight: 44),
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 6, 16, 6),
-                    child: Row(mainAxisSize: MainAxisSize.min, children: [
-                      SizedBox.square(
-                        dimension: 18,
-                        child: loading
-                          ? const Padding(
-                              padding: EdgeInsets.all(2),
-                              child: CircularProgressIndicator(strokeWidth: 2, color: brand.accent),
-                            )
-                          : GlyphIcon(playing ? Glyphs.pause : Glyphs.play, size: 18, color: brand.accent),
-                      ),
-                      if (fraction != null) ...[
+              child: Ink(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: const [_playedWash, _playedWash, Color(0x005165EE), Color(0x005165EE)],
+                    stops: [0, fraction, fraction, 1],
+                  ),
+                ),
+                child: InkWell(
+                  // Lit already says it's hovered.
+                  hoverColor: const Color(0x00000000),
+                  onTap: () {
+                    if (playing) return unawaited(player.pause());
+                    doneTyping();
+                    unawaited(startEpisode(context, episode));
+                  },
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 44),
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 6, 16, 6),
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        SizedBox.square(
+                          dimension: 18,
+                          child: loading
+                            ? const Padding(
+                                padding: EdgeInsets.all(2),
+                                child: CircularProgressIndicator(strokeWidth: 2, color: brand.accentHover),
+                              )
+                            : GlyphIcon(playing ? Glyphs.pause : Glyphs.play, size: 18, color: brand.accentHover),
+                        ),
                         const SizedBox(width: 8),
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(2),
-                          child: SizedBox(
-                            width: 28,
-                            height: 3,
-                            child: LinearProgressIndicator(value: fraction, color: brand.accent, backgroundColor: lit ? brand.white : brand.lavender),
+                        // At the largest text sizes it shrinks to fit: the
+                        // time is never cut.
+                        Flexible(
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              time ?? action,
+                              maxLines: 1,
+                              style: text.labelLarge!.copyWith(
+                                color: brand.accentHover,
+                                fontSize: 14,
+                                fontFeatures: const [FontFeature.tabularFigures()],
+                              ),
+                            ),
                           ),
                         ),
-                      ],
-                      const SizedBox(width: 8),
-                      Flexible(
-                        child: Text(
-                          label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: text.labelLarge!.copyWith(
-                            color: brand.accent,
-                            fontSize: 14,
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
-                        ),
-                      ),
-                    ]),
+                      ]),
+                    ),
                   ),
                 ),
               ),

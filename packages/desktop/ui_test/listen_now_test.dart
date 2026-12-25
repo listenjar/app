@@ -4,13 +4,16 @@
 // the listener is in the middle of: a half-heard episode for two weeks, and a
 // series, gone through in order, with its next part for as long as there is
 // one, which plays on wherever the last part was started. New episodes are
-// those out in the last two weeks.
+// those out since the listener followed their show or in the two weeks before,
+// each there until it's played to its end or marked as played, however old it
+// gets, with how far the listener is in it.
 import 'package:cancellation_token/cancellation_token.dart';
 import 'package:desktop/home_page.dart' show HomePage;
 import 'package:desktop/library.dart' show ContinueCard, Library, PodcastEpisode;
 import 'package:desktop/links.dart' show parseYouTubeLink;
 import 'package:desktop/settings_page.dart' show SettingsPane;
 import 'package:desktop/shell.dart' show Section;
+import 'package:desktop/ui.dart' show EpisodeRow;
 import 'package:desktop/youtube_results.dart' show ResultRow;
 import 'package:material_ui/material_ui.dart';
 
@@ -62,13 +65,53 @@ void main() => uiTest(
     final looked = await podcasts.open(ui.podcast.feedOf('Looked at'), CancellationToken());
     final heard = library.episodes(followed.id).single;
 
-    // An episode out yesterday is new; one out over two weeks ago isn't.
-    library.database.execute('update episodes set published_at = ?', [DateTime.now().subtract(const Duration(days: 1)).millisecondsSinceEpoch]);
+    // An episode out yesterday is new. Its feed doesn't say how long it is:
+    // that's known once it loads.
+    library.database.execute('update episodes set duration_ms = null, published_at = ?', [DateTime.now().subtract(const Duration(days: 1)).millisecondsSinceEpoch]);
     library.reload();
     await ui.sidebar(Section.home.label);
     await ui.until('what’s new', () => onListenNow(Podcasts.show).evaluate().isNotEmpty);
     expect(onListenNow('Looked at'), findsNothing, reason: 'nothing of it is news to them');
-    passes(const Duration(days: 14), column: 'published_at');
+
+    // Started, it stays, and says how far they are as it plays, as its card
+    // does.
+    final row = find.descendant(of: find.byType(HomePage), matching: find.byType(EpisodeRow));
+    final progress = find.descendant(of: row, matching: find.byType(LinearProgressIndicator));
+    double? heardOf() => progress.evaluate().isEmpty ? null : (progress.evaluate().single.widget as LinearProgressIndicator).value;
+    Finder inRow(String text) => find.descendant(of: row, matching: find.textContaining(text));
+    expect(heardOf(), isNull);
+    await player.playEpisode(heard);
+    await ui.until('it playing', () => player.current?.id == heard.id && player.playing && !player.loading);
+    await player.seek(const Duration(minutes: 3));
+    await ui.until('three minutes of it heard', () => heardOf() == 0.3 && inRow('7 min left').evaluate().isNotEmpty);
+    await player.seek(const Duration(minutes: 5));
+    await ui.until('half of it heard', () => heardOf() == 0.5 && inRow('5 min left').evaluate().isNotEmpty);
+    expect(onListenNow('5 min left'), findsNWidgets(2), reason: 'its card and its row agree');
+    await player.stop();
+    await ui.tester.pump();
+    expect(heardOf(), 0.5, reason: 'half heard, it’s still new');
+
+    // Marked as played, it goes; unplayed again, it's back; played to its
+    // end, it goes.
+    await ui.click(find.descendant(of: row, matching: find.byTooltip('More')));
+    await ui.click(find.widgetWithText(MenuItemButton, 'Mark as played').hitTestable());
+    await ui.until('nothing new', () => row.evaluate().isEmpty && onListenNow('You’re all caught up.').evaluate().isNotEmpty);
+    library.setPlayed([heard.id], false);
+    await ui.until('it new again', () => row.evaluate().isNotEmpty && heardOf() == null);
+    await player.playEpisode(library.episode(heard.id)!);
+    await ui.until('it playing', () => player.current?.id == heard.id && player.playing && !player.loading);
+    expect(row, findsOneWidget);
+    await SilentSound.complete();
+    await ui.until('it heard', () => library.episode(heard.id)!.played && row.evaluate().isEmpty);
+    library.setPlayed([heard.id], false);
+
+    // Months on it's still there. What was out over two weeks before they
+    // followed its show isn't new.
+    const months = Duration(days: 90);
+    library.database.execute('update podcasts set subscribed_at = subscribed_at - ? where followed = 1', [months.inMilliseconds]);
+    passes(months, column: 'published_at');
+    await ui.until('it months old', () => library.episode(heard.id)!.publishedAt!.isBefore(DateTime.now().subtract(months)) && row.evaluate().isNotEmpty);
+    passes(Library.newBefore, column: 'published_at');
     await ui.until('nothing new', () => onListenNow('You’re all caught up.').evaluate().isNotEmpty);
 
     await leaveAt(heard, const Duration(minutes: 1));
@@ -163,7 +206,7 @@ void main() => uiTest(
 
     // Its part done, the card moves on to the next.
     library.setPlayed([second.id], true);
-    await ui.until('the next part', () => onListenNow('Next · 3 of 3').evaluate().isNotEmpty);
+    await ui.until('the next part', () => onListenNow('3 of 3').evaluate().isNotEmpty);
     expect(card()?.episode.title, third.title);
 
     // Removed, it's gone until they play it again.

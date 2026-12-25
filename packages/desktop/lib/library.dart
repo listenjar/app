@@ -460,9 +460,8 @@ typedef StoredDownload = ({PodcastEpisode episode, DateTime? playedAt, DateTime 
 
 /// A card of Listen Now's Continue listening: what the listener plays next
 /// of a [show] they're in the middle of. Of a show they go through in order,
-/// which [part] of how many it is, and whether it came out after they last
-/// played the show ([isNew]).
-typedef ContinueCard = ({PodcastEpisode episode, Podcast show, (int, int)? part, bool isNew});
+/// which [part] of how many it is.
+typedef ContinueCard = ({PodcastEpisode episode, Podcast show, (int, int)? part});
 
 /// How a show's episodes are listed.
 enum EpisodeFilter { all, unplayed, downloaded }
@@ -692,13 +691,17 @@ final class Library extends ChangeNotifier {
   /// The ids of every episode in the library.
   Set<int> episodeIds() => {for (final r in _db.select('select id from episodes')) r['id'] as int};
 
-  /// Unplayed episodes of the shows the listener follows, newest first,
-  /// those out [since] a time if given: what's new.
-  List<PodcastEpisode> latest({int limit = 100, DateTime? since}) => _episodes(
-    'e.played is 0 and p.followed is 1 and e.live is null${since == null ? '' : ' and e.published_at >= ?'}',
-    [?since?.millisecondsSinceEpoch],
+  /// How long before the listener followed a show an episode of it may have
+  /// come out and still be new to them. Older ones are its back catalogue.
+  static const newBefore = Duration(days: 14);
+
+  /// What's new: the episodes of the shows the listener follows that came
+  /// out since they did, or up to [newBefore] earlier, newest first. Each is
+  /// new until it's played, however long ago it came out.
+  List<PodcastEpisode> latest() => _episodes(
+    'e.played is 0 and p.followed is 1 and e.live is null and e.published_at >= p.subscribed_at - ?',
+    [newBefore.inMilliseconds],
     'e.published_at desc, e.id desc',
-    limit,
   );
 
   /// How long a half-heard episode of a show the listener doesn't go
@@ -734,7 +737,7 @@ final class Library extends ChangeNotifier {
       if (cards.length >= limit) break;
       final show = podcast(row['id'] as int);
       if (show == null) continue;
-      final card = show.inOrder ? _nextPart(show, row['last_at'] as int) : _halfHeard(show, recent);
+      final card = show.inOrder ? _nextPart(show) : _halfHeard(show, recent);
       if (card == null) continue;
       if (card.episode.sourceUrl case final url? when !seen.add(url)) continue;
       cards.add(card);
@@ -743,11 +746,10 @@ final class Library extends ChangeNotifier {
   }
 
   /// What the listener plays next of [show], which they go through in
-  /// order and last played at [lastAt]: the part they're partway through,
-  /// else the first unplayed one after the last they played, else (the last
-  /// marked unplayed again) the first unplayed of all; null once there's
-  /// none.
-  ContinueCard? _nextPart(Podcast show, int lastAt) {
+  /// order: the part they're partway through, else the first unplayed one
+  /// after the last they played, else (the last marked unplayed again) the
+  /// first unplayed of all; null once there's none.
+  ContinueCard? _nextPart(Podcast show) {
     final last = _db.select(
       'select id, played, position_ms from episodes where podcast_id = ? and played_at is not null order by played_at desc, id desc limit 1',
       [show.id],
@@ -770,12 +772,7 @@ final class Library extends ChangeNotifier {
     if (row == null) return null;
     final episode = this.episode(row['id'] as int);
     if (episode == null) return null;
-    return (
-      episode: episode,
-      show: show,
-      part: (row['n'] as int, row['total'] as int),
-      isNew: !started && (episode.publishedAt?.millisecondsSinceEpoch ?? 0) > lastAt,
-    );
+    return (episode: episode, show: show, part: (row['n'] as int, row['total'] as int));
   }
 
   /// The episode of [show] the listener played last and stopped partway
@@ -787,7 +784,7 @@ final class Library extends ChangeNotifier {
       'e.played_at desc, e.id desc',
       1,
     ).firstOrNull;
-    return episode == null ? null : (episode: episode, show: show, part: null, isNew: false);
+    return episode == null ? null : (episode: episode, show: show, part: null);
   }
 
   /// Takes [podcast] out of Continue listening until the listener plays it
@@ -1387,8 +1384,10 @@ final class Library extends ChangeNotifier {
   // Listening.
 
   /// The length the player found, when the feed didn't say or was wrong.
-  void setDuration(int episode, Duration duration) =>
+  void setDuration(int episode, Duration duration) {
     _db.execute('update episodes set duration_ms = ? where id = ?', [duration.inMilliseconds, episode]);
+    _changed();
+  }
 
   /// Saves where the listener is in [episode], quietly: the position moves
   /// every few seconds while playing and nothing on screen lists by it.

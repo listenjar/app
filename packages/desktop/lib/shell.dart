@@ -1312,8 +1312,11 @@ final class _PhoneBar extends StatelessWidget {
 /// A section's scrolling page: a centred column with the dashboard's
 /// gutters (DESIGN.md "Layout").
 final class PageBody extends StatelessWidget {
-  const PageBody({super.key, required this.children, this.maxWidth = 960, this.controller});
+  const PageBody({super.key, required this.children, this.rows, this.maxWidth = 960, this.controller});
   final List<Widget> children;
+
+  /// A sliver under [children], for a list too long to build whole.
+  final Widget? rows;
   final double maxWidth;
   final ScrollController? controller;
 
@@ -1326,7 +1329,7 @@ final class PageBody extends StatelessWidget {
     final mac = defaultTargetPlatform == TargetPlatform.macOS;
     return Scrollbar(
       controller: controller,
-      child: ListView(
+      child: CustomScrollView(
         controller: controller,
         primary: controller == null,
         // Scrolling on a phone puts the keyboard away, as iOS and Android
@@ -1336,25 +1339,32 @@ final class PageBody extends StatelessWidget {
           TargetPlatform.iOS || TargetPlatform.android => ScrollViewKeyboardDismissBehavior.onDrag,
           _ => ScrollViewKeyboardDismissBehavior.manual,
         },
-        padding: EdgeInsets.fromLTRB(
-          left + gutter,
-          MediaQuery.paddingOf(context).top + (mac && width >= wideWidth ? 40 : 24),
-          gutter,
-          MediaQuery.paddingOf(context).bottom + 40,
-        ),
-        children: [
-          // Every page starts at the same left edge; a narrower one ends
-          // sooner instead of moving to the middle.
-          Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 960),
-              child: Align(
-                alignment: Alignment.topLeft,
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(maxWidth: maxWidth),
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
-                ),
-              ),
+        slivers: [
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(
+              left + gutter,
+              MediaQuery.paddingOf(context).top + (mac && width >= wideWidth ? 40 : 24),
+              gutter,
+              MediaQuery.paddingOf(context).bottom + 40,
+            ),
+            // Every page starts at the same left edge; a narrower one ends
+            // sooner instead of moving to the middle.
+            sliver: SliverLayoutBuilder(
+              builder: (context, box) {
+                final column = math.min(box.crossAxisExtent, 960.0);
+                final start = (box.crossAxisExtent - column) / 2;
+                return SliverPadding(
+                  padding: EdgeInsets.only(left: start, right: box.crossAxisExtent - start - math.min(column, maxWidth)),
+                  sliver: SliverMainAxisGroup(slivers: [
+                    // One node to a screen reader, named by its text, as a
+                    // ListView's child is.
+                    SliverToBoxAdapter(
+                      child: Semantics(container: true, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children)),
+                    ),
+                    ?rows,
+                  ]),
+                );
+              },
             ),
           ),
         ],

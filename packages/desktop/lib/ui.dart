@@ -219,8 +219,8 @@ String spokenStart(DateTime when) {
 }
 
 /// What a row says under an episode's title: when, and how long or how much
-/// is left.
-String episodeMeta(PodcastEpisode e, {bool withShow = false, bool withLength = true}) => [
+/// is left, from [place] if given, else where the listener left it.
+String episodeMeta(PodcastEpisode e, {bool withShow = false, bool withLength = true, Duration? place}) => [
   if (withShow) e.from,
   if (e.live case final live?)
     switch ((live, e.startsAt)) {
@@ -230,9 +230,36 @@ String episodeMeta(PodcastEpisode e, {bool withShow = false, bool withLength = t
     }
   else if (e.publishedAt != null) spokenPublished(e),
   if (e.live != null || !withLength) ...[]
-  else if (e.started && e.remaining != null) '${spokenDuration(e.remaining!)} left'
-  else if (e.duration case final d?) spokenDuration(d),
+  else if (e.duration case final d?)
+    switch (place ?? e.position) {
+      final at when at > Duration.zero && !e.played => '${spokenDuration(d - at)} left',
+      _ => spokenDuration(d),
+    },
 ].join(' · ');
+
+/// Builds with the listener's place in [episode]: where the player is while
+/// it's loaded, so it moves as it plays, else where they left it.
+final class PlaceBuilder extends StatelessWidget {
+  const PlaceBuilder({super.key, required this.episode, required this.builder});
+  final PodcastEpisode episode;
+  final Widget Function(BuildContext context, Duration place) builder;
+
+  @override
+  Widget build(BuildContext context) {
+    final player = Services.of(context).player;
+    final active = TickerMode.valuesOf(context).enabled;
+    return ListenableBuilder(
+      listenable: player,
+      // Until its sound is loaded the player's position is another's, or none.
+      builder: (context, _) => player.prepared && player.holds(episode)
+        ? StreamBuilder<Duration>(
+            stream: active ? player.positionStream : null,
+            builder: (context, _) => builder(context, player.position),
+          )
+        : builder(context, episode.position),
+    );
+  }
+}
 
 // Artwork.
 
@@ -822,8 +849,8 @@ final class _EpisodeRowState extends State<EpisodeRow> {
     final text = Theme.of(context).textTheme;
     final p = brand.Surface.of(context);
     final narrow = MediaQuery.sizeOf(context).width < 520;
-    final progress = switch (e.duration) {
-      final d? when e.started && d > Duration.zero => (e.position.inMilliseconds / d.inMilliseconds).clamp(0.0, 1.0),
+    double? progressAt(Duration place) => switch (e.duration) {
+      final d? when place > Duration.zero && !e.played && d > Duration.zero => (place.inMilliseconds / d.inMilliseconds).clamp(0.0, 1.0),
       _ => null,
     };
     return MouseRegion(
@@ -853,9 +880,9 @@ final class _EpisodeRowState extends State<EpisodeRow> {
                 const SizedBox(width: 14),
               ],
               Expanded(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                child: PlaceBuilder(episode: e, builder: (context, place) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text(
-                    episodeMeta(e, withShow: widget.withShow),
+                    episodeMeta(e, withShow: widget.withShow, place: place),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: text.bodySmall!.copyWith(
@@ -875,7 +902,7 @@ final class _EpisodeRowState extends State<EpisodeRow> {
                       height: 1.3,
                     ),
                   ),
-                  if (progress != null) ...[
+                  if (progressAt(place) case final progress?) ...[
                     const SizedBox(height: 8),
                     ClipRRect(
                       borderRadius: BorderRadius.circular(2),
@@ -886,7 +913,7 @@ final class _EpisodeRowState extends State<EpisodeRow> {
                       ),
                     ),
                   ],
-                ]),
+                ])),
               ),
               const SizedBox(width: 8),
               if (!narrow && e.live == null) DownloadButton(episode: e),
