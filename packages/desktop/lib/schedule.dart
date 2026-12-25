@@ -14,11 +14,15 @@
 //   off until the app's engine starts its player.
 //
 // - iOS: the OS suspends the app; it refreshes when opened and on resume
-//   (shell.dart), and while it plays, the hourly timer runs. While a show
-//   notifies of its new episodes (notifications.dart), iOS also wakes the app
-//   for half a minute now and then, when it sees fit, starting it if it isn't
-//   running (ios/Runner/BackgroundRefresh.swift): enough to refresh the
-//   podcasts, not to sync the feeds.
+//   (shell.dart), and while it plays, the hourly timer runs. While the
+//   listener follows a show that refreshes, iOS also wakes the app for half a
+//   minute now and then, when it sees fit, starting it if it isn't running
+//   (ios/Runner/BackgroundRefresh.swift): enough to refresh the podcasts and
+//   hand iOS the downloads of their new episodes, not to sync the feeds.
+//
+// What refreshes is the same everywhere: every show the listener follows.
+// Whether a show notifies (notifications.dart) or downloads its new episodes
+// (downloads.dart) says only what becomes of those a refresh finds.
 //
 // The job never assumes which: it syncs the app's Feeds and refreshes its
 // Podcasts when this isolate has them, hands off to the isolate that does
@@ -28,7 +32,7 @@ import 'dart:async';
 import 'dart:isolate';
 import 'dart:ui' show IsolateNameServer;
 
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show Listenable, kIsWeb;
 import 'package:flutter/services.dart' show MethodChannel, MissingPluginException, PlatformException;
 import 'package:workmanager/workmanager.dart';
 
@@ -184,8 +188,9 @@ final class _WokenSchedule extends _TimerSchedule {
       await podcasts.refreshAll(force: true);
       await podcasts.settled();
     });
-    void ask() => unawaited(_wake(podcasts.library.podcasts.any((p) => p.refreshes && p.notify)));
-    podcasts.library.addListener(ask);
+    // The plan pauses YouTube's shows, and [podcasts] says when it changes.
+    void ask() => unawaited(_wake(podcasts.library.podcasts.any((p) => p.refreshes && !podcasts.paused(p))));
+    Listenable.merge([podcasts.library, podcasts]).addListener(ask);
     ask();
   }
 
