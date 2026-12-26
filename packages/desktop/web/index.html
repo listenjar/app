@@ -107,8 +107,8 @@
     @keyframes appear { from { opacity: 0; } }
     @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2.4s, .2s; } }
     .elsewhere { max-width: 340px; padding: 24px; text-align: center; }
-    .elsewhere h1 { margin: 0 0 6px; font-size: 17px; font-weight: 600; }
     .elsewhere p { margin: 0 0 20px; color: var(--soft); }
+    .elsewhere .title { margin: 0 0 6px; font-size: 17px; font-weight: 600; color: var(--fg); }
     .elsewhere button, .elsewhere a {
       min-height: 44px; padding: 0 22px; border: 0; border-radius: 10px;
       background: #5165EE; color: #FFFFFF; font: inherit; font-weight: 600; cursor: pointer;
@@ -127,13 +127,13 @@
   <div id="boot">
     <div class="spinner" role="progressbar" aria-label="Loading Listenjar"></div>
     <div class="elsewhere" role="alert" hidden>
-      <h1>Listenjar is open in another tab</h1>
+      <p class="title">Listenjar is open in another tab</p>
       <p>Your library opens in one tab at a time.</p>
       <button type="button">Use it here</button>
     </div>
     <noscript>
       <div class="elsewhere">
-        <h1>Listenjar needs JavaScript</h1>
+        <h1 class="title">Listenjar needs JavaScript</h1>
         <p>Turn it on to use Listenjar in this browser, or get the app for your phone or computer.</p>
         <a href="https://listenjar.com/download">Get the app</a>
       </div>
