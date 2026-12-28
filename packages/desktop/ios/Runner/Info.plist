@@ -78,15 +78,18 @@
 	<key>FlutterDeepLinkingEnabled</key>
 	<false/>
 	<!-- Plays on with the screen locked; downloads finish in the background,
-	     and the podcasts refresh there (BackgroundRefresh.swift). -->
+	     and the podcasts refresh and their RSS feeds sync there
+	     (BackgroundRefresh.swift). -->
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>
 		<string>fetch</string>
+		<string>processing</string>
 	</array>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
 		<string>$(PRODUCT_BUNDLE_IDENTIFIER).refresh</string>
+		<string>$(PRODUCT_BUNDLE_IDENTIFIER).sync</string>
 	</array>
 	<!-- HTTPS and the system's own encryption only: TestFlight asks no export compliance questions. -->
 	<key>ITSAppUsesNonExemptEncryption</key>

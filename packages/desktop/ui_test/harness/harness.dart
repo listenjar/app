@@ -679,6 +679,9 @@ abstract final class MediaNetwork {
   static int resets = 0;
   static int silent = 0;
 
+  /// How many of the next connections that upload never hear an answer.
+  static int silentUploads = 0;
+
   /// There's none.
   static bool gone = false;
 
@@ -691,6 +694,7 @@ abstract final class MediaNetwork {
     passes = 0;
     resets = 0;
     silent = 0;
+    silentUploads = 0;
     gone = false;
     appleSilent = false;
     appleGone = false;
@@ -722,6 +726,10 @@ final class _Network extends HttpOverrides {
               MediaNetwork.silent--;
               return Socket.startConnect(InternetAddress.loopbackIPv4, (await MediaNetwork._silence).port);
             }
+          }
+          if (MediaNetwork.silentUploads > 0 && url.queryParameters.containsKey('X-Amz-Signature')) {
+            MediaNetwork.silentUploads--;
+            return Socket.startConnect(InternetAddress.loopbackIPv4, (await MediaNetwork._silence).port);
           }
           if (url.host == 'itunes.apple.com') {
             if (MediaNetwork.appleGone) {

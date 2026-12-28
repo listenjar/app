@@ -9,9 +9,19 @@ open class UIApplication: UIResponder {
   open var isIdleTimerDisabled = false
   open var connectedScenes: Set<UIScene> { [] }
   open var backgroundRefreshStatus: UIBackgroundRefreshStatus { .available }
+  open var applicationState: State { .active }
+  public enum State { case active, inactive, background }
+  open func beginBackgroundTask(
+    withName taskName: String?, expirationHandler handler: (() -> Void)? = nil
+  ) -> UIBackgroundTaskIdentifier { .invalid }
+  open func endBackgroundTask(_ identifier: UIBackgroundTaskIdentifier) {}
   open func open(_ url: URL) {}
   public static let openSettingsURLString = ""
   public static let openNotificationSettingsURLString = ""
+}
+
+public struct UIBackgroundTaskIdentifier: Equatable {
+  public static let invalid = UIBackgroundTaskIdentifier()
 }
 
 public enum UIUserInterfaceStyle { case unspecified, light, dark }

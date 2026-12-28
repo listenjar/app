@@ -156,7 +156,7 @@ There are two:
 | Sync | Files | What | When |
 | --- | --- | --- | --- |
 | With Listenjar's backend | [backend_sync.dart](packages/desktop/lib/backend_sync.dart) | One call (`POST /me/sync`): the account, its feeds and, on a paid plan, the shows followed and where the listener is in each episode | The app has reason to: launch, sign-in, coming to the front or going away with changes, back online, a change to what's followed, a pause, every five minutes of playback, every hour in front, Sync now |
-| With YouTube | [schedule.dart](packages/desktop/lib/schedule.dart), [feeds.dart](packages/desktop/lib/feeds.dart), [sync.dart](packages/desktop/lib/sync.dart) | Local: the library and the device, against YouTube. RSS plans: each feed's RSS in its bucket, against YouTube; the backend is called to change something, and once a round to say what was checked | Every hour, in the tray and Android's background job too; on iOS, the podcasts also when the system wakes the app, whichever shows notify; a feed the network failed again after 5 seconds, doubling to 15 minutes |
+| With YouTube | [schedule.dart](packages/desktop/lib/schedule.dart), [feeds.dart](packages/desktop/lib/feeds.dart), [sync.dart](packages/desktop/lib/sync.dart) | Local: the library and the device, against YouTube. RSS plans: each feed's RSS in its bucket, against YouTube; the backend is called to change something, and once a round to say what was checked | Every hour, in the tray and Android's background job too; on coming to the front, unless it did in the last 15 minutes; on iOS, also when the system wakes the app ([Woken by iOS](#woken-by-ios)); a feed the network failed again after 5 seconds, doubling to 15 minutes |
 
 The server pushes nothing. What plays, Up Next, downloads and settings are each device's own. The
 newest change of a show or an episode wins, by the server's say; a place pulled from another device
@@ -168,6 +168,33 @@ downloads; settings stay. A session that ends by itself (revoked or expired) lea
 account to sign in to again, and another account signs in to an empty one. A library from before
 any sign-in, or one a deleted account left, goes along with the next account to sign in, and on a
 paid plan merges into theirs.
+
+### Woken by iOS
+
+iOS suspends the app seconds after the listener leaves it, and its timers with it. What gets new
+episodes into their RSS feeds then is [BackgroundRefresh.swift](packages/desktop/ios/Runner/BackgroundRefresh.swift),
+which has Dart (`WokenSchedule`) do the same refresh and sync each time:
+
+| iOS gives | For | When |
+| --- | --- | --- |
+| `BGAppRefreshTask`, `<bundle id>.refresh` | About half a minute | As it sees fit, an hour after the last at the soonest, while the listener follows a show that refreshes |
+| `BGProcessingTask`, `<bundle id>.sync` | Minutes | While the device isn't in use, at night most often, while they have an RSS feed of a YouTube show |
+| `beginBackgroundTask` | About half a minute | As they leave the app with a sync under way |
+
+With Background App Refresh off only the last runs, and once the listener swipes the app away none does
+until they open it again. When iOS takes the time back, Dart lets go at once (`SyncEngine.stop`): a connection doesn't outlive a
+suspended app, and waiting on a dead one would take up the next wake. The next sync goes on from the
+partial downloads, feeds with one of those first, then the ones checked longest ago.
+
+A simulator runs neither task. On an iPhone, with the app started from Xcode and then sent to the
+background, pause it and have iOS run one, then take its time back:
+
+```
+e -l objc -- (void)[[BGTaskScheduler sharedScheduler] _simulateLaunchForTaskWithIdentifier:@"<bundle id>.sync"]
+e -l objc -- (void)[[BGTaskScheduler sharedScheduler] _simulateExpirationForTaskWithIdentifier:@"<bundle id>.sync"]
+```
+
+`ui_test/rss_asleep_test.dart` has the Dart side, with a stand-in for iOS.
 
 ## Run
 
@@ -473,9 +500,7 @@ their first show, never at launch. Each platform posts them on the `listenjar/no
 | Linux | `GNotification` ([my_application.cc](packages/desktop/linux/runner/my_application.cc)) | Every hour while it's open |
 | Android | A channel of its own, "New episodes" ([Notifications.java](packages/desktop/android/app/src/main/java/com/listenjar/desktop/Notifications.java)), over JNI: the hourly job has no activity to answer a method channel | Every hour, by the background job |
 
-A simulator never runs a `BGAppRefreshTask`. On an iPhone, with the app started from Xcode and then
-sent to the background, pause it and have iOS run one:
-`e -l objc -- (void)[[BGTaskScheduler sharedScheduler] _simulateLaunchForTaskWithIdentifier:@"<bundle id>.refresh"]`.
+[Woken by iOS](#woken-by-ios) says how to have iOS run one.
 
 ## Debugging
 

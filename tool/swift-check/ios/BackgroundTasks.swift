@@ -14,6 +14,11 @@ open class BGAppRefreshTaskRequest: BGTaskRequest {
   public init(identifier: String) {}
 }
 
+open class BGProcessingTaskRequest: BGTaskRequest {
+  open var requiresNetworkConnectivity = false
+  public init(identifier: String) {}
+}
+
 open class BGTaskScheduler: NSObject {
   open class var shared: BGTaskScheduler { BGTaskScheduler() }
   @discardableResult open func register(
