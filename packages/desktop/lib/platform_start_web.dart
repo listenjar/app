@@ -24,6 +24,7 @@ import 'web/opfs.dart' show takeOver;
 import 'web/stream_host.dart';
 import 'human_check.dart';
 import 'web/tunnel.dart';
+import 'youtube.dart' show YouTubeService;
 
 Future<void> preparePlatform() async {
   // The databases first: a tab whose other tab has them goes no further
@@ -37,6 +38,8 @@ Future<void> preparePlatform() async {
   PathProviderPlatform.instance = _Paths();
   tunnelPass = _tunnelPass;
   tunnelOpen = () => tunnel();
+  // With no pass to be had unasked, YouTube waits until somebody wants it.
+  YouTubeService.mayWarmUp = () async => !_takesPass || await _tunnelPass(check: false) != null;
   // The service worker keeps the app for when there's no network, and plays
   // what the app fetches: registered now, so it has the page by then.
   unawaited(readyStreams().catchError((Object _) {}));
@@ -66,10 +69,11 @@ final class _Paths extends PathProviderPlatform {
 /// when there is one, else for Cloudflare's word that a person is here. Kept
 /// for the two weeks it lasts, so a person is asked once a fortnight, not on
 /// every visit.
-/// The dev backend asks for none.
-Future<TunnelPass?> _tunnelPass() async {
+/// The dev backend asks for none. Without [check], null rather than
+/// Cloudflare's check, which may show its box.
+Future<TunnelPass?> _tunnelPass({bool check = true}) async {
   final api = currentConfig().api;
-  if (!api.isScheme('https')) return null;
+  if (!_takesPass) return null;
   if (_passOf(await readKept(_passKey)) case final kept? when kept.expiresAt.difference(DateTime.now()) > passSpare) {
     return kept;
   }
@@ -84,6 +88,7 @@ Future<TunnelPass?> _tunnelPass() async {
   final session = await loadToken();
   var answer = session == null ? null : await ask(session: session);
   if (answer?.statusCode != HttpStatus.created) {
+    if (!check) return null;
     // Not again so soon after it failed: every request would show the check.
     if (_checkFailed case final at? when DateTime.now().difference(at) < _checkPause) throw const HumanCheckFailed();
     // Over before a YouTube search or page gives up (30 seconds), so one
@@ -102,6 +107,11 @@ Future<TunnelPass?> _tunnelPass() async {
   await keep(_passKey, answer.body);
   return pass;
 }
+
+/// Whether the tunnel is asked for with a pass: as app.listenjar.com does, and
+/// the browser tests' build, whose backend is on this computer
+/// (`--dart-define=LISTENJAR_TUNNEL_PASS=true`).
+bool get _takesPass => currentConfig().api.isScheme('https') || const bool.fromEnvironment('LISTENJAR_TUNNEL_PASS');
 
 const _passKey = 'tunnel-pass';
 

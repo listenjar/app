@@ -89,6 +89,23 @@ final class _SearchPageState extends State<SearchPage> {
     WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(_loadCharts()));
   }
 
+  /// Whether Search is in front; null until it's built, as the app opens.
+  bool? _front;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final front = Visibility.of(context);
+    if (front && _front == false) _readyYouTube();
+    _front = front;
+  }
+
+  /// On YouTube's side, gets YouTube ready while they type. Not as the app
+  /// opens: that may show Cloudflare's box.
+  void _readyYouTube() {
+    if (_mode == _Mode.youtube) Services.of(context).youtube.warmUp(wanted: true);
+  }
+
   @override
   void dispose() {
     widget.request.removeListener(_asked);
@@ -152,6 +169,7 @@ final class _SearchPageState extends State<SearchPage> {
   void _keepMode(_Mode mode) {
     _mode = mode;
     Services.of(context).library.searchesYouTube = mode == _Mode.youtube;
+    _readyYouTube();
   }
 
   void _setMode(_Mode mode) {
