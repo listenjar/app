@@ -8,7 +8,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart' show defaultTargetPlatform;
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'package:material_ui/material_ui.dart';
 
 import 'free_plan.dart';
@@ -477,7 +477,12 @@ final class _RefreshButton extends StatelessWidget {
   }
 }
 
-/// The first run: a podcast player that's free, and the ways in.
+/// Whether what plays goes on with the screen off for certain: the phone's and
+/// the tablet's app. A computer that sleeps with its screen stops, and so may
+/// a browser's page.
+bool get _playsScreenOff => !kIsWeb && const {TargetPlatform.iOS, TargetPlatform.android}.contains(defaultTargetPlatform);
+
+/// The first run: YouTube first, which most come for, and podcasts beside it.
 final class _Welcome extends StatelessWidget {
   const _Welcome();
 
@@ -488,13 +493,15 @@ final class _Welcome extends StatelessWidget {
     final text = Theme.of(context).textTheme;
     return brand.panel(
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text('Your podcasts, all in one place', style: text.titleLarge!.copyWith(fontSize: 24)),
+        Text(
+          _playsScreenOff ? 'Play any YouTube video with your screen off' : 'Play YouTube like a podcast',
+          style: text.titleLarge!.copyWith(fontSize: 24),
+        ),
         const SizedBox(height: 10),
         ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 560),
           child: Text(
-            'Find a show, paste any podcast’s RSS link, or play a YouTube video as an episode. '
-            'Following, downloading and listening are free, with no account.',
+            'Your podcasts play here too. It’s free, with no account.',
             style: text.bodyMedium!.copyWith(color: p.fgSoft),
           ),
         ),
@@ -504,16 +511,16 @@ final class _Welcome extends StatelessWidget {
             enabled: true,
             child: TextButton.icon(
               style: p.button(brand.Tone.accent),
-              onPressed: () => navigation.openSearch(youtube: false),
-              icon: const GlyphIcon(Glyphs.search, size: 20),
-              label: const Text('Find a podcast'),
+              onPressed: () => navigation.openSearch(youtube: true),
+              icon: const YouTubeMark(size: 20),
+              label: const Text('Search YouTube'),
             ),
           ),
           TextButton.icon(
             style: p.button(brand.Tone.quiet),
-            onPressed: () => navigation.openSearch(youtube: true),
-            icon: const GlyphIcon(Glyphs.video, size: 20),
-            label: const Text('Search YouTube'),
+            onPressed: () => navigation.openSearch(youtube: false),
+            icon: const GlyphIcon(Glyphs.search, size: 20),
+            label: const Text('Find a podcast'),
           ),
         ]),
       ]),
