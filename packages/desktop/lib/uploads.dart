@@ -20,6 +20,7 @@ import 'package:cancellation_token/cancellation_token.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 
 import 'backend/api.dart';
+import 'net.dart' as net;
 import 'transfer.dart';
 import 'upload_put.dart' if (dart.library.js_interop) 'upload_put_web.dart';
 
@@ -194,12 +195,29 @@ Future<void> _put(HttpClient http, UploadFile file, PresignedUpload put, Progres
   }
   final request = await http.openUrl(put.method.value, Uri.parse(put.url)).asCancellable(token);
   final done = CancellableCompleter<void>(token, onCancel: () => request.abort(token.exception));
+  // A connection that died while the app slept takes no more and says nothing:
+  // waited for, it would hold up every sync after it. A slow one takes a while
+  // to send what the system took of the end, so it has longer than a download.
+  Timer? silent;
+  void heard() {
+    silent?.cancel();
+    if (done.isCompleted) return;
+    silent = Timer(net.silence * 12, () {
+      final error = TimeoutException('The upload went silent', net.silence * 12);
+      if (!done.isCompleted) done.completeError(error);
+      request.done.ignore();
+      request.abort(error);
+    });
+  }
+
+  heard();
   unawaited(() async {
     try {
       put.headers.forEach((name, value) => request.headers.set(name, '$value'));
       request.contentLength = file.byteLength;
       var sent = 0;
       await request.addStream(file._open().map((chunk) {
+        heard();
         sent += chunk.length;
         progress(sent, file.byteLength);
         return chunk;
@@ -222,5 +240,9 @@ Future<void> _put(HttpClient http, UploadFile file, PresignedUpload put, Progres
       if (!done.isCompleted) done.completeError(error, stack);
     }
   }());
-  await done.future;
+  try {
+    await done.future;
+  } finally {
+    silent?.cancel();
+  }
 }

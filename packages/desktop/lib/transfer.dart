@@ -101,6 +101,9 @@ final class Journal {
       ..execute('insert into downloads (key, identity) values (?, ?)', [key, identity]);
   }
 
+  /// The downloads begun and not yet uploaded, or moved where they play from.
+  List<String> get unfinished => [for (final r in _db.select('select key from downloads')) r['key'] as String];
+
   String? rangeHash(String key, int start) =>
     _db.select('select sha256 from ranges where key = ? and start = ?', [key, start]).firstOrNull?['sha256'] as String?;
 

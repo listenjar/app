@@ -243,12 +243,13 @@ final class Feeds extends ChangeNotifier {
     feedsError = null;
     _tookAt = DateTime.now();
     if (loaded && listEquals(now, feeds)) return;
-    final first = !loaded;
+    // The first one: all of them, once. iOS waking the app may have begun
+    // already, with the list this device kept ([catchUp]).
+    final all = !loaded && !sync.caughtUp;
     loaded = true;
     feeds = now;
-    // The first one: all of them, once.
-    sync.updateFeeds(cloud, sync: !first);
-    if (first && cloud.isNotEmpty) sync.syncNow();
+    sync.updateFeeds(cloud, sync: !all);
+    if (all && cloud.isNotEmpty) sync.syncNow();
     unawaited(_keep());
     notifyListeners();
   }
@@ -264,7 +265,7 @@ final class Feeds extends ChangeNotifier {
     if (_restored) {
       if (_failedAlready) return;
       _failedAlready = true;
-      sync.syncNow();
+      if (!sync.caughtUp) sync.syncNow();
       return;
     }
     feedsError = error;
@@ -311,7 +312,26 @@ final class Feeds extends ChangeNotifier {
 
   /// Syncs the feeds with YouTube now, completing when that round is done:
   /// what the schedule runs.
-  Future<void> sync() async {
+  Future<void> sync() => _syncBy((sync) => sync.syncAndWait());
+
+  /// Syncs the feeds unless they were lately, completing when nothing syncs
+  /// any more: the app came to the front, or iOS woke it, maybe starting it.
+  Future<void> catchUp() async {
+    // Away for so long, it may have slept.
+    if (!(_sync?.caughtUp ?? false)) _youtube.wake();
+    await _account.restored();
+    await _syncBy((sync) => sync.catchUp());
+  }
+
+  /// Lets go of what syncs, as iOS is about to suspend the app: the next sync
+  /// goes on from there ([SyncEngine.stop]).
+  void stop() => _sync?.stop();
+
+  /// Whether anything syncs now, and once nothing does.
+  bool get syncing => _sync?.syncing ?? false;
+  Future<void> settled() async => _sync?.settled();
+
+  Future<void> _syncBy(Future<void> Function(SyncEngine) run) async {
     final sync = _sync;
     if (sync == null) return;
     await _restoring;
@@ -322,7 +342,7 @@ final class Feeds extends ChangeNotifier {
       null => true,
     };
     if (stale && cloud.any((f) => f.source != null && f.rssUrl == null)) await _report(const {});
-    await sync.syncAndWait();
+    await run(sync);
   }
 
   /// Syncs now, from the window or the tray.
@@ -331,8 +351,11 @@ final class Feeds extends ChangeNotifier {
     unawaited(sync());
   }
 
-  /// The app came to the front: feeds the network failed sync, if that's due.
-  void cameToFront() => _sync?.cameToFront();
+  /// The app came to the front: the feeds sync, if that's due. At launch, the
+  /// list as the backend answers it has them sync ([take], [failed]).
+  void cameToFront() {
+    if (loaded || _failedAlready) unawaited(catchUp());
+  }
 
   /// The whole sync in a few words: the tray's first line.
   String get summary {

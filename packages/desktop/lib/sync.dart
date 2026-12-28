@@ -76,6 +76,11 @@ const _attempts = 5;
 /// second. Short at first: a computer that just woke has no network for a moment.
 const _retries = (Duration(seconds: 5), Duration(minutes: 15));
 
+/// Feeds synced this lately aren't synced again on coming to the front, nor
+/// when iOS wakes the app ([SyncEngine.catchUp]); as long as the shows in the
+/// library aren't refreshed again (podcasts.dart).
+Duration fresh = const Duration(minutes: 15);
+
 /// A skipped video (private, removed, live) is asked about again after this.
 const _skipMemory = Duration(hours: 24);
 
@@ -245,6 +250,15 @@ final class SyncEngine {
   final _status = <String, FeedSync>{};
   bool _running = false;
 
+  /// When every feed was last asked for, unless that was cut short ([stop]).
+  DateTime? _askedAt;
+
+  /// Whether the pass running was cut short, with nothing asked for since.
+  bool _stopped = false;
+
+  /// When YouTube answered for the feeds, not yet told to [onChecked].
+  final _checked = <String, DateTime>{};
+
   /// Tells the round running now of feeds asked for meanwhile.
   void Function()? _asked;
 
@@ -303,7 +317,52 @@ final class SyncEngine {
   /// Runs a pass over every feed, or another right after the current one.
   void syncNow() {
     _all = true;
+    _askedAt = DateTime.now();
     _kick();
+  }
+
+  /// Whether every feed was asked for in the last while ([fresh]).
+  bool get caughtUp => switch (_askedAt) {
+    final at? => DateTime.now().difference(at) < fresh,
+    null => false,
+  };
+
+  /// Syncs every feed unless that began lately ([caughtUp]), and then only
+  /// those the network failed, if they're due; completes when nothing syncs
+  /// any more. For an app that was away: timers stand still while the computer
+  /// or the phone sleeps, and iOS suspends the app.
+  Future<void> catchUp() {
+    if (_life.isCancelled || !_listed) return Future.value();
+    if (!_running) closeIdle(_mediaHttp);
+    if (!caughtUp) return syncAndWait();
+    if (_retrying case (timer: _, :final at) when !DateTime.now().isBefore(at)) _retryUnreached();
+    return settled();
+  }
+
+  /// Whether a pass is under way.
+  bool get syncing => _running;
+
+  /// Once no pass is under way.
+  Future<void> settled() {
+    if (!_running) return Future.value();
+    final passed = Completer<void>();
+    _passed.add(passed);
+    return passed.future;
+  }
+
+  /// Lets go of everything under way, as the system is about to suspend the
+  /// app: its connections die meanwhile, and waiting on them would take up the
+  /// next sync. That one goes on from the partial downloads, and is due at
+  /// once ([catchUp]).
+  void stop() {
+    if (!_running) return;
+    _stopped = true;
+    _askedAt = null;
+    _all = false;
+    _some.clear();
+    for (final token in [..._syncing.values]) {
+      token.cancel();
+    }
   }
 
   /// Syncs the feeds [ids] now, or right after the current pass.
@@ -322,6 +381,7 @@ final class SyncEngine {
   /// Starts a pass, or has the round running start what was asked for.
   void _kick() {
     if (_life.isCancelled) return;
+    _stopped = false;
     if (_running) {
       _asked?.call();
       return;
@@ -441,9 +501,12 @@ final class SyncEngine {
     try {
       await _tidy();
       while ((_all || _some.isNotEmpty) && !_life.isCancelled) {
-        final checked = <String, DateTime>{};
-        await _round(checked);
-        if (!_life.isCancelled) await onChecked?.call(checked);
+        await _round(_checked);
+        // The next round says, where there's no time left to.
+        if (_life.isCancelled || _stopped) continue;
+        final checked = {..._checked};
+        _checked.clear();
+        await onChecked?.call(checked);
       }
     } finally {
       _running = false;
@@ -496,10 +559,26 @@ final class SyncEngine {
     _syncFeeds(_unreached);
   }
 
-  /// The app came to the front: timers stand still while the computer sleeps,
-  /// so feeds the network failed may be due.
-  void cameToFront() {
-    if (_retrying case (timer: _, :final at) when !DateTime.now().isBefore(at)) _retryUnreached();
+  /// The feeds [ids], in the order they take their turns: those with a download
+  /// to finish, then the ones YouTube was asked about longest ago. iOS may stop
+  /// a sync after half a minute, and the same few would go first every time.
+  List<Feed> _inTurn(Set<String> ids) {
+    final unfinished = {for (final key in _journal?.unfinished ?? const <String>[]) _feedOf(key)};
+    final order = [
+      for (final (i, feed) in _feeds.indexed)
+        if (ids.contains(feed.id))
+          (
+            feed: feed,
+            i: i,
+            first: unfinished.contains(feed.id) ? 0 : 1,
+            at: (_status[feed.id]?.checkedAt ?? DateTime.tryParse(feed.checkedAt ?? ''))?.millisecondsSinceEpoch ?? 0,
+          ),
+    ];
+    order.sort((a, b) {
+      if (a.first != b.first) return a.first - b.first;
+      return a.at == b.at ? a.i - b.i : a.at.compareTo(b.at);
+    });
+    return [for (final o in order) o.feed];
   }
 
   /// Syncs the feeds asked for side by side, and each one asked for while it
@@ -528,7 +607,7 @@ final class SyncEngine {
         round.cancel();
       } finally {
         running.remove(feed.id);
-        if (again.remove(feed.id)) _some.add(feed.id);
+        if (again.remove(feed.id) && !_stopped) _some.add(feed.id);
         wake();
       }
     }
@@ -540,11 +619,9 @@ final class SyncEngine {
           final asked = {if (_all) for (final f in _feeds) f.id, ..._some};
           _all = false;
           _some.clear();
-          for (final id in asked) {
-            final feed = _feeds.where((f) => f.id == id).firstOrNull;
-            if (feed == null) continue;
-            if (!running.add(id)) {
-              again.add(id);
+          for (final feed in _inTurn(asked)) {
+            if (!running.add(feed.id)) {
+              again.add(feed.id);
               continue;
             }
             unawaited(one(feed));
@@ -640,6 +717,9 @@ final class SyncEngine {
       final channel = source?.kind == SourceRefKind.channel;
       await _transfer(feed, channel, additions, await _youtube.session(token), journal, status, token);
     } on CancelledException {
+      status
+        ..phase = FeedPhase.waiting
+        ..queued = 0;
       return;
     } catch (e, stack) {
       if (_stopsRound(e)) rethrow;

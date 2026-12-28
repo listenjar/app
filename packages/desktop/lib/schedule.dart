@@ -13,12 +13,16 @@
 //   engine and all of main() beside the job: Android's App.java holds that
 //   off until the app's engine starts its player.
 //
-// - iOS: the OS suspends the app; it refreshes when opened and on resume
-//   (shell.dart), and while it plays, the hourly timer runs. While the
-//   listener follows a show that refreshes, iOS also wakes the app for half a
-//   minute now and then, when it sees fit, starting it if it isn't running
-//   (ios/Runner/BackgroundRefresh.swift): enough to refresh the podcasts and
-//   hand iOS the downloads of their new episodes, not to sync the feeds.
+// - iOS: the OS suspends the app; it refreshes and syncs when opened and on
+//   resume (shell.dart), and while it plays, the hourly timer runs. While the
+//   listener follows a show that refreshes, or has an RSS feed of one, iOS
+//   also wakes the app when it sees fit, starting it if it isn't running
+//   (ios/Runner/BackgroundRefresh.swift): for half a minute now and then,
+//   enough to refresh the podcasts, hand iOS the downloads of their new
+//   episodes and get on with the feeds; and for the feeds, for minutes while
+//   the device isn't in use. A sync under way as the listener leaves the app
+//   gets half a minute more. When iOS takes the time back, the sync lets go,
+//   and the next one goes on from its partial downloads (Feeds.stop).
 //
 // What refreshes is the same everywhere: every show the listener follows.
 // Whether a show notifies (notifications.dart) or downloads its new episodes
@@ -32,8 +36,9 @@ import 'dart:async';
 import 'dart:isolate';
 import 'dart:ui' show IsolateNameServer;
 
-import 'package:flutter/foundation.dart' show Listenable, kIsWeb;
+import 'package:flutter/foundation.dart' show Listenable, kIsWeb, listEquals;
 import 'package:flutter/services.dart' show MethodChannel, MissingPluginException, PlatformException;
+import 'package:flutter/widgets.dart' show AppLifecycleListener;
 import 'package:workmanager/workmanager.dart';
 
 import 'account.dart';
@@ -68,7 +73,7 @@ abstract interface class SyncSchedule {
   factory SyncSchedule() => Platform.isAndroid
     ? _WorkManagerSchedule()
     : Platform.isIOS
-    ? _WokenSchedule()
+    ? WokenSchedule()
     : _TimerSchedule();
 
   /// Sends this process's sync jobs to [feeds], and has [runSyncJob] run
@@ -173,31 +178,64 @@ base class _TimerSchedule implements SyncSchedule {
 }
 
 /// The timer while the app runs, and iOS waking it while it doesn't.
-final class _WokenSchedule extends _TimerSchedule {
+final class WokenSchedule extends _TimerSchedule {
   static const _channel = MethodChannel('listenjar/refresh');
 
-  /// Whether iOS was last asked to wake the app.
-  bool? _asked;
+  /// What iOS was last asked to wake the app for (BackgroundRefresh.swift):
+  /// `refresh`, half a minute, and `sync`, minutes.
+  List<String>? _asked;
 
   @override
   Future<void> start(Feeds feeds, Podcasts podcasts) async {
     await super.start(feeds, podcasts);
     // iOS suspends the app again once this answers, or runs out of patience.
     _channel.setMethodCallHandler((call) async {
-      if (call.method != 'refresh') throw MissingPluginException();
-      await podcasts.refreshAll(force: true);
-      await podcasts.settled();
+      switch (call.method) {
+        case 'refresh':
+          await Future.wait([feeds.catchUp(), podcasts.refreshAll(force: true).then((_) => podcasts.settled())]);
+        case 'stop':
+          feeds.stop();
+        default:
+          throw MissingPluginException();
+      }
     });
     // The plan pauses YouTube's shows, and [podcasts] says when it changes.
-    void ask() => unawaited(_wake(podcasts.library.podcasts.any((p) => p.refreshes && !podcasts.paused(p))));
-    Listenable.merge([podcasts.library, podcasts]).addListener(ask);
+    void ask() {
+      final rss = feeds.cloud.any((f) => f.source != null);
+      unawaited(_wake([
+        if (rss || podcasts.library.podcasts.any((p) => p.refreshes && !podcasts.paused(p))) 'refresh',
+        if (rss) 'sync',
+      ]));
+    }
+
+    Listenable.merge([podcasts.library, podcasts, feeds]).addListener(ask);
     ask();
+    AppLifecycleListener(onHide: () => unawaited(_stay(feeds)));
   }
 
-  /// Asks iOS to wake the app, or to let it be. The first time says that Dart
-  /// answers from now on, too: iOS may have started the app to refresh.
-  Future<void> _wake(bool wanted) async {
-    if (wanted == _asked) return;
+  bool _staying = false;
+
+  /// The listener left the app: has iOS let the sync under way go on for as
+  /// long as it gives an app that was left.
+  Future<void> _stay(Feeds feeds) async {
+    if (_staying || !feeds.syncing) return;
+    _staying = true;
+    try {
+      await _channel.invokeMethod<void>('stay');
+      await feeds.settled();
+      await _channel.invokeMethod<void>('leave');
+    } on PlatformException catch (e) {
+      _log.warning('iOS won’t let the sync go on', e);
+    } finally {
+      _staying = false;
+    }
+  }
+
+  /// Asks iOS to wake the app for what's [wanted], and nothing else. The first
+  /// time says that Dart answers from now on, too: iOS may have started the
+  /// app to refresh.
+  Future<void> _wake(List<String> wanted) async {
+    if (listEquals(wanted, _asked)) return;
     _asked = wanted;
     try {
       await _channel.invokeMethod<void>('wake', wanted);
