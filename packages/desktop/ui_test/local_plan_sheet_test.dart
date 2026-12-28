@@ -1,6 +1,6 @@
 // On Local YouTube, the plans sheet says that's the listener's plan and opens
 // on it, its button managing it, with no free week; either RSS plan is a move
-// up.
+// up. Every plan says what it costs by the month, on a computer and a phone.
 import 'package:desktop/main.dart' show appNavigation;
 import 'package:desktop/settings_page.dart' show SettingsPane;
 import 'package:material_ui/material_ui.dart';
@@ -36,5 +36,23 @@ void main() => uiTest(
     await ui.until('the move up', () => button('Move to RSS 10 GB').evaluate().isNotEmpty);
     await ui.click(find.text('Local YouTube').hitTestable());
     await ui.until('their own plan again', () => button('Manage plan').evaluate().isNotEmpty);
+
+    // Local YouTube, billed only by the year, reads as cheap as it is beside
+    // plans billed by the month: the same under either switch.
+    for (final size in const [Size(1200, 800), Size(390, 844)]) {
+      await ui.window(size);
+      for (final (interval, prices) in [
+        ('Yearly', [('\$2.50', '\$29.99 billed yearly'), ('\$4.92', '\$59 billed yearly'), ('\$8.25', '\$99 billed yearly')]),
+        ('Monthly', [('\$2.50', '\$29.99 billed yearly'), ('\$5.99', 'Billed every month'), ('\$9.99', 'Billed every month')]),
+      ]) {
+        await ui.click(find.widgetWithText(TextButton, interval));
+        for (final (price, billed) in prices) {
+          expect(find.textContaining(price), findsOneWidget, reason: '$price, $interval, $size');
+          expect(find.text(billed), findsWidgets, reason: '$billed, $interval, $size');
+        }
+        expect(find.textContaining('/ month'), findsNWidgets(3), reason: '$interval, $size');
+        expect(find.textContaining('/ year'), findsNothing);
+      }
+    }
   },
 );

@@ -43,7 +43,7 @@ import 'net.dart';
 import 'notifications.dart' show canNotify;
 import 'notifications_page.dart' show setNotify;
 import 'own_search.dart';
-import 'plans.dart' show hasCloud, isPaid, showPlans;
+import 'plans.dart' show PlansFrom, hasCloud, isPaid, showPlans;
 import 'rss_sheet.dart' show showRssSheet;
 import 'settings_page.dart' show SettingsPane;
 import 'share_sheet.dart' show canShareShow, showShowShareSheet;
@@ -569,7 +569,7 @@ final class _ShowPageState extends State<ShowPage> {
         TextButton(
           style: brand.Palette.ink.button(brand.Tone.quiet, brand.ButtonSize.sm),
           onPressed: signedIn
-            ? () => unawaited(showPlans(context, title: 'Keep getting new videos'))
+            ? () => unawaited(showPlans(context, from: PlansFrom.newVideos, title: 'Keep getting new videos'))
             : () => Navigation.of(context).openSettings(SettingsPane.account),
           child: Text(signedIn ? 'See plans' : 'Sign in'),
         ),

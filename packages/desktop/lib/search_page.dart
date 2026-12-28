@@ -215,6 +215,7 @@ final class _SearchPageState extends State<SearchPage> {
       if (mounted) {
         await showPlans(
           context,
+          from: e.storageFull ? PlansFrom.storageFull : PlansFrom.follow,
           title: e.storageFull ? 'Your storage is full' : 'Follow playlists and channels',
           cloud: e.storageFull || isPaid(Services.of(context).account.user),
         );

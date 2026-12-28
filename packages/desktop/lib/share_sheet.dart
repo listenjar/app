@@ -37,7 +37,7 @@ import 'library.dart';
 import 'links.dart' show ChannelTab, QuoteSpan, hostedAddress, shareUrl, youTubeVideoUrl;
 import 'log.dart';
 import 'marks.dart';
-import 'plans.dart' show hasCloud, isPaid, showPlans;
+import 'plans.dart' show PlansFrom, hasCloud, isPaid, showPlans;
 import 'rss_sheet.dart' show showRssSheet;
 import 'quote_video.dart';
 import 'sync.dart' show FeedPhase, FeedSync, PlanLimit;
@@ -574,7 +574,7 @@ final class _ShareSheetState extends State<_ShareSheet> {
       title: 'Plays in the Listenjar web app',
       body: 'With an RSS plan, it plays right on the page.',
       trailing: TextButton(
-        onPressed: () => unawaited(showPlans(context, title: 'Share episodes that play on the page', cloud: true)),
+        onPressed: () => unawaited(showPlans(context, from: PlansFrom.share, title: 'Share episodes that play on the page', cloud: true)),
         style: _small(context),
         child: const Text('Plans'),
       ),

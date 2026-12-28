@@ -188,6 +188,12 @@ String spokenDate(DateTime when) {
   return at.year == now.year ? day : '$day, ${at.year}';
 }
 
+/// Monday, Jan 4: a day to come, so its weekday helps.
+String spokenDay(DateTime when) {
+  final at = when.toLocal();
+  return '${_dayNames[at.weekday - 1]}, ${_monthNames[at.month - 1]} ${at.day}';
+}
+
 /// When [e] came out: its date as a feed's are said ([spokenDate]), or, when
 /// a YouTube listing said only how long ago, that: 4 days ago, 2 weeks ago,
 /// 10 months ago, 2 years ago.

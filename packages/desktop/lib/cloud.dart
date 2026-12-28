@@ -16,6 +16,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'account.dart';
 import 'backend/api.dart';
+import 'library.dart' show PodcastKind;
 import 'marks.dart';
 import 'net.dart';
 import 'net_image.dart';
@@ -250,14 +251,14 @@ final class AccountPanel extends StatefulWidget {
 }
 
 final class _AccountPanelState extends State<AccountPanel> {
-  void _plans([String title = 'Whole channels, with a plan']) => unawaited(showPlans(context, title: title));
+  void _plans({String title = 'Whole channels, with a plan'}) => unawaited(showPlans(context, from: PlansFrom.settings, title: title));
 
   @override
   Widget build(BuildContext context) {
     final s = Services.of(context);
     final text = Theme.of(context).textTheme;
     return ListenableBuilder(
-      listenable: Listenable.merge([s.account, s.feeds]),
+      listenable: Listenable.merge([s.account, s.feeds, s.library]),
       builder: (context, _) => switch (s.account.user) {
         null => brand.panel(padding: 24, child: _signIn(text, s.account)),
         final user => _signedIn(text, s, user),
@@ -277,6 +278,9 @@ final class _AccountPanelState extends State<AccountPanel> {
     // Under a name that's only the email, the plan's name takes the
     // email's line; under a real name, it heads the plan's part.
     final planUnderName = name == user.email;
+    final weekEnds = trialEnds(user);
+    // A free week starts with a channel to follow; from then on, with plans.
+    final findsChannel = weekEnds != null && !s.library.podcasts.any((p) => p.followed && p.kind == PodcastKind.youtubeFeed);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       brand.panel(
         padding: 20,
@@ -333,23 +337,36 @@ final class _AccountPanelState extends State<AccountPanel> {
             ),
           ] else ...[
             Text(
-              switch ((user.plan, trialEnds(user))) {
+              switch ((user.plan, weekEnds)) {
                 (Plan.free, _) => 'Podcasts and single YouTube videos, on this device.',
-                // The free week sells Local YouTube here, not in the portal.
-                (_, final ends?) => 'Playlists, channels and podcasts of your own, on this device. ${trialLeft(ends)}.',
+                (_, final ends?) => trialOn(ends),
                 _ => 'Playlists, channels and podcasts of your own, on this device.',
               },
               style: soft,
             ),
-            if (user.plan == Plan.free || trialEnds(user) != null) ...[
+            // The free week sells Local YouTube here, not in the portal.
+            if (user.plan == Plan.free || weekEnds != null) ...[
               const SizedBox(height: 16),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: brand.accentShadow(
-                  enabled: true,
-                  child: TextButton(style: p.button(brand.Tone.accent, brand.ButtonSize.md), onPressed: _plans, child: const Text('See plans')),
+              Wrap(spacing: 10, runSpacing: 10, children: [
+                if (findsChannel)
+                  brand.accentShadow(
+                    enabled: true,
+                    child: TextButton.icon(
+                      style: p.button(brand.Tone.accent, brand.ButtonSize.md),
+                      onPressed: () => Navigation.of(context).openSearch(youtube: true),
+                      icon: const GlyphIcon(Glyphs.search, size: 18),
+                      label: const Text('Find a YouTube channel'),
+                    ),
+                  ),
+                brand.accentShadow(
+                  enabled: !findsChannel,
+                  child: TextButton(
+                    style: p.button(findsChannel ? brand.Tone.quiet : brand.Tone.accent, brand.ButtonSize.md),
+                    onPressed: _plans,
+                    child: const Text('See plans'),
+                  ),
                 ),
-              ),
+              ]),
             ],
           ],
         ]),
@@ -365,7 +382,7 @@ final class _AccountPanelState extends State<AccountPanel> {
             trailing: GlyphIcon(Glyphs.chevronRight, color: p.fgSoft),
             onPressed: () => unawaited(showMakeRoom(context, account: s.account, feeds: s.feeds)),
           ),
-        if (user.plan != Plan.free && trialEnds(user) == null)
+        if (user.plan != Plan.free && weekEnds == null)
           _row(
             title: 'Manage plan',
             trailing: GlyphIcon(Glyphs.external, size: 20, color: p.fgSoft),
@@ -405,7 +422,7 @@ final class _AccountPanelState extends State<AccountPanel> {
           ),
           TextButton(
             style: p.button(brand.Tone.quiet, brand.ButtonSize.sm),
-            onPressed: () => _plans('Listenjar plans'),
+            onPressed: () => _plans(title: 'Listenjar plans'),
             child: const Text('See plans'),
           ),
         ]),

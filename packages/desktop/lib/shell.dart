@@ -34,6 +34,7 @@ import 'marks.dart';
 import 'now_playing.dart';
 import 'patches.dart' show checkPatches;
 import 'plans.dart';
+import 'plans_return.dart' if (dart.library.js_interop) 'plans_return_web.dart';
 import 'rss_sheet.dart' show showRssWelcome;
 import 'search_page.dart';
 import 'settings_page.dart';
@@ -372,10 +373,12 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
     widget.links.addListener(_linksArrived);
     // Links from the launch wait for the first frame.
     WidgetsBinding.instance.addPostFrameCallback((_) => _linksArrived());
-    // Back from Google's page, in a browser: the account's page in Settings,
-    // where the listener left from, says how it went.
+    // Back from Google's page, in a browser: where the listener left from,
+    // the plans or the account's page in Settings, says how it went.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && Services.of(context).account.cameBackFromSignIn) openSettings(SettingsPane.account);
+      final plans = takePlansReturn();
+      if (!mounted || !Services.of(context).account.cameBackFromSignIn) return;
+      plans == null ? openSettings(SettingsPane.account) : unawaited(showPlansAgain(context, plans));
     });
     // The macOS menus' items (macos/Runner/AppDelegate.swift). Settings…
     // closes Now Playing and any dialog over the shell first.
@@ -597,7 +600,7 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
 
   @override
   void openPlans({String? title}) =>
-    unawaited(title == null ? showPlans(context) : showPlans(context, title: title));
+    unawaited(title == null ? showPlans(context, from: PlansFrom.control) : showPlans(context, from: PlansFrom.control, title: title));
 
   @override
   void openNewPodcast() => unawaited(createPodcast(context));

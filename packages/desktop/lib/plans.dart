@@ -13,11 +13,12 @@
 // feed for keeps its audio (in code, it is in their Cloud), for any podcast
 // app, and their own podcasts come to every device too. Local YouTube has a
 // free week first, one tap here with no card, once per account (the API's
-// startTrial); on the App Store build, Apple's introductory offer is the free
-// week instead, since only in-app purchase may unlock a plan there. A
-// listener who pays already, or was granted a plan, is told which one the
-// sheet opens on; a smaller plan is in theirs (Local YouTube in an RSS plan),
-// so it's never offered, and a bigger one still is.
+// startTrial), which free_week.dart then confirms; on the App Store build,
+// Apple's introductory offer is the free week instead, since only in-app
+// purchase may unlock a plan there. A listener who pays already, or was
+// granted a plan, is told which one the sheet opens on; a smaller plan is in
+// theirs (Local YouTube in an RSS plan), so it's never offered, and a bigger
+// one still is.
 import 'dart:async';
 
 import 'package:cancellation_token/cancellation_token.dart';
@@ -27,19 +28,22 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'account.dart';
+import 'analytics.dart';
 import 'backend/api.dart';
 import 'cloud.dart' show failure;
 import 'config.dart';
 import 'feeds.dart';
+import 'free_week.dart';
 import 'in_app_purchase.dart';
 import 'links.dart';
 import 'marks.dart';
+import 'plans_return.dart' if (dart.library.js_interop) 'plans_return_web.dart';
 import 'pricing/catalog.dart' as pricing;
 import 'sign_in_form.dart';
 import 'stripe_page.dart' if (dart.library.js_interop) 'stripe_page_web.dart';
 import 'support.dart';
 import 'theme.dart' as brand;
-import 'ui.dart' show Artwork, Services;
+import 'ui.dart' show Artwork, Services, spokenDay;
 
 /// What every plan adds to Free, as the pricing page puts it.
 const _planPerks = [
@@ -108,12 +112,16 @@ DateTime? trialEnds(User? user) => switch (DateTime.tryParse(user?.trial?.endsAt
   _ => null,
 };
 
-/// "5 days left in your free week", rounding up: a week that ends tonight has
-/// a day left.
-String trialLeft(DateTime ends) {
-  final days = (ends.difference(DateTime.now()).inMinutes / (24 * 60)).ceil();
-  return '$days ${days == 1 ? 'day' : 'days'} left in your free week';
-}
+/// Whether the free week ends today, by this device's calendar.
+bool _endsToday(DateTime ends) => spokenDay(ends) == spokenDay(DateTime.now());
+
+/// "Your free week is on until Monday, Jan 4. There’s nothing to pay now.",
+/// while it is.
+String trialOn(DateTime ends) =>
+  'Your free week ${_endsToday(ends) ? 'ends today' : 'is on until ${spokenDay(ends)}'}. There’s nothing to pay now.';
+
+/// "$29.99 a year": what Local YouTube costs after its free week.
+String get localYearly => _yearly(pricing.plans.firstWhere((p) => !p.cloud));
 
 /// "$29.99 a year", Local YouTube's price.
 String _yearly(pricing.Plan plan) {
@@ -365,15 +373,84 @@ final _linkOnInk = TextButton.styleFrom(
 Future<void> _openWeb(String path) =>
   launchUrl(currentConfig().web.resolve(path), mode: LaunchMode.externalApplication);
 
+/// Where the plans open from, as it's [counted] (analytics.dart): what the
+/// listener was after, never which show or video.
+enum PlansFrom {
+  /// listenjar.com's pricing page, or a guide of its.
+  pricingPage('pricing_page'),
+  settings('settings'),
+
+  /// Following a YouTube playlist or channel.
+  follow('follow'),
+
+  /// A followed one whose new videos stopped with the plan.
+  newVideos('new_videos'),
+  ownPodcast('own_podcast'),
+  queue('queue'),
+  download('download'),
+
+  /// An episode that plays alone on Free.
+  playOne('play_one'),
+  rssFeed('rss_feed'),
+  share('share'),
+  storageFull('storage_full'),
+
+  /// Whoever debugs the app (main.dart's control).
+  control('control');
+
+  const PlansFrom(this.counted);
+  final String counted;
+}
+
+/// The plans' title when nothing in particular opened them.
+const _plansTitle = 'Whole channels, with a plan';
+
 /// The sheet of plans: pick one and how often to pay, then pay on Stripe
 /// Checkout in the browser, signing in here first if need be. [title] says
 /// why it opened; [cloud] when it's for something only Listenjar RSS does,
-/// which leaves Local YouTube out. Someone who pays already (on Local YouTube) changes plans
-/// in the billing portal instead.
-Future<void> showPlans(BuildContext context, {String title = 'Whole channels, with a plan', bool cloud = false}) => showDialog<void>(
-  context: context,
-  builder: (_) => _PlansSheet(title: title, cloud: cloud, account: Services.of(context).account),
-);
+/// which leaves Local YouTube out; [price], a price's lookup key, opens it on
+/// that plan and billing period, one it doesn't sell on the usual ones.
+/// Someone who pays already (on Local YouTube) changes plans in the billing
+/// portal instead.
+///
+/// A free week started here is confirmed (free_week.dart) with [next] as its
+/// button, what the listener was doing: "Follow “Lex Fridman”". Whether they
+/// pressed it, to go on with that.
+Future<bool> showPlans(
+  BuildContext context, {
+  required PlansFrom from,
+  String title = _plansTitle,
+  bool cloud = false,
+  String? price,
+  String? next,
+}) => _showPlans(context, from: from.counted, title: title, cloud: cloud, price: price, next: next);
+
+/// The plans again as the listener left them in a browser, whose page went to
+/// Google or Apple to sign in and is back: at that step, which goes on to the
+/// plan they picked.
+Future<void> showPlansAgain(BuildContext context, PlansReturn left) =>
+  _showPlans(context, from: left.from, title: left.title, cloud: left.cloud, price: left.price, again: true);
+
+Future<bool> _showPlans(
+  BuildContext context, {
+  required String from,
+  required String title,
+  required bool cloud,
+  String? price,
+  String? next,
+  bool again = false,
+}) async {
+  final s = Services.of(context);
+  // The window's: the page that asked may be gone once the week starts.
+  final window = Navigator.of(context, rootNavigator: true).context;
+  final started = await showDialog<User>(
+    context: context,
+    builder: (_) => _PlansSheet(title: title, cloud: cloud, price: price, from: from, again: again, account: s.account, analytics: s.analytics),
+  );
+  final ends = DateTime.tryParse(started?.trial?.endsAt ?? '');
+  if (ends == null || !window.mounted) return false;
+  return showFreeWeek(window, ends, next: next);
+}
 
 /// What Listenjar RSS adds to every plan's perks, as the pricing page puts it.
 const _cloudPerks = [
@@ -383,10 +460,28 @@ const _cloudPerks = [
 ];
 
 final class _PlansSheet extends StatefulWidget {
-  const _PlansSheet({required this.title, required this.cloud, required this.account});
+  const _PlansSheet({
+    required this.title,
+    required this.cloud,
+    required this.price,
+    required this.from,
+    required this.again,
+    required this.account,
+    required this.analytics,
+  });
   final String title;
   final bool cloud;
+
+  /// The price asked for by a link, by its lookup key.
+  final String? price;
+
+  /// Where it opened from, as it's counted.
+  final String from;
+
+  /// Back in a browser from signing in with Google or Apple.
+  final bool again;
   final Account account;
+  final Analytics analytics;
 
   @override
   State<_PlansSheet> createState() => _PlansSheetState();
@@ -394,12 +489,19 @@ final class _PlansSheet extends StatefulWidget {
 
 final class _PlansSheetState extends State<_PlansSheet> {
   late final _plans = [for (final p in pricing.plans) if (p.cloud || !widget.cloud) p];
-  var _interval = pricing.PlanInterval.monthly;
-  late var _plan = _opensOn;
+
+  /// The plan and price asked for, when the sheet sells it.
+  late final (pricing.Plan, pricing.PlanPrice)? _asked = [
+    for (final plan in _plans)
+      for (final price in plan.prices)
+        if (price.lookupKey == widget.price) (plan, price),
+  ].firstOrNull;
+  late var _interval = _asked?.$2.interval ?? pricing.PlanInterval.monthly;
+  late var _plan = _standOn(_asked?.$1);
 
   /// Signing in first, to go on to checkout once that's done, or to Restore
   /// Purchases when [_restoreNext].
-  var _signingIn = false;
+  late var _signingIn = widget.again;
   var _restoreNext = false;
 
   /// Waiting on the API for Stripe's page, or on the App Store.
@@ -438,13 +540,15 @@ final class _PlansSheetState extends State<_PlansSheet> {
     null => false,
   };
 
-  /// What the sheet opens on: the listener's own plan, or the smallest one
-  /// bigger when it isn't listed (an RSS sheet, on Local YouTube); for
-  /// anyone else, the first.
-  pricing.Plan get _opensOn => switch (_current) {
-    final current? when _plans.contains(current) => current,
-    _? => _plans.firstWhere((p) => !_included(p), orElse: () => _plans.first),
-    null => _plans.first,
+  /// What the sheet stands on: the plan [wanted], by a link or a tap, unless
+  /// the listener's own has it all; else their own, or the smallest one bigger
+  /// when it isn't listed (an RSS sheet, on Local YouTube); for anyone else,
+  /// the first.
+  pricing.Plan _standOn(pricing.Plan? wanted) => switch ((wanted, _current)) {
+    (final wanted?, _) when !_included(wanted) => wanted,
+    (_, final current?) when _plans.contains(current) => current,
+    (_, _?) => _plans.firstWhere((p) => !_included(p), orElse: () => _plans.first),
+    (_, null) => _plans.first,
   };
 
   /// Whether one tap starts the free week of [plan]: Local YouTube, off the
@@ -474,10 +578,20 @@ final class _PlansSheetState extends State<_PlansSheet> {
     _store?.addListener(_storeChanged);
     // Prices the App Store couldn't say before, it may say now.
     unawaited(_store?.loadPrices());
+    if (widget.again) {
+      _wantedTrial = _offersTrial(_plan);
+      // Signed in already, by the time it's drawn.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _signingIn) _accountChanged();
+      });
+    } else {
+      widget.analytics.plansOpened(from: widget.from, plan: _size(_plan), price: _price.lookupKey);
+    }
   }
 
   @override
   void dispose() {
+    leavePlans(null);
     _writeToSupport.dispose();
     _reportProblem.dispose();
     _account.removeListener(_accountChanged);
@@ -487,23 +601,28 @@ final class _PlansSheetState extends State<_PlansSheet> {
 
   void _accountChanged() {
     if (_signingIn && _account.user != null) {
-      _signingIn = false;
+      _stay();
       if (_restoreNext) {
         unawaited(_restore());
       } else if (_current != null) {
         // Signed in to a plan already, from the pricing page say: the sheet
         // says which, with no week to start and nothing smaller to move to.
-        _plan = _opensOn;
         _wantedTrial = false;
       } else {
         unawaited(_go());
       }
     }
-    if (_included(_plan)) _plan = _opensOn;
+    _plan = _standOn(_plan);
     setState(() {});
   }
 
   void _storeChanged() => setState(() {});
+
+  /// Off the sign-in step, back at the plans or past it.
+  void _stay() {
+    _signingIn = false;
+    leavePlans(null);
+  }
 
   /// Signed out, the sign-in comes first; [restore] after it, else the plan.
   bool _signInFirst({bool restore = false}) {
@@ -513,6 +632,9 @@ final class _PlansSheetState extends State<_PlansSheet> {
       _restoreNext = restore;
       _problem = null;
     });
+    // In a browser, signing in with Google or Apple takes the page away.
+    if (!restore) leavePlans((price: _price.lookupKey, title: widget.title, cloud: widget.cloud, from: widget.from));
+    widget.analytics.planSignInShown(from: widget.from, plan: _size(_plan), price: _price.lookupKey);
     return true;
   }
 
@@ -574,23 +696,17 @@ final class _PlansSheetState extends State<_PlansSheet> {
   }
 
   /// Starts the signed-in listener's free week of Local YouTube, here and
-  /// now: no browser, no card.
+  /// now: no browser, no card. The sheet closes with who has it now.
   Future<void> _startTrial() async {
     setState(() {
       _opening = true;
       _wantedTrial = false;
       _problem = null;
     });
-    final messenger = ScaffoldMessenger.maybeOf(context);
     try {
-      _account.take(await _account.api.startTrial().asCancellable(_account.timeout()));
-      if (!mounted) return;
-      Navigator.pop(context);
-      messenger
-        ?..hideCurrentSnackBar()
-        ..showSnackBar(const SnackBar(
-          content: Text('Your free week of Local YouTube starts now. Follow any YouTube channel or playlist.'),
-        ));
+      final user = await _account.api.startTrial().asCancellable(_account.timeout());
+      _account.take(user);
+      if (mounted) Navigator.pop(context, user);
     } catch (e) {
       // Had it already, as of a moment ago: the sheet shows the price.
       if (e is ApiStatusException && e.statusCode == 409) unawaited(_account.refresh(force: true));
@@ -676,12 +792,23 @@ final class _PlansSheetState extends State<_PlansSheet> {
     final weekEnds = trialEnds(_account.user);
     final weekOver = weekEnds == null && _account.user?.trial?.endsAt != null;
     final keep = !_plan.cloud && (weekEnds != null || weekOver);
+    // How the listener stands comes before what's for sale: their plan, or
+    // the free week, as the title itself when nothing in particular opened
+    // the plans.
+    final (title, standing) = switch ((_current, weekEnds)) {
+      (final current?, _) => (widget.title, 'You’re on ${_size(current)}.'),
+      (null, final ends?) when widget.title != _plansTitle => (widget.title, trialOn(ends)),
+      (null, final ends?) when _endsToday(ends) => ('Your free week ends today', 'There’s nothing to pay now.'),
+      (null, final ends?) => ('Your free week is on', 'Until ${spokenDay(ends)}. There’s nothing to pay now.'),
+      (null, null) => (widget.title, null),
+    };
     final note = Text(
       switch (store) {
         _? => 'Billed to your Apple Account. Renews until you cancel.',
         null when _paid => 'Your plan changes in your browser.',
         null when _offersTrial(_plan) => 'Try $_trialDays days free. No card needed.',
-        null when keep && weekEnds != null => '${trialLeft(weekEnds)}. Keep Local YouTube for ${_yearly(_plan)}.',
+        // Checkout charges at once, so when to pay is theirs.
+        null when keep && weekEnds != null => 'Keep it for ${_yearly(_plan)}, now or when your week ends.',
         null when keep => 'Your free week is over. Keep Local YouTube for ${_yearly(_plan)}.',
         null => 'Checkout opens in your browser.',
       },
@@ -743,7 +870,7 @@ final class _PlansSheetState extends State<_PlansSheet> {
               child: Padding(
                 padding: const EdgeInsets.only(top: 2),
                 child: Text(
-                  widget.title,
+                  title,
                   style: text.headlineMedium!.copyWith(
                     fontSize: narrow ? 26 : 30,
                     letterSpacing: (narrow ? 26 : 30) * -0.03,
@@ -755,12 +882,9 @@ final class _PlansSheetState extends State<_PlansSheet> {
             const SizedBox(width: 12),
             _closeOnInk(context),
           ]),
-          if (_current case final current?) ...[
+          if (standing != null) ...[
             const SizedBox(height: 6),
-            Text(
-              'You’re on ${_size(current)}.',
-              style: text.titleMedium!.copyWith(fontSize: 17, color: brand.accentLight),
-            ),
+            Text(standing, style: text.titleMedium!.copyWith(fontSize: _current == null && narrow ? 15 : 17, color: brand.accentLight)),
           ],
           const SizedBox(height: 16),
           for (final perk in [
@@ -931,7 +1055,7 @@ final class _PlansSheetState extends State<_PlansSheet> {
   }
 
   /// Signed out: the plan goes with an account, so signing in comes first;
-  /// checkout opens by itself once it's done.
+  /// the free week starts, or checkout opens, by itself once it's done.
   Widget _signIn() => _inkSheet(
     context: context,
     width: 480,
@@ -944,7 +1068,7 @@ final class _PlansSheetState extends State<_PlansSheet> {
           Row(children: [
             TextButton.icon(
               style: brand.Palette.ink.button(brand.Tone.quiet, brand.ButtonSize.sm),
-              onPressed: () => setState(() => _signingIn = false),
+              onPressed: () => setState(_stay),
               icon: const GlyphIcon(Glyphs.back, size: 16),
               label: const Text('Plans'),
             ),
@@ -963,6 +1087,10 @@ final class _PlansSheetState extends State<_PlansSheet> {
               true => (
                 'Sign in to get ${_size(_plan)}',
                 'Your plan goes with your Listenjar account. The App Store asks you to confirm once you’re in.',
+              ),
+              false when _offersTrial(_plan) => (
+                'Sign in to start your free week',
+                '${_size(_plan)} is free for $_trialDays days, with no card. Your week starts once you’re in.',
               ),
               false => (
                 'Sign in to get ${_size(_plan)}',
@@ -1037,10 +1165,13 @@ enum _Standing {
   included,
 }
 
-/// One plan on the ink: its size and hours, its price for the interval.
-/// Selected, it's washed in the accent under a light-periwinkle ring, its
-/// mark filled. One included in the listener's plan is dimmed, and nothing
-/// happens on a tap.
+/// One plan on the ink: its size and hours, its price for the interval, by
+/// the month as on the pricing page, with what is billed under it, so plans
+/// billed by the year and by the month compare at a glance. The App Store's
+/// prices show as it bills them: Apple wants the billed amount to stand out,
+/// and gives only a price's text. Selected, it's washed in the accent under a
+/// light-periwinkle ring, its mark filled. One included in the listener's plan
+/// is dimmed, and nothing happens on a tap.
 final class _PlanTile extends StatefulWidget {
   const _PlanTile({
     required this.plan,
@@ -1089,21 +1220,29 @@ final class _PlanTileState extends State<_PlanTile> {
     final price = plan.price(widget.interval) ?? plan.price(pricing.PlanInterval.yearly)!;
     const tabular = [FontFeature.tabularFigures()];
     final store = widget.store;
-    // The App Store's price, until it's known a dash.
-    final amountText = store == null ? _money(price.amount, price.currency) : store.priceOf(price) ?? '—';
-    final per = switch (price.interval) {
-      _ when widget.standing == _Standing.yours => 'Your plan',
-      _ when widget.standing == _Standing.included => 'Included in your plan',
-      _ when widget.trial => '$_trialDays days free',
-      _ when price.interval != widget.interval => 'Yearly only',
-      pricing.PlanInterval.monthly => 'Billed every month',
-      pricing.PlanInterval.yearly when store != null => 'Billed every year',
-      pricing.PlanInterval.yearly => '${_money((price.amount / 12).round(), price.currency)} a month, billed yearly',
+    final standing = switch (widget.standing) {
+      _Standing.yours => 'Your plan',
+      _Standing.included => 'Included in your plan',
+      null => null,
     };
-    final period = switch (price.interval) {
-      pricing.PlanInterval.monthly => '/ month',
-      pricing.PlanInterval.yearly => '/ year',
+    final (amountText, period, billed) = switch (price.interval) {
+      // The App Store's price, until it's known a dash.
+      pricing.PlanInterval.monthly when store != null => (store.priceOf(price) ?? '—', '/ month', 'Billed every month'),
+      final yearly when store != null => (
+        store.priceOf(price) ?? '—',
+        '/ year',
+        yearly == widget.interval ? 'Billed every year' : 'Yearly only',
+      ),
+      pricing.PlanInterval.monthly => (_money(price.amount, price.currency), '/ month', 'Billed every month'),
+      pricing.PlanInterval.yearly => (
+        _money((price.amount / 12).round(), price.currency),
+        '/ month',
+        '${_money(price.amount, price.currency)} billed yearly',
+      ),
     };
+    // Where the plan stands has a line of its own, or on the App Store build
+    // the place of how it's billed.
+    final per = store == null ? billed : standing ?? billed;
     final what = switch (_hours(plan)) {
       _ when !plan.cloud => 'Listenjar app only',
       final hours? => 'Audio RSS · ${hours.replaceFirst('about ', '~')}',
@@ -1111,9 +1250,11 @@ final class _PlanTileState extends State<_PlanTile> {
     };
     final name = text.titleMedium!.copyWith(fontSize: 17, color: brand.snow);
     final soft = text.bodySmall!.copyWith(color: brand.snowSoft);
-    final small = widget.standing == null
-      ? soft.copyWith(fontSize: 13, fontFeatures: tabular)
-      : soft.copyWith(fontSize: 13, color: brand.accentLight, fontWeight: FontWeight.w600);
+    final small = soft.copyWith(fontSize: 13, fontFeatures: tabular);
+    final marked = soft.copyWith(fontSize: 13, color: brand.accentLight, fontWeight: FontWeight.w600);
+    final perText = Text(per, style: per == standing ? marked : small);
+    final standingText = standing == null || store != null ? null : Text(standing, style: marked);
+    const free = '$_trialDays days free';
     final tappable = widget.onTap != null;
     TextStyle amount(double size) => text.titleLarge!.copyWith(
       fontSize: size,
@@ -1171,15 +1312,19 @@ final class _PlanTileState extends State<_PlanTile> {
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                       Text(_size(plan), style: name),
                       const SizedBox(height: 2),
-                      Text(what, style: soft),
-                      Text(per, style: small),
+                      Text.rich(TextSpan(children: [
+                        TextSpan(text: widget.trial ? '$what · ' : what, style: soft),
+                        if (widget.trial) TextSpan(text: free, style: marked),
+                      ])),
+                      perText,
+                      ?standingText,
                     ]),
                   ),
                   const SizedBox(width: 12),
                   Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
                     Text(amountText, style: amount(22)),
                     const SizedBox(height: 2),
-                    Text(period, style: small),
+                    Text(period, style: per == standing ? marked : small),
                   ]),
                 ])
               : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -1190,6 +1335,10 @@ final class _PlanTileState extends State<_PlanTile> {
                   ]),
                   const SizedBox(height: 4),
                   Text(what, style: soft),
+                  if (standingText ?? (widget.trial ? Text(free, style: marked) : null) case final line?) ...[
+                    const SizedBox(height: 4),
+                    line,
+                  ],
                   const SizedBox(height: 20),
                   const Spacer(),
                   Text.rich(
@@ -1199,7 +1348,7 @@ final class _PlanTileState extends State<_PlanTile> {
                     ]),
                   ),
                   const SizedBox(height: 4),
-                  Text(per, style: small),
+                  perText,
                 ]),
             ),
           ),

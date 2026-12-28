@@ -15,6 +15,12 @@
 // Each minute says them again for whoever still has it in front or playing,
 // so a day that begins while they do counts them too.
 //
+// Buying a plan has two steps here, each counted every time: `plans_opened`,
+// the plans sheet (plans.dart), and `plan_sign_in_shown`, its step that asks
+// whoever is signed out to sign in. Both say where the sheet opened from
+// (PlansFrom), and the plan and price it was on; neither says which show or
+// video led there.
+//
 // Times are the server's: its answers say its clock, and an event goes stamped
 // by it, as one this device's clock put in the server's future or a month
 // back would be dropped. What it refuses goes again in halves until the one
@@ -200,11 +206,13 @@ final class Analytics extends ChangeNotifier {
     _known = true;
     if (_answer == null && !asks) {
       await choose(true);
+      _countEarly();
       return;
     }
     notifyListeners();
     _seen();
     played();
+    _countEarly();
     unawaited(_catchUp());
     unawaited(_joinSite());
   }
@@ -315,6 +323,35 @@ final class Analytics extends ChangeNotifier {
     if (!_played.add(now.episode)) return;
     _count('episode_played', {'kind': now.youtube ? 'youtube' : 'podcast', 'downloaded': now.downloaded});
     _sayOnline();
+  }
+
+  /// The plans sheet opened, [from] one of PlansFrom's places, on [plan] at
+  /// [price], its lookup key.
+  void plansOpened({required String from, required String plan, required String price}) =>
+    _plans('plans_opened', from, plan, price);
+
+  /// The plans sheet asks whoever picked [plan] to sign in first.
+  void planSignInShown({required String from, required String plan, required String price}) =>
+    _plans('plan_sign_in_shown', from, plan, price);
+
+  void _plans(String name, String from, String plan, String price) {
+    void count() => _count(name, {'from': from, 'plan': plan, 'price': price});
+    if (install != null) return count();
+    // The link the app starts with opens them before a kept answer is read.
+    if (available && _answer == null && !(_known && asks)) _early.add(count);
+  }
+
+  /// What the answer, once it's known, counts or drops: where the law wants it
+  /// asked, whoever hasn't answered isn't counted.
+  final _early = <void Function()>[];
+
+  void _countEarly() {
+    final early = [..._early];
+    _early.clear();
+    if (install == null) return;
+    for (final count in early) {
+      count();
+    }
   }
 
   void _newDay() {

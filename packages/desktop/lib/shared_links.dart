@@ -19,7 +19,8 @@
 // names, through Apple's directory. Links in show notes open here too
 // (openWebLink), or in the browser, and so does the channel a video or a
 // playlist is from (openChannelOf, openChannelOfShow). listenjar.com/pricing
-// opens the plans, and a link to the app's own address (links.dart) opens
+// opens the plans, on the plan and billing its `price` names if it does
+// (listenjar_10gb_yearly), and a link to the app's own address (links.dart) opens
 // what it names (openAppAddress). A link that is none of those, t.co's or
 // bit.ly's say, is followed to where it leads first (_destination), and that
 // opens by the same rules: a t.co link to a YouTube video opens the video.
@@ -43,7 +44,7 @@ import 'marks.dart';
 import 'menu.dart';
 import 'net.dart' as net;
 import 'os.dart';
-import 'plans.dart' show askNewPodcast, hasCloud, isPaid, showPlans;
+import 'plans.dart' show PlansFrom, askNewPodcast, hasCloud, isPaid, showPlans;
 import 'rss.dart' show userAgent;
 import 'settings_page.dart' show SettingsPane;
 import 'shared_links_native.dart' if (dart.library.js_interop) 'shared_links_web.dart';
@@ -146,7 +147,10 @@ Future<void> openLink(BuildContext context, Uri link) async {
     link = await _following(context, link);
     if (!context.mounted) return;
   }
-  if (_isPricing(link)) return showPlans(context);
+  if (_isPricing(link)) {
+    await showPlans(context, from: PlansFrom.pricingPage, price: link.queryParameters['price']);
+    return;
+  }
   if (parseAppLink(link.toString()) case final address?) return openAppAddress(_window(context), address);
   if (parseApplePodcastsLink(link.toString()) case final apple?) {
     await openApplePodcasts(context, apple, link);
@@ -470,14 +474,14 @@ Future<void> getRssFeed(Feeds feeds, Podcast show, Feed? feed) async {
 Future<bool> mayUseCloud(BuildContext context, String title) async {
   final user = Services.of(context).account.user;
   if (hasCloud(user)) return true;
-  await showPlans(context, title: title, cloud: true);
+  await showPlans(context, from: PlansFrom.rssFeed, title: title, cloud: true);
   return false;
 }
 
 /// Whether the listener may follow [what] (“Lex Fridman”, this YouTube
 /// channel), in Listenjar or with an RSS feed: both take a plan. If they
 /// can't, says why: signed out, offers to sign in; on the free plan, the
-/// plans.
+/// plans, where a free week lets them go on.
 Future<bool> mayFollowInCloud(BuildContext context, String what) async {
   final user = Services.of(context).account.user;
   if (user == null) {
@@ -491,8 +495,7 @@ Future<bool> mayFollowInCloud(BuildContext context, String what) async {
     return false;
   }
   if (!isPaid(user)) {
-    await showPlans(context, title: 'Follow playlists and channels');
-    return false;
+    return showPlans(context, from: PlansFrom.follow, title: 'Follow playlists and channels', next: 'Follow $what');
   }
   return true;
 }
@@ -512,8 +515,7 @@ Future<bool> mayMakePodcast(BuildContext context) async {
     return false;
   }
   if (!isPaid(user)) {
-    await showPlans(context, title: 'Podcasts of your own');
-    return false;
+    return showPlans(context, from: PlansFrom.ownPodcast, title: 'Podcasts of your own', next: 'Make your podcast');
   }
   return true;
 }
@@ -609,7 +611,7 @@ Future<void> _guard(BuildContext context, Future<void> Function() action, {bool 
   try {
     await action();
   } on PlanLimit {
-    if (context.mounted) await showPlans(context, title: 'Your storage is full', cloud: true);
+    if (context.mounted) await showPlans(context, from: PlansFrom.storageFull, title: 'Your storage is full', cloud: true);
   } catch (e, stack) {
     _log.warning('Couldn’t add a shared link', e, stack);
     if (context.mounted) tell(context, 'Couldn’t add that: $e', error: e, youtube: youtube);

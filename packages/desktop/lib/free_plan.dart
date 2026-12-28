@@ -10,7 +10,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'library.dart' show PodcastEpisode;
 import 'marks.dart';
-import 'plans.dart' show showPlans;
+import 'plans.dart' show PlansFrom, showPlans;
 import 'theme.dart' as brand;
 import 'ui.dart';
 
@@ -32,7 +32,10 @@ Future<void> queueEpisodes(BuildContext context, List<PodcastEpisode> episodes, 
   final s = Services.of(context);
   final playable = [for (final e in episodes) if (e.live == null) e];
   final may = [for (final e in playable) if (!s.podcasts.playsAlone(e)) e.id];
-  if (may.isEmpty && playable.isNotEmpty) return showPlans(context, title: 'Queue up every episode');
+  if (may.isEmpty && playable.isNotEmpty) {
+    await showPlans(context, from: PlansFrom.queue, title: 'Queue up every episode');
+    return;
+  }
   if (first) {
     may.reversed.forEach(s.library.playNext);
   } else {
@@ -46,7 +49,8 @@ Future<void> downloadEpisode(BuildContext context, PodcastEpisode episode, {bool
   final s = Services.of(context);
   final picture = video ?? s.downloads.withVideo(episode);
   if (!s.podcasts.mayDownload(episode, video: picture)) {
-    return showPlans(context, title: picture ? 'Watch YouTube offline' : 'Listen to YouTube offline');
+    await showPlans(context, from: PlansFrom.download, title: picture ? 'Watch YouTube offline' : 'Listen to YouTube offline');
+    return;
   }
   await s.downloads.download(episode, video: video);
 }
@@ -102,6 +106,6 @@ Future<bool> _playOne(BuildContext context) async {
       );
     },
   );
-  if (play == false && context.mounted) unawaited(showPlans(context, title: 'Every episode, with a plan'));
+  if (play == false && context.mounted) unawaited(showPlans(context, from: PlansFrom.playOne, title: 'Every episode, with a plan'));
   return play ?? false;
 }

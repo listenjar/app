@@ -24,7 +24,7 @@ import 'cloud_shows.dart' show feedOf;
 import 'features.dart' show listenInOtherApps;
 import 'library.dart' show Podcast, PodcastKind;
 import 'marks.dart';
-import 'plans.dart' show StorageMeter, catalogPlan, formatBytes, hasCloud, planName, planOffer, planTitle, showPlans, smallestRssPlan;
+import 'plans.dart' show PlansFrom, StorageMeter, catalogPlan, formatBytes, hasCloud, planName, planOffer, planTitle, showPlans, smallestRssPlan;
 import 'podcast_apps.dart';
 import 'share_sheet.dart' show presentWhiteSheet;
 import 'shared_links.dart' show getRssFeed;
@@ -93,7 +93,7 @@ final class _RssSheetState extends State<_RssSheet> {
     try {
       await getRssFeed(_s.feeds, widget.show, feed);
     } on PlanLimit {
-      _after((outer) => showPlans(outer, title: 'Your storage is full', cloud: true));
+      _after((outer) => showPlans(outer, from: PlansFrom.storageFull, title: 'Your storage is full', cloud: true));
     } catch (e) {
       if (mounted) setState(() => _problem = failure('Couldn’t get its RSS feed', e, other: 'Try again.'));
     } finally {
@@ -123,7 +123,7 @@ final class _RssSheetState extends State<_RssSheet> {
         _ when hasCloud(user) => (_none(user!, feed), const <Widget>[]),
         _ => (_offer(user), const <Widget>[]),
       };
-      return _Frame(content: content, rows: rows);
+      return SheetFrame(content: content, rows: rows);
     },
   );
 
@@ -155,7 +155,7 @@ final class _RssSheetState extends State<_RssSheet> {
       const SizedBox(height: 8),
       StorageMeter(used: used, limit: limit, width: double.infinity),
       const SizedBox(height: 18),
-      _BigButton(label: 'Get RSS feed', glyph: Glyphs.feed, busy: _getting, autofocus: true, onPressed: () => unawaited(_get(feed))),
+      BigButton(label: 'Get RSS feed', glyph: Glyphs.feed, busy: _getting, autofocus: true, onPressed: () => unawaited(_get(feed))),
       if (_problem case final problem?) ...[
         const SizedBox(height: 10),
         Text(problem, style: text.bodySmall!.copyWith(color: p.danger)),
@@ -253,7 +253,7 @@ final class _RssSheetState extends State<_RssSheet> {
           ),
         ),
         const SizedBox(height: 10),
-        _BigButton(
+        BigButton(
           label: _copied ? 'Copied' : 'Copy RSS feed link',
           glyph: _copied ? Glyphs.check : Glyphs.copy,
           autofocus: true,
@@ -338,12 +338,12 @@ final class _RssSheetState extends State<_RssSheet> {
         ),
       ),
       const SizedBox(height: 16),
-      _BigButton(
+      BigButton(
         label: 'See RSS plans',
         glyph: Glyphs.arrow,
         trailingGlyph: true,
         autofocus: true,
-        onPressed: () => _after((outer) => showPlans(outer, title: 'Listen to “${show.title}” in any podcast app', cloud: true)),
+        onPressed: () => _after((outer) => showPlans(outer, from: PlansFrom.rssFeed, title: 'Listen to “${show.title}” in any podcast app', cloud: true)),
       ),
     ];
   }
@@ -398,7 +398,7 @@ final class _WelcomeState extends State<_Welcome> {
     final plan = catalogPlan(widget.user);
     return ListenableBuilder(
       listenable: _s.feeds,
-      builder: (context, _) => _Frame(
+      builder: (context, _) => SheetFrame(
         content: [
           Align(
             alignment: AlignmentDirectional.centerStart,
@@ -442,7 +442,7 @@ final class _WelcomeState extends State<_Welcome> {
             for (final show in _shows) _show(show),
           ],
           const SizedBox(height: 16),
-          _BigButton(
+          BigButton(
             label: _shows.isEmpty ? 'Find a YouTube channel' : 'Find another channel',
             glyph: Glyphs.search,
             quiet: _shows.isNotEmpty,
@@ -598,9 +598,9 @@ final class _KeepSheetState extends State<_KeepSheet> {
                   style: text.bodyMedium!.copyWith(color: p.fgSoft),
                 ),
                 const SizedBox(height: 20),
-                _BigButton(label: 'Keep latest $latest', autofocus: true, onPressed: () => Navigator.pop(context, true)),
+                BigButton(label: 'Keep latest $latest', autofocus: true, onPressed: () => Navigator.pop(context, true)),
                 const SizedBox(height: 8),
-                _BigButton(label: 'Cancel', quiet: true, onPressed: () => Navigator.pop(context, false)),
+                BigButton(label: 'Cancel', quiet: true, onPressed: () => Navigator.pop(context, false)),
               ]),
             ),
           ),
@@ -618,7 +618,7 @@ final class _KeepSheetState extends State<_KeepSheet> {
       builder: (context, _) {
         final text = Theme.of(context).textTheme;
         final feed = feedOf(_s.feeds, widget.show);
-        return _Frame(
+        return SheetFrame(
           content: [
             Row(children: [
               Expanded(child: Text('Episodes to keep', style: _titleStyle(context))),
@@ -694,8 +694,8 @@ TextStyle _subStyle(BuildContext context) =>
   Theme.of(context).textTheme.bodySmall!.copyWith(color: brand.Surface.of(context).fgSoft, fontSize: 13);
 
 /// The sheet's frame: [content] at a 24px inset, then [rows] below a line.
-final class _Frame extends StatelessWidget {
-  const _Frame({required this.content, required this.rows});
+final class SheetFrame extends StatelessWidget {
+  const SheetFrame({super.key, required this.content, required this.rows});
   final List<Widget> content;
   final List<Widget> rows;
 
@@ -813,8 +813,9 @@ final class _StatusLine extends StatelessWidget {
 }
 
 /// The sheet's one main action, full width: accent, or [quiet].
-final class _BigButton extends StatelessWidget {
-  const _BigButton({
+final class BigButton extends StatelessWidget {
+  const BigButton({
+    super.key,
     required this.label,
     this.glyph,
     required this.onPressed,

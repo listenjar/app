@@ -293,6 +293,12 @@ White, from the bottom on a phone, a 460px dialog on a wide window; the show's a
 ### RSS welcome
 Right after paying for an RSS plan, once: a sheet that says which plan it is and what it gives, then every YouTube channel and playlist already followed, each with Get RSS feed (a check once it has one), or with none followed, how to get one. Find a YouTube channel goes to Search on YouTube; Done closes it. Local YouTube gets its one-line message instead.
 
+### Free week
+Right after Local YouTube's free week starts: a white sheet that says it's on, until which day, and that there's nothing to pay now. A well holds its two dates, Today (follow a YouTube channel) and the last day (it ends by itself, and what keeping it costs). One accent button leads on: Find a YouTube channel, or, when following one is what asked for the plan, Follow and its name. Done closes it. Until the week ends, Settings and the plans say the same words before they sell anything.
+
+### Plan prices
+Every plan on the plans sheet leads with its price by the month, as the pricing page does, and says what is billed under it: "$2.50 / month" over "$29.99 billed yearly". Local YouTube reads the same under Monthly and Yearly. The App Store build shows each price as Apple bills it, since Apple wants the billed amount the most prominent.
+
 ### Sleeve link
 Where the kicker would be, when it leads somewhere: a video's channel, a playlist's owner. Light periwinkle with a chevron, on a tile of its own when hovered or focused.
 
