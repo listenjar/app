@@ -17,21 +17,41 @@ import 'shell.dart';
 import 'theme.dart' as brand;
 import 'ui.dart';
 
-/// Turns [show]'s notifications on or off. The system may ask the listener
-/// first; if they or its settings say no, the show stays quiet, and a toast
-/// says where to change that.
-Future<void> setNotify(BuildContext context, Podcast show, bool on) async {
-  final library = Services.of(context).library;
+/// Where a listener turns a show's notifications on, by its name in what's
+/// counted (analytics.dart).
+enum NotifyFrom {
+  /// The note once they follow it (follow_note.dart).
+  follow('follow'),
+
+  /// The menu of its page (show_page.dart).
+  showMenu('show_menu'),
+  settings('settings');
+
+  const NotifyFrom(this.counted);
+  final String counted;
+}
+
+/// Turns [show]'s notifications on or off, and says whether they are so now.
+/// The system may ask the listener first; if they or its settings say no, the
+/// show stays quiet, and a toast says where to change that.
+Future<bool> setNotify(BuildContext context, Podcast show, bool on, {required NotifyFrom from}) async {
+  final Services(:library, :analytics) = Services.of(context);
   if (!on || await askToNotify()) {
+    // Gone from the library while the system asked, or on already.
+    final now = library.podcast(show.id);
+    if (now == null) return false;
+    if (now.notify == on) return true;
     library.setNotify(show.id, on);
-    return;
+    if (on) analytics.notificationsTurnedOn(from: from.counted);
+    return true;
   }
-  if (!context.mounted) return;
+  if (!context.mounted) return false;
   tell(
     context,
     'Notifications are off for Listenjar.',
     next: SnackBarAction(label: 'Open settings', textColor: brand.accentLight, onPressed: () => unawaited(openNotificationSettings())),
   );
+  return false;
 }
 
 final class NotificationsPage extends StatefulWidget {
@@ -67,7 +87,7 @@ final class _NotificationsPageState extends State<NotificationsPage> {
     return ListenableBuilder(
       listenable: Listenable.merge([s.library, s.podcasts, notificationAccess]),
       builder: (context, _) {
-        final able = s.library.podcasts.where((p) => p.refreshes && !s.podcasts.paused(p));
+        final able = s.library.podcasts.where(s.podcasts.bringsNew);
         final first = _first ??= {for (final p in able) if (p.notify) p.id};
         final shows = [...able.where((p) => first.contains(p.id)), ...able.where((p) => !first.contains(p.id))];
         return PageBody(
@@ -148,7 +168,7 @@ final class _ShowRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
-    void change(bool on) => unawaited(setNotify(context, show, on));
+    void change(bool on) => unawaited(setNotify(context, show, on, from: NotifyFrom.settings));
     return MergeSemantics(
       child: InkWell(
         borderRadius: BorderRadius.circular(14),

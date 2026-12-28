@@ -15,6 +15,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'backend/api.dart' show SourceKind;
 import 'directory.dart';
+import 'follow_note.dart';
 import 'free_plan.dart' show startEpisode;
 import 'library.dart' show PodcastEpisode;
 import 'links.dart';
@@ -238,7 +239,7 @@ final class _SearchPageState extends State<SearchPage> {
       if (!follow && mounted) {
         await navigator.push(pageRoute(ShowPage(podcastId: show.id)));
       } else if (mounted) {
-        tell(context, 'Following “${show.title}”.');
+        tellFollowed(context, show);
       }
     }, 'Couldn’t open that podcast');
   }
