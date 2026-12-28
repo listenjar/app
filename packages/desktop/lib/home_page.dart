@@ -506,7 +506,7 @@ final class _Welcome extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 22),
-        Wrap(spacing: 10, runSpacing: 10, children: [
+        CardActions([
           brand.accentShadow(
             enabled: true,
             child: TextButton.icon(

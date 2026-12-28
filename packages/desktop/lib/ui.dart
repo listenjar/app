@@ -1058,11 +1058,31 @@ final class EmptyState extends StatelessWidget {
         ),
         if (actions.isNotEmpty) ...[
           const SizedBox(height: 22),
-          Wrap(spacing: 10, runSpacing: 10, children: actions),
+          CardActions(actions),
         ],
       ]),
     );
   }
+}
+
+/// A card's buttons, the main one first: side by side where there's room, and
+/// on a phone one under another, each as wide as the card and as tall as a
+/// sheet's, with its label in the middle.
+final class CardActions extends StatelessWidget {
+  const CardActions(this.buttons, {super.key});
+  final List<Widget> buttons;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
+    // Two of the longest labels, as large as the listener reads them.
+    if (box.maxWidth >= MediaQuery.textScalerOf(context).scale(400)) return Wrap(spacing: 10, runSpacing: 10, children: buttons);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      // Room for the main one's shadow.
+      spacing: 12,
+      children: [for (final button in buttons) ConstrainedBox(constraints: const BoxConstraints(minHeight: 50), child: button)],
+    );
+  });
 }
 
 /// A quiet notice of something that went wrong, with what it said; in the

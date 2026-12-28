@@ -13,7 +13,8 @@ const _computer = Size(1200, 800);
 
 void main() => uiTest('a new listener is led to YouTube first, then to podcasts, in words true on their device', (ui) async {
   final tester = ui.tester;
-  Finder onCard(String text) => find.descendant(of: find.byType(HomePage), matching: find.text(text)).hitTestable();
+  Finder inCard(String text) => find.descendant(of: find.byType(HomePage), matching: find.text(text));
+  Finder onCard(String text) => inCard(text).hitTestable();
   Finder field(String hint) => find.widgetWithText(TextField, hint).hitTestable();
 
   for (final (platform, size, title) in [
@@ -34,13 +35,28 @@ void main() => uiTest('a new listener is led to YouTube first, then to podcasts,
     expect(find.textContaining('screen off'), size == _phone ? findsOneWidget : findsNothing, reason: '$platform');
     expect(onCard('Your podcasts play here too. It’s free, with no account.'), findsOneWidget);
 
-    // YouTube comes first, and both are easy to tap.
+    // YouTube comes first, and both are easy to tap: side by side on a
+    // computer; on a phone, a small one with large text too, one under the
+    // other, as wide as each other and in the card's middle.
     final (youtube, podcasts) = (onCard('Search YouTube'), onCard('Find a podcast'));
-    final (first, second) = (tester.getTopLeft(youtube), tester.getTopLeft(podcasts));
-    expect(first.dy < second.dy || (first.dy == second.dy && first.dx < second.dx), isTrue, reason: '$platform');
-    for (final label in ['Search YouTube', 'Find a podcast']) {
-      expect(tester.getSize(find.ancestor(of: onCard(label), matching: find.byType(TextButton))).height, greaterThanOrEqualTo(44));
+    Rect button(String label) => tester.getRect(find.ancestor(of: inCard(label), matching: find.byType(TextButton)));
+    for (final (window, textScale) in [if (size == _phone) ...[(const Size(320, 700), 1.6), (const Size(360, 740), 1.0)], (size, 1.0)]) {
+      tester.platformDispatcher.textScaleFactorTestValue = textScale;
+      await ui.window(window);
+      final (first, second) = (button('Search YouTube'), button('Find a podcast'));
+      final reason = '$platform at ${window.width}, text $textScale';
+      expect([first.height, second.height], everyElement(greaterThanOrEqualTo(44)), reason: reason);
+      if (size == _phone) {
+        expect(second.top, greaterThan(first.bottom), reason: reason);
+        expect((second.left, second.right), (first.left, first.right), reason: reason);
+        expect(first.center.dx, moreOrLessEquals(window.width / 2), reason: reason);
+        expect(tester.getCenter(inCard('Search YouTube')).dx, moreOrLessEquals(window.width / 2, epsilon: 24), reason: reason);
+      } else {
+        expect(second.top, first.top, reason: reason);
+        expect(second.left, greaterThan(first.right), reason: reason);
+      }
     }
+    tester.platformDispatcher.clearTextScaleFactorTestValue();
 
     await ui.click(youtube);
     await ui.until('Search on YouTube', () => field('Videos, channels, playlists, or a YouTube link').evaluate().isNotEmpty);
