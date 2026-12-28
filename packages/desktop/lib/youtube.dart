@@ -599,11 +599,12 @@ final class YouTubeService {
   /// Cloudflare's box for that (platform_start_web.dart sets it).
   static Future<bool> Function() mayWarmUp = () async => true;
 
-  /// Starts the session now, so the first search doesn't wait for it.
-  void warmUp() => unawaited(_warmUp().onError((_, _) {}));
+  /// Starts the session now, so the first search doesn't wait for it; [wanted]
+  /// by the listener, through Cloudflare's check if need be.
+  void warmUp({bool wanted = false}) => unawaited(_warmUp(wanted).onError((_, _) {}));
 
-  Future<void> _warmUp() async {
-    if (await mayWarmUp()) await session(_life);
+  Future<void> _warmUp(bool wanted) async {
+    if (wanted || await mayWarmUp()) await session(_life);
   }
 
   /// The listener has a YouTube account: gets ready to play as it now, which
