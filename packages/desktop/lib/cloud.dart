@@ -26,7 +26,7 @@ import 'shared_links.dart' show newOwnPodcast;
 import 'sign_in_form.dart';
 import 'sync.dart';
 import 'theme.dart' as brand;
-import 'ui.dart' show Navigation, Services, rowsPanel, syncStamps, tell;
+import 'ui.dart' show CardActions, Navigation, Services, rowsPanel, syncStamps, tell;
 import 'human_check.dart';
 import 'youtube.dart' show RateLimited, SignInRequired, browserYouTubeNote, wantsApp, wantsYouTube, youTubeSignInNote, youTubeSignInShort;
 
@@ -347,7 +347,7 @@ final class _AccountPanelState extends State<AccountPanel> {
             // The free week sells Local YouTube here, not in the portal.
             if (user.plan == Plan.free || weekEnds != null) ...[
               const SizedBox(height: 16),
-              Wrap(spacing: 10, runSpacing: 10, children: [
+              CardActions([
                 if (findsChannel)
                   brand.accentShadow(
                     enabled: true,
