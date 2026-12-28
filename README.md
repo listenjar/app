@@ -5,6 +5,8 @@ Windows, and Linux, from [listenjar.com](https://listenjar.com). Listen to podca
 [YouTube audiobooks](https://listenjar.com/youtube-audiobooks) with audio-only
 [background playback](https://listenjar.com/youtube-background-play) — free, with no account.
 
+Like NewPipe, but [on iPhone too](https://listenjar.com/newpipe-for-iphone).
+
 ![A show's page in Listenjar on a Mac: Planet Money's artwork glowing green behind its episodes, the shows you follow in the sidebar, and the mini player at the bottom](resources/screenshot.webp)
 
 ## Get it
@@ -83,6 +85,7 @@ Write to [hello@listenjar.com](mailto:hello@listenjar.com), or from the app: Set
 
 ## For developers
 
-How to build, run and release it is in [DEVELOPMENT.md](DEVELOPMENT.md). The app is open source
-under the [Mozilla Public License 2.0](LICENSE): anyone may use, change and share it, and
-changes to its files stay open under the same license.
+Want to help? Start with [CONTRIBUTING.md](CONTRIBUTING.md). How to build, run and release it is in
+[DEVELOPMENT.md](DEVELOPMENT.md). The app is open source under the [Mozilla Public License
+2.0](LICENSE): anyone may use, change and share it, and changes to its files stay open under the
+same license.
