@@ -681,7 +681,8 @@ final class _Alert extends StatelessWidget {
 
 /// What making an account accepts, said by the buttons that make one, so
 /// there is no box to tick: listenjar.com/auth/signup's line. The backend stores
-/// the Terms' version with the new account.
+/// the Terms' version with the new account. Under it, the emails a new account
+/// gets, which the law wants said here too.
 final class _TermsLine extends StatefulWidget {
   const _TermsLine();
 
@@ -713,16 +714,24 @@ final class _TermsLineState extends State<_TermsLine> {
       decoration: TextDecoration.underline,
       decorationColor: p.fg.withValues(alpha: 0.3),
     );
-    return Text.rich(
-      TextSpan(style: style, children: [
-        const TextSpan(text: 'By continuing, you agree to Listenjar’s '),
-        TextSpan(text: 'Terms of Service', style: link, recognizer: _terms, mouseCursor: SystemMouseCursors.click),
-        const TextSpan(text: ' and '),
-        TextSpan(text: 'Privacy Policy', style: link, recognizer: _privacy, mouseCursor: SystemMouseCursors.click),
-        const TextSpan(text: '.'),
-      ]),
-      textAlign: TextAlign.center,
-    );
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Text.rich(
+        TextSpan(style: style, children: [
+          const TextSpan(text: 'By continuing, you agree to Listenjar’s '),
+          TextSpan(text: 'Terms of Service', style: link, recognizer: _terms, mouseCursor: SystemMouseCursors.click),
+          const TextSpan(text: ' and '),
+          TextSpan(text: 'Privacy Policy', style: link, recognizer: _privacy, mouseCursor: SystemMouseCursors.click),
+          const TextSpan(text: '.'),
+        ]),
+        textAlign: TextAlign.center,
+      ),
+      const SizedBox(height: 8),
+      Text(
+        'We’ll send you an email or two about Listenjar. You can unsubscribe any time.',
+        style: style,
+        textAlign: TextAlign.center,
+      ),
+    ]);
   }
 }
 

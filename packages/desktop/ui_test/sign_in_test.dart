@@ -1,16 +1,34 @@
-// Signing in with an email and password, in Settings.
+// Signing in with an email and password, in Settings, and what making an
+// account there says first.
 import 'package:desktop/settings_page.dart' show SettingsPane;
 import 'package:material_ui/material_ui.dart';
+import 'package:webview_flutter_platform_interface/webview_flutter_platform_interface.dart' show WebViewPlatform;
 
 import 'harness/harness.dart';
+import 'harness/web_page.dart';
 
 void main() => uiTest(
   'an email and password sign in, and a wrong one says so',
   before: (backend) => backend.account(email: 'sign-in@example.com', password: 'correct horse'),
   (ui) async {
+    // The new account's form has Cloudflare's check in one.
+    WebViewPlatform.instance = WebPage();
     final field = find.byType(TextField).hitTestable();
     await ui.settings(SettingsPane.account);
     await ui.until('the form', () => field.evaluate().length == 2);
+
+    // Apple's and Google's buttons make accounts here, as Create account does
+    // on its own form: both say what a new account accepts and is sent.
+    final terms = find.textContaining('By continuing, you agree', findRichText: true);
+    final emails = find.text('We’ll send you an email or two about Listenjar. You can unsubscribe any time.');
+    expect(terms, findsOneWidget);
+    expect(emails, findsOneWidget);
+    await ui.click(find.widgetWithText(TextButton, 'Create an account'));
+    await ui.until('the new account’s form', () => find.widgetWithText(TextButton, 'Create account').evaluate().isNotEmpty);
+    expect(terms, findsOneWidget);
+    expect(emails, findsOneWidget);
+    await ui.click(find.widgetWithText(TextButton, 'Sign in'));
+    await ui.until('the form again', () => find.widgetWithText(TextButton, 'Create an account').evaluate().isNotEmpty);
 
     Future<void> signIn(String password) async {
       await ui.tester.enterText(field.first, 'sign-in@example.com');
