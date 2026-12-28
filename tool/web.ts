@@ -120,7 +120,24 @@ if (!loader.includes(load))
 if (loader.includes("</script"))
   throw new Error("flutter_bootstrap.js would end index.html's <script>")
 const index = join(site, "index.html")
-const html = await readFile(index, "utf8")
+let html = await readFile(index, "utf8")
+
+// Flutter draws nothing before it has its default font, from Google's server,
+// and asks for it only once the whole app is here and runs. Asked for with the
+// page, it's on its way meanwhile. Flutter's build names it.
+const compiled = entrypoints.find(path => path.endsWith(".js"))
+if (!compiled) throw new Error(`${built} has no main.dart.<hash>.js`)
+const font = /\broboto\/v\d+\/[\w-]+\.woff2/.exec(
+  await readFile(join(built, compiled), "utf8"),
+)?.[0]
+if (!font) throw new Error(`${compiled} names no default font`)
+if (!html.includes("</head>")) throw new Error("index.html has no </head>")
+html = html.replace(
+  "</head>",
+  `  <link rel="preload" href="https://fonts.gstatic.com/s/${font}" as="fetch" type="font/woff2" crossorigin>
+</head>`,
+)
+
 const script = '<script src="flutter_bootstrap.js" async></script>'
 if (!html.includes(script)) throw new Error(`index.html has no ${script}`)
 const page = html.replace(

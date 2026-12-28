@@ -38,8 +38,11 @@ Future<void> migrate(Database db, String name, Directory support) async {
       deterministic: true,
     )
     ..execute('create temp table if not exists trash (path text not null)');
-  for (var version = from + 1; version <= files.length; version++) {
-    final sql = await rootBundle.loadString(files[version - 1], cache: false);
+  // All at once: a browser fetches each, and one after another they hold up
+  // the first frame of a first visit by as many round trips.
+  final sqls = await Future.wait([for (final path in files.skip(from)) rootBundle.loadString(path, cache: false)]);
+  for (final (i, sql) in sqls.indexed) {
+    final version = from + 1 + i;
     db.execute('begin immediate');
     try {
       db
