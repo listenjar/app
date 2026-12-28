@@ -55,6 +55,11 @@ Future<void> _keepLastSignIn(SignInMethod method) async {
 }
 
 final class Account extends ChangeNotifier {
+  Account() {
+    // Now, as [restore] uses both up, likely before the first frame asks.
+    cameBackFromSignIn = _fromGoogle != null || _fromApple != null;
+  }
+
   final _config = currentConfig();
   final _http = http.Client();
   final _life = CancellationToken();
@@ -95,9 +100,9 @@ final class Account extends ChangeNotifier {
   /// itself goes there (google_return_web.dart): [restore] finishes it.
   GoogleReturn? _fromGoogle = takeGoogleReturn();
 
-  /// Whether this start is the page's return from Google or Apple: Settings,
-  /// where it left from, says how it went.
-  late final bool cameBackFromSignIn = _fromGoogle != null || _fromApple != null;
+  /// Whether this start is the page's return from Google or Apple: Settings
+  /// or the plans, where it left from, says how it went.
+  late final bool cameBackFromSignIn;
 
   /// How connecting a Google account went when the page came back from
   /// Google for it, with what went wrong if anything did, until Settings'
