@@ -10,7 +10,6 @@ import 'package:cancellation_token/cancellation_token.dart';
 import 'package:desktop/diagnostics.dart';
 import 'package:desktop/faststart.dart' show NotRewritable;
 import 'package:desktop/links.dart' show parseYouTubeLink;
-import 'package:desktop/settings_page.dart' show SettingsPane;
 import 'package:desktop/sound.dart' show SoundException;
 import 'package:desktop/youtube.dart' show MediaUnavailable;
 import 'package:http/http.dart' as http;
@@ -19,6 +18,7 @@ import 'package:logging/logging.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'harness/harness.dart';
+import 'harness/sign_in.dart';
 
 const _email = 'unread@example.com';
 const _password = 'correct horse';
@@ -44,13 +44,7 @@ void main() => uiTest(
     final library = ui.services.library;
     final podcasts = ui.services.podcasts;
 
-    await ui.settings(SettingsPane.account);
-    final form = find.byType(TextField).hitTestable();
-    await ui.until('the form', () => form.evaluate().length == 2);
-    await ui.tester.enterText(form.first, _email);
-    await ui.tester.enterText(form.last, _password);
-    await ui.tester.pump();
-    await ui.click(find.widgetWithText(TextButton, 'Sign in'));
+    await ui.signIn(_email, _password);
     await ui.until('the plan', () => podcasts.paid() ?? false);
 
     final shows = <int>[];

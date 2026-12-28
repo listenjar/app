@@ -3,12 +3,12 @@
 // what RSS 10 GB adds and costs, and goes on to the RSS plans.
 import 'package:desktop/links.dart' show parseYouTubeLink;
 import 'package:desktop/main.dart' show appNavigation;
-import 'package:desktop/settings_page.dart' show SettingsPane;
 import 'package:desktop/shell.dart' show Section;
 import 'package:desktop/sleeve.dart' show GlassIcon;
 import 'package:material_ui/material_ui.dart';
 
 import 'harness/harness.dart';
+import 'harness/sign_in.dart';
 
 const _email = 'rss-offer@example.com';
 const _password = 'correct horse';
@@ -21,13 +21,7 @@ void main() => uiTest(
     await backend.account(email: _email, password: _password, plan: Plan.paid);
   },
   (ui) async {
-    final field = find.byType(TextField).hitTestable();
-    await ui.settings(SettingsPane.account);
-    await ui.until('the form', () => field.evaluate().length == 2);
-    await ui.tester.enterText(field.first, _email);
-    await ui.tester.enterText(field.last, _password);
-    await ui.tester.pump();
-    await ui.click(find.widgetWithText(TextButton, 'Sign in'));
+    await ui.signIn(_email, _password);
     await ui.until('the plan', () => ui.services.podcasts.paid() ?? false);
 
     // Followed at one tap: Local YouTube has no RSS feed to choose.

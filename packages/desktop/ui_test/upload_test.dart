@@ -8,11 +8,10 @@ import 'dart:io';
 
 import 'package:desktop/faststart.dart' show NotRewritable;
 import 'package:desktop/links.dart' show youTubeVideoUrl;
-import 'package:desktop/settings_page.dart' show SettingsPane;
 import 'package:flutter/foundation.dart';
-import 'package:material_ui/material_ui.dart';
 
 import 'harness/harness.dart';
+import 'harness/sign_in.dart';
 
 const _email = 'upload@example.com';
 const _password = 'correct horse';
@@ -61,13 +60,7 @@ void main() => uiTest(
     );
   },
   (ui) async {
-    final field = find.byType(TextField).hitTestable();
-    await ui.settings(SettingsPane.account);
-    await ui.until('the form', () => field.evaluate().length == 2);
-    await ui.tester.enterText(field.first, _email);
-    await ui.tester.enterText(field.last, _password);
-    await ui.tester.pump();
-    await ui.click(find.widgetWithText(TextButton, 'Sign in'));
+    await ui.signIn(_email, _password);
 
     final feeds = ui.services.feeds;
     for (final shape in _shapes) {

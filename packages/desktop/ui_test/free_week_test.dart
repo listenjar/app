@@ -3,10 +3,10 @@
 // says it's on, until which day, with nothing to pay now, and leads to a first
 // YouTube channel. Settings and the plans say the same for as long as it
 // lasts, and still sell Local YouTube to keep it.
-import 'package:desktop/settings_page.dart' show SettingsPane;
 import 'package:material_ui/material_ui.dart';
 
 import 'harness/harness.dart';
+import 'harness/sign_in.dart';
 
 const _client = 'free-week';
 const _email = 'free-week@example.com';
@@ -26,14 +26,7 @@ void main() => uiTest(
   counted: (client: _client, asks: false),
   (ui) async {
     final account = ui.services.account;
-    final field = find.byType(TextField).hitTestable();
-    Finder button(String label) => find.widgetWithText(TextButton, label).hitTestable();
-    await ui.settings(SettingsPane.account);
-    await ui.until('the form', () => field.evaluate().length == 2);
-    await ui.tester.enterText(field.first, _email);
-    await ui.tester.enterText(field.last, _password);
-    await ui.tester.pump();
-    await ui.click(button('Sign in'));
+    await ui.signIn(_email, _password);
     await ui.until('signed in on Free', () => button('See plans').evaluate().isNotEmpty);
     expect(account.user?.trial?.available, isTrue);
 

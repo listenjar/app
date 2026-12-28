@@ -45,6 +45,9 @@ import 'support.dart';
 import 'theme.dart' as brand;
 import 'ui.dart' show Artwork, Services, spokenDay;
 
+/// Where the plans sheet's sign-in is.
+enum _SignInStep { ways, email, forgot }
+
 /// What every plan adds to Free, as the pricing page puts it.
 const _planPerks = [
   'YouTube channels and playlists, in sync',
@@ -103,7 +106,11 @@ String? _hours(pricing.Plan plan) => RegExp(r'\((about [^)]+)\)').firstMatch(pla
 
 /// How long Local YouTube's free week lasts (apps/web/src/lib/trial.ts in
 /// the listenjar monorepo).
-const _trialDays = 7;
+const trialDays = 7;
+
+/// Whether someone new may start it here with a tap: anywhere but on the App
+/// Store build, where Apple offers it instead.
+bool get hasFreeWeek => InAppPurchases.instance == null;
 
 /// When the listener's free week of Local YouTube ends, while it's their
 /// plan: the week alone, which Checkout may replace.
@@ -502,6 +509,9 @@ final class _PlansSheetState extends State<_PlansSheet> {
   /// Signing in first, to go on to checkout once that's done, or to Restore
   /// Purchases when [_restoreNext].
   late var _signingIn = widget.again;
+  var _signInStep = _SignInStep.ways;
+  // Never disposed: it holds nothing to let go of.
+  late final _signInFlow = SignInFlow(_account);
   var _restoreNext = false;
 
   /// Waiting on the API for Stripe's page, or on the App Store.
@@ -555,7 +565,7 @@ final class _PlansSheetState extends State<_PlansSheet> {
   /// App Store build, for an account that may still start it, or for someone
   /// signed out, who signs in first.
   bool _offersTrial(pricing.Plan plan) =>
-    _store == null && !plan.cloud && switch (_account.user) {
+    hasFreeWeek && !plan.cloud && switch (_account.user) {
       null => true,
       final user => user.trial?.available ?? false,
     };
@@ -629,6 +639,7 @@ final class _PlansSheetState extends State<_PlansSheet> {
     if (_account.user != null) return false;
     setState(() {
       _signingIn = true;
+      _signInStep = _SignInStep.ways;
       _restoreNext = restore;
       _problem = null;
     });
@@ -806,7 +817,7 @@ final class _PlansSheetState extends State<_PlansSheet> {
       switch (store) {
         _? => 'Billed to your Apple Account. Renews until you cancel.',
         null when _paid => 'Your plan changes in your browser.',
-        null when _offersTrial(_plan) => 'Try $_trialDays days free. No card needed.',
+        null when _offersTrial(_plan) => 'Try $trialDays days free. No card needed.',
         // Checkout charges at once, so when to pay is theirs.
         null when keep && weekEnds != null => 'Keep it for ${_yearly(_plan)}, now or when your week ends.',
         null when keep => 'Your free week is over. Keep Local YouTube for ${_yearly(_plan)}.',
@@ -837,7 +848,7 @@ final class _PlansSheetState extends State<_PlansSheet> {
           true => 'Opening…',
           false when _paid && _plan == _current => 'Manage plan',
           false when _paid => 'Move to ${_size(_plan)}',
-          false when store == null && _offersTrial(_plan) => 'Try $_trialDays days free',
+          false when store == null && _offersTrial(_plan) => 'Try $trialDays days free',
           false when keep => 'Keep ${_size(_plan)}',
           false => 'Get ${_size(_plan)}',
         }),
@@ -1056,52 +1067,92 @@ final class _PlansSheetState extends State<_PlansSheet> {
 
   /// Signed out: the plan goes with an account, so signing in comes first;
   /// the free week starts, or checkout opens, by itself once it's done.
-  Widget _signIn() => _inkSheet(
-    context: context,
-    width: 480,
-    // The form draws on ink, as the plans it came from.
-    child: brand.Surface(
-      palette: brand.Palette.ink,
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.only(bottom: 18),
-        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(children: [
-            TextButton.icon(
-              style: brand.Palette.ink.button(brand.Tone.quiet, brand.ButtonSize.sm),
-              onPressed: () => setState(_stay),
-              icon: const GlyphIcon(Glyphs.back, size: 16),
-              label: const Text('Plans'),
-            ),
-            const Spacer(),
-            _closeOnInk(context),
-          ]),
-          const SizedBox(height: 18),
-          SignInForm(
-            account: _account,
-            describe: (error) => failure('Couldn’t sign in', error, other: 'Try again.'),
-            why: switch (_inApp) {
-              _ when _restoreNext => (
-                'Sign in to restore your plan',
-                'Your plan goes with your Listenjar account. It comes back once you’re in.',
+  Widget _signIn() => PopScope(
+    // The email form goes back to the ways in, which goes back to the plans.
+    canPop: _signInStep == _SignInStep.ways,
+    onPopInvokedWithResult: (popped, _) {
+      if (!popped) _signInBack();
+    },
+    child: _inkSheet(
+      context: context,
+      width: 480,
+      // The form draws on ink, as the plans it came from.
+      child: brand.Surface(
+        palette: brand.Palette.ink,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.only(bottom: 18),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Row(children: [
+              TextButton.icon(
+                style: _quietOnInk,
+                onPressed: _signInBack,
+                icon: const GlyphIcon(Glyphs.back, size: 16),
+                label: Text(_signInStep == _SignInStep.ways ? 'Plans' : 'Back'),
               ),
-              true => (
-                'Sign in to get ${_size(_plan)}',
-                'Your plan goes with your Listenjar account. The App Store asks you to confirm once you’re in.',
-              ),
-              false when _offersTrial(_plan) => (
-                'Sign in to start your free week',
-                '${_size(_plan)} is free for $_trialDays days, with no card. Your week starts once you’re in.',
-              ),
-              false => (
-                'Sign in to get ${_size(_plan)}',
-                'Your plan goes with your Listenjar account. Checkout opens in your browser once you’re in.',
+              const Spacer(),
+              _closeOnInk(context),
+            ]),
+            const SizedBox(height: 22),
+            switch (_signInStep) {
+              _SignInStep.ways => _signInWays(),
+              _SignInStep.email || _SignInStep.forgot => EmailForm(
+                // Each step is a form of its own, the email carried over.
+                key: ValueKey(_signInStep),
+                account: _account,
+                describe: _notSignedIn,
+                flow: _signInFlow,
+                forgot: _signInStep == _SignInStep.forgot,
+                onForgot: () async => _signInAt(_SignInStep.forgot),
+                onRemembered: _signInBack,
               ),
             },
-          ),
-        ]),
+          ]),
+        ),
       ),
     ),
   );
+
+  void _signInAt(_SignInStep step) => setState(() {
+    _account.authError = null;
+    _signInStep = step;
+  });
+
+  void _signInBack() => switch (_signInStep) {
+    _SignInStep.ways => setState(_stay),
+    _SignInStep.email => _signInAt(_SignInStep.ways),
+    _SignInStep.forgot => _signInAt(_SignInStep.email),
+  };
+
+  static String _notSignedIn(Object error) => failure('Couldn’t sign in', error, other: 'Try again.');
+
+  Widget _signInWays() {
+    final (title, lede) = switch (_inApp) {
+      _ when _restoreNext => (
+        'Sign in to restore your plan',
+        'Your plan goes with your Listenjar account. It comes back once you’re in.',
+      ),
+      true => (
+        'Sign in to get ${_size(_plan)}',
+        'Your plan goes with your Listenjar account. The App Store asks you to confirm once you’re in.',
+      ),
+      false when _offersTrial(_plan) => (
+        'Sign in to start your free\u00A0week',
+        '${_size(_plan)} is free for $trialDays days, with no card. Your week starts once you’re in.',
+      ),
+      false => (
+        'Sign in to get ${_size(_plan)}',
+        'Your plan goes with your Listenjar account. Checkout opens in your browser once you’re in.',
+      ),
+    };
+    return SignInWays(
+      account: _account,
+      describe: _notSignedIn,
+      flow: _signInFlow,
+      onEmail: () => _signInAt(_SignInStep.email),
+      title: title,
+      lede: lede,
+    );
+  }
 }
 
 /// Monthly or yearly: one ink-tile pill, the chosen one on a white lift.
@@ -1254,7 +1305,7 @@ final class _PlanTileState extends State<_PlanTile> {
     final marked = soft.copyWith(fontSize: 13, color: brand.accentLight, fontWeight: FontWeight.w600);
     final perText = Text(per, style: per == standing ? marked : small);
     final standingText = standing == null || store != null ? null : Text(standing, style: marked);
-    const free = '$_trialDays days free';
+    const free = '$trialDays days free';
     final tappable = widget.onTap != null;
     TextStyle amount(double size) => text.titleLarge!.copyWith(
       fontSize: size,

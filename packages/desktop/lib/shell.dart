@@ -1396,17 +1396,19 @@ Widget pageSurface(Widget page) => Builder(builder: (context) {
   return brand.bars(p, child: Material(color: p.ground, child: page));
 });
 
-/// A back button for pages pushed onto a section.
-Widget backButton(BuildContext context, String label) {
+/// A back button for pages pushed onto a section; [tall], 44 points, with
+/// its arrow where the page's text starts.
+Widget backButton(BuildContext context, String label, {bool tall = false}) {
   final p = brand.Surface.of(context);
   return Align(
     alignment: Alignment.centerLeft,
-    child: Padding(
-      padding: const EdgeInsets.only(bottom: 12),
+    child: Container(
+      padding: EdgeInsets.only(bottom: tall ? 0 : 12),
+      transform: tall ? Matrix4.translationValues(-6, 0, 0) : null,
       child: TextButton.icon(
         style: p.button(brand.Tone.quiet, brand.ButtonSize.sm).copyWith(
-          minimumSize: const WidgetStatePropertyAll(Size(0, 32)),
-          padding: const WidgetStatePropertyAll(EdgeInsets.only(left: 6, right: 12)),
+          minimumSize: WidgetStatePropertyAll(Size(0, tall ? 44 : 32)),
+          padding: WidgetStatePropertyAll(EdgeInsets.only(left: tall ? 0 : 6, right: 12)),
           backgroundColor: WidgetStateProperty.fromMap({WidgetState.hovered: p.held, WidgetState.any: const Color(0x00000000)}),
         ),
         onPressed: () => Navigator.of(context).maybePop(),

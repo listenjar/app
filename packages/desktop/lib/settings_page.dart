@@ -39,6 +39,7 @@ import 'shared_links_native.dart' if (dart.library.js_interop) 'shared_links_web
   show androidOpensYouTube, androidYouTubeHasLinks, openAndroidLinkSettings;
 import 'shell.dart';
 import 'sign_in_methods.dart';
+import 'sign_in_screens.dart';
 import 'storage_page.dart';
 import 'support.dart';
 import 'theme.dart' as brand;
@@ -247,7 +248,7 @@ final class AccountCard extends StatelessWidget {
     final user = account.user;
     final (String title, String? body, Color tone) = switch (user) {
       null when account.restoring => ('Signing in…', null, p.fgSoft),
-      null => ('Sign in to Listenjar', 'Whole YouTube channels, your library on every device, and RSS feeds for any podcast app.', p.fgSoft),
+      null => ('Sign in or create an account', 'Whole YouTube channels, your library on every device, and RSS feeds for any podcast app.', p.fgSoft),
       final user => (
         user.name.isEmpty ? user.email : user.name,
         switch ((user.storageLimitBytes, user.storageUsedBytes ?? 0)) {
@@ -304,7 +305,9 @@ final class SettingsPanePage extends StatelessWidget {
     final s = Services.of(context);
     return ListenableBuilder(
       listenable: Listenable.merge([s.library, s.account, s.analytics, s.youtube.account.state, _youTubeLinks]),
-      builder: (context, _) => PageBody(maxWidth: 720, children: [
+      builder: (context, _) => pane == SettingsPane.account && s.account.user == null
+        ? SignInScreen(account: s.account)
+        : PageBody(maxWidth: 720, children: [
         backButton(context, 'Settings'),
         pageTitle(context, pane.title),
         const SizedBox(height: 12),

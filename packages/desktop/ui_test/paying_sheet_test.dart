@@ -8,8 +8,11 @@ import 'dart:async';
 
 import 'package:desktop/shared_links.dart' show openLink;
 import 'package:material_ui/material_ui.dart';
+import 'package:webview_flutter_platform_interface/webview_flutter_platform_interface.dart' show WebViewPlatform;
 
 import 'harness/harness.dart';
+import 'harness/sign_in.dart';
+import 'harness/web_page.dart';
 
 const _client = 'paying-sheet';
 const _email = 'paying-sheet@example.com';
@@ -21,7 +24,9 @@ void main() => uiTest(
   counted: (client: _client, asks: false),
   (ui) async {
     final account = ui.services.account;
-    Finder button(String label) => find.widgetWithText(TextButton, label).hitTestable();
+
+    // Signing up by email has Cloudflare's check in one.
+    WebViewPlatform.instance = WebPage();
 
     // Its sheet stays open, and so does what opened it.
     Future<void> fromPricing(String query, String opensOn) async {
@@ -42,23 +47,23 @@ void main() => uiTest(
     await fromPricing('?price=listenjar_100gb_yearly', 'Get RSS 100 GB');
     expect(find.text('\$99 billed yearly'), findsOneWidget);
     await ui.click(button('Get RSS 100 GB'));
-    final field = find.byType(TextField).hitTestable();
-    await ui.until('the sign-in form', () => field.evaluate().length == 2);
+    await ui.until('the ways in', () => button('Continue with Google').evaluate().isNotEmpty);
     expect(find.text('Sign in to get RSS 100 GB'), findsOneWidget);
     expect(find.textContaining('Checkout opens in your browser once you’re in.'), findsOneWidget);
 
     // The free week starts right after it instead, with no card.
+    // Back from the email form is the ways in, and from there the plans.
+    await ui.emailForm();
+    await ui.press(LogicalKeyboardKey.escape);
+    await ui.until('the ways in again', () => button('Continue with email').evaluate().isNotEmpty);
     await ui.click(button('Plans'));
     await ui.click(find.text('Local YouTube').hitTestable());
     await ui.click(tryFree);
-    await ui.until('the sign-in form', () => field.evaluate().length == 2);
-    expect(find.text('Sign in to start your free week'), findsOneWidget);
+    await ui.until('the ways in', () => button('Continue with Google').evaluate().isNotEmpty);
+    expect(find.text('Sign in to start your free\u00A0week'), findsOneWidget);
     expect(find.text('Local YouTube is free for 7 days, with no card. Your week starts once you’re in.'), findsOneWidget);
     expect(find.textContaining(RegExp('checkout', caseSensitive: false)), findsNothing);
-    await ui.tester.enterText(field.first, _email);
-    await ui.tester.enterText(field.last, _password);
-    await ui.tester.pump();
-    await ui.click(button('Sign in'));
+    await ui.signInByEmail(_email, _password);
 
     // Their plan, said and marked; Local YouTube in it.
     final yours = find.text('You’re on RSS 10 GB.').hitTestable();

@@ -2,10 +2,10 @@
 // on it, its button managing it, with no free week; either RSS plan is a move
 // up. Every plan says what it costs by the month, on a computer and a phone.
 import 'package:desktop/main.dart' show appNavigation;
-import 'package:desktop/settings_page.dart' show SettingsPane;
 import 'package:material_ui/material_ui.dart';
 
 import 'harness/harness.dart';
+import 'harness/sign_in.dart';
 
 const _email = 'local-plan-sheet@example.com';
 const _password = 'correct horse';
@@ -14,14 +14,7 @@ void main() => uiTest(
   'on Local YouTube the plans sheet marks it as theirs and offers the RSS plans',
   before: (backend) => backend.account(email: _email, password: _password, plan: Plan.paid),
   (ui) async {
-    Finder button(String label) => find.widgetWithText(TextButton, label).hitTestable();
-    final field = find.byType(TextField).hitTestable();
-    await ui.settings(SettingsPane.account);
-    await ui.until('the form', () => field.evaluate().length == 2);
-    await ui.tester.enterText(field.first, _email);
-    await ui.tester.enterText(field.last, _password);
-    await ui.tester.pump();
-    await ui.click(button('Sign in'));
+    await ui.signIn(_email, _password);
     await ui.until('the plan', () => ui.services.podcasts.paid() ?? false);
 
     appNavigation.openPlans();

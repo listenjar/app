@@ -5,12 +5,12 @@
 // that fit offers the older ones again. Its link stays the same throughout.
 import 'package:desktop/links.dart' show parseYouTubeLink, youTubeVideoUrl;
 import 'package:desktop/main.dart' show appNavigation;
-import 'package:desktop/settings_page.dart' show SettingsPane;
 import 'package:desktop/shell.dart' show Section;
 import 'package:desktop/sync.dart' show cloudLatest;
 import 'package:material_ui/material_ui.dart';
 
 import 'harness/harness.dart';
+import 'harness/sign_in.dart';
 
 const _email = 'keep-latest@example.com';
 const _password = 'correct horse';
@@ -49,13 +49,7 @@ void main() => uiTest(
   },
   (ui) async {
     final feeds = ui.services.feeds;
-    final field = find.byType(TextField).hitTestable();
-    await ui.settings(SettingsPane.account);
-    await ui.until('the form', () => field.evaluate().length == 2);
-    await ui.tester.enterText(field.first, _email);
-    await ui.tester.enterText(field.last, _password);
-    await ui.tester.pump();
-    await ui.click(find.widgetWithText(TextButton, 'Sign in'));
+    await ui.signIn(_email, _password);
     await ui.until('the plan', () => ui.services.podcasts.paid() ?? false);
 
     await ui.sidebar(Section.library.label);
@@ -87,7 +81,6 @@ void main() => uiTest(
     await ui.until('its link', () => feeds.cloud.single.rssUrl != null);
     final link = feeds.cloud.single.rssUrl;
 
-    Finder button(String label) => find.widgetWithText(TextButton, label).hitTestable();
     Finder answer(String label) => find.widgetWithText(FilledButton, label).hitTestable();
     Future<void> pick(String latest) async {
       await ui.click(button('Keep'));

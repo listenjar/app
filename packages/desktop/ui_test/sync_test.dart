@@ -4,10 +4,10 @@
 // at.
 import 'package:cancellation_token/cancellation_token.dart';
 import 'package:desktop/library.dart' show Podcast, PodcastEpisode;
-import 'package:desktop/settings_page.dart' show SettingsPane;
 import 'package:material_ui/material_ui.dart';
 
 import 'harness/harness.dart';
+import 'harness/sign_in.dart';
 
 const _email = 'sync@example.com';
 const _password = 'correct horse';
@@ -44,13 +44,7 @@ void main() => uiTest(
     final here = await podcasts.follow(ui.podcast.feedOf('Followed here'), CancellationToken());
     await other.sync(follows: [Follow(url: feed, changedAt: now())], episodes: [at(const Duration(minutes: 2))]);
 
-    final field = find.byType(TextField).hitTestable();
-    await ui.settings(SettingsPane.account);
-    await ui.until('the form', () => field.evaluate().length == 2);
-    await ui.tester.enterText(field.first, _email);
-    await ui.tester.enterText(field.last, _password);
-    await ui.tester.pump();
-    await ui.click(find.widgetWithText(TextButton, 'Sign in'));
+    await ui.signIn(_email, _password);
 
     expect((await heard('the show followed here')).follows.map((f) => f.url), [here.feedUrl]);
     await ui.until('the show followed there, and the place in it', () =>

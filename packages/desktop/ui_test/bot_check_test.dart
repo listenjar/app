@@ -7,14 +7,13 @@ import 'dart:async';
 import 'package:cancellation_token/cancellation_token.dart';
 import 'package:desktop/library.dart' show PodcastEpisode;
 import 'package:desktop/links.dart' show parseYouTubeLink;
-import 'package:desktop/settings_page.dart' show SettingsPane;
 import 'package:desktop/sync.dart' show FeedPhase, FeedSync;
 import 'package:desktop/youtube.dart' show SignInRequired, SourceRef, SourceRefKind;
 import 'package:logging/logging.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:youtubei/youtubei.dart' show InnertubeError;
 
 import 'harness/harness.dart';
+import 'harness/sign_in.dart';
 import 'harness/silent_player.dart';
 
 const _email = 'botcheck@example.com';
@@ -136,17 +135,8 @@ void main() => uiTest(
     });
     addTearDown(syncSub.cancel);
 
-    final field = find.byType(TextField).hitTestable();
-    await ui.settings(SettingsPane.account);
-    // The video plays on, and the mini player floats over the page's end,
-    // where the password is: the listener scrolls down to the form.
-    await ui.until('the form', () => find.byType(TextField).evaluate().length == 2);
-    await ui.tester.ensureVisible(find.widgetWithText(TextButton, 'Sign in'));
-    await ui.until('the form in view', () => field.evaluate().length == 2);
-    await ui.tester.enterText(field.first, _email);
-    await ui.tester.enterText(field.last, _password);
-    await ui.tester.pump();
-    await ui.click(find.widgetWithText(TextButton, 'Sign in'));
+    // The video plays on, and the mini player floats over the page's end.
+    await ui.signIn(_email, _password);
 
     final feeds = ui.services.feeds;
     FeedSync? syncStatus() => feeds.feeds.where((f) => f.id == _syncFeed.id).map(feeds.statusOf).firstOrNull;

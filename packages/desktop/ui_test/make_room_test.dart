@@ -8,12 +8,13 @@ import 'package:desktop/cloud.dart' show AccountPanel;
 import 'package:desktop/library.dart' show PodcastKind;
 import 'package:desktop/links.dart' show parseYouTubeLink, youTubeVideoUrl;
 import 'package:desktop/main.dart' show appNavigation;
-import 'package:desktop/settings_page.dart' show AccountCard, SettingsPane;
+import 'package:desktop/settings_page.dart' show AccountCard;
 import 'package:desktop/shell.dart' show Section;
 import 'package:desktop/sync.dart' show PlanLimit;
 import 'package:material_ui/material_ui.dart';
 
 import 'harness/harness.dart';
+import 'harness/sign_in.dart';
 
 const _email = 'make-room@example.com';
 const _password = 'correct horse';
@@ -33,13 +34,7 @@ void main() => uiTest(
   },
   (ui) async {
     final (library, feeds) = (ui.services.library, ui.services.feeds);
-    final field = find.byType(TextField).hitTestable();
-    await ui.settings(SettingsPane.account);
-    await ui.until('the form', () => field.evaluate().length == 2);
-    await ui.tester.enterText(field.first, _email);
-    await ui.tester.enterText(field.last, _password);
-    await ui.tester.pump();
-    await ui.click(find.widgetWithText(TextButton, 'Sign in'));
+    await ui.signIn(_email, _password);
     await ui.until('the plan', () => ui.services.podcasts.paid() ?? false);
     await ui.sidebar(Section.library.label);
 

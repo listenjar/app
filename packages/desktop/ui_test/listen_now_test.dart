@@ -11,13 +11,13 @@ import 'package:cancellation_token/cancellation_token.dart';
 import 'package:desktop/home_page.dart' show HomePage;
 import 'package:desktop/library.dart' show ContinueCard, Library, PodcastEpisode;
 import 'package:desktop/links.dart' show parseYouTubeLink;
-import 'package:desktop/settings_page.dart' show SettingsPane;
 import 'package:desktop/shell.dart' show Section;
 import 'package:desktop/ui.dart' show EpisodeRow;
 import 'package:desktop/youtube_results.dart' show ResultRow;
 import 'package:material_ui/material_ui.dart';
 
 import 'harness/harness.dart';
+import 'harness/sign_in.dart';
 import 'harness/silent_player.dart';
 
 const _email = 'listen-now@example.com';
@@ -126,12 +126,7 @@ void main() => uiTest(
     expect(cards(), isEmpty);
     expect(library.episode(heard.id)!.position, const Duration(minutes: 1));
 
-    await ui.settings(SettingsPane.account);
-    await ui.until('the form', () => field.evaluate().length == 2);
-    await ui.tester.enterText(field.first, _email);
-    await ui.tester.enterText(field.last, _password);
-    await ui.tester.pump();
-    await ui.click(find.widgetWithText(TextButton, 'Sign in'));
+    await ui.signIn(_email, _password);
     await ui.until('the account', () => ui.services.account.user != null);
 
     // Played again, it's back.

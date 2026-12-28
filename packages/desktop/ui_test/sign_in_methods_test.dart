@@ -1,6 +1,5 @@
 // Settings' sign-in methods: what signs the listener in, a link to change
 // their password, connecting Google, removing each, and the last one staying.
-import 'package:desktop/settings_page.dart' show SettingsPane;
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
@@ -8,6 +7,7 @@ import 'package:url_launcher_platform_interface/link.dart' show LinkDelegate;
 import 'package:url_launcher_platform_interface/url_launcher_platform_interface.dart';
 
 import 'harness/harness.dart';
+import 'harness/sign_in.dart';
 
 void main() => uiTest(
   'Settings changes the ways to sign in, and keeps the last one',
@@ -27,13 +27,7 @@ void main() => uiTest(
       await ui.click(named('Yes, remove $name'));
     }
 
-    await ui.settings(SettingsPane.account);
-    final field = find.byType(TextField).hitTestable();
-    await ui.until('the form', () => field.evaluate().length == 2);
-    await ui.tester.enterText(field.first, 'ways@example.com');
-    await ui.tester.enterText(field.last, 'correct horse');
-    await ui.tester.pump();
-    await ui.click(find.widgetWithText(TextButton, 'Sign in'));
+    await ui.signIn('ways@example.com', 'correct horse');
 
     await ui.until('the passkey', () => said('iCloud Keychain'));
     expect(find.textContaining('Synced to your devices · added '), findsOneWidget);

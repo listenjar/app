@@ -8,11 +8,11 @@ import 'package:desktop/settings_page.dart' show SettingsPane;
 import 'package:desktop/signin.dart' show NoPasskey, PasskeysNotReady;
 import 'package:flutter/services.dart';
 import 'package:logging/logging.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:passkeys_platform_interface/passkeys_platform_interface.dart';
 import 'package:passkeys_platform_interface/types/types.dart';
 
 import 'harness/harness.dart';
+import 'harness/sign_in.dart';
 
 const _domain = 'com.apple.AuthenticationServices.AuthorizationError';
 
@@ -73,7 +73,7 @@ void main() => uiTest(
     }
 
     await ui.settings(SettingsPane.account);
-    await ui.until('the form', () => find.byType(TextField).hitTestable().evaluate().length == 2);
+    await ui.until('the ways in', () => button('Continue with email').evaluate().isNotEmpty);
 
     // Checked by the time it's asked again: what it says then is the answer.
     apple.answers.addAll([_unverified, PlatformException(code: 'no-credentials-available')]);

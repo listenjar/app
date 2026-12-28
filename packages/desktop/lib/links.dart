@@ -368,6 +368,8 @@ AppAddress? parseAppAddress(Uri url) {
     return switch (parts) {
       [final section] when appSections.contains('/$section') => SectionAddress('/$section'),
       ['settings', final page] when settingsPages.contains(page) => SectionAddress('/settings/$page'),
+      // The email form, a step of signing in: opened afresh, it starts there.
+      ['settings', 'account', 'email' || 'password'] => const SectionAddress('/settings/account'),
       _ => null,
     };
   }

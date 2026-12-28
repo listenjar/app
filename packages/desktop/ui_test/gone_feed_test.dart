@@ -2,12 +2,11 @@
 // still lists: the first video the sync has for it finds it gone (the API
 // answers 404), and that's the end of it. Nothing of it is counted as failed,
 // none of its other videos is tried, and it leaves this device's list.
-import 'package:desktop/settings_page.dart' show SettingsPane;
 import 'package:desktop/sync.dart' show FeedPhase;
 import 'package:logging/logging.dart';
-import 'package:material_ui/material_ui.dart';
 
 import 'harness/harness.dart';
+import 'harness/sign_in.dart';
 
 const _email = 'gone@example.com';
 const _password = 'correct horse';
@@ -30,13 +29,7 @@ void main() => uiTest(
   },
   (ui) async {
     final feeds = ui.services.feeds;
-    final field = find.byType(TextField).hitTestable();
-    await ui.settings(SettingsPane.account);
-    await ui.until('the form', () => field.evaluate().length == 2);
-    await ui.tester.enterText(field.first, _email);
-    await ui.tester.enterText(field.last, _password);
-    await ui.tester.pump();
-    await ui.click(find.widgetWithText(TextButton, 'Sign in'));
+    await ui.signIn(_email, _password);
     await ui.until('its one video uploaded', () => feeds.feeds.where((f) => f.id == _feed.id).map(feeds.statusOf).firstOrNull?.added == 1);
 
     // Another device removes the show; its playlist has more by the next pass.

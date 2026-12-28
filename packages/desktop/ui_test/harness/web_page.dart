@@ -1,6 +1,8 @@
 // The system's web view, which flutter_tester has none of: a page the test
 // moves where a listener's typing and Google's answers would, and the cookies
-// it has by then.
+// it has by then; and what a page of listenjar.com's tells the app.
+import 'dart:convert';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:webview_flutter_platform_interface/webview_flutter_platform_interface.dart';
 
@@ -12,6 +14,10 @@ final class WebPage extends WebViewPlatform {
   List<WebViewCookie> cookies = [];
 
   _Navigation? _navigation;
+  final _channels = <String, void Function(JavaScriptMessage)>{};
+
+  /// The page tells the app [message], as JSON, on its JavaScript [channel].
+  void tells(String channel, Map<String, Object?> message) => _channels[channel]!(JavaScriptMessage(message: jsonEncode(message)));
 
   /// Takes the page to [to], holding [cookies] from then on.
   void goes(String to, {Map<String, String> cookies = const {}}) {
@@ -44,7 +50,10 @@ final class _Controller extends PlatformWebViewController {
   @override
   Future<void> setJavaScriptMode(JavaScriptMode javaScriptMode) async {}
   @override
-  Future<void> addJavaScriptChannel(JavaScriptChannelParams javaScriptChannelParams) async {}
+  Future<void> addJavaScriptChannel(JavaScriptChannelParams javaScriptChannelParams) async =>
+    _page._channels[javaScriptChannelParams.name] = javaScriptChannelParams.onMessageReceived;
+  @override
+  Future<void> reload() async => _page.goes('${_page.url}');
   @override
   Future<String?> getUserAgent() async => 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)';
   @override

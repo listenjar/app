@@ -5,7 +5,6 @@
 import 'package:cancellation_token/cancellation_token.dart';
 import 'package:desktop/links.dart' show parseYouTubeLink;
 import 'package:desktop/main.dart' show appNavigation;
-import 'package:desktop/settings_page.dart' show SettingsPane;
 import 'package:desktop/shell.dart' show Section;
 import 'package:desktop/sleeve.dart' show PlayPill;
 import 'package:desktop/ui.dart' show EpisodeRow, EpisodeSheet;
@@ -14,6 +13,7 @@ import 'package:desktop/youtube_results.dart' show ResultRow;
 import 'package:material_ui/material_ui.dart';
 
 import 'harness/harness.dart';
+import 'harness/sign_in.dart';
 
 const _email = 'listed-dates@example.com';
 const _password = 'correct horse';
@@ -84,13 +84,7 @@ void main() => uiTest(
     expect(says(_recent.title, '3 days ago'), findsOneWidget, reason: 'one video’s page says nothing of another');
 
     // Sign in and follow a two-page channel.
-    await ui.settings(SettingsPane.account);
-    final form = find.byType(TextField).hitTestable();
-    await ui.until('the form', () => form.evaluate().length == 2);
-    await ui.tester.enterText(form.first, _email);
-    await ui.tester.enterText(form.last, _password);
-    await ui.tester.pump();
-    await ui.click(find.widgetWithText(TextButton, 'Sign in'));
+    await ui.signIn(_email, _password);
     await ui.until('the plan', () => podcasts.paid() ?? false);
 
     final show = await podcasts.followYouTube(parseYouTubeLink('https://www.youtube.com/channel/${_channel.id}')!, CancellationToken());

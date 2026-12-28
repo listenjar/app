@@ -1,9 +1,12 @@
 // Cloudflare Turnstile for signing up by email and asking for a password link
 // (public.yaml's /desktop/signups and /desktop/password-resets check its
 // token): the same widget as listenjar.com's sign-up. Turnstile runs only on a page of the widget's own hostname, so the
-// app shows listenjar.com/auth/app-check, which holds nothing but the widget: in a
+// app loads listenjar.com/auth/app-check, which holds nothing but the widget: in a
 // WebView on macOS, iOS and Android, where the page hands each token over
-// the `ListenjarTurnstile` JavaScript channel. Windows and Linux have no
+// the `ListenjarTurnstile` JavaScript channel. The WebView is in the form, a
+// point tall, so that the system runs its page, and grows to the widget's
+// size only when the page says that Cloudflare wants the person to press
+// something. Windows and Linux have no
 // WebView the app ships with, so there the page opens in the browser and
 // hands the token to the app's loopback address instead (signin.dart's
 // turnstileInBrowser), like signing in with Google.
@@ -21,15 +24,15 @@ import 'theme.dart' as brand;
 /// Whether this platform shows the widget in a WebView.
 bool get turnstileEmbeds => !kIsWeb && (Platform.isMacOS || Platform.isIOS || Platform.isAndroid);
 
-/// The widget's height on the page: Turnstile's own, 65 points.
-const _height = 66.0;
-
 /// The page in its WebView, and the newest token it gave that isn't spent.
 /// Each token works once and for 300 seconds.
 final class TurnstileCheck extends ChangeNotifier {
-  TurnstileCheck() {
+  TurnstileCheck({required this.onInk}) {
     unawaited(_load());
   }
+
+  /// Whether the form is on ink: the page draws for it, the widget included.
+  final bool onInk;
 
   late final WebViewController controller = WebViewController()
     ..setJavaScriptMode(JavaScriptMode.unrestricted)
@@ -42,18 +45,33 @@ final class TurnstileCheck extends ChangeNotifier {
   /// WebView. Cleared by [retry].
   bool failed = false;
 
+  /// How tall the widget is while Cloudflare wants the person to press
+  /// something in it; null while it doesn't, and stays out of sight.
+  double? needed;
+
+  bool _gone = false;
+
   Future<void> _load() async {
-    // The panel shows through around the widget. WKWebView on macOS has no
-    // transparent background, so there the page's paper shows instead.
+    // What's under it shows through while the page loads. WKWebView on macOS
+    // has no transparent background; the page then has the form's own colour.
     try {
       await controller.setBackgroundColor(const Color(0x00000000));
     } on UnimplementedError {
       // macOS
     }
-    await controller.loadRequest(currentConfig().web.resolve('/auth/app-check'));
+    await controller.loadRequest(currentConfig().web.resolve('/auth/app-check').replace(
+      queryParameters: {'box': 'when-needed', 'theme': onInk ? 'dark' : 'light'},
+    ));
+  }
+
+  @override
+  void dispose() {
+    _gone = true;
+    super.dispose();
   }
 
   void _heard(String raw) {
+    if (_gone) return;
     final message = switch (_decode(raw)) {
       final Map<String, Object?> map => map,
       _ => const <String, Object?>{},
@@ -68,6 +86,9 @@ final class TurnstileCheck extends ChangeNotifier {
         _waiting.clear();
       case {'expired': true}:
         _token = null;
+      case {'needed': true, 'height': final num height}:
+        needed = height.toDouble();
+        failed = false;
       case {'error': _}:
         failed = true;
     }
@@ -82,33 +103,45 @@ final class TurnstileCheck extends ChangeNotifier {
     }
   }
 
-  /// The unspent token, waiting for the widget when it has none; null when
-  /// [timeout] passes first.
-  Future<String?> token({Duration timeout = const Duration(seconds: 20)}) {
-    if (_token case final token?) return Future.value(token);
+  /// The unspent token, waiting for the widget when it has none: 20 seconds,
+  /// or a few minutes once it wants the person. Null when it gives none.
+  Future<String?> token() async {
+    if (_token case final token?) return token;
     final waiting = Completer<String>();
     _waiting.add(waiting);
-    return waiting.future.then<String?>((token) => token).timeout(timeout, onTimeout: () {
-      _waiting.remove(waiting);
+    try {
+      return await waiting.future.timeout(const Duration(seconds: 20), onTimeout: () => needed == null
+        ? throw TimeoutException('No word from Cloudflare')
+        : waiting.future.timeout(const Duration(minutes: 3)));
+    } on TimeoutException {
       return null;
-    });
+    } finally {
+      _waiting.remove(waiting);
+    }
   }
 
   /// Uses up the token, and asks the page for the next.
   void spend() {
     _token = null;
-    unawaited(controller.reload());
+    _again();
   }
 
   /// Loads the page again after it failed.
   void retry() {
     failed = false;
+    _again();
+  }
+
+  void _again() {
+    if (_gone) return;
+    needed = null;
     notifyListeners();
     unawaited(controller.reload());
   }
 }
 
-/// The widget, sized as Turnstile draws it, and what to do when it fails.
+/// The page, out of sight until Cloudflare wants the person: then its widget,
+/// sized as Turnstile draws it. And what to do when it fails.
 final class TurnstileView extends StatelessWidget {
   const TurnstileView(this.check, {super.key});
   final TurnstileCheck check;
@@ -116,29 +149,45 @@ final class TurnstileView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = brand.Surface.of(context);
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Semantics(
-        label: 'Cloudflare’s check that you’re a person',
-        child: SizedBox(height: _height, child: WebViewWidget(controller: check.controller)),
-      ),
-      ListenableBuilder(
-        listenable: check,
-        builder: (context, _) => !check.failed
-          ? const SizedBox.shrink()
-          : Row(children: [
-              Expanded(
-                child: Text(
-                  'Cloudflare’s check didn’t load. Check your connection, then try again.',
-                  style: Theme.of(context).textTheme.bodySmall!.copyWith(color: p.fgSoft),
+    return ListenableBuilder(
+      listenable: check,
+      builder: (context, _) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Semantics(
+          label: check.needed == null ? null : 'Cloudflare’s check that you’re a person',
+          liveRegion: check.needed != null,
+          child: ExcludeSemantics(
+            excluding: check.needed == null,
+            child: Padding(
+              padding: EdgeInsets.only(top: check.needed == null ? 0 : 14),
+              child: SizedBox(
+                height: check.needed ?? 1,
+                // Next to nothing, not nothing: what isn't painted at all
+                // leaves the window, and its page stops. In full, a line of
+                // the page's ground would show on the plans sheet's gradient.
+                child: Opacity(
+                  opacity: check.needed == null ? 0.01 : 1,
+                  child: WebViewWidget(controller: check.controller),
                 ),
               ),
-              TextButton(
-                style: p.button(brand.Tone.quiet, brand.ButtonSize.sm),
-                onPressed: check.retry,
-                child: const Text('Try again'),
+            ),
+          ),
+        ),
+        if (check.failed)
+          Row(children: [
+            Expanded(
+              child: Text(
+                'Cloudflare’s check didn’t load. Check your connection, then try again.',
+                style: Theme.of(context).textTheme.bodySmall!.copyWith(color: p.fgSoft),
               ),
-            ]),
-      ),
-    ]);
+            ),
+            const SizedBox(width: 12),
+            TextButton(
+              style: p.button(brand.Tone.quiet),
+              onPressed: check.retry,
+              child: const Text('Try again'),
+            ),
+          ]),
+      ]),
+    );
   }
 }

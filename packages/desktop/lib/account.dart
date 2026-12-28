@@ -54,6 +54,15 @@ Future<void> _keepLastSignIn(SignInMethod method) async {
   }
 }
 
+Future<void> _forgetLastSignIn() async {
+  try {
+    final file = await _lastSignInFile();
+    if (await file.exists()) await file.delete();
+  } catch (e) {
+    _log.info('Couldn’t forget how this device signed in', e);
+  }
+}
+
 final class Account extends ChangeNotifier {
   Account() {
     // Now, as [restore] uses both up, likely before the first frame asks.
@@ -393,10 +402,13 @@ final class Account extends ChangeNotifier {
     }
     _log.info('account deleted');
     user = null;
+    // Nobody to welcome back.
+    lastSignIn = null;
     _token = null;
     authError = null;
     notifyListeners();
     await forgetToken();
+    await _forgetLastSignIn();
   }
 
   /// Quiet once disposed: calls in flight then finish into nothing.

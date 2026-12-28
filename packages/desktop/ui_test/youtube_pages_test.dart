@@ -7,7 +7,6 @@ import 'dart:io';
 import 'package:desktop/channel_tabs.dart' show ChannelTabBar;
 import 'package:desktop/library.dart' show Podcast, PodcastKind;
 import 'package:desktop/main.dart' show appNavigation;
-import 'package:desktop/settings_page.dart' show SettingsPane;
 import 'package:desktop/shared_links.dart' show openLink;
 import 'package:desktop/shell.dart' show Section;
 import 'package:desktop/sleeve.dart' show PlayPill, SleeveLink;
@@ -17,6 +16,7 @@ import 'package:desktop/youtube_results.dart' show ResultRow;
 import 'package:material_ui/material_ui.dart';
 
 import 'harness/harness.dart';
+import 'harness/sign_in.dart';
 
 const _channel = (id: 'UCyoutubepagesaaaaaaaaaa', name: 'Quiet Rooms');
 const _owner = {'id': 'UCyoutubepagesaaaaaaaaaa', 'name': 'Quiet Rooms'};
@@ -194,13 +194,7 @@ void main() => uiTest(
 
     // Followed, a channel brings its videos, without its Shorts and what's
     // still live, and keeps its tabs.
-    await ui.settings(SettingsPane.account);
-    final form = find.byType(TextField).hitTestable();
-    await ui.until('the form', () => form.evaluate().length == 2);
-    await ui.tester.enterText(form.first, 'pages@example.com');
-    await ui.tester.enterText(form.last, 'correct horse');
-    await ui.tester.pump();
-    await ui.click(find.widgetWithText(TextButton, 'Sign in'));
+    await ui.signIn('pages@example.com', 'correct horse');
     await ui.until('the plan', () => ui.services.podcasts.paid() ?? false);
     await ui.sidebar(Section.library.label);
     appNavigation.openShow(shown('https://www.youtube.com/channel/${_channel.id}')!.id);

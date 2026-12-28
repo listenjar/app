@@ -5,12 +5,12 @@
 import 'package:desktop/links.dart' show youTubeVideoUrl;
 import 'package:desktop/net.dart' as net;
 import 'package:desktop/schedule.dart' show WokenSchedule;
-import 'package:desktop/settings_page.dart' show SettingsPane;
 import 'package:desktop/sync.dart' as sync;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'harness/harness.dart';
+import 'harness/sign_in.dart';
 
 const _email = 'rss-asleep@example.com';
 const _password = 'correct horse';
@@ -86,13 +86,7 @@ void main() => uiTest(
 
     Future<bool> up(int n) async => await ui.backend.audio(youTubeVideoUrl(_video(n))) != null;
 
-    final field = find.byType(TextField).hitTestable();
-    await ui.settings(SettingsPane.account);
-    await ui.until('the form', () => field.evaluate().length == 2);
-    await ui.tester.enterText(field.first, _email);
-    await ui.tester.enterText(field.last, _password);
-    await ui.tester.pump();
-    await ui.click(find.widgetWithText(TextButton, 'Sign in'));
+    await ui.signIn(_email, _password);
     await ui.heard('the first episode', () => up(1), (up) => up);
     await ui.until('the first sync to end', () => !feeds.syncing);
     expect(phone.wakesFor, ['refresh', 'sync']);

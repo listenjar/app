@@ -3,11 +3,10 @@
 // hold up every sync until the app is started again.
 import 'package:desktop/links.dart' show youTubeVideoUrl;
 import 'package:desktop/net.dart' as net;
-import 'package:desktop/settings_page.dart' show SettingsPane;
 import 'package:desktop/sync.dart' show FeedPhase;
-import 'package:material_ui/material_ui.dart';
 
 import 'harness/harness.dart';
+import 'harness/sign_in.dart';
 
 const _email = 'silent-upload@example.com';
 const _password = 'correct horse';
@@ -32,13 +31,7 @@ void main() => uiTest(
   (ui) async {
     net.silence = const Duration(milliseconds: 500);
     MediaNetwork.silentUploads = 1;
-    final field = find.byType(TextField).hitTestable();
-    await ui.settings(SettingsPane.account);
-    await ui.until('the form', () => field.evaluate().length == 2);
-    await ui.tester.enterText(field.first, _email);
-    await ui.tester.enterText(field.last, _password);
-    await ui.tester.pump();
-    await ui.click(find.widgetWithText(TextButton, 'Sign in'));
+    await ui.signIn(_email, _password);
 
     final feeds = ui.services.feeds;
     await ui.until('the upload to begin', () => MediaNetwork.silentUploads == 0);

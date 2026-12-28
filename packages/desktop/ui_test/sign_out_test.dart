@@ -11,6 +11,7 @@ import 'package:desktop/youtube_results.dart' show ResultRow;
 import 'package:material_ui/material_ui.dart';
 
 import 'harness/harness.dart';
+import 'harness/sign_in.dart';
 
 const _email = 'sign-out@example.com';
 const _password = 'correct horse';
@@ -31,12 +32,7 @@ void main() => uiTest(
     Finder asked(String button) => find.descendant(of: find.byType(AlertDialog), matching: find.widgetWithText(TextButton, button));
 
     Future<void> signIn() async {
-      await ui.settings(SettingsPane.account);
-      await ui.until('the form', () => field.evaluate().length == 2);
-      await ui.tester.enterText(field.first, _email);
-      await ui.tester.enterText(field.last, _password);
-      await ui.tester.pump();
-      await ui.click(find.widgetWithText(TextButton, 'Sign in'));
+      await ui.signIn(_email, _password);
       await ui.until('signed in', () => account.user != null);
     }
 
@@ -94,7 +90,10 @@ void main() => uiTest(
     await ui.click(find.widgetWithText(TextButton, 'Sign out…'));
     await ui.until('the question', () => said('Sign out of Listenjar?'));
     await ui.click(asked('Sign out'));
-    await ui.until('signed out', () => field.evaluate().length == 2);
+    // Coming back: the way they signed in is marked.
+    await ui.until('signed out', () => said('Welcome back'));
+    final marked = find.ancestor(of: find.text('Last used'), matching: find.byType(MergeSemantics));
+    expect(find.descendant(of: marked, matching: find.text('Continue with email')), findsOneWidget);
     await ui.until('the library empty', () =>
       library.podcasts.isEmpty && library.queue.isEmpty && player.current == null && library.downloads().isEmpty);
     expect(library.podcast(looked.id), isNull);

@@ -12,8 +12,9 @@ import 'package:material_ui/material_ui.dart';
 import 'backend/api.dart' show FeedVisibility, SourceKind;
 import 'library.dart' show Podcast, PodcastEpisode, PodcastKind;
 import 'links.dart';
-import 'settings_page.dart' show SettingsPanePage;
+import 'settings_page.dart' show SettingsPane, SettingsPanePage;
 import 'show_page.dart' show ShowPage;
+import 'sign_in_screens.dart' show SignInEmailPage;
 import 'ui.dart' show Services;
 
 /// The address of [show], on the tab of a channel's page [tab] if one, at
@@ -115,6 +116,8 @@ String? pageAddress(BuildContext context, Widget page) {
     },
     ShowPage(:final link?) => youtubeAddress(link),
     SettingsPanePage(:final pane) => pane.path,
+    // Over the account's: a browser's Back returns to it.
+    SignInEmailPage(:final forgot) => '${SettingsPane.account.path}/${forgot ? 'password' : 'email'}',
     _ => null,
   };
 }

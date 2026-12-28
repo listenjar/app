@@ -2,11 +2,10 @@
 // another show's videos download, a playlist whose videos Listenjar has
 // already is live at once, without waiting for any of them.
 import 'package:cancellation_token/cancellation_token.dart';
-import 'package:desktop/settings_page.dart' show SettingsPane;
 import 'package:desktop/sync.dart' show FeedPhase, FeedSync;
-import 'package:material_ui/material_ui.dart';
 
 import 'harness/harness.dart';
+import 'harness/sign_in.dart';
 
 const _email = 'backlog@example.com';
 const _password = 'correct horse';
@@ -55,13 +54,7 @@ void main() => uiTest(
       return status(id)?.added == 1;
     }
 
-    final field = find.byType(TextField).hitTestable();
-    await ui.settings(SettingsPane.account);
-    await ui.until('the form', () => field.evaluate().length == 2);
-    await ui.tester.enterText(field.first, _email);
-    await ui.tester.enterText(field.last, _password);
-    await ui.tester.pump();
-    await ui.click(find.widgetWithText(TextButton, 'Sign in'));
+    await ui.signIn(_email, _password);
     await ui.until('the video uploaded', () => added(_firstFeed.id, 'the first show'));
 
     // Its downloads take both turns and never end.

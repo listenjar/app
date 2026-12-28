@@ -1,12 +1,12 @@
 // On a plan with the Cloud, the podcasts of the listener's own made on another
 // device come here, and the menu that adds a YouTube video to one has them,
 // also once their session ended by itself: their shows stay in the library.
-import 'package:desktop/settings_page.dart' show SettingsPane;
 import 'package:desktop/shell.dart' show Section;
 import 'package:desktop/youtube_results.dart' show ResultRow;
 import 'package:material_ui/material_ui.dart';
 
 import 'harness/harness.dart';
+import 'harness/sign_in.dart';
 
 const _email = 'own-podcasts@example.com';
 const _password = 'correct horse';
@@ -58,12 +58,7 @@ void main() => uiTest(
 
     Future<void> closeMenu() => ui.press(LogicalKeyboardKey.escape);
 
-    await ui.settings(SettingsPane.account);
-    await ui.until('the form', () => field.evaluate().length == 2);
-    await ui.tester.enterText(field.first, _email);
-    await ui.tester.enterText(field.last, _password);
-    await ui.tester.pump();
-    await ui.click(find.widgetWithText(TextButton, 'Sign in'));
+    await ui.signIn(_email, _password);
     await ui.until('the shows', () => ui.services.library.podcasts.length == 3);
 
     await ui.sidebar(Section.search.label);

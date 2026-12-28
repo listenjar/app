@@ -12,6 +12,7 @@ import 'package:desktop/youtube_results.dart' show ResultRow;
 import 'package:material_ui/material_ui.dart';
 
 import 'harness/harness.dart';
+import 'harness/sign_in.dart';
 import 'harness/silent_player.dart';
 
 const _email = 'sd-card@example.com';
@@ -24,13 +25,8 @@ void main() => uiTest(
   (ui) async {
     final library = ui.services.library;
     final player = ui.services.player;
+    await ui.signIn(_email, _password);
     final field = find.byType(TextField).hitTestable();
-    await ui.settings(SettingsPane.account);
-    await ui.until('the form', () => field.evaluate().length == 2);
-    await ui.tester.enterText(field.first, _email);
-    await ui.tester.enterText(field.last, _password);
-    await ui.tester.pump();
-    await ui.click(find.widgetWithText(TextButton, 'Sign in'));
     await ui.until('the plan', () => ui.services.podcasts.paid() ?? false);
 
     await ui.sidebar(Section.search.label);

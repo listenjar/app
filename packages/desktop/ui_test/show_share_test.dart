@@ -5,13 +5,13 @@
 import 'package:cancellation_token/cancellation_token.dart';
 import 'package:desktop/links.dart' show parseYouTubeLink;
 import 'package:desktop/main.dart' show appNavigation;
-import 'package:desktop/settings_page.dart' show SettingsPane;
 import 'package:desktop/shell.dart' show Section;
 import 'package:desktop/sleeve.dart' show GlassIcon;
 import 'package:flutter/services.dart' show SystemChannels;
 import 'package:material_ui/material_ui.dart';
 
 import 'harness/harness.dart';
+import 'harness/sign_in.dart';
 
 const _email = 'show-share@example.com';
 const _password = 'correct horse';
@@ -85,13 +85,7 @@ void main() => uiTest(
     await ui.press(LogicalKeyboardKey.escape);
 
     // Sign in and make a podcast of the listener's own (starts Private).
-    final field = find.byType(TextField).hitTestable();
-    await ui.settings(SettingsPane.account);
-    await ui.until('the sign-in form', () => field.evaluate().length == 2);
-    await ui.tester.enterText(field.first, _email);
-    await ui.tester.enterText(field.last, _password);
-    await ui.tester.pump();
-    await ui.click(find.widgetWithText(TextButton, 'Sign in'));
+    await ui.signIn(_email, _password);
     await ui.until('signed in', () => ui.services.podcasts.paid() ?? false);
 
     final ownFeed = await ui.services.feeds.create('My Curated Mix', inCloud: false);

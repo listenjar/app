@@ -23,7 +23,6 @@ import 'net_image.dart';
 import 'plans.dart';
 import 'podcast_apps.dart';
 import 'shared_links.dart' show newOwnPodcast;
-import 'sign_in_form.dart';
 import 'sync.dart';
 import 'theme.dart' as brand;
 import 'ui.dart' show CardActions, Navigation, Services, rowsPanel, syncStamps, tell;
@@ -239,10 +238,10 @@ final class StorageFullNotice extends StatelessWidget {
   }
 }
 
-/// Settings' Listenjar account: how to sign in, while nobody is; then who is,
-/// their plan and storage, and what to do with them (making room, the
-/// plan, syncing now). Signing out and deleting the account close the page,
-/// under the ways to sign in ([AccountExits]).
+/// Settings' Listenjar account, once someone is signed in (before that,
+/// sign_in_screens.dart): who, their plan and storage, and what to do with
+/// them (making room, the plan, syncing now). Signing out and deleting the
+/// account close the page, under the ways to sign in ([AccountExits]).
 final class AccountPanel extends StatefulWidget {
   const AccountPanel({super.key});
 
@@ -251,7 +250,7 @@ final class AccountPanel extends StatefulWidget {
 }
 
 final class _AccountPanelState extends State<AccountPanel> {
-  void _plans({String title = 'Whole channels, with a plan'}) => unawaited(showPlans(context, from: PlansFrom.settings, title: title));
+  void _plans() => unawaited(showPlans(context, from: PlansFrom.settings));
 
   @override
   Widget build(BuildContext context) {
@@ -260,7 +259,8 @@ final class _AccountPanelState extends State<AccountPanel> {
     return ListenableBuilder(
       listenable: Listenable.merge([s.account, s.feeds, s.library]),
       builder: (context, _) => switch (s.account.user) {
-        null => brand.panel(padding: 24, child: _signIn(text, s.account)),
+        // Signed out just now: the page is the way in (sign_in_screens.dart).
+        null => const SizedBox.shrink(),
         final user => _signedIn(text, s, user),
       },
     );
@@ -402,30 +402,6 @@ final class _AccountPanelState extends State<AccountPanel> {
       if (user.plan == Plan.paid) ...[
         const SizedBox(height: 10),
         Text('Your library, classic podcasts too, is the same on every device you sign in on.', style: soft),
-      ],
-    ]);
-  }
-
-  Widget _signIn(TextTheme text, Account account) {
-    final p = brand.Surface.of(context);
-    if (account.restoring) return Text('Signing in…', style: text.titleMedium);
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      SignInForm(account: account, describe: (error) => failure('Couldn’t sign in', error, other: 'Try again.')),
-      if (account.signingIn == null) ...[
-        const SizedBox(height: 20),
-        Divider(color: p.line, height: 1),
-        const SizedBox(height: 16),
-        Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 12, runSpacing: 8, children: [
-          Text(
-            'This device fetches videos from YouTube and uploads them; the plans pay for the storage.',
-            style: text.bodySmall!.copyWith(color: p.fgSoft),
-          ),
-          TextButton(
-            style: p.button(brand.Tone.quiet, brand.ButtonSize.sm),
-            onPressed: () => _plans(title: 'Listenjar plans'),
-            child: const Text('See plans'),
-          ),
-        ]),
       ],
     ]);
   }

@@ -6,7 +6,6 @@ import 'dart:io';
 import 'package:desktop/library.dart' show DownloadState;
 import 'package:desktop/links.dart' show youTubeVideoUrl;
 import 'package:desktop/now_playing.dart' show NowPlaying;
-import 'package:desktop/settings_page.dart' show SettingsPane;
 import 'package:desktop/shell.dart' show Section;
 import 'package:desktop/uploads.dart' show NotAudio, UploadFile;
 import 'package:desktop/youtube_results.dart' show ResultRow;
@@ -16,6 +15,7 @@ import 'package:flutter/services.dart' show SystemChannels;
 import 'package:material_ui/material_ui.dart';
 
 import 'harness/harness.dart';
+import 'harness/sign_in.dart';
 import 'harness/silent_picture.dart';
 
 const _email = 'youtube-video@example.com';
@@ -42,13 +42,8 @@ void main() => uiTest(
     await backend.account(email: _email, password: _password, plan: Plan.paid, storageLimitBytes: 10000000000, feeds: [_feed]);
   },
   (ui) async {
+    await ui.signIn(_email, _password);
     final field = find.byType(TextField).hitTestable();
-    await ui.settings(SettingsPane.account);
-    await ui.until('the form', () => field.evaluate().length == 2);
-    await ui.tester.enterText(field.first, _email);
-    await ui.tester.enterText(field.last, _password);
-    await ui.tester.pump();
-    await ui.click(find.widgetWithText(TextButton, 'Sign in'));
     await ui.until('the plan', () => ui.services.podcasts.paid() ?? false);
 
     await ui.sidebar(Section.search.label);

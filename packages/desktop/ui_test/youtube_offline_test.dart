@@ -1,11 +1,10 @@
 // A sync with YouTube that runs while there's no network, as when a laptop
 // wakes before its Wi-Fi: it says so, and syncs by itself once there is one.
 import 'package:desktop/links.dart' show youTubeVideoUrl;
-import 'package:desktop/settings_page.dart' show SettingsPane;
 import 'package:desktop/sync.dart' show FeedPhase;
-import 'package:material_ui/material_ui.dart';
 
 import 'harness/harness.dart';
+import 'harness/sign_in.dart';
 
 const _email = 'youtube-offline@example.com';
 const _password = 'correct horse';
@@ -40,13 +39,7 @@ void main() => uiTest(
     // Connections made before don't outlive it.
     ui.services.youtube.wake();
 
-    final field = find.byType(TextField).hitTestable();
-    await ui.settings(SettingsPane.account);
-    await ui.until('the form', () => field.evaluate().length == 2);
-    await ui.tester.enterText(field.first, _email);
-    await ui.tester.enterText(field.last, _password);
-    await ui.tester.pump();
-    await ui.click(find.widgetWithText(TextButton, 'Sign in'));
+    await ui.signIn(_email, _password);
 
     final feeds = ui.services.feeds;
     await ui.until('the sync to fail', () => feeds.feeds.isNotEmpty && feeds.statusOf(_feed)?.phase == FeedPhase.failed);

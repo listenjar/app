@@ -6,7 +6,7 @@ import 'package:cancellation_token/cancellation_token.dart';
 import 'package:desktop/library.dart' show Podcast, PodcastKind;
 import 'package:desktop/links.dart' show parseYouTubeLink, youTubeVideoUrl;
 import 'package:desktop/main.dart' show appNavigation;
-import 'package:desktop/settings_page.dart' show SettingsPane, opmlExport;
+import 'package:desktop/settings_page.dart' show opmlExport;
 import 'package:desktop/shell.dart' show Section;
 import 'package:desktop/show_page.dart' show ShowPage;
 import 'package:desktop/sleeve.dart' show GlassIcon;
@@ -14,6 +14,7 @@ import 'package:flutter/services.dart' show SystemChannels;
 import 'package:material_ui/material_ui.dart';
 
 import 'harness/harness.dart';
+import 'harness/sign_in.dart';
 import 'harness/silent_player.dart' show SilentSound;
 
 const _email = 'cloud-apart@example.com';
@@ -29,13 +30,7 @@ void main() => uiTest(
   },
   (ui) async {
     final (library, feeds, player) = (ui.services.library, ui.services.feeds, ui.services.player);
-    final field = find.byType(TextField).hitTestable();
-    await ui.settings(SettingsPane.account);
-    await ui.until('the form', () => field.evaluate().length == 2);
-    await ui.tester.enterText(field.first, _email);
-    await ui.tester.enterText(field.last, _password);
-    await ui.tester.pump();
-    await ui.click(find.widgetWithText(TextButton, 'Sign in'));
+    await ui.signIn(_email, _password);
     await ui.until('the plan', () => ui.services.podcasts.paid() ?? false);
 
     // Followed in the Cloud from its page: its video uploads.

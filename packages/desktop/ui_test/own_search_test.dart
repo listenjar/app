@@ -5,6 +5,7 @@ import 'package:desktop/shell.dart' show Section;
 import 'package:material_ui/material_ui.dart';
 
 import 'harness/harness.dart';
+import 'harness/sign_in.dart';
 
 void main() => uiTest(
   'a podcast of the listener’s own is filled from YouTube’s search at its top',
@@ -42,12 +43,7 @@ void main() => uiTest(
     expect(library.episodes(talks.id), isEmpty);
     await ui.click(find.widgetWithText(TextButton, 'Sign in'));
 
-    final form = find.byType(TextField).hitTestable();
-    await ui.until('the form', () => form.evaluate().length == 2);
-    await ui.tester.enterText(form.first, 'own-search@example.com');
-    await ui.tester.enterText(form.last, 'correct horse');
-    await ui.tester.pump();
-    await ui.click(find.widgetWithText(TextButton, 'Sign in'));
+    await ui.signInByEmail('own-search@example.com', 'correct horse');
     await ui.until('the account', () => ui.services.account.user != null);
 
     await ui.sidebar('Talks');

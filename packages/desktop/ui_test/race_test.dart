@@ -1,11 +1,10 @@
 // Every device uploads what a feed lacks, at once, and the first audio to land
 // stays: one that lands second completes the episode with the first's.
 import 'package:desktop/links.dart' show youTubeVideoUrl;
-import 'package:desktop/settings_page.dart' show SettingsPane;
 import 'package:flutter/foundation.dart';
-import 'package:material_ui/material_ui.dart';
 
 import 'harness/harness.dart';
+import 'harness/sign_in.dart';
 
 const _email = 'race@example.com';
 const _password = 'correct horse';
@@ -33,13 +32,7 @@ void main() => uiTest(
     await backend.land(youTubeVideoUrl(_video), _first);
   },
   (ui) async {
-    final field = find.byType(TextField).hitTestable();
-    await ui.settings(SettingsPane.account);
-    await ui.until('the form', () => field.evaluate().length == 2);
-    await ui.tester.enterText(field.first, _email);
-    await ui.tester.enterText(field.last, _password);
-    await ui.tester.pump();
-    await ui.click(find.widgetWithText(TextButton, 'Sign in'));
+    await ui.signIn(_email, _password);
 
     final feeds = ui.services.feeds;
     await ui.until('the sync to end', () {

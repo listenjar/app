@@ -4,11 +4,10 @@
 import 'package:cancellation_token/cancellation_token.dart';
 import 'package:desktop/links.dart' show parseYouTubeLink;
 import 'package:desktop/main.dart' show appNavigation;
-import 'package:desktop/settings_page.dart' show SettingsPane;
 import 'package:desktop/ui.dart' show EpisodeRow;
-import 'package:material_ui/material_ui.dart';
 
 import 'harness/harness.dart';
+import 'harness/sign_in.dart';
 
 const _email = 'popular@example.com';
 const _password = 'correct horse';
@@ -53,13 +52,7 @@ void main() => uiTest(
     List<String> listed(int show) => [for (final e in library.episodes(show, oldestFirst: library.podcast(show)!.inOrder)) e.title];
     double top(String title) => ui.tester.getTopLeft(find.widgetWithText(EpisodeRow, title)).dy;
 
-    await ui.settings(SettingsPane.account);
-    final form = find.byType(TextField).hitTestable();
-    await ui.until('the form', () => form.evaluate().length == 2);
-    await ui.tester.enterText(form.first, _email);
-    await ui.tester.enterText(form.last, _password);
-    await ui.tester.pump();
-    await ui.click(find.widgetWithText(TextButton, 'Sign in'));
+    await ui.signIn(_email, _password);
     await ui.until('the plan', () => podcasts.paid() ?? false);
 
     // Looked at: newest first from the first videos it shows.
