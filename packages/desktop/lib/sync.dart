@@ -43,7 +43,6 @@
 // One feed's backlog of hundreds of videos never holds up another, and a video
 // whose audio someone uploaded already needs no turn at all.
 import 'dart:async';
-import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 
@@ -57,20 +56,39 @@ import 'faststart.dart';
 import 'links.dart';
 import 'net.dart';
 import 'rss.dart';
+import 'slots.dart';
+import 'system_transfers.dart';
 import 'transfer.dart';
 import 'uploads.dart';
 import 'youtube.dart';
 
 final _log = Logger('sync');
 
-/// Videos a feed brings up at once, and that all of them download and upload
-/// at once.
+/// Videos a feed brings up at once.
 const _videoWorkers = 2;
 
-/// Feeds asking YouTube what they lack at once.
-const _feedScans = 2;
+/// Videos all of them download and upload at once. The system goes on with its
+/// own while the app doesn't run (system_transfers.dart): the more it has by the
+/// time the listener leaves, the better.
+int get _transferring => systemTransfers == null ? 2 : 6;
+
+/// Videos asked of YouTube at once.
+const _lookUps = 3;
+
+/// Feeds going through their whole show at once: a megabyte of YouTube's to
+/// read each, one after another ([YouTube.snapshot]).
+const _feedScans = 4;
+
+/// Feeds looking whether there's anything new at all at once: small answers,
+/// most of it waiting for them ([YouTube.look]).
+const _feedLooks = 8;
 
 const _attempts = 5;
+
+/// How often a show is looked at, or gone through, in one turn: one dropped
+/// connection doesn't leave it to the next sync, which on an iPhone may be hours
+/// away.
+const _scanAttempts = 2;
 
 /// When feeds the network failed sync again, doubling from the first to the
 /// second. Short at first: a computer that just woke has no network for a moment.
@@ -83,6 +101,15 @@ Duration fresh = const Duration(minutes: 15);
 
 /// A skipped video (private, removed, live) is asked about again after this.
 const _skipMemory = Duration(hours: 24);
+
+/// A show that looks the same is gone through again all the same once this
+/// long has passed, and up to half as long again, by its feed: a glance misses
+/// a video taken away as another is added, and one from far down that YouTube
+/// skipped may play now. Not every show in the same sync.
+const _lookFor = Duration(hours: 20);
+
+/// How many videos YouTube lists first, which a look is of.
+const _glance = 20;
 
 /// How many of a channel's latest episodes go in the Cloud with it; the ones
 /// before come with "Add older episodes".
@@ -197,6 +224,10 @@ final class FeedSync {
 /// it is already, in a podcast of the listener's own.
 typedef _Upload = ({Video video, int? number, String? episodeId});
 
+/// A video to bring up as YouTube has it, unless the system has it from before,
+/// and its episode: [live] once someone's upload of it landed.
+typedef _Found = ({Media? media, String episodeId, bool live});
+
 /// What a feed's RSS says of its live episodes, by their canonical source URL.
 typedef _Live = Map<String, ({String sourceUrl, int? number})>;
 
@@ -205,7 +236,9 @@ String episodeIdOf(String sourceUrl) =>
   base64Url.encode(sha256.convert(utf8.encode(sourceUrl)).bytes).replaceAll('=', '');
 
 final class SyncEngine {
-  SyncEngine(this._api, this._youtube, this._support);
+  SyncEngine(this._api, this._youtube, this._support) {
+    _strays = systemTransfers?.ended.listen((ended) => unawaited(_goOn(handOffOf(ended.id))));
+  }
 
   final _listeners = <void Function()>[];
 
@@ -240,6 +273,16 @@ final class SyncEngine {
   Future<Journal>? _opening;
   Timer? _notify;
 
+  /// What the system is done with while no pass waits for it.
+  StreamSubscription<SystemEnded>? _strays;
+
+  /// The videos coming up now, by [_key].
+  final _bringing = <String, Future<void>>{};
+
+  /// Those brought up since their feed's sync began: it may have read what the
+  /// feed has just before.
+  final _brought = <String>{};
+
   List<Feed> _feeds = const [];
 
   /// Whether [_feeds] is the listener's list yet.
@@ -259,15 +302,26 @@ final class SyncEngine {
   /// When YouTube answered for the feeds, not yet told to [onChecked].
   final _checked = <String, DateTime>{};
 
+  /// By feed, the videos it lacks that YouTube has yet to say more of, by [_key].
+  /// Until then it isn't told: the server has this device woken for what no app
+  /// has looked for (pushes.dart), and iOS may stop it any time.
+  final _unanswered = <String, Set<String>>{};
+
   /// Tells the round running now of feeds asked for meanwhile.
   void Function()? _asked;
 
-  final _scans = _Slots(_feedScans);
-  final _transfers = _Slots(_videoWorkers);
+  final _looks = Slots(_feedLooks);
+  final _scans = Slots(_feedScans);
+  final _asks = Slots(_lookUps);
+  final _transfers = Slots(_transferring);
 
   /// What the next pass syncs: every feed, and some by id.
   bool _all = false;
   final _some = <String>{};
+
+  /// Those our server says have something new, or an episode with no audio yet:
+  /// they go first, and are gone through whatever they look like.
+  final _news = <String>{};
 
   /// The next sync of the feeds the network failed, if there are any.
   ({Timer timer, DateTime at})? _retrying;
@@ -296,6 +350,10 @@ final class SyncEngine {
       token.cancel();
       return true;
     });
+    final now = {for (final f in feeds) f.id};
+    if (systemTransfers case final system? when !before.every(now.contains)) {
+      unawaited(system.drop((key) => !now.contains(_feedOf(key))).catchError((Object e) => _log.info('iOS keeps its transfers', e)));
+    }
     _status.removeWhere((id, _) => !feeds.any((f) => f.id == id));
     _rss.removeWhere((id, _) => !feeds.any((f) => f.id == id));
     if (sync) _syncFeeds([for (final f in feeds) if (!before.contains(f.id)) f.id]);
@@ -339,6 +397,48 @@ final class SyncEngine {
     return settled();
   }
 
+  /// Syncs the feeds [ids], however lately they were, and then every other one
+  /// if that's due; completes when nothing syncs any more.
+  Future<void> bring(List<String> ids) {
+    if (_life.isCancelled || !_listed) return Future.value();
+    if (!_running) closeIdle(_mediaHttp);
+    final known = [for (final f in _feeds) if (ids.contains(f.id)) f.id];
+    _news.addAll(known);
+    return _syncFirst(known);
+  }
+
+  /// Syncs the feeds [ids], and only once they're done every other one if that's
+  /// due: iOS gives an app it woke half a minute, and going through a lot of
+  /// shows would take all of it from what it woke for.
+  Future<void> _syncFirst(List<String> ids) async {
+    if (ids.isNotEmpty) {
+      _syncFeeds(ids);
+      await settled();
+      // The time is over.
+      if (_stopped) return;
+    }
+    if (!caughtUp && !_life.isCancelled) await syncAndWait();
+  }
+
+  /// Goes on with what the system did while the app was suspended or wasn't
+  /// running, and syncs the rest if that's due; completes when nothing syncs any
+  /// more.
+  Future<void> carryOn() async {
+    final journal = await _openJournal();
+    if (_life.isCancelled || !_listed) return;
+    final ids = {for (final h in journal.handOffs) _feedOf(h.key)};
+    return _syncFirst([for (final f in _feeds) if (ids.contains(f.id)) f.id]);
+  }
+
+  /// The system is done with a part of [key], a [HandOff]: goes on with it,
+  /// unless a pass is at it.
+  Future<void> _goOn(String key) async {
+    if (_bringing.containsKey(key)) return;
+    final journal = await _openJournal();
+    if (_life.isCancelled || _bringing.containsKey(key) || journal.handOff(key) == null) return;
+    if (_feeds.any((f) => f.id == _feedOf(key))) _syncFeeds([_feedOf(key)]);
+  }
+
   /// Whether a pass is under way.
   bool get syncing => _running;
 
@@ -353,9 +453,9 @@ final class SyncEngine {
   /// Lets go of everything under way, as the system is about to suspend the
   /// app: its connections die meanwhile, and waiting on them would take up the
   /// next sync. That one goes on from the partial downloads, and is due at
-  /// once ([catchUp]).
-  void stop() {
-    if (!_running) return;
+  /// once ([catchUp]). Whether there was anything.
+  bool stop() {
+    if (!_running) return false;
     _stopped = true;
     _askedAt = null;
     _all = false;
@@ -363,6 +463,7 @@ final class SyncEngine {
     for (final token in [..._syncing.values]) {
       token.cancel();
     }
+    return true;
   }
 
   /// Syncs the feeds [ids] now, or right after the current pass.
@@ -475,7 +576,11 @@ final class SyncEngine {
     }
     _passed.clear();
     _notify?.cancel();
+    _saying?.cancel();
     _retrying?.timer.cancel();
+    unawaited(_strays?.cancel());
+    // Another account may sign in, whose feeds these aren't.
+    unawaited(systemTransfers?.drop((_) => true).catchError((Object e) => _log.info('iOS keeps its transfers', e)));
     _journal?.close();
     _mediaHttp.close(force: true);
     _listeners.clear();
@@ -501,12 +606,10 @@ final class SyncEngine {
     try {
       await _tidy();
       while ((_all || _some.isNotEmpty) && !_life.isCancelled) {
-        await _round(_checked);
+        await _round();
         // The next round says, where there's no time left to.
         if (_life.isCancelled || _stopped) continue;
-        final checked = {..._checked};
-        _checked.clear();
-        await onChecked?.call(checked);
+        await _sayChecked();
       }
     } finally {
       _running = false;
@@ -518,6 +621,38 @@ final class SyncEngine {
     }
   }
 
+  /// YouTube said what it has of [feed], and of each video it lacked, but
+  /// [lacks]: says so in a moment, as a round may take minutes and iOS may stop
+  /// it any time.
+  void _answered(Feed feed, FeedSync status, [Set<String> lacks = const {}]) {
+    if (lacks.isNotEmpty) {
+      _unanswered[feed.id] = lacks;
+      return;
+    }
+    _unanswered.remove(feed.id);
+    if (status.checkedAt case final at?) _checked[feed.id] = at;
+    _saying ??= Timer(const Duration(seconds: 3), () {
+      _saying = null;
+      if (!_life.isCancelled && !_stopped) unawaited(_sayChecked());
+    });
+  }
+
+  /// YouTube said what it has of the video [key] of [feed].
+  void _answeredOf(Feed feed, String key, FeedSync status) {
+    final left = _unanswered[feed.id];
+    if (left != null && left.remove(key) && left.isEmpty) _answered(feed, status);
+  }
+
+  Timer? _saying;
+
+  Future<void> _sayChecked() async {
+    _saying?.cancel();
+    _saying = null;
+    final checked = {..._checked};
+    _checked.clear();
+    await onChecked?.call(checked);
+  }
+
   /// Deletes what this device downloaded for feeds that aren't in the Cloud
   /// any more, and what has waited too long ([_partialFor]), before a pass,
   /// while nothing downloads. Otherwise an upload that failed or that the
@@ -526,7 +661,12 @@ final class SyncEngine {
     if (!_listed) return;
     final ids = {for (final f in _feeds) f.id};
     try {
-      await (await _openJournal()).tidy((key) => ids.contains(_feedOf(key)), _partialFor);
+      final journal = await _openJournal();
+      await journal.tidy((key) => ids.contains(_feedOf(key)), _partialFor);
+      if (systemTransfers case final system?) {
+        final kept = {for (final h in journal.handOffs) h.key};
+        await system.drop((key) => !kept.contains(key));
+      }
     } catch (e, stack) {
       // The pass goes on all the same.
       _log.warning('Couldn’t tidy the downloads', e, stack);
@@ -559,8 +699,9 @@ final class SyncEngine {
     _syncFeeds(_unreached);
   }
 
-  /// The feeds [ids], in the order they take their turns: those with a download
-  /// to finish, then the ones YouTube was asked about longest ago. iOS may stop
+  /// The feeds [ids], in the order they take their turns: those with something
+  /// new, those with a download to finish, then the ones YouTube was asked about
+  /// longest ago. iOS may stop
   /// a sync after half a minute, and the same few would go first every time.
   List<Feed> _inTurn(Set<String> ids) {
     final unfinished = {for (final key in _journal?.unfinished ?? const <String>[]) _feedOf(key)};
@@ -570,7 +711,7 @@ final class SyncEngine {
           (
             feed: feed,
             i: i,
-            first: unfinished.contains(feed.id) ? 0 : 1,
+            first: _news.contains(feed.id) ? 0 : unfinished.contains(feed.id) ? 1 : 2,
             at: (_status[feed.id]?.checkedAt ?? DateTime.tryParse(feed.checkedAt ?? ''))?.millisecondsSinceEpoch ?? 0,
           ),
     ];
@@ -582,9 +723,9 @@ final class SyncEngine {
   }
 
   /// Syncs the feeds asked for side by side, and each one asked for while it
-  /// runs as soon as it is, noting in [checked] those YouTube answered for.
+  /// runs as soon as it is.
   /// One asked for again while it syncs goes once more after.
-  Future<void> _round(Map<String, DateTime> checked) async {
+  Future<void> _round() async {
     final running = <String>{};
     final again = <String>{};
     // Stops them all when YouTube limits or bot-checks this session.
@@ -597,7 +738,7 @@ final class SyncEngine {
 
     Future<void> one(Feed feed) async {
       try {
-        await _syncFeed(feed, checked, round);
+        await _syncFeed(feed, round);
       } on YouTubeRefusal catch (e, stack) {
         if (!_stopsRound(e)) rethrow;
         if (limited == null) {
@@ -607,7 +748,11 @@ final class SyncEngine {
         round.cancel();
       } finally {
         running.remove(feed.id);
-        if (again.remove(feed.id) && !_stopped) _some.add(feed.id);
+        if (again.remove(feed.id) && !_stopped) {
+          _some.add(feed.id);
+        } else {
+          _news.remove(feed.id);
+        }
         wake();
       }
     }
@@ -685,7 +830,7 @@ final class SyncEngine {
     return live;
   }
 
-  Future<void> _syncFeed(Feed feed, Map<String, DateTime> checked, CancellationToken round) async {
+  Future<void> _syncFeed(Feed feed, CancellationToken round) async {
     final status = _status[feed.id] ??= FeedSync();
     // null for a podcast of the listener's own.
     final source = switch (feed.source) {
@@ -694,10 +839,25 @@ final class SyncEngine {
     };
     if (feed.source != null && source == null) return;
     final alone = _syncing[feed.id] = CancellationToken();
+    _brought.removeWhere((key) => _feedOf(key) == feed.id);
+    _unanswered.remove(feed.id);
+    // What the system has of it goes on beside, whatever YouTube says: that takes
+    // nothing of it, nor waits for its turn there.
+    var handed = const <_Upload>[];
+    final channel = source?.kind == SourceRefKind.channel;
     try {
       final token = _life.merge(round).merge(alone);
       final journal = await _openJournal();
-      final additions = await _scans.use(token, () {
+      handed = [
+        for (final h in journal.handOffs)
+          if (_feedOf(h.key) == feed.id)
+            if (parseYouTubeLink(h.key.substring(feed.id.length + 1)) case final link?)
+              (video: Video(id: link.id, title: h.title), number: null, episodeId: null),
+      ];
+      for (final video in handed) {
+        _transferVideo(feed, channel, video, journal, status, _life.merge(alone)).ignore();
+      }
+      void scanning() {
         status
           ..phase = FeedPhase.scanning
           ..error = null
@@ -707,15 +867,47 @@ final class SyncEngine {
           ..waiting = 0
           ..queued = 0;
         _changed();
-        return source == null ? _ownLacks(feed, journal, status, token) : _lacks(feed, source, journal, status, checked, token);
-      });
+      }
+
+      // How it looks before it's gone through: what's added meanwhile makes it
+      // look otherwise next time.
+      final look = source == null || source.kind == SourceRefKind.video
+        ? null
+        : await _looks.use(token, () {
+            scanning();
+            return _retry(() => _look(feed, source, journal, status, token), token, attempts: _scanAttempts);
+          });
+      final List<_Upload> lacks;
+      if (look != null && !_news.contains(feed.id) && _looksSame(journal, feed, look)) {
+        status.checkedAt = DateTime.now();
+        lacks = const [];
+      } else {
+        lacks = await _scans.use(token, () {
+          scanning();
+          return _retry(
+            () => source == null ? _ownLacks(feed, journal, status, token) : _lacks(feed, source, journal, status, look, token),
+            token,
+            attempts: _scanAttempts,
+          );
+        });
+      }
+      if (source != null) {
+        // One the system has, or had since the sync began, is an episode already.
+        final keys = {for (final a in lacks) _key(feed, youTubeVideoUrl(a.video.id))};
+        _answered(feed, status, {for (final key in keys) if (!_brought.contains(key) && journal.handOff(key) == null) key});
+      }
+      final ids = {for (final a in lacks) a.video.id};
+      final additions = [
+        ...lacks,
+        for (final h in handed)
+          if (!ids.contains(h.video.id) && _bringing.containsKey(_key(feed, youTubeVideoUrl(h.video.id)))) h,
+      ];
       // With nothing to bring up, YouTube isn't asked again.
       if (additions.isEmpty) {
         status.phase = FeedPhase.upToDate;
         return;
       }
-      final channel = source?.kind == SourceRefKind.channel;
-      await _transfer(feed, channel, additions, await _youtube.session(token), journal, status, token);
+      await _transfer(feed, channel, additions, journal, status, token);
     } on CancelledException {
       status
         ..phase = FeedPhase.waiting
@@ -728,26 +920,73 @@ final class SyncEngine {
         ..phase = FeedPhase.failed
         ..error = e;
     } finally {
+      await Future.wait([
+        for (final h in handed) ?_bringing[_key(feed, youTubeVideoUrl(h.video.id))]?.catchError((_) {}),
+      ]);
       if (identical(_syncing[feed.id], alone)) _syncing.remove(feed.id);
       _changed();
     }
   }
 
+  /// How [feed] looks at a glance: its show on YouTube, its RSS, and how much
+  /// of the show it takes. Null when there's no telling, or it isn't to be
+  /// trusted: the whole show is gone through then.
+  Future<String?> _look(Feed feed, SourceRef source, Journal journal, FeedSync status, CancellationToken token) async {
+    final String? shown;
+    final _Live live;
+    try {
+      (shown, live) = await (
+        (() async => (await _youtube.session(token)).look(source, token))(),
+        _liveOf(feed, token),
+      ).wait;
+    } on ParallelWaitError<(String?, _Live?), (AsyncError?, AsyncError?)> catch (e) {
+      final failed = [?e.errors.$1, ?e.errors.$2];
+      for (final f in failed) {
+        if (f.error is CancelledException || _stopsRound(f.error) || unreachable(f.error)) Error.throwWithStackTrace(f.error, f.stackTrace);
+      }
+      _log.warning('Couldn’t look at feed ${feed.id}', failed.first.error, failed.first.stackTrace);
+      return null;
+    }
+    if (shown == null) return null;
+    status.episodes = live.length;
+    final urls = live.entries.map((e) => '${e.key} ${e.value.number}').toList()..sort();
+    // One skipped for a day is asked about again once that's over.
+    final skips = journal.skips(feed.id, _skipMemory, (reason) => reason.startsWith(_beforeStart));
+    return '${sha256.convert(utf8.encode(jsonEncode([shown, urls, feed.keep, feed.latest, feed.startsAfter, skips])))}';
+  }
+
+  /// Whether [feed] still looks as it did when it last had nothing to bring
+  /// up, and that wasn't long ago ([_lookFor]).
+  static bool _looksSame(Journal journal, Feed feed, String look) {
+    final last = journal.look(feed.id);
+    if (last == null || last.seen != look) return false;
+    final spread = _lookFor * (feed.id.codeUnits.fold(0, (a, b) => (a * 31 + b) % 1000) / 2000);
+    final since = DateTime.now().difference(last.at);
+    return !since.isNegative && since < _lookFor + spread;
+  }
+
   /// What [feed], of the YouTube playlist or channel [source], lacks, once it
   /// has let go of the videos [source] no longer has, and numbered the rest as
-  /// [source] does.
+  /// [source] does. With nothing to bring up, it's not gone through again
+  /// while it looks as it did before ([look]).
   Future<List<_Upload>> _lacks(
     Feed feed,
     SourceRef source,
     Journal journal,
     FeedSync status,
-    Map<String, DateTime> checked,
+    String? look,
     CancellationToken token,
   ) async {
     final youtube = await _youtube.session(token);
-    final snapshot = await youtube.snapshot(source, token);
-    checked[feed.id] = status.checkedAt = DateTime.now();
     final live = await _liveOf(feed, token);
+    final snapshot = await youtube.snapshot(
+      source,
+      token,
+      // Newest first: thousands of videos take as long as iOS gives an app it
+      // woke. A playlist's order is its owner's.
+      enough: source.kind == SourceRefKind.channel ? (read) => _enough(feed, live, journal, read) : null,
+    );
+    status.checkedAt = DateTime.now();
     // Episodes match by source URL, whatever the source.
     final present = {for (final v in snapshot.videos) youTubeVideoUrl(v.id)};
 
@@ -815,10 +1054,36 @@ final class SyncEngine {
         // not a day after, as a skipped one would.
         if (video.live == null && video.title != null && !shorts.contains(video.id)) video,
     ];
-    return [
+    final lacks = [
       for (final video in _inCloud(feed, listed))
         if (wanted(video.id)) (video: video, number: numbers[youTubeVideoUrl(video.id)], episodeId: null),
     ];
+    // One still to come out past the first few, which are all a glance shows,
+    // would come out unseen.
+    final toCome = snapshot.videos.skip(_glance).any((v) => v.live != null || v.title == null);
+    if (look != null && lacks.isEmpty && !toCome) journal.saveLook(feed.id, look);
+    return lacks;
+  }
+
+  /// Whether [read], a channel's newest uploads, has all that [feed] takes of
+  /// it, whatever comes after. With one of its [live] episodes not among them
+  /// there's no telling: only the whole channel says it's gone.
+  bool _enough(Feed feed, _Live live, Journal journal, List<Video> read) {
+    final urls = {for (final v in read) youTubeVideoUrl(v.id)};
+    if (read.isEmpty || !live.keys.every(urls.contains)) return false;
+    final start = DateTime.tryParse(feed.startsAfter ?? '');
+    if (start != null) {
+      if (read.last.published case final last? when !last.at.add(last.within).isAfter(start)) return true;
+    }
+    final few = start == null ? feed.latest : feed.keep;
+    if (few == null) return false;
+    // Those it takes for sure: none that may be a Short, or is yet to come.
+    final sure = read.where((v) =>
+      v.live == null &&
+      v.title != null &&
+      (v.durationSeconds ?? 0) > YouTube.longestShort &&
+      (live.containsKey(youTubeVideoUrl(v.id)) || journal.skipped(_key(feed, youTubeVideoUrl(v.id)), _skipMemory) == null));
+    return sure.length >= few;
   }
 
   /// Of [listed], a show's videos as YouTube lists them, the ones the
@@ -890,7 +1155,6 @@ final class SyncEngine {
     Feed feed,
     bool channel,
     List<_Upload> additions,
-    YouTube youtube,
     Journal journal,
     FeedSync status,
     CancellationToken token,
@@ -913,7 +1177,7 @@ final class SyncEngine {
     Future<void> worker() async {
       while (next < additions.length && limited == null && stopped == null && !past && !gone) {
         try {
-          await _transferVideo(feed, channel, additions[next++], youtube, journal, status, work);
+          await _transferVideo(feed, channel, additions[next++], journal, status, work);
         } on _BeforeStart {
           // A playlist dates its videos too roughly to say so of the rest.
           past = channel;
@@ -955,6 +1219,8 @@ final class SyncEngine {
       return;
     }
     if (past) status.queued = 0;
+    // None of the rest is theirs now, or has room.
+    if ((past || stopped != null) && feed.source != null) _answered(feed, status);
     if (stopped case final PlanLimit e) {
       status
         ..failed += 1
@@ -966,11 +1232,27 @@ final class SyncEngine {
     status.videos.clear();
   }
 
+  /// Brings the video [addition] of [feed] up, or waits for it if it's on its
+  /// way already.
   Future<void> _transferVideo(
     Feed feed,
     bool channel,
     _Upload addition,
-    YouTube youtube,
+    Journal journal,
+    FeedSync status,
+    CancellationToken token,
+  ) {
+    final key = _key(feed, youTubeVideoUrl(addition.video.id));
+    if (_brought.contains(key)) return Future.value();
+    return _bringing[key] ??= _bringUp(feed, channel, addition, journal, status, token).whenComplete(() {
+      _bringing.remove(key);
+    });
+  }
+
+  Future<void> _bringUp(
+    Feed feed,
+    bool channel,
+    _Upload addition,
     Journal journal,
     FeedSync status,
     CancellationToken token,
@@ -987,115 +1269,109 @@ final class SyncEngine {
     }
 
     try {
-      await _retry(() async {
-        show('Looking up');
-        final (media, reason) = await youtube.media(video.id, channel: channel, token: token);
-        if (media == null) {
-          // One YouTube is still processing is asked about again next pass.
-          if (reason != processingReason) journal.skip(key, reason!);
-          status.skipped++;
-          return;
-        }
+      // Its turn at the downloads and uploads, which all the feeds take in the
+      // order they ask.
+      Future<void> turn(Future<void> Function() action) {
+        show('Waiting to download');
+        return _transfers.use(token, action);
+      }
 
-        // One of a podcast of the listener's own is in the feed from when
-        // they added it, unless they removed it since.
-        final Episode? episode;
-        if (addition.episodeId != null) {
-          episode = null;
+      final system = systemTransfers;
+      Future<void> bring() async {
+        // What the system went on with needs nothing more of YouTube.
+        final handed = system == null ? null : journal.handOff(key);
+        final _Found found;
+        if (handed != null) {
+          found = (media: null, episodeId: handed.episodeId, live: false);
         } else {
+          show('Looking up');
+          final _Found? looked;
           try {
-            episode = await _addEpisode(
-              feed,
-              NewEpisode(
-                sourceUrl: url,
-                title: _clip(media.title, 500),
-                description: _clip(media.description, 10000),
-                publishedAt: media.publishedAt.toIso8601String(),
-                durationSeconds: media.durationSeconds,
-                number: addition.number,
-              ),
-              token,
-            );
-          } on ApiStatusException catch (e) {
-            // 404: the feed left the listener's Cloud meanwhile, on another
-            // device, and so has every video after this one.
-            if (e.statusCode == HttpStatus.notFound) throw const _FeedGone();
+            looked = await _asks.use(token, () => _lookUp(feed, channel, addition, journal, token));
+          } on _BeforeStart {
+            _answeredOf(feed, key, status);
             rethrow;
           }
-          // Not asked again for a day, nor are the older ones after it.
-          if (episode.beforeStart == true) {
-            journal.skip(key, _tooOld(feed));
-            throw const _BeforeStart();
+          _answeredOf(feed, key, status);
+          if (looked == null) {
+            status.skipped++;
+            return;
+          }
+          found = looked;
+        }
+        var removed = false;
+        Future<PresignedUpload?> presign(NewUpload request) async {
+          try {
+            return await _api.createUpload(feedId: feed.id, episodeId: found.episodeId, body: request);
+          } on ApiStatusException catch (e) {
+            // 409: another device's upload landed first, and the episode is live.
+            if (e.statusCode == HttpStatus.conflict) return null;
+            // 404: the listener removed it meanwhile, or no longer keeps it.
+            if (e.statusCode == HttpStatus.notFound) {
+              removed = true;
+              return null;
+            }
+            throw PlanLimit.of(e) ?? e;
           }
         }
-        final episodeId = addition.episodeId ?? episode!.id;
-        var removed = false;
+
+        Future<Episode?> complete() async {
+          try {
+            return await _api.completeEpisode(feedId: feed.id, episodeId: found.episodeId);
+          } on ApiStatusException catch (e) {
+            if (e.statusCode == HttpStatus.notFound) {
+              removed = true;
+              return null;
+            }
+            throw PlanLimit.of(e) ?? e;
+          }
+        }
 
         // Someone's feed has this video's audio already: live with nothing to download.
-        if (episode?.uploadedAt == null) {
-          // Its turn at the downloads and uploads, which all the feeds take
-          // in the order they ask.
-          show('Waiting to download');
-          await _transfers.use(token, () async {
-            // Only an M4A gets them: WebM is uploaded as it is.
-            final chapters = media.contentType == 'audio/mp4' ? await _chapters(youtube, video.id, token) : const <Chapter>[];
-            File file;
-            while (true) {
-              try {
-                file = await download(_mediaHttp, journal, key, media.audio, (d, t) => show('Downloading', d, t), token);
-                break;
-              } on MediaUnavailable {
-                if (!await youtube.fallback(media, token)) rethrow;
+        if (!found.live) {
+          if (system != null) {
+            await _bySystem(system, channel, video.id, key, journal, handed, found, presign, complete, show, token);
+          } else {
+            await turn(() async {
+              final media = found.media!;
+              final youtube = await _youtube.session(token);
+              // Only an M4A gets them: WebM is uploaded as it is.
+              final chapters = media.contentType == 'audio/mp4' ? await _chapters(youtube, video.id, token) : const <Chapter>[];
+              File file;
+              while (true) {
+                try {
+                  file = await download(_mediaHttp, journal, key, media.audio, (d, t) => show('Downloading', d, t), token);
+                  break;
+                } on MediaUnavailable {
+                  if (!await youtube.fallback(media, token)) rethrow;
+                }
               }
-            }
 
-            // A regular M4A rather than YouTube's fragments, which AVPlayer (and
-            // so Apple Podcasts) plays at twice the length, with the video's
-            // chapters baked in for every podcast app (faststart.dart). Never
-            // the fragments instead: what lands first stays, for everyone.
-            show('Preparing');
-            final rewritten = media.contentType == 'audio/mp4' ? await faststart(file, token, chapters: chapters) : null;
-            try {
-              show('Uploading');
-              await uploadThrough(
-                _mediaHttp,
-                await UploadFile.audio(rewritten ?? file, media.contentType),
-                presign: (request) async {
-                  try {
-                    return await _api.createUpload(feedId: feed.id, episodeId: episodeId, body: request);
-                  } on ApiStatusException catch (e) {
-                    // 409: another device's upload landed first, and the episode is live.
-                    if (e.statusCode == HttpStatus.conflict) return null;
-                    // 404: the listener removed it meanwhile, or no longer
-                    // keeps it.
-                    if (e.statusCode == HttpStatus.notFound) {
-                      removed = true;
-                      return null;
-                    }
-                    throw PlanLimit.of(e) ?? e;
-                  }
-                },
-                complete: () async {
-                  try {
-                    return await _api.completeEpisode(feedId: feed.id, episodeId: episodeId);
-                  } on ApiStatusException catch (e) {
-                    if (e.statusCode == HttpStatus.notFound) {
-                      removed = true;
-                      return null;
-                    }
-                    throw PlanLimit.of(e) ?? e;
-                  }
-                },
-                progress: (d, t) => show('Uploading', d, t),
-                token: token,
-              );
-            } finally {
-              if (rewritten != null) await deleteIfThere(rewritten);
-            }
-          });
+              // A regular M4A rather than YouTube's fragments, which AVPlayer (and
+              // so Apple Podcasts) plays at twice the length, with the video's
+              // chapters baked in for every podcast app (faststart.dart). Never
+              // the fragments instead: what lands first stays, for everyone.
+              show('Preparing');
+              final rewritten = media.contentType == 'audio/mp4' ? await faststart(file, token, chapters: chapters) : null;
+              try {
+                show('Uploading');
+                await uploadThrough(
+                  _mediaHttp,
+                  await UploadFile.audio(rewritten ?? file, media.contentType),
+                  presign: presign,
+                  complete: complete,
+                  progress: (d, t) => show('Uploading', d, t),
+                  token: token,
+                );
+              } finally {
+                if (rewritten != null) await deleteIfThere(rewritten);
+              }
+            });
+          }
         }
         await journal.forget(key);
-        if (addition.episodeId case final id?) journal.drop(feed.id, id);
+        journal.drop(feed.id, found.episodeId);
+        _brought.add(key);
         if (removed) {
           status.skipped++;
           return;
@@ -1103,11 +1379,189 @@ final class SyncEngine {
         status.added++;
         status.episodes++;
         onPublished?.call(feed.id);
-      }, token);
+      }
+
+      // The system's come at their own pace, over many passes: a video isn't
+      // looked up before its turn, or each pass would ask YouTube of them all.
+      await _retry(() => system == null ? bring() : turn(bring), token);
     } finally {
       status.videos.remove(url);
       _changed();
     }
+  }
+
+  /// What YouTube has of the video [addition], and its episode in [feed], added
+  /// if it wasn't. Null for one to leave out, for now or for a day.
+  Future<_Found?> _lookUp(Feed feed, bool channel, _Upload addition, Journal journal, CancellationToken token) async {
+    final video = addition.video;
+    final key = _key(feed, youTubeVideoUrl(video.id));
+    final (media, reason) = await (await _youtube.session(token)).media(video.id, channel: channel, token: token);
+    if (media == null) {
+      // One YouTube is still processing is asked about again next pass.
+      if (reason != processingReason) journal.skip(key, reason!);
+      return null;
+    }
+
+    // One of a podcast of the listener's own is in the feed from when they
+    // added it, unless they removed it since.
+    if (addition.episodeId case final id?) return (media: media, episodeId: id, live: false);
+    final Episode episode;
+    try {
+      episode = await _addEpisode(
+        feed,
+        NewEpisode(
+          sourceUrl: youTubeVideoUrl(video.id),
+          title: _clip(media.title, 500),
+          description: _clip(media.description, 10000),
+          publishedAt: media.publishedAt.toIso8601String(),
+          durationSeconds: media.durationSeconds,
+          number: addition.number,
+        ),
+        token,
+      );
+    } on ApiStatusException catch (e) {
+      // 404: the feed left the listener's Cloud meanwhile, on another device,
+      // and so has every video after this one.
+      if (e.statusCode == HttpStatus.notFound) throw const _FeedGone();
+      rethrow;
+    }
+    // Not asked again for a day, nor are the older ones after it.
+    if (episode.beforeStart == true) {
+      journal.skip(key, _tooOld(feed));
+      throw const _BeforeStart();
+    }
+    return (media: media, episodeId: episode.id, live: episode.uploadedAt != null);
+  }
+
+  /// Brings the video [id], [key], up by the system, which goes on with the app
+  /// suspended or not running: from where [handed] left it, or as just [found].
+  /// An address the media servers refuse, hours old or got on another network,
+  /// is asked for again.
+  Future<void> _bySystem(
+    SystemTransfers system,
+    bool channel,
+    String id,
+    String key,
+    Journal journal,
+    HandOff? handed,
+    _Found found,
+    Future<PresignedUpload?> Function(NewUpload) presign,
+    Future<Episode?> Function() complete,
+    void Function(String stage, [int done, int total]) show,
+    CancellationToken token,
+  ) async {
+    var from = handed;
+    var media = found.media;
+    List<Chapter>? chapters;
+    while (true) {
+      try {
+        if (from == null) {
+          if (media == null) {
+            show('Looking up');
+            final String? reason;
+            (media, reason) = await (await _youtube.session(token)).media(id, channel: channel, token: token);
+            if (media == null) throw VideoUnavailable(reason!);
+          }
+          // Only an M4A gets them: WebM is uploaded as it is.
+          chapters ??= media.contentType == 'audio/mp4' ? await _chapters(await _youtube.session(token), id, token) : const [];
+          from = await _handOver(journal, key, found.episodeId, media, chapters, token);
+        }
+        await _carry(system, journal, from, presign, complete, show, token, resumed: identical(from, handed));
+        return;
+      } on MediaUnavailable {
+        from = null;
+        await system.drop((k) => k == key);
+        journal.unhand(key);
+        if (media != null && !await (await _youtube.session(token)).fallback(media, token)) rethrow;
+      }
+    }
+  }
+
+  /// Begins the download of [media] as [key], and notes all it takes to go on
+  /// with it. What's there of the same rendition stays.
+  Future<HandOff> _handOver(
+    Journal journal,
+    String key,
+    String episodeId,
+    Media media,
+    List<Chapter> chapters,
+    CancellationToken token,
+  ) async {
+    final link = linkOf(media.audio);
+    final (total, validator) = await probe(_mediaHttp, link, token);
+    // iOS would hear of it with the app suspended, and nobody to ask for another.
+    await probeEnd(_mediaHttp, link, total, token);
+    final identity = identityOf(media.audio, total, validator);
+    await journal.begin(key, identity);
+    journal.hand((
+      key: key,
+      episodeId: episodeId,
+      title: media.title,
+      contentType: media.contentType,
+      url: link.url,
+      userAgent: link.userAgent,
+      identity: identity,
+      total: total,
+      validator: validator,
+      chapters: chapters,
+      ready: false,
+      upload: null,
+    ));
+    return journal.handOff(key)!;
+  }
+
+  /// Downloads [handed], rewrites it as [_bringUp] does, and uploads it, each
+  /// from where it was.
+  Future<void> _carry(
+    SystemTransfers system,
+    Journal journal,
+    HandOff handed,
+    Future<PresignedUpload?> Function(NewUpload) presign,
+    Future<Episode?> Function() complete,
+    void Function(String stage, [int done, int total]) show,
+    CancellationToken token, {
+    required bool resumed,
+  }) async {
+    final HandOff(:key, :contentType) = handed;
+    final file = journal.file(key);
+    final whole = contentType == 'audio/mp4' ? rewriteOf(file) : file;
+    var upload = handed.upload;
+    // The system may have emptied the caches it was in.
+    if (!handed.ready || !await whole.exists()) {
+      if (handed.ready) {
+        await system.drop((k) => k == key);
+        journal.unready(key);
+        upload = null;
+      }
+      show('Downloading');
+      await downloadBySystem(system, _mediaHttp, journal, handed, (d, t) => show('Downloading', d, t), token, resumed: resumed);
+      show('Preparing');
+      if (whole.path != file.path) await faststart(file, token, chapters: handed.chapters);
+      journal.ready(key);
+    }
+    show('Uploading');
+    final audio = await UploadFile.audio(whole, contentType);
+    await uploadBySystem(
+      system,
+      _mediaHttp,
+      key,
+      audio,
+      put: upload == null ? null : PresignedUpload.fromJson(upload),
+      presign: () => presign(audio.request),
+      asked: (put) => journal.sendTo(key, put.toJson()),
+      complete: () async {
+        try {
+          await complete();
+          return true;
+        } on ApiStatusException catch (e) {
+          // None landed.
+          if (e.statusCode == HttpStatus.badRequest) return false;
+          rethrow;
+        }
+      },
+      progress: (d, t) => show('Uploading', d, t),
+      token: token,
+    );
   }
 
   /// The chapters of the video [id], for its upload: asked of YouTube only
@@ -1142,56 +1596,14 @@ final class SyncEngine {
   }
 
   /// Runs [action] up to five times while it fails in a way worth retrying.
-  Future<T> _retry<T>(Future<T> Function() action, CancellationToken token) async {
+  Future<T> _retry<T>(Future<T> Function() action, CancellationToken token, {int attempts = _attempts}) async {
     for (var attempt = 1; ; attempt++) {
       try {
         return await action();
       } catch (e) {
-        if (attempt == _attempts || !_retryable(e) || token.isCancelled) rethrow;
+        if (attempt == attempts || !_retryable(e) || token.isCancelled) rethrow;
         await Future<void>.delayed(Duration(seconds: 1 << (attempt - 1))).asCancellable(token);
       }
-    }
-  }
-}
-
-/// A few turns at once, the rest in the order they're asked for: what feeds
-/// share, so one asking all day never keeps another out.
-final class _Slots {
-  _Slots(this._free);
-  int _free;
-  final _waiting = Queue<Completer<void>>();
-
-  /// Runs [action] in its turn.
-  Future<T> use<T>(CancellationToken token, Future<T> Function() action) async {
-    await _take(token);
-    try {
-      return await action();
-    } finally {
-      _give();
-    }
-  }
-
-  Future<void> _take(CancellationToken token) async {
-    if (_free > 0) {
-      _free--;
-      return;
-    }
-    final turn = Completer<void>();
-    _waiting.add(turn);
-    try {
-      await turn.future.asCancellable(token);
-    } catch (_) {
-      // Stopped as its turn came: the turn is the next one's.
-      if (!_waiting.remove(turn)) _give();
-      rethrow;
-    }
-  }
-
-  void _give() {
-    if (_waiting.isNotEmpty) {
-      _waiting.removeFirst().complete();
-    } else {
-      _free++;
     }
   }
 }

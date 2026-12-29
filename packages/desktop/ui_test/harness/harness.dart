@@ -380,6 +380,12 @@ final class Backend {
   Future<List<Object?>> installs(String email) async =>
     (await _send('GET', _control(installsPath(port), {'email': email})))! as List<Object?>;
 
+  /// The addresses the server may wake [email]'s iPhones at.
+  Future<List<Object?>> pushes(String email) async => [
+    for (final device in (await _send('GET', _control(pushesPath(port), {'email': email})))! as List<Object?>)
+      (device! as Map<String, Object?>)['token'],
+  ];
+
   /// Another device of the listener's, signed in.
   Future<Device> device({required String email, required String password}) async {
     final session = await _post('/desktop/password', PasswordSignIn(email: email, password: password));

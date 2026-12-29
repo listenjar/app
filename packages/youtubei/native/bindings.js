@@ -156,6 +156,42 @@ globalThis.__bridge = {
     const byline = data.contents?.twoColumnWatchNextResults?.playlist?.playlist?.longBylineText;
     return byline ? __serialize(new YouTubeJS.Misc.Author(byline)) : null;
   },
+  // How a playlist looks at a glance, from its page on YouTube's mobile website,
+  // a sixth of the other's bytes and never parsed: how many videos its header
+  // says it has, and the first of them, each with its badge (its length, LIVE)
+  // and whether it has a title. Null when the page doesn't say how many: a
+  // video added past the first would go unseen.
+  async getPlaylistLook({playlist_id}) {
+    const {data} = await __innertube.actions.execute('/browse', {browseId: `VL${playlist_id}`, params: 'wgYCCAA=', client: 'MWEB'});
+    let count = null;
+    const text = (node) => node.content ?? node.simpleText ?? node.runs?.map((run) => run.text).join('');
+    (function header(node) {
+      if (count !== null || !node || typeof node !== 'object') return;
+      const said = Array.isArray(node) ? null : text(node);
+      if (typeof said === 'string' && /^(?:[\d,.]+|No) (?:videos?|episodes?)$/.test(said.trim())) count = said.trim();
+      else Object.values(node).forEach(header);
+    })(data.header);
+    if (count === null) return null;
+    const videos = [];
+    (function list(node) {
+      if (!node || typeof node !== 'object') return;
+      const {lockupViewModel: lockup, playlistVideoRenderer: video} = node;
+      if (lockup) {
+        const badges = [];
+        (function badge(part) {
+          if (!part || typeof part !== 'object') return;
+          if (part.thumbnailBadgeViewModel) badges.push(part.thumbnailBadgeViewModel.text);
+          else Object.values(part).forEach(badge);
+        })(lockup.contentImage);
+        videos.push([lockup.contentId, badges.join(), !!lockup.metadata?.lockupMetadataViewModel?.title]);
+      } else if (video) {
+        videos.push([video.videoId, video.lengthSeconds ?? '', !!video.title]);
+      } else {
+        Object.values(node).forEach(list);
+      }
+    })(data.contents);
+    return JSON.stringify([count, videos]);
+  },
   // `new YT.Playlist(actions, data, already_parsed)`.
   async newPlaylist({data, already_parsed}) {
     return __playlist(new YouTubeJS.YT.Playlist(__innertube.actions, __live(data), already_parsed));

@@ -4,7 +4,9 @@
 // range's SHA-256 journaled once it is on disk, so a resumed download fetches
 // only what is missing.
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:cancellation_token/cancellation_token.dart';
@@ -13,7 +15,7 @@ import 'db.dart';
 import 'package:youtubei/youtubei.dart' show InnertubeError;
 
 import 'backups.dart' if (dart.library.js_interop) 'backups_web.dart';
-import 'faststart.dart' show rewriteOf;
+import 'chapters.dart' show Chapter;
 import 'log.dart';
 import 'migrations.dart';
 import 'net.dart' as net;
@@ -92,13 +94,12 @@ final class Journal {
   File file(String key) => File('${directory.path}/${key.replaceAll('/', '-')}.part');
 
   /// Starts or resumes [key]'s download of the rendition [identity]; a
-  /// different rendition starts over.
-  void begin(String key, String identity) {
+  /// different rendition starts over, with none of the other's bytes.
+  Future<void> begin(String key, String identity) async {
     final saved = _db.select('select identity from downloads where key = ?', [key]).firstOrNull;
     if (saved?['identity'] == identity) return;
-    _db
-      ..execute('delete from downloads where key = ?', [key])
-      ..execute('insert into downloads (key, identity) values (?, ?)', [key, identity]);
+    await forget(key);
+    _db.execute('insert into downloads (key, identity) values (?, ?)', [key, identity]);
   }
 
   /// The downloads begun and not yet uploaded, or moved where they play from.
@@ -110,37 +111,135 @@ final class Journal {
   void saveRange(String key, int start, String hash) =>
     _db.execute('insert or replace into ranges (key, start, sha256) values (?, ?, ?)', [key, start, hash]);
 
-  /// Forgets [key]'s download and deletes its file.
+  /// The file of [key] is gone or another: none of its ranges are there, nor
+  /// what was made of them.
+  void lost(String key) {
+    _db.execute('delete from ranges where key = ?', [key]);
+    unready(key);
+  }
+
+  /// Forgets [key]'s download and deletes its files: its own, the rewrite of it,
+  /// and the pieces iOS put beside it.
   Future<void> forget(String key) async {
     _db.execute('delete from downloads where key = ?', [key]);
-    await deleteIfThere(file(key));
+    final path = file(key).path;
+    for (final f in await _files()) {
+      if (_isOf(path, f)) await deleteIfThere(f);
+    }
+  }
+
+  /// Whether [f] is the download at [path], or made beside it.
+  static bool _isOf(String path, File f) => f.path == path || f.path.startsWith('$path.');
+
+  /// What's there, unless the system emptied the caches it's in.
+  Future<List<File>> _files() async {
+    try {
+      return [await for (final entity in directory.list()) if (entity is File) entity];
+    } on PathNotFoundException {
+      return const [];
+    }
   }
 
   /// Forgets the downloads [keep] lets go of, and those nothing has written
-  /// to for [idle], with their files, and deletes the files no download owns,
-  /// such as a rewrite that a quit cut short: what nothing would resume stays
-  /// no longer. A download owns its rewrite ([rewriteOf]) too: on Android, the
-  /// background job's engine may be uploading one beside the app's. Only
-  /// while none of this engine's downloads runs.
+  /// to for [idle], twice that where the system goes on with them ([hand]), with
+  /// their files, and deletes the files no download owns, such as a rewrite that
+  /// a quit cut short: what nothing would resume stays no longer. A download
+  /// owns its rewrite (faststart.dart) too: on Android, the background job's
+  /// engine may be uploading one beside the app's. So it does the pieces iOS puts
+  /// beside it (system_transfers.dart). Only while none of this engine's
+  /// downloads runs.
   Future<void> tidy(bool Function(String key) keep, Duration idle) async {
     // The system empties the caches it's in when it likes (backups.dart's
     // scratch): the downloads start over in it, made again.
     await directory.create(recursive: true);
+    final files = await _files();
+    final handed = {for (final h in handOffs) h.key};
     final owned = <String>{};
-    for (final row in _db.select('select key from downloads')) {
-      final key = row['key'] as String;
-      final f = file(key);
-      final written = await f.exists() ? await f.lastModified() : null;
-      if (keep(key) && written != null && DateTime.now().difference(written) < idle) {
-        owned.addAll([f.path, rewriteOf(f).path]);
+    for (final key in unfinished) {
+      final path = file(key).path;
+      DateTime? written;
+      for (final f in files) {
+        if (!_isOf(path, f)) continue;
+        final FileStat(:type, :modified) = await f.stat();
+        if (type != FileSystemEntityType.notFound && (written == null || modified.isAfter(written))) written = modified;
+      }
+      if (keep(key) && written != null && DateTime.now().difference(written) < (handed.contains(key) ? idle * 2 : idle)) {
+        owned.add(path);
       } else {
         await forget(key);
       }
     }
-    await for (final entity in directory.list()) {
-      if (entity is File && !owned.contains(entity.path)) await deleteIfThere(entity);
+    for (final f in files) {
+      if (!owned.any((path) => _isOf(path, f))) await deleteIfThere(f);
     }
   }
+
+  /// Notes that the system goes on with [handed], whose download has begun.
+  void hand(HandOff handed) => _db.execute(
+    '''
+      insert or replace into handoffs
+        (key, episode_id, title, content_type, url, user_agent, total, validator, chapters)
+      values (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ''',
+    [
+      handed.key,
+      handed.episodeId,
+      handed.title,
+      handed.contentType,
+      '${handed.url}',
+      handed.userAgent,
+      handed.total,
+      handed.validator,
+      jsonEncode([for (final c in handed.chapters) [c.start.inMilliseconds, c.title]]),
+    ],
+  );
+
+  /// What the system goes on with: [key], or all of it.
+  HandOff? handOff(String key) => _handOffs('where key = ?', [key]).firstOrNull;
+  List<HandOff> get handOffs => _handOffs('', const []);
+
+  List<HandOff> _handOffs(String where, List<Object?> values) => [
+    for (final r in _db.select('select * from handoffs join downloads using (key) $where', values))
+      (
+        key: r['key'] as String,
+        episodeId: r['episode_id'] as String,
+        title: r['title'] as String,
+        contentType: r['content_type'] as String,
+        url: Uri.parse(r['url'] as String),
+        userAgent: r['user_agent'] as String,
+        identity: r['identity'] as String,
+        total: r['total'] as int,
+        validator: r['validator'] as String?,
+        chapters: [
+          for (final c in jsonDecode(r['chapters'] as String) as List)
+            (start: Duration(milliseconds: (c as List)[0] as int), title: c[1] as String),
+        ],
+        ready: r['ready'] == 1,
+        upload: switch (r['upload'] as String?) {
+          final said? => jsonDecode(said) as Map<String, Object?>,
+          null => null,
+        },
+      ),
+  ];
+
+  /// The skipped videos of [feed] ([skip]) that are to be asked about again once
+  /// that is [within] ago, but those [older] tells: they'll be as old then.
+  List<String> skips(String feed, Duration within, bool Function(String reason) older) => [
+    for (final r in _db.select(
+      'select key, reason from skips where key > ? and key < ? and at > ? order by key',
+      ['$feed/', '${feed}0', DateTime.now().subtract(within).millisecondsSinceEpoch],
+    ))
+      if (!older(r['reason'] as String)) r['key'] as String,
+  ];
+
+  /// [key]'s file to upload is made; the API said to send it to [upload].
+  void ready(String key) => _db.execute('update handoffs set ready = 1 where key = ?', [key]);
+  void unready(String key) => _db.execute('update handoffs set ready = 0, upload = null where key = ?', [key]);
+  void sendTo(String key, Map<String, Object?> upload) =>
+    _db.execute('update handoffs set upload = ? where key = ?', [jsonEncode(upload), key]);
+
+  /// The system doesn't go on with [key]; what's there of it stays.
+  void unhand(String key) => _db.execute('delete from handoffs where key = ?', [key]);
 
   /// Why [key] was skipped, while that is recent enough to trust.
   String? skipped(String key, Duration within) {
@@ -153,6 +252,18 @@ final class Journal {
   void skip(String key, String reason) => _db.execute(
     'insert or replace into skips (key, reason, at) values (?, ?, ?)',
     [key, reason, DateTime.now().millisecondsSinceEpoch],
+  );
+
+  /// What [feed]'s show and RSS looked like when the whole show last had
+  /// nothing to bring up, and when that was.
+  ({String seen, DateTime at})? look(String feed) => switch (_db.select('select seen, at from looks where feed_id = ?', [feed]).firstOrNull) {
+    final row? => (seen: row['seen'] as String, at: DateTime.fromMillisecondsSinceEpoch(row['at'] as int)),
+    null => null,
+  };
+
+  void saveLook(String feed, String seen) => _db.execute(
+    'insert or replace into looks (feed_id, seen, at) values (?, ?, ?)',
+    [feed, seen, DateTime.now().millisecondsSinceEpoch],
   );
 
   /// The videos added here to [feed], a podcast of the listener's own, still
@@ -183,6 +294,141 @@ final class Journal {
 /// to upload.
 typedef Addition = ({String episodeId, String sourceUrl, String title, int? seconds});
 
+/// A video the system brings up, with or without the app: from [url] into the
+/// download [key]'s file, [total] bytes of the rendition [identity], rewritten
+/// with its [chapters] once it's whole ([ready]), and on to [upload].
+typedef HandOff = ({
+  String key,
+  String episodeId,
+  String title,
+  String contentType,
+  Uri url,
+  String userAgent,
+  String identity,
+  int total,
+  String? validator,
+  List<Chapter> chapters,
+  bool ready,
+  Map<String, Object?>? upload,
+});
+
+/// A stream's address on YouTube's media servers, and the client it's for.
+typedef MediaLink = ({Uri url, String userAgent});
+
+/// A download's file as it fills up, a range at a time in any order, each
+/// journaled once it's on disk.
+final class Partial {
+  Partial._(this._journal, this._key, this.file, this.total, this._raf);
+  final Journal _journal;
+  final String _key;
+  final File file;
+  final int total;
+  final RandomAccessFile _raf;
+
+  /// Where the ranges that are there start.
+  final _there = <int>{};
+
+  /// How many bytes are there.
+  int get received => _received;
+  int _received = 0;
+
+  /// [key]'s, [total] bytes of the rendition [identity], with the ranges it has
+  /// from before.
+  static Future<Partial> open(Journal journal, String key, String identity, int total) async {
+    await journal.begin(key, identity);
+    final file = journal.file(key);
+    // Gone if the system emptied the caches it's in since the pass's tidy, or
+    // with no tidy at all: a round asked for mid-pass runs without one.
+    await file.parent.create(recursive: true);
+    if (!await file.exists() || await file.length() != total) journal.lost(key);
+    final part = Partial._(journal, key, file, total, await file.open(mode: FileMode.append));
+    try {
+      await part._raf.truncate(total);
+      for (var start = 0; start < total; start += rangeBytes) {
+        final hash = journal.rangeHash(key, start);
+        if (hash == null) continue;
+        if (hash == _whole) {
+          part._has(start);
+          continue;
+        }
+        await part._raf.setPosition(start);
+        final saved = await part._raf.read(part._length(start));
+        if (saved.length == part._length(start) && sha256.convert(saved).toString() == hash) part._has(start);
+      }
+      return part;
+    } catch (_) {
+      await part.close();
+      rethrow;
+    }
+  }
+
+  int _length(int start) => min(rangeBytes, total - start);
+
+  void _has(int start) {
+    if (_there.add(start)) _received += _length(start);
+  }
+
+  /// Where the ranges that aren't there start, of the [bytes] from [from].
+  List<int> lacks(int from, int bytes) => [
+    for (var start = from; start < min(from + bytes, total); start += rangeBytes)
+      if (!_there.contains(start)) start,
+  ];
+
+  // One at a time: RandomAccessFile allows one operation at a time.
+  var _writing = Future<void>.value();
+
+  /// Puts the range that starts at [start] on disk.
+  Future<void> write(int start, Uint8List bytes) {
+    if (bytes.length != _length(start)) throw StateError('a range of ${bytes.length} bytes at $start of $total');
+    final done = _writing.then((_) async {
+      if (_there.contains(start)) return;
+      await _raf.setPosition(start);
+      await _raf.writeFrom(bytes);
+      await _raf.flush();
+      _journal.saveRange(_key, start, sha256.convert(bytes).toString());
+      _has(start);
+    });
+    _writing = done.then((_) {}, onError: (_) {});
+    return done;
+  }
+
+  /// Puts [piece], a file of all the bytes from [start] to the end of its
+  /// ranges, on disk. It came whole, so its ranges aren't checked, here or as
+  /// it's opened again: iOS gives an app it woke half a minute, slowed down, and
+  /// the checksums of a long episode would take most of it.
+  Future<void> place(int start, File piece) {
+    final done = _writing.then((_) async {
+      final from = await piece.open();
+      try {
+        final buffer = Uint8List(rangeBytes);
+        await _raf.setPosition(start);
+        while (true) {
+          final n = await from.readInto(buffer);
+          if (n == 0) break;
+          await _raf.writeFrom(buffer, 0, n);
+        }
+        await _raf.flush();
+      } finally {
+        await from.close();
+      }
+      for (var at = start; at < start + await piece.length(); at += rangeBytes) {
+        _journal.saveRange(_key, at, _whole);
+        _has(at);
+      }
+    });
+    _writing = done.then((_) {}, onError: (_) {});
+    return done;
+  }
+
+  Future<void> close() async {
+    await _writing;
+    await _raf.close();
+  }
+}
+
+/// In place of its checksum, for a range of a [Partial.place]d piece.
+const _whole = '';
+
 /// Downloads [stream] to [journal]'s file for [key], resuming saved ranges.
 /// Throws [MediaUnavailable] when the server refuses it.
 Future<File> download(
@@ -193,74 +439,56 @@ Future<File> download(
   Progress progress,
   CancellationToken token,
 ) async {
-  final (total, validator) = await _probe(http, stream, token);
-  final revision = validator ?? stream.url.queryParameters['lmt'] ?? '';
-  journal.begin(key, '${stream.identity}:$total:$revision');
-  final file = journal.file(key);
-  // Gone if the system emptied the caches it's in since the pass's tidy, or
-  // with no tidy at all: a round asked for mid-pass runs without one.
-  await file.parent.create(recursive: true);
-  final raf = await file.open(mode: FileMode.append);
+  final link = linkOf(stream);
+  final (total, validator) = await probe(http, link, token);
+  final part = await Partial.open(journal, key, identityOf(stream, total, validator), total);
   try {
-    await raf.truncate(total);
-    final starts = [for (var start = 0; start < total; start += rangeBytes) start];
-    var received = 0;
-    void add(int n) {
+    final lacks = part.lacks(0, total);
+    var received = part.received;
+    var next = 0;
+    progress(received, total);
+    await fill(http, link, part, () => next < lacks.length ? lacks[next++] : null, validator, (n) {
       received += n;
       progress(received, total);
-    }
-
-    // Writes are serialized: RandomAccessFile allows one operation at a time.
-    var writing = Future<void>.value();
-    Future<void> write(int start, Uint8List bytes) {
-      final done = writing.then((_) async {
-        await raf.setPosition(start);
-        await raf.writeFrom(bytes);
-        await raf.flush();
-      });
-      writing = done;
-      return done;
-    }
-
-    Future<Uint8List> read(int start, int length) {
-      final done = writing.then((_) async {
-        await raf.setPosition(start);
-        return raf.read(length);
-      });
-      writing = done.then((_) {});
-      return done;
-    }
-
-    var next = 0;
-    Future<void> worker() async {
-      while (next < starts.length) {
-        token.throwIfCancelled();
-        final start = starts[next++];
-        final end = (start + rangeBytes < total ? start + rangeBytes : total) - 1;
-        final length = end - start + 1;
-        if (journal.rangeHash(key, start) case final hash?) {
-          final saved = await read(start, length);
-          if (saved.length == length && sha256.convert(saved).toString() == hash) {
-            add(length);
-            continue;
-          }
-        }
-        final bytes = await _range(http, stream, start, end, total, validator, (chunk) => add(chunk.length), token);
-        await write(start, bytes);
-        journal.saveRange(key, start, sha256.convert(bytes).toString());
-      }
-    }
-
-    await Future.wait([for (var i = 0; i < _rangeWorkers; i++) worker()]);
+    }, token);
   } finally {
-    await raf.close();
+    await part.close();
   }
-  return file;
+  return part.file;
+}
+
+/// Which bytes [stream] is, [total] of them: a saved download goes on only with
+/// the same.
+String identityOf(RemoteStream stream, int total, String? validator) =>
+  '${stream.identity}:$total:${validator ?? stream.url.queryParameters['lmt'] ?? ''}';
+
+/// Fetches the ranges of [part] that [next] says to, until it says no more, a
+/// few at a time, telling [received] of the bytes as they come.
+Future<void> fill(
+  HttpClient http,
+  MediaLink link,
+  Partial part,
+  int? Function() next,
+  String? validator,
+  void Function(int bytes) received,
+  CancellationToken token,
+) async {
+  Future<void> worker() async {
+    while (true) {
+      token.throwIfCancelled();
+      final start = next();
+      if (start == null) return;
+      final end = min(start + rangeBytes, part.total) - 1;
+      await part.write(start, await _range(http, link, start, end, part.total, validator, (chunk) => received(chunk.length), token));
+    }
+  }
+
+  await Future.wait([for (var i = 0; i < _rangeWorkers; i++) worker()]);
 }
 
 /// The size of [stream] in bytes, from the player response or else from the media server.
 Future<int> mediaLength(HttpClient http, RemoteStream stream, CancellationToken token) async =>
-  stream.format.content_length ?? (await _probe(http, stream, token)).$1;
+  stream.format.content_length ?? (await probe(http, linkOf(stream), token)).$1;
 
 /// The bytes of [stream] from [start] up to [end], in one request, and to
 /// [received] as they arrive. The media servers send a request for more than
@@ -274,12 +502,23 @@ Future<Uint8List> fetchRange(
   int total,
   CancellationToken token, {
   void Function(List<int> chunk)? received,
-}) => _range(http, stream, start, end - 1, total, null, received ?? (_) {}, token);
+}) => _range(http, linkOf(stream), start, end - 1, total, null, received ?? (_) {}, token);
 
 /// What YouTube's media servers expect with a request for [stream].
-Map<String, String> mediaHeaders(RemoteStream stream) => {
+Map<String, String> mediaHeaders(RemoteStream stream) => _headers(linkOf(stream));
+Map<String, String> _headers(MediaLink link) => {
   'Origin': 'https://www.youtube.com',
-  'User-Agent': stream.userAgent,
+  'User-Agent': link.userAgent,
+};
+
+MediaLink linkOf(RemoteStream stream) => (url: stream.url, userAgent: stream.userAgent);
+
+/// The same with a request for the bytes from [start] to [end], unless
+/// [validator] says they're others by now.
+Map<String, String> rangeHeaders(MediaLink link, int start, int end, String? validator) => {
+  ..._headers(link),
+  HttpHeaders.rangeHeader: 'bytes=$start-$end',
+  HttpHeaders.ifRangeHeader: ?validator,
 };
 
 /// How far the live stream [stream] goes: its last segment's number and
@@ -300,9 +539,20 @@ Future<({int last, Duration at})> liveHead(HttpClient http, RemoteStream stream,
   return (last: last, at: Duration(milliseconds: at));
 }
 
-/// The stream's size and validator, from its first byte.
-Future<(int, String?)> _probe(HttpClient http, RemoteStream stream, CancellationToken token) async {
-  final response = await net.get(http, stream.url, {...mediaHeaders(stream), HttpHeaders.rangeHeader: 'bytes=0-0'}, token);
+/// Throws [MediaUnavailable] when the server refuses the last of the [total]
+/// bytes at [link]. Of an address it doesn't trust it gives the first megabyte
+/// all the same, so [probe] hears nothing of it.
+Future<void> probeEnd(HttpClient http, MediaLink link, int total, CancellationToken token) async {
+  final response = await net.get(http, link.url, rangeHeaders(link, total - 1, total - 1, null), token);
+  await net.audible(http, response).drain<void>();
+  if (response.statusCode == HttpStatus.forbidden) throw const MediaUnavailable();
+  if (response.statusCode != HttpStatus.partialContent) throw TransferStatusException('download source', response.statusCode);
+}
+
+/// The size and validator of what's at [link], from its first byte. Throws
+/// [MediaUnavailable] when the server refuses it.
+Future<(int, String?)> probe(HttpClient http, MediaLink link, CancellationToken token) async {
+  final response = await net.get(http, link.url, rangeHeaders(link, 0, 0, null), token);
   await net.audible(http, response).drain<void>();
   if (response.statusCode == HttpStatus.forbidden) throw const MediaUnavailable();
   if (response.statusCode != HttpStatus.partialContent) throw TransferStatusException('download source', response.statusCode);
@@ -366,7 +616,7 @@ final class NetworkMeter {
 
 Future<Uint8List> _range(
   HttpClient http,
-  RemoteStream stream,
+  MediaLink link,
   int start,
   int end,
   int total,
@@ -374,18 +624,14 @@ Future<Uint8List> _range(
   void Function(List<int> chunk) received,
   CancellationToken token,
 ) async {
-  final response = await net.get(http, stream.url, {
-    ...mediaHeaders(stream),
-    HttpHeaders.rangeHeader: 'bytes=$start-$end',
-    HttpHeaders.ifRangeHeader: ?validator,
-  }, token, keeps: true);
+  final response = await net.get(http, link.url, rangeHeaders(link, start, end, validator), token, keeps: true);
   if (response.statusCode != HttpStatus.partialContent) {
     // A link works from the address that asked for it: an IPv4 link refused
     // over IPv6 says which went where.
-    final link = stream.url.queryParameters['ip'] ?? '';
+    final ip = link.url.queryParameters['ip'] ?? '';
     _log.warning(
-      'HTTP ${response.statusCode} for $start-$end from ${stream.url.host} over ${response.connectionInfo?.remoteAddress.type.name}, '
-      'with a link for ${link.contains(':') ? 'IPv6' : 'IPv4'}',
+      'HTTP ${response.statusCode} for $start-$end from ${link.url.host} over ${response.connectionInfo?.remoteAddress.type.name}, '
+      'with a link for ${ip.contains(':') ? 'IPv6' : 'IPv4'}',
     );
     await net.audible(http, response).drain<void>();
     if (response.statusCode == HttpStatus.forbidden) throw const MediaUnavailable();

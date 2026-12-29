@@ -70,8 +70,8 @@ final class Video {
 typedef RoughDate = ({DateTime at, Duration within});
 
 /// What `4d ago`, `Streamed 2mo ago` or `1 hour ago` says: in the middle of
-/// the unit YouTube rounded down to, give or take half of it; within an hour
-/// is as good as exact ([Duration.zero]). Null for what says no time ago.
+/// the unit YouTube rounded down to, give or take half of it. Null for what
+/// says no time ago.
 RoughDate? listedAge(String text) {
   final m = _ago.firstMatch(text.trim());
   if (m == null) return null;
@@ -85,8 +85,12 @@ RoughDate? listedAge(String text) {
     _ => _year,
   };
   final at = DateTime.now().toUtc().subtract(unit * (int.parse(m[1]!) + 0.5));
-  return (at: at, within: unit <= const Duration(hours: 1) ? Duration.zero : unit ~/ 2);
+  return (at: at, within: unit ~/ 2);
 }
+
+/// Whether [date] is near enough to show the day it says, not how long ago: to
+/// the hour. What comes before or after it still has to mind how rough it is.
+bool saysTheDay(RoughDate date) => date.within <= const Duration(minutes: 30);
 
 final _ago = RegExp(r'(?:^|\s)(\d+)\s*(mo|month|wk|week|w|sec|second|s|min|minute|m|hr|hour|h|day|d|yr|year|y)s?\s+ago$');
 const _month = Duration(hours: 730);
@@ -349,6 +353,9 @@ final class Media {
   YT.VideoInfo _playback;
   InnerTubeClient _client;
   final List<InnerTubeClient> _fallback;
+
+  /// The formats whose addresses the media server refused.
+  final _refused = Set<Misc.Format>.identity();
 }
 
 /// YouTube turning this network away from its captions for a while: too
@@ -1379,11 +1386,27 @@ final class YouTube {
 
   /// What the source holds: every video of a playlist or a channel's uploads,
   /// or the one video. [pages] stops after that many pages of a playlist:
-  /// enough for a channel's newest uploads, which list first.
-  Future<Snapshot> snapshot(SourceRef source, CancellationToken token, {int? pages}) => switch (source.kind) {
+  /// enough for a channel's newest uploads, which list first. [enough] says so
+  /// after each page, of the videos read so far.
+  Future<Snapshot> snapshot(
+    SourceRef source,
+    CancellationToken token, {
+    int? pages,
+    bool Function(List<Video> read)? enough,
+  }) => switch (source.kind) {
     SourceRefKind.video => _videoSnapshot(source.id, token),
-    SourceRefKind.playlist || SourceRefKind.channel => _playlistSnapshot(_listId(source), token, pages: pages),
+    SourceRefKind.playlist || SourceRefKind.channel => _playlistSnapshot(_listId(source), token, pages, enough),
   };
+
+  /// How a playlist or a channel's uploads look at a glance, at a sixth of
+  /// [snapshot]'s bytes: the same as long as nothing was added, taken away or
+  /// finished among the first. Null when YouTube doesn't say enough to tell.
+  Future<String?> look(SourceRef source, CancellationToken token) => traced(
+    _log,
+    'look at ${source.kind.name} ${source.id}',
+    () => _recover(token, (yt) => yt.actions.getPlaylistLook(_listId(source), token: token)),
+    describe: (look) => look == null ? 'can’t tell' : '${look.length} characters',
+  );
 
   Future<Snapshot> _videoSnapshot(String id, CancellationToken token) async {
     final info = (await _playerInfo(id, InnerTubeClient.WEB, token)).info;
@@ -1422,7 +1445,7 @@ final class YouTube {
     for (final v in listed) {
       if (none == first) break;
       if (v.live != null || v.title == null) continue;
-      if ((v.durationSeconds ?? 0) > _longestShort || known(v.id)) {
+      if ((v.durationSeconds ?? 0) > longestShort || known(v.id)) {
         none++;
       } else {
         asked.add(v.id);
@@ -1469,7 +1492,7 @@ final class YouTube {
   }
 
   /// Seconds: three minutes, and how YouTube rounds them.
-  static const _longestShort = 182;
+  static const longestShort = 182;
 
   /// How many Shorts a playlist of a channel's lists, the newest.
   static const _shortsPage = 100;
@@ -1625,7 +1648,12 @@ final class YouTube {
   static String _bothParams(String a, String b) =>
     base64.encode([for (final params in [a, b]) ...base64.decode(base64.normalize(Uri.decodeComponent(params)))]);
 
-  Future<Snapshot> _playlistSnapshot(String id, CancellationToken token, {int? pages}) => _recover(token, (yt) async {
+  Future<Snapshot> _playlistSnapshot(
+    String id,
+    CancellationToken token,
+    int? pages,
+    bool Function(List<Video> read)? enough,
+  ) => _recover(token, (yt) async {
     var page = await _playlistHead(yt, id, token);
     final title = page.info.title ?? '';
     final artwork = _thumbnail(page.info.thumbnails);
@@ -1662,7 +1690,7 @@ final class YouTube {
       repeated = videos.length == before ? repeated + 1 : 0;
       if (repeated == _repeatedPages) throw StateError('YouTube repeats the pages of this playlist');
       if (!page.has_continuation) break;
-      if (pages != null && read >= pages) {
+      if (pages != null && read >= pages || (enough?.call(videos) ?? false)) {
         // Not the whole listing: nothing missing from it is gone.
         canRemove = false;
         break;
@@ -1878,7 +1906,8 @@ final class YouTube {
   /// False when there is nothing left to try.
   Future<bool> fallback(Media media, CancellationToken token) async {
     final refused = media.audio.format;
-    final others = _formats(media._playback).where((f) => !identical(f, refused) && _sameRendition(refused, f) && _usable(f));
+    media._refused.add(refused);
+    final others = _formats(media._playback).where((f) => !media._refused.contains(f) && _sameRendition(refused, f) && _usable(f));
     if (others.firstOrNull case final format?) {
       if (_current(media._yt)) {
         try {

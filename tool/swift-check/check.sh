@@ -23,6 +23,8 @@ check() { # platform files...
     sed -E -e 's/@objc(\([A-Za-z]+\))? //' -e 's/^import IOKit\.pwr_mgt$/import IOKit/' -e 's/ as CFString//g' "$app/$file" > "$out/$platform-$(basename "$file")"
     sources+=("$out/$platform-$(basename "$file")")
   done
+  # A runner's own file that Linux can't check, as the others see it.
+  if [ -f "$here/$platform/Transfers.swift" ]; then sources+=("$here/$platform/Transfers.swift"); fi
   swiftc -typecheck -parse-as-library -I "$out/$platform" "${sources[@]}"
   echo "$platform: ${*}"
 }
@@ -40,5 +42,6 @@ module macos IOKit
 module macos Sparkle
 module macos passkeys_darwin
 check ios ios/Runner/AppDelegate.swift ios/Runner/SceneDelegate.swift ios/Runner/SharedLinks.swift \
-  ios/Runner/YouTubeSignIn.swift ios/Runner/Notifications.swift ios/Runner/BackgroundRefresh.swift
+  ios/Runner/YouTubeSignIn.swift ios/Runner/Notifications.swift ios/Runner/BackgroundRefresh.swift \
+  ios/Runner/Pushes.swift
 check macos macos/Runner/AppDelegate.swift

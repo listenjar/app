@@ -30,6 +30,12 @@ import UIKit
     if let registrar = engine.registrar(forPlugin: "BackgroundRefresh") {
       BackgroundRefresh.register(with: registrar)
     }
+    if let registrar = engine.registrar(forPlugin: "Transfers") {
+      Transfers.register(with: registrar)
+    }
+    if let registrar = engine.registrar(forPlugin: "Pushes") {
+      Pushes.register(with: registrar)
+    }
     return engine
   }()
 
@@ -43,7 +49,55 @@ import UIKit
     // With no window Flutter says the app is `detached`, which lib/analytics.dart
     // doesn't count as opened.
     BackgroundRefresh.start { _ = Self.engine }
+    Transfers.start()
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
+  }
+
+  /// iOS is done with transfers it went on with, and may have started the app to
+  /// say so: with no scene, nothing else has the engine run. The plugins' own
+  /// (background_downloader's) go to them.
+  override func application(
+    _ application: UIApplication, handleEventsForBackgroundURLSession identifier: String,
+    completionHandler: @escaping () -> Void
+  ) {
+    _ = Self.engine
+    if Transfers.woke(for: identifier, then: completionHandler) { return }
+    super.application(
+      application, handleEventsForBackgroundURLSession: identifier, completionHandler: completionHandler)
+  }
+
+  override func application(
+    _ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data
+  ) {
+    Pushes.answer(deviceToken)
+    super.application(application, didRegisterForRemoteNotificationsWithDeviceToken: deviceToken)
+  }
+
+  override func application(
+    _ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error
+  ) {
+    Pushes.answer(error)
+    super.application(application, didFailToRegisterForRemoteNotificationsWithError: error)
+  }
+
+  /// By name, as Swift on Linux has no `#selector` (tool/swift-check).
+  private static let pushed = NSSelectorFromString("application:didReceiveRemoteNotification:fetchCompletionHandler:")
+
+  /// Flutter's own answers iOS that the app takes no pushes unless a plugin
+  /// does, and iOS asks as it launches the app, maybe with no engine yet.
+  override func responds(to selector: Selector!) -> Bool {
+    selector == Self.pushed || super.responds(to: selector)
+  }
+
+  /// A push that shows nothing, which iOS may have started the app for. None of
+  /// the plugins takes any.
+  override func application(
+    _ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any],
+    fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void
+  ) {
+    guard let feeds = Pushes.feeds(in: userInfo) else { return completionHandler(.noData) }
+    _ = Self.engine
+    BackgroundRefresh.bring(feeds) { completionHandler(.newData) }
   }
 
   /// What a scene shows (SceneDelegate.swift): the engine has one at a time.

@@ -16,6 +16,7 @@ String accountsPath(int port) => '$backendsPath/$port/accounts';
 
 /// Where tests read the installs the calls of the account `email` came from.
 String installsPath(int port) => '$backendsPath/$port/installs';
+String pushesPath(int port) => '$backendsPath/$port/pushes';
 
 /// Where another device's audio of the video `sourceUrl` lands (PUT), and
 /// where tests ask for the address of what was uploaded (GET, `{"url": …}`).

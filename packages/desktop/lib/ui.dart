@@ -205,7 +205,7 @@ String spokenPublished(PodcastEpisode e) => switch ((e.publishedAt, e.publishedW
 
 /// When a YouTube listing's [RoughDate] says a video came out.
 String spokenRoughDate(RoughDate published) =>
-  published.within == Duration.zero ? spokenDate(published.at) : spokenAge(DateTime.now().difference(published.at));
+  saysTheDay(published) ? spokenDate(published.at) : spokenAge(DateTime.now().difference(published.at));
 
 /// How long ago, as YouTube rounds it down: days to two weeks, weeks to a
 /// month, months to a year, then years.

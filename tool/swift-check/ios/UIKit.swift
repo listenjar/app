@@ -16,6 +16,8 @@ open class UIApplication: UIResponder {
   ) -> UIBackgroundTaskIdentifier { .invalid }
   open func endBackgroundTask(_ identifier: UIBackgroundTaskIdentifier) {}
   open func open(_ url: URL) {}
+  open func registerForRemoteNotifications() {}
+  open func unregisterForRemoteNotifications() {}
   public static let openSettingsURLString = ""
   public static let openNotificationSettingsURLString = ""
 }
@@ -23,6 +25,12 @@ open class UIApplication: UIResponder {
 public struct UIBackgroundTaskIdentifier: Equatable {
   public static let invalid = UIBackgroundTaskIdentifier()
 }
+
+public enum UIBackgroundFetchResult { case newData, noData, failed }
+
+/// What Swift on Linux has none of, with no Objective-C.
+public struct Selector: Equatable { let name: String }
+public func NSSelectorFromString(_ name: String) -> Selector { Selector(name: name) }
 
 public enum UIUserInterfaceStyle { case unspecified, light, dark }
 public enum UIBackgroundRefreshStatus { case restricted, denied, available }

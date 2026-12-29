@@ -27,11 +27,20 @@ import 'net.dart';
 import 'notifications.dart' show tellOfNew;
 import 'rss.dart';
 import 'signin.dart' show apiClient;
+import 'slots.dart';
 import 'youtube.dart';
 
 final _log = Logger('podcasts');
 
+/// How many shows refresh at once, but for one the listener asks for itself.
+/// Thirty at once time out together on a slow connection, and leave none of it
+/// to the episodes on their way to the RSS feeds.
 const _refreshWorkers = 4;
+
+/// How many shows list their whole back catalogue at once. On a new phone every
+/// show in the listener's Cloud does, thousands of videos each, and the newest
+/// episodes on their way to the RSS feeds would wait for all of them.
+const _catalogueReads = 2;
 
 /// A refresh this recent is fresh enough for a launch or a resume.
 const _fresh = Duration(minutes: 15);
@@ -120,7 +129,7 @@ final class Podcasts extends ChangeNotifier {
     switch (paid()) {
       case true:
         for (final show in library.podcasts.where((p) => p.kind == PodcastKind.youtubeFeed)) {
-          unawaited(refresh(show));
+          unawaited(refresh(show, inTurn: true));
         }
       case false || null:
     }
@@ -178,7 +187,7 @@ final class Podcasts extends ChangeNotifier {
       _retry = null;
       final shows = [for (final id in _unreached) ?library.podcast(id)];
       _unreached.removeWhere((id) => !shows.any((p) => p.id == id && p.refreshes));
-      unawaited(Future.wait([for (final show in shows) refresh(show)]).whenComplete(_retryLater));
+      unawaited(Future.wait([for (final show in shows) refresh(show, inTurn: true)]).whenComplete(_retryLater));
     });
     final next = _retryIn * 2;
     _retryIn = next > _lastRetry ? _lastRetry : next;
@@ -328,7 +337,7 @@ final class Podcasts extends ChangeNotifier {
     var next = 0;
     Future<void> worker() async {
       while (next < shows.length && !_life.isCancelled) {
-        await refresh(shows[next++]);
+        await refresh(shows[next++], inTurn: true);
       }
     }
 
@@ -337,10 +346,13 @@ final class Podcasts extends ChangeNotifier {
     library.forgetUnfollowed();
   }
 
+  final _turns = Slots(_refreshWorkers);
+  final _catalogues = Slots(_catalogueReads);
+
   /// Refreshes [podcast]'s feed, tells the listener of its new episodes and
   /// downloads them if it's set to. Failures are kept on the show, not
-  /// thrown.
-  Future<void> refresh(Podcast podcast) async {
+  /// thrown. Unasked, it waits its turn ([inTurn]).
+  Future<void> refresh(Podcast podcast, {bool inTurn = false}) async {
     // A playlist or channel here waits for a plan ([paused]), or for the
     // account to be known.
     if (podcast.kind == PodcastKind.youtubeFeed && paid() != true) return;
@@ -348,18 +360,27 @@ final class Podcasts extends ChangeNotifier {
     notifyListeners();
     // Its feed's server did: from then on, only YouTube may not.
     var answered = false;
-    try {
-      // Just followed, or not yet scanned whole for dates, a playlist or
-      // channel lists whole: 3,000 videos take YouTube 15 seconds.
-      final first = podcast.kind == PodcastKind.youtubeFeed && podcast.refreshedAt == null;
-      final whole = first || podcast.kind == PodcastKind.youtubeFeed && !library.youtubeDated(podcast.id);
-      final token = _life.merge(TimeoutCancellationToken(Duration(minutes: whole ? 15 : 2)));
+    // Just followed, or not yet scanned whole for dates, a playlist or
+    // channel lists whole: 3,000 videos take YouTube 15 seconds.
+    final first = podcast.kind == PodcastKind.youtubeFeed && podcast.refreshedAt == null;
+    final whole = first || podcast.kind == PodcastKind.youtubeFeed && !library.youtubeDated(podcast.id);
+    Future<void> read() async {
+      // The listener signed out before its turn came.
+      if (library.podcast(podcast.id) == null) return;
       if (podcast.kind == PodcastKind.youtubeFeed) {
-        final added = await _refreshYouTube(podcast.id, parseYouTubeLink(podcast.feedUrl)!, token, named: true, first: first, whole: whole);
+        final added = await _refreshYouTube(
+          podcast.id,
+          parseYouTubeLink(podcast.feedUrl)!,
+          _life.merge(TimeoutCancellationToken(Duration(minutes: whole ? 15 : 2))),
+          named: true,
+          first: first,
+          whole: whole,
+        );
         _reached(podcast.id, true);
         if (!first) await tellOfNew(library, added);
         return;
       }
+      final token = _life.merge(TimeoutCancellationToken(const Duration(minutes: 2)));
       if (podcast.feedUrl.startsWith('listenjar:public/')) {
         final hostedId = podcast.feedUrl.substring('listenjar:public/'.length);
         final had = {for (final e in library.episodes(podcast.id)) e.id};
@@ -377,6 +398,12 @@ final class Podcasts extends ChangeNotifier {
       unawaited(_appleArtwork(podcast.id));
       await tellOfNew(library, added);
       if (added.isNotEmpty) await _downloads.downloadNew(added);
+    }
+
+    try {
+      // Apart, so a catalogue of thousands keeps no other show waiting.
+      final turns = whole ? _catalogues : inTurn ? _turns : null;
+      await (turns?.use(_life, read) ?? read());
     } on CancelledException {
       if (!_life.isCancelled) {
         library.refreshFailed(podcast.id, podcast.kind == PodcastKind.rss ? 'The RSS feed took too long to answer' : 'YouTube took too long to answer');

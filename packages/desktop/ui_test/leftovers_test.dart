@@ -63,7 +63,7 @@ void main() => uiTest(
     expect(journal.directory.path, startsWith((await getApplicationCacheDirectory()).path));
     expect(before.parent.existsSync(), isFalse);
     for (final key in [_goneFeed, _stale, _underway]) {
-      journal.begin(key, 'audio');
+      await journal.begin(key, 'audio');
       journal.file(key).writeAsBytesSync(List.filled(1000, 1));
     }
     journal.file(_stale).setLastModifiedSync(DateTime.now().subtract(const Duration(days: 2)));

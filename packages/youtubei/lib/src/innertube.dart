@@ -162,6 +162,12 @@ final class Actions {
   /// doesn't say.
   Future<Author?> getWatchPlaylistAuthor(String id, {CancellationToken? token}) async =>
     Author.fromJson(await callYouTubei(yt, '__bridge.getWatchPlaylistAuthor', {'playlist_id': id}, token: token));
+
+  /// How the playlist [id] looks at a glance: the same while it has as many
+  /// videos and the same ones first. Null when its page doesn't say enough to
+  /// tell.
+  Future<String?> getPlaylistLook(String id, {CancellationToken? token}) async =>
+    string(await callYouTubei(yt, '__bridge.getPlaylistLook', {'playlist_id': id}, token: token));
 }
 
 final class Innertube {

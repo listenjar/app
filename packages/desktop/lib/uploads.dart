@@ -27,11 +27,11 @@ import 'upload_put.dart' if (dart.library.js_interop) 'upload_put_web.dart';
 /// A file to upload: its type, its exact size, and its bytes, read afresh
 /// each time an upload starts.
 final class UploadFile {
-  UploadFile._audio(File file, this.contentType, this.byteLength) : _open = file.openRead, _file = file;
+  UploadFile._audio(File this.file, this.contentType, this.byteLength) : _open = file.openRead;
 
   UploadFile.image(Uint8List bytes, this.contentType)
     : byteLength = bytes.length,
-      _file = null,
+      file = null,
       _open = (() => Stream.value(bytes));
 
   /// [file], an episode's audio. Throws [NotAudio] unless sound is all it
@@ -45,8 +45,8 @@ final class UploadFile {
   final int byteLength;
   final Stream<List<int>> Function() _open;
 
-  /// The file its bytes are, when they're one.
-  final File? _file;
+  /// Where its bytes are, but an image's, which are in memory.
+  final File? file;
 
   NewUpload get request => NewUpload(contentType: NewUploadContentType.fromJson(contentType), byteLength: byteLength);
 }
@@ -178,15 +178,15 @@ Future<T?> uploadThrough<T>(
 }) async {
   final put = await presign(file.request).asCancellable(token);
   if (put == null) return null;
-  await _put(http, file, put, progress ?? (_, _) {}, token);
+  await putFileTo(http, file, put, progress ?? (_, _) {}, token);
   return complete().asCancellable(token);
 }
 
 /// Sends [file] to the presigned [put], with its headers exactly.
-Future<void> _put(HttpClient http, UploadFile file, PresignedUpload put, Progress progress, CancellationToken token) async {
+Future<void> putFileTo(HttpClient http, UploadFile file, PresignedUpload put, Progress progress, CancellationToken token) async {
   // A browser sends a file of its own itself (upload_put_web.dart): through
   // its HttpClient the whole of it would be in memory first.
-  if (file._file case final own? when kIsWeb) {
+  if (file.file case final own? when kIsWeb) {
     final headers = {for (final MapEntry(:key, :value) in put.headers.entries) key: '$value'};
     final (status, said) = await putFile(own, put.method.value, Uri.parse(put.url), headers, progress, token);
     // As below: another upload of it landed first and stays.

@@ -1344,6 +1344,32 @@ paths:
           description: A record is malformed, there are more than 500 of a kind, or the body is over 1 MB.
         "401":
           description: The token is missing, revoked or expired.
+  /me/push:
+    put:
+      operationId: setPushDevice
+      summary: Let the server wake this iPhone or iPad for new episodes
+      description: >-
+        Call it each time the app opens on a device whose listener has a
+        YouTube show in their Cloud, with the address Apple's push service gave
+        the device. The server then looks for new videos of those shows itself,
+        and wakes the app with a silent push that names the feeds to sync
+        (`feeds`, their ids). When an episode still isn't in its RSS feed three
+        hours later, it sends a notification that says so, by day, with the
+        same `feeds` and a `link` for the app to open. The address goes with
+        the session: signing out forgets it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PushDevice"
+      responses:
+        "204":
+          description: The server has the device's address.
+        "400":
+          description: The address or the offset is malformed.
+        "401":
+          description: The token is missing, revoked or expired.
   /me:
     get:
       operationId: getMe
@@ -1818,6 +1844,19 @@ components:
             Canonical YouTube URL of the video, playlist or channel
             (`/channel/UC…`). A feed's is a playlist, a channel, or one video
             put in the Cloud alone.
+    PushDevice:
+      type: object
+      required: [token, utcOffsetMinutes]
+      properties:
+        token:
+          type: string
+          pattern: "^([0-9a-f]{2}){32,100}$"
+          description: The device token Apple's push service gave the app, in lower-case hex.
+        utcOffsetMinutes:
+          type: integer
+          minimum: -840
+          maximum: 840
+          description: How far ahead of UTC the device's clock is, so nothing is shown at night.
     CheckedFeeds:
       type: object
       required: [feeds]

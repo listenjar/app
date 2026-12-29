@@ -6,6 +6,7 @@ public struct UNAuthorizationOptions: OptionSet {
   public init(rawValue: UInt) { self.rawValue = rawValue }
   public static let sound = UNAuthorizationOptions(rawValue: 2)
   public static let alert = UNAuthorizationOptions(rawValue: 4)
+  public static let provisional = UNAuthorizationOptions(rawValue: 64)
 }
 
 public struct UNNotificationPresentationOptions: OptionSet {

@@ -8,6 +8,9 @@
 		<string>webcredentials:listenjar.com</string>
 		<string>applinks:listenjar.com</string>
 	</array>
+	<!-- Our server's pushes (Pushes.swift), through Apple's sandbox or, for the App Store's builds, not (tool/package-ios.sh). -->
+	<key>aps-environment</key>
+	<string>$(LISTENJAR_PUSHES)</string>
 	<!-- Sign in with Apple's own sheet (AppleSignIn.swift). -->
 	<key>com.apple.developer.applesignin</key>
 	<array>

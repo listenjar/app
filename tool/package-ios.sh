@@ -65,6 +65,7 @@ if [[ -n "$profile" ]]; then
   # Each target signs with its own profile.
   cat >> "$signing" <<EOF
 CODE_SIGN_STYLE = Manual
+LISTENJAR_PUSHES = production
 DEVELOPMENT_TEAM = $team
 CODE_SIGN_IDENTITY = Apple Distribution
 CODE_SIGN_IDENTITY[sdk=iphoneos*] = Apple Distribution

@@ -22,7 +22,12 @@
 //   episodes and get on with the feeds; and for the feeds, for minutes while
 //   the device isn't in use. A sync under way as the listener leaves the app
 //   gets half a minute more. When iOS takes the time back, the sync lets go,
-//   and the next one goes on from its partial downloads (Feeds.stop).
+//   and the next one goes on from its partial downloads (Feeds.stop), which
+//   iOS wakes the app for once more. Our
+//   server has iOS wake the app too, once it sees something new in an RSS
+//   feed's show, which goes first (pushes.dart). The feeds' downloads and uploads
+//   are iOS's own meanwhile (system_transfers.dart), which wakes the app once
+//   they're done.
 //
 // What refreshes is the same everywhere: every show the listener follows.
 // Whether a show notifies (notifications.dart) or downloads its new episodes
@@ -52,6 +57,7 @@ import 'library.dart';
 import 'log.dart';
 import 'os.dart';
 import 'podcasts.dart';
+import 'pushes.dart';
 import 'youtube.dart';
 
 final _log = Logger('schedule');
@@ -191,17 +197,30 @@ final class WokenSchedule extends _TimerSchedule {
     // iOS suspends the app again once this answers, or runs out of patience.
     _channel.setMethodCallHandler((call) async {
       switch (call.method) {
+        case 'refresh' when call.arguments != null:
+          await feeds.bring((call.arguments as List).cast());
         case 'refresh':
           await Future.wait([feeds.catchUp(), podcasts.refreshAll(force: true).then((_) => podcasts.settled())]);
+        case 'transferred':
+          await feeds.carryOn();
         case 'stop':
-          feeds.stop();
+          // Cut short: iOS wakes the app again once it has fetched this, unless
+          // it will for a transfer. An episode may be down and not on its way up.
+          return feeds.stop() ? '${currentConfig().api.resolve('/healthz')}' : null;
         default:
           throw MissingPluginException();
       }
     });
+    bool hasRss() => feeds.cloud.any((f) => f.source != null);
+    var had = false;
+    var signedIn = feeds.signedIn;
     // The plan pauses YouTube's shows, and [podcasts] says when it changes.
     void ask() {
-      final rss = feeds.cloud.any((f) => f.source != null);
+      final rss = hasRss();
+      if (rss && !had) unawaited(letServerWake(feeds));
+      had = rss;
+      if (signedIn && !feeds.signedIn) unawaited(letNobodyWake());
+      signedIn = feeds.signedIn;
       unawaited(_wake([
         if (rss || podcasts.library.podcasts.any((p) => p.refreshes && !podcasts.paused(p))) 'refresh',
         if (rss) 'sync',
@@ -210,7 +229,12 @@ final class WokenSchedule extends _TimerSchedule {
 
     Listenable.merge([podcasts.library, podcasts, feeds]).addListener(ask);
     ask();
-    AppLifecycleListener(onHide: () => unawaited(_stay(feeds)));
+    AppLifecycleListener(
+      onHide: () => unawaited(_stay(feeds)),
+      onShow: () {
+        if (hasRss()) unawaited(letServerWake(feeds));
+      },
+    );
   }
 
   bool _staying = false;

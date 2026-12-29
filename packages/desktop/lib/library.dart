@@ -25,7 +25,7 @@ import 'os.dart' show Platform;
 
 import 'rss.dart';
 import 'video.dart' show showsPictures;
-import 'youtube.dart' show LiveState, RoughDate;
+import 'youtube.dart' show LiveState, RoughDate, saysTheDay;
 
 part 'library_rows.dart';
 

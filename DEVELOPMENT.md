@@ -158,7 +158,8 @@ There are two:
 | With Listenjar's backend | [backend_sync.dart](packages/desktop/lib/backend_sync.dart) | One call (`POST /me/sync`): the account, its feeds and, on a paid plan, the shows followed and where the listener is in each episode | The app has reason to: launch, sign-in, coming to the front or going away with changes, back online, a change to what's followed, a pause, every five minutes of playback, every hour in front, Sync now |
 | With YouTube | [schedule.dart](packages/desktop/lib/schedule.dart), [feeds.dart](packages/desktop/lib/feeds.dart), [sync.dart](packages/desktop/lib/sync.dart) | Local: the library and the device, against YouTube. RSS plans: each feed's RSS in its bucket, against YouTube; the backend is called to change something, and once a round to say what was checked | Every hour, in the tray and Android's background job too; on coming to the front, unless it did in the last 15 minutes; on iOS, also when the system wakes the app ([Woken by iOS](#woken-by-ios)); a feed the network failed again after 5 seconds, doubling to 15 minutes |
 
-The server pushes nothing. What plays, Up Next, downloads and settings are each device's own. The
+The server pushes one thing, to an iPhone: that a show in the listener's Cloud has something new
+([Woken by iOS](#woken-by-ios)). What plays, Up Next, downloads and settings are each device's own. The
 newest change of a show or an episode wins, by the server's say; a place pulled from another device
 never moves the episode loaded on this one.
 
@@ -173,20 +174,51 @@ paid plan merges into theirs.
 
 iOS suspends the app seconds after the listener leaves it, and its timers with it. What gets new
 episodes into their RSS feeds then is [BackgroundRefresh.swift](packages/desktop/ios/Runner/BackgroundRefresh.swift),
-which has Dart (`WokenSchedule`) do the same refresh and sync each time:
+which has Dart (`WokenSchedule`) do the same refresh and sync each time, or bring what's named first:
 
 | iOS gives | For | When |
 | --- | --- | --- |
 | `BGAppRefreshTask`, `<bundle id>.refresh` | About half a minute | As it sees fit, an hour after the last at the soonest, while the listener follows a show that refreshes |
 | `BGProcessingTask`, `<bundle id>.sync` | Minutes | While the device isn't in use, at night most often, while they have an RSS feed of a YouTube show |
 | `beginBackgroundTask` | About half a minute | As they leave the app with a sync under way |
+| A push that shows nothing ([Pushes.swift](packages/desktop/ios/Runner/Pushes.swift)) | About half a minute | Our server saw a new video of a show in their Cloud, and names its RSS feed |
+| The end of its transfers ([Transfers.swift](packages/desktop/ios/Runner/Transfers.swift)) | About half a minute | All the downloads, or all the uploads, that iOS went on with are done |
+| The end of a tiny download, `Transfers.wakeAgain` | About half a minute | The time above wasn't enough and iOS transfers nothing that would wake the app; at most three times in a row |
 
-With Background App Refresh off only the last runs, and once the listener swipes the app away none does
-until they open it again. When iOS takes the time back, Dart lets go at once (`SyncEngine.stop`): a connection doesn't outlive a
+Half a minute is too short for a long episode, so on an iPhone iOS downloads and uploads the audio
+itself, in a background `URLSession`, and goes on with the app suspended or not running
+([system_transfers.dart](packages/desktop/lib/system_transfers.dart)): a download in pieces just under
+the 10 MB past which the media servers slow down, then the upload whole. The journal keeps what's
+handed over, so any wake goes on from there and asks YouTube nothing again. What's asked for while the
+app is in the background iOS may leave for Wi-Fi and a charger, so what doesn't move for four seconds
+the app moves itself while it's awake, but for an upload past 20 MB while it's behind: cut off, it
+would have been for nothing. The media servers give the first megabyte even of an address
+they refuse, to a network they've grown wary of, so the app checks an address to its end before iOS gets
+it. They also give a video only to the address on the internet that asked YouTube for it. iOS goes over
+IPv6 where there is any, so there the app asks YouTube over IPv6 too
+([ipv6_first.dart](packages/desktop/lib/ipv6_first.dart)); what iOS is refused all the same, the app
+downloads itself.
+
+The backend looks at the shows of paying listeners with an iPhone every ten minutes or so, by YouTube's
+public listings, and publishes what's uploaded without the app (`apps/backend/src/watch.ts` and
+`landed.ts`, in the monorepo). It pushes at most every 30 minutes, less often the longer an episode is
+missing. The app says it looked at a show only once each new video there is an episode or is left out:
+iOS may stop it before, and the server goes on waking it. After three hours without the episode a
+notification says so, never at night, and a tap brings it.
+[pushes.dart](packages/desktop/lib/pushes.dart) gives the server the device's address at Apple's push
+service and its time zone, until sign-out.
+
+With Background App Refresh off, neither task runs and no push wakes the app: what's left is the time
+iOS gives as they leave, its transfers, and the notification. Once the listener swipes the app away, none but
+the notification comes until they open it again. When iOS takes the time back, Dart lets go at once (`SyncEngine.stop`): a connection doesn't outlive a
 suspended app, and waiting on a dead one would take up the next wake. The next sync goes on from the
-partial downloads, feeds with one of those first, then the ones checked longest ago.
+partial downloads, feeds with one of those first, then the ones checked longest ago. An episode may be
+down by then and not on its way up yet, with nothing left for iOS to wake the app for: so it's asked to
+fetch a few bytes of ours, half a minute later at the soonest, and wakes the app for those. Fetched at
+once they'd be there before the app sleeps, and wake nothing.
 
-A simulator runs neither task. On an iPhone, with the app started from Xcode and then sent to the
+A simulator runs neither task, and `simctl push` drops a push that shows nothing after waking the app
+for it; one sent through Apple with a debug build's address should arrive. On an iPhone, with the app started from Xcode and then sent to the
 background, pause it and have iOS run one, then take its time back:
 
 ```
@@ -487,6 +519,11 @@ them of its new episodes: `Podcasts.refresh` hands what it found to `tellOfNew`
 ([notifications.dart](packages/desktop/lib/notifications.dart)), which leaves out what came out before the
 show's newest, and says nothing while the app is in front. One episode is a notification of its own,
 several of a show are one. There's no server in it: they come as the schedule's refresh finds them.
+
+One other comes from our server, on iPhone and iPad alone: "New episode of X. Tap to add it to your RSS
+feed." for a show with an RSS feed whose new episode is still missing hours later, as iOS didn't let the
+app bring it ([Woken by iOS](#woken-by-ios)). Nobody is asked for it: until the listener has said yes to
+notifications for a show, iOS shows it quietly, in Notification Center alone.
 
 A notification carries a link into the app, and a click on it opens that as any other
 [shared link](#shared-links). The system is asked whether Listenjar may notify when the listener turns on

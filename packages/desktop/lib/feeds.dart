@@ -73,6 +73,8 @@ final class Feeds extends ChangeNotifier {
   bool _restored = false;
   bool get known => loaded || _restored;
 
+  bool get signedIn => _account.user != null;
+
   /// The list is on its way, with none to show yet.
   bool get loading => _sync != null && !known && feedsError == null;
 
@@ -244,11 +246,13 @@ final class Feeds extends ChangeNotifier {
     _tookAt = DateTime.now();
     if (loaded && listEquals(now, feeds)) return;
     // The first one: all of them, once. iOS waking the app may have begun
-    // already, with the list this device kept ([catchUp]).
-    final all = !loaded && !sync.caughtUp;
+    // already, with the list this device kept ([catchUp]), or have some go
+    // first, and then the rest ([_firstSome]).
+    final all = !loaded && !sync.caughtUp && _firsts == 0;
+    final waits = !loaded && _firsts > 0;
     loaded = true;
     feeds = now;
-    sync.updateFeeds(cloud, sync: !all);
+    sync.updateFeeds(cloud, sync: !all && !waits);
     if (all && cloud.isNotEmpty) sync.syncNow();
     unawaited(_keep());
     notifyListeners();
@@ -265,7 +269,7 @@ final class Feeds extends ChangeNotifier {
     if (_restored) {
       if (_failedAlready) return;
       _failedAlready = true;
-      if (!sync.caughtUp) sync.syncNow();
+      if (!sync.caughtUp && _firsts == 0) sync.syncNow();
       return;
     }
     feedsError = error;
@@ -323,9 +327,43 @@ final class Feeds extends ChangeNotifier {
     await _syncBy((sync) => sync.catchUp());
   }
 
+  /// Syncs the feeds [ids] first, however lately they were, and the rest if
+  /// that's due, completing when nothing syncs any more: our server saw
+  /// something new there (pushes.dart).
+  Future<void> bring(List<String> ids) => _firstSome(() async {
+    // Put in the Cloud on another device since this one last asked.
+    final known = {for (final f in cloud) f.id};
+    if (_sync != null && !ids.every(known.contains)) await _report(const {});
+    await _syncBy((sync) => sync.bring(ids));
+  });
+
+  /// iOS woke the app, maybe starting it, for some of the feeds: [sync] has them
+  /// go first, and then the rest. Half a minute goes to all of them otherwise, as
+  /// the backend answers the list meanwhile ([take]).
+  Future<void> _firstSome(Future<void> Function() sync) async {
+    _firsts++;
+    try {
+      if (!(_sync?.caughtUp ?? false)) _youtube.wake();
+      await _account.restored();
+      await _restoring;
+      await sync();
+    } finally {
+      _firsts--;
+    }
+  }
+
+  var _firsts = 0;
+
+  /// Has the server wake [device] for what's new in the Cloud.
+  Future<void> wakeHere(PushDevice device) => _account.api.setPushDevice(body: device).asCancellable(_timeout());
+
+  /// Goes on with what iOS transferred while the app was suspended or wasn't
+  /// running ([SyncEngine.carryOn]): iOS woke it for that, maybe starting it.
+  Future<void> carryOn() => _firstSome(() => _syncBy((sync) => sync.carryOn()));
+
   /// Lets go of what syncs, as iOS is about to suspend the app: the next sync
-  /// goes on from there ([SyncEngine.stop]).
-  void stop() => _sync?.stop();
+  /// goes on from there ([SyncEngine.stop]). Whether anything did.
+  bool stop() => _sync?.stop() ?? false;
 
   /// Whether anything syncs now, and once nothing does.
   bool get syncing => _sync?.syncing ?? false;

@@ -194,7 +194,7 @@ const _nearer =
 /// [published] as `published_at` and `published_within`.
 List<int?> _published(RoughDate? published) => switch (published) {
   null => const [null, null],
-  (:final at, :final within) => [at.millisecondsSinceEpoch, within == Duration.zero ? null : within.inMilliseconds],
+  final date => [date.at.millisecondsSinceEpoch, saysTheDay(date) ? null : date.within.inMilliseconds],
 };
 
 /// Added to the place of a video the listing hasn't come to again.
