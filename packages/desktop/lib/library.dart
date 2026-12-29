@@ -516,6 +516,7 @@ final class Library extends ChangeNotifier {
   late bool _muted;
   late ShowsView _showsView;
   late Appearance _appearance;
+  late bool _staysInDock;
   late LibraryOrder _showOrder;
 
   /// The shows the listener follows, in [showOrder].
@@ -533,6 +534,7 @@ final class Library extends ChangeNotifier {
     final kv = {for (final row in _db.select('select key, value from settings')) row['key'] as String: row['value'] as String};
     _showsView = ShowsView.values.asNameMap()[kv['shows_view']] ?? ShowsView.covers;
     _appearance = Appearance.values.asNameMap()[kv['appearance']] ?? Appearance.system;
+    _staysInDock = kv['stays_in_dock'] != 'false';
     _showOrder = LibraryOrder.values.asNameMap()[kv['show_order']] ?? LibraryOrder.latest;
     _followed = _ordered(_podcasts.where((p) => p.followed));
     _sidebarWidth = double.tryParse(kv['sidebar_width'] ?? '');
@@ -1768,6 +1770,15 @@ final class Library extends ChangeNotifier {
   set appearance(Appearance appearance) {
     if (appearance == _appearance) return;
     _set('appearance', (_appearance = appearance).name);
+    notifyListeners();
+  }
+
+  /// Whether a Mac keeps the app's Dock icon while its window is closed
+  /// (tray.dart), as it does unless the listener turned that off.
+  bool get staysInDock => _staysInDock;
+  set staysInDock(bool stays) {
+    if (stays == _staysInDock) return;
+    _set('stays_in_dock', '${_staysInDock = stays}');
     notifyListeners();
   }
 

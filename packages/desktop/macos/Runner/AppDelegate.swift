@@ -13,8 +13,8 @@ class AppDelegate: FlutterAppDelegate {
     Updates.shared?.addMenuItem()
   }
 
-  // lib/tray.dart: closing the window only hides it, and its Dock icon, so
-  // syncing goes on; the menu bar icon quits.
+  // lib/tray.dart: closing the window only hides it, so syncing goes on; the
+  // Dock icon stays, unless the listener chose otherwise in Settings.
   override func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
     return false
   }

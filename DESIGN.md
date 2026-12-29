@@ -163,7 +163,7 @@ The core's palette, plus one light per show, sampled from its artwork.
 - Text on sleeves is snow, snow-soft and accent-light, as on the core's ink. No other colours are needed.
 
 ### Light and dark
-The app is light or dark as the device is, or as the listener chose in Settings' Appearance: System, Light or Dark, kept on that device. Dark mode isn't a third set of colours: a paper page, panel, sheet, dialog or menu draws with the ink palette sleeves already use, so every part has the two tones it had. What's always ink (sleeves, Now Playing, video, the plans sheet, shared cards) is the same in both modes.
+The app is light or dark as the device is, or as the listener chose in Settings' Appearance: System, Light or Dark, kept on that device. On a Mac the same page has a panel of its own under them for one switch, Stay in the Dock: on, as it is until turned off, the Dock icon is there for as long as Listenjar runs, its window closed too; off, it goes with the window and leaves the menu bar icon. Dark mode isn't a third set of colours: a paper page, panel, sheet, dialog or menu draws with the ink palette sleeves already use, so every part has the two tones it had. What's always ink (sleeves, Now Playing, video, the plans sheet, shared cards) is the same in both modes.
 
 | Role (`Palette` in theme.dart) | Paper | Ink |
 |---|---|---|

@@ -320,6 +320,18 @@ final class SettingsPanePage extends StatelessWidget {
           SettingsPane.downloads => _downloads(context, s),
           SettingsPane.appearance => [
             rowsPanel([for (final appearance in Appearance.values) _appearance(context, s.library, appearance)]),
+            if (Platform.isMacOS) ...[
+              const SizedBox(height: 24),
+              rowsPanel([
+                _switch(
+                  context,
+                  'Stay in the Dock',
+                  'Listenjar keeps its Dock icon when you close its window. Off, it’s only in the menu bar.',
+                  s.library.staysInDock,
+                  (v) => s.library.staysInDock = v,
+                ),
+              ]),
+            ],
           ],
           SettingsPane.shows => [
             rowsPanel([

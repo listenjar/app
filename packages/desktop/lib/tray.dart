@@ -4,10 +4,12 @@
 // with or without a window.
 //
 // On macOS and Windows Listenjar keeps syncing after its window closes: closing
-// only hides it, and on macOS its Dock icon with it, and quitting is the only
-// way the sync stops. On Linux closing the window quits, as not every desktop
-// there has a tray to bring it back from. Opening the menu is using the app,
-// window or not, and is counted so (analytics.dart).
+// only hides it, and quitting is the only way the sync stops. On macOS its Dock
+// icon stays for as long as it runs, as a Mac app's does, unless the listener
+// chose in Settings to have it go with the window (Library.staysInDock). On
+// Linux closing the window quits, as not every desktop there has a tray to
+// bring it back from. Opening the menu is using the app, window or not, and is
+// counted so (analytics.dart).
 import 'dart:async';
 import 'dart:io';
 
@@ -17,13 +19,15 @@ import 'package:nativeapi_flutter/nativeapi_flutter.dart';
 
 import 'account.dart';
 import 'feeds.dart';
+import 'library.dart' show Library;
 import 'tray_ribbon.dart';
 
 final class Tray {
-  Tray._(this._account, this._feeds, this._icon, this._menu, this._status, this._syncNow);
+  Tray._(this._account, this._feeds, this._library, this._icon, this._menu, this._status, this._syncNow);
 
   final Account _account;
   final Feeds _feeds;
+  final Library _library;
   late final _shownFrom = Listenable.merge([_account, _feeds]);
 
   /// What the menu shows now, so an unchanged sync touches no native item.
@@ -43,7 +47,7 @@ final class Tray {
   /// Puts the icon in the tray, on macOS, Windows and Linux, and keeps the
   /// window from closing, except on Linux; null elsewhere, or when the system
   /// has no tray for it. [opened] is called each time its menu opens.
-  static Tray? start(Account account, Feeds feeds, {required void Function() opened}) {
+  static Tray? start(Account account, Feeds feeds, Library library, {required void Function() opened}) {
     if (!Platform.isMacOS && !Platform.isWindows && !Platform.isLinux) return null;
     if (!TrayManager.instance.isSupported()) return null;
     final icon = TrayIcon.create();
@@ -94,7 +98,7 @@ final class Tray {
       ..setContextMenuTrigger(Platform.isMacOS ? ContextMenuTrigger.clicked : ContextMenuTrigger.rightClicked)
       ..setVisible(true);
 
-    tray = Tray._(account, feeds, icon, menu, status, syncNow);
+    tray = Tray._(account, feeds, library, icon, menu, status, syncNow);
     icon.addListener((event) {
       if (event is TrayIconClickedEvent && !Platform.isMacOS) tray.show();
     });
@@ -133,7 +137,7 @@ final class Tray {
     _icon.setTooltip('Listenjar: $status');
   }
 
-  /// Brings the window back, in front, with its Dock icon.
+  /// Brings the window back, in front, with its Dock icon if that went.
   void show() {
     if (Platform.isMacOS) Application.instance.setDockIconVisible(true);
     _window
@@ -143,7 +147,7 @@ final class Tray {
 
   void _hide() {
     _window?.hide();
-    if (Platform.isMacOS) Application.instance.setDockIconVisible(false);
+    if (Platform.isMacOS && !_library.staysInDock) Application.instance.setDockIconVisible(false);
   }
 
   void dispose() {
