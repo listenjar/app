@@ -8,6 +8,7 @@ fileGroups:
     - packages/youtubejs/src/**/*
     - packages/youtubejs/protos/generated/**/*
     - packages/youtubejs/package.json
+    - packages/youtubejs/tsconfig.json
     - packages/aube-workspace.yaml
     - packages/aube-lock.yaml
   engine:
