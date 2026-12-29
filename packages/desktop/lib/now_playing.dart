@@ -16,6 +16,7 @@ import 'package:material_ui/material_ui.dart';
 import 'addresses.dart' show sharedEpisodeAddress;
 import 'backend/api.dart' show Plan;
 import 'chapters.dart';
+import 'follow_note.dart' show notesOver;
 import 'jump_pill.dart';
 import 'keys.dart';
 import 'library.dart';
@@ -824,7 +825,7 @@ final class NowPlaying extends StatelessWidget {
         ...tenthKeys(s.player),
         if (hasVolume) (on: const SingleActivator(LogicalKeyboardKey.keyM), run: () => unawaited(s.player.toggleMute()), typing: false),
       ],
-      child: Scaffold(
+      child: notesOver(context, child: Scaffold(
         backgroundColor: brand.ink,
         body: brand.inkSurface(
           child: ListenableBuilder(
@@ -848,7 +849,7 @@ final class NowPlaying extends StatelessWidget {
             },
           ),
         ),
-      ),
+      )),
     );
   }
 

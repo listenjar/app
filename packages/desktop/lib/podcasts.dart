@@ -108,6 +108,10 @@ final class Podcasts extends ChangeNotifier {
   /// no new videos for want of a plan; what it has still plays.
   bool paused(Podcast podcast) => podcast.kind == PodcastKind.youtubeFeed && podcast.followed && paid() == false;
 
+  /// Whether [podcast] can bring new episodes, to notify of say: it
+  /// [Podcast.refreshes], and isn't [paused].
+  bool bringsNew(Podcast podcast) => podcast.refreshes && !paused(podcast);
+
   /// Whether [episode] plays alone for want of a plan: it's of a YouTube
   /// playlist, channel or podcast of the listener's own, whose episodes
   /// Free plays one at a time, never queued or one after another. Single

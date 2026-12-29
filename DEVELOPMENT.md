@@ -47,7 +47,7 @@ release older than the bundle in use, or one that fails to evaluate, is never ru
 | [downloads.dart](packages/desktop/lib/downloads.dart) | Episode downloads ([background_downloader](https://pub.dev/packages/background_downloader)), YouTube's through youtubei, its sound and picture as a file each, and the storage rules (`tidyDownloads`) |
 | [card.dart](packages/desktop/lib/card.dart) | Downloads on an Android phone's SD card: they arrive on the phone as everywhere, and `settleDownloads` moves each finished one to the app's folder on the card, or back; a card that's out keeps its downloads |
 | [storage_page.dart](packages/desktop/lib/storage_page.dart) | Settings → Storage: the space downloads take, show by show, the rules for it, and the SD card |
-| [notifications.dart](packages/desktop/lib/notifications.dart) | New episodes' [notifications](#notifications), for the shows the listener turned them on for: on the show's page or in Settings → Notifications ([notifications_page.dart](packages/desktop/lib/notifications_page.dart)) |
+| [notifications.dart](packages/desktop/lib/notifications.dart) | New episodes' [notifications](#notifications), for the shows the listener turned them on for: in the note right after they follow it ([follow_note.dart](packages/desktop/lib/follow_note.dart)), on the show's page or in Settings → Notifications ([notifications_page.dart](packages/desktop/lib/notifications_page.dart)) |
 
 The media session is the platform's own: Android's and iOS's through audio_service, macOS's
 Now Playing, MPRIS on Linux ([audio_service_mpris](https://pub.dev/packages/audio_service_mpris))
@@ -527,7 +527,8 @@ notifications for a show, iOS shows it quietly, in Notification Center alone.
 
 A notification carries a link into the app, and a click on it opens that as any other
 [shared link](#shared-links). The system is asked whether Listenjar may notify when the listener turns on
-their first show, never at launch. Each platform posts them on the `listenjar/notifications` channel, but for Android:
+their first show, never at launch. `setNotify` is the one way to turn a show on, wherever they do, and counts
+where. Each platform posts them on the `listenjar/notifications` channel, but for Android:
 
 | Platform | How | When |
 | --- | --- | --- |

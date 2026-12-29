@@ -21,6 +21,10 @@
 // (PlansFrom), and the plan and price it was on; neither says which show or
 // video led there.
 //
+// Turning a show's notifications on is counted each time too, as
+// `notifications_turned_on`: where the listener did it (NotifyFrom in
+// notifications_page.dart), never for which show. Turning them off isn't.
+//
 // Times are the server's: its answers say its clock, and an event goes stamped
 // by it, as one this device's clock put in the server's future or a month
 // back would be dropped. What it refuses goes again in halves until the one
@@ -339,6 +343,12 @@ final class Analytics extends ChangeNotifier {
     if (install != null) return count();
     // The link the app starts with opens them before a kept answer is read.
     if (available && _answer == null && !(_known && asks)) _early.add(count);
+  }
+
+  /// The listener turned a show's notifications on, [from] one of NotifyFrom's
+  /// places.
+  void notificationsTurnedOn({required String from}) {
+    if (install != null) _count('notifications_turned_on', {'from': from});
   }
 
   /// What the answer, once it's known, counts or drops: where the law wants it

@@ -644,6 +644,41 @@ Future<void> _control(Uri url, Object? body) async {
   }
 }
 
+/// The system, as the Mac's runner answers for it over the notifications
+/// channel (Notifications.swift), until the test ends.
+final class Notifier {
+  Notifier(Ui ui) {
+    const channel = MethodChannel('listenjar/notifications');
+    final messenger = ui.tester.binding.defaultBinaryMessenger..setMockMethodCallHandler(channel, _answer);
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+  }
+
+  /// What it says of Listenjar: `unasked`, until it asks the listener.
+  var access = 'unasked';
+
+  /// What the listener answers.
+  var saysYes = false;
+
+  /// What the app asked of it, but for [shown], the notifications.
+  final asked = <String>[];
+  final shown = <({String title, String body, String link})>[];
+
+  Future<Object?> _answer(MethodCall call) async {
+    if (call.method != 'show') asked.add(call.method);
+    switch (call.method) {
+      case 'access':
+        return access;
+      case 'ask':
+        if (access == 'unasked') access = saysYes ? 'on' : 'off';
+        return access == 'on';
+      case 'show':
+        final {'title': title as String, 'body': body as String, 'link': link as String} = call.arguments as Map;
+        shown.add((title: title, body: body, link: link));
+    }
+    return null;
+  }
+}
+
 /// The podcast's host, which every test in the run shares.
 final class Podcasts {
   const Podcasts();
@@ -672,6 +707,15 @@ final class Podcasts {
   /// What to search Apple's directory for to find the show titled [title]
   /// and its episode; [gone], an episode its feed no longer has.
   String search(String title, {bool gone = false}) => searchFor(title, gone: gone);
+
+  /// A link to the show titled [title] in Apple Podcasts, and with [episode]
+  /// to its episode there, or with [gone] to one Apple doesn't have.
+  Future<String> appleLink(String title, {bool episode = false, bool gone = false}) async {
+    final said = await _get(env.Address.podcasts.url.resolve('/search').replace(queryParameters: {'term': searchFor(title)}));
+    final {'results': results as List<Object?>} = said! as Map<String, Object?>;
+    final {'collectionId': id as int} = results.single! as Map<String, Object?>;
+    return 'https://podcasts.apple.com/us/podcast/id$id${gone ? '?i=1' : episode ? '?i=$id' : ''}';
+  }
 
   /// The episode's audio.
   Uri get audio => audioAt(env.Address.podcasts.port);

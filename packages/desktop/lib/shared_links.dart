@@ -38,6 +38,7 @@ import 'backend/api.dart' show Feed, SourceKind;
 import 'library.dart' show Podcast, PodcastEpisode, PodcastKind;
 import 'config.dart' show appScheme, currentConfig;
 import 'feeds.dart' show Feeds;
+import 'follow_note.dart';
 import 'links.dart';
 import 'log.dart';
 import 'marks.dart';
@@ -328,12 +329,17 @@ Future<void> openApplePodcasts(BuildContext context, ApplePodcastsLink link, Uri
     navigation.openShow(show.id);
     if (episode != null) {
       // Over the show page, once it's pushed.
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (root.mounted) unawaited(showEpisode(root.context, episode));
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        if (!root.mounted) return;
+        await showEpisode(root.context, episode);
+        // The episode lies over any note.
+        if (follow && root.mounted) tellFollowed(root.context, show);
       });
-    } else if (link.episodeId != null) {
-      tell(root.context, 'Couldn’t find that episode in “${show.title}”.');
+      return;
     }
+    final missing = link.episodeId != null;
+    if (missing) tell(root.context, 'Couldn’t find that episode in “${show.title}”.');
+    if (follow) tellFollowed(root.context, show, after: missing);
   });
 }
 
@@ -436,7 +442,9 @@ Future<void> followYouTube(
     final show = await s.podcasts.followYouTube(link, token, found: found);
     if (!onPage) navigation.openShow(show.id);
     if (inCloud) await s.feeds.add(show.feedUrl, token);
-    if (context.mounted) tell(context, inCloud ? 'Following “${show.title}”, with its RSS feed. Tap RSS for the link.' : 'Following “${show.title}”.');
+    if (!context.mounted) return;
+    if (inCloud) return tell(context, 'Following “${show.title}”, with its RSS feed. Tap RSS for the link.');
+    tellFollowed(context, show);
   }, youtube: true);
 }
 
@@ -444,7 +452,10 @@ Future<void> followYouTube(
 /// playlist or channel, [inCloud] or not.
 Future<void> followShow(BuildContext context, Podcast show, {bool inCloud = false}) async {
   final s = Services.of(context);
-  if (show.kind != PodcastKind.youtubeFeed) return s.podcasts.followShow(show);
+  if (show.kind != PodcastKind.youtubeFeed) {
+    s.podcasts.followShow(show);
+    return tellFollowed(context, show);
+  }
   await followYouTube(context, parseYouTubeLink(show.feedUrl)!, '“${show.title}”', onPage: true, inCloud: inCloud);
 }
 

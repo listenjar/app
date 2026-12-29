@@ -38,6 +38,7 @@ void main() => uiTest(
     expect(ui.services.library.podcasts.where((p) => p.followed), isEmpty);
     await ui.click(goOn);
     await ui.until('it followed', () => ui.services.library.podcasts.any((p) => p.followed));
+    await ui.until('the offer to notify of it', () => find.widgetWithText(TextButton, 'Notify me').hitTestable().evaluate().isNotEmpty);
 
     await ui.click(find.descendant(of: find.byType(NavigationBar), matching: find.text(Section.settings.label)));
     appNavigation.openSettings(SettingsPane.account);

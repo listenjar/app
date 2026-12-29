@@ -41,7 +41,7 @@ import 'marks.dart';
 import 'menu.dart';
 import 'net.dart';
 import 'notifications.dart' show canNotify;
-import 'notifications_page.dart' show setNotify;
+import 'notifications_page.dart' show NotifyFrom, setNotify;
 import 'own_search.dart';
 import 'plans.dart' show PlansFrom, hasCloud, isPaid, showPlans;
 import 'rss_sheet.dart' show showRssSheet;
@@ -730,11 +730,11 @@ final class _ShowPageState extends State<ShowPage> {
     return menuGroups([
       if (show != null && show.followed)
         [
-          if (canNotify && show.refreshes && !s.podcasts.paused(show))
+          if (canNotify && s.podcasts.bringsNew(show))
             MenuEntry(
               'Notify on new episodes',
               checked: show.notify,
-              onPressed: () => unawaited(setNotify(context, show, !show.notify)),
+              onPressed: () => unawaited(setNotify(context, show, !show.notify, from: NotifyFrom.showMenu)),
             ),
           if (show.kind == PodcastKind.rss)
             MenuEntry(

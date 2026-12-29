@@ -24,6 +24,7 @@ import 'backend_sync.dart' show BackendSync;
 import 'card.dart' show settleDownloads;
 import 'cloud.dart';
 import 'downloads_page.dart';
+import 'follow_note.dart' show notesOver;
 import 'home_page.dart';
 import 'keys.dart';
 import 'cloud_shows.dart' show pendingFeeds;
@@ -705,7 +706,7 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
           if (navigator != null && await navigator.maybePop()) return;
           if (_section != Section.home || _sidebarShow != null) _go(Section.home);
         },
-        child: Scaffold(
+        child: notesOver(context, left: wide ? railEdge : 0, above: wide ? _miniPlayer : 0, child: Scaffold(
           body: wide
             ? Stack(children: [
                 // The page fills the window and runs on under the
@@ -769,7 +770,7 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
                 const MiniPlayer(wide: false),
                 _PhoneBar(section: _section, onGo: _go),
               ]),
-        ),
+        )),
       ),
     );
   }

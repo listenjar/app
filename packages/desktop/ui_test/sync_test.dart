@@ -49,6 +49,7 @@ void main() => uiTest(
     expect((await heard('the show followed here')).follows.map((f) => f.url), [here.feedUrl]);
     await ui.until('the show followed there, and the place in it', () =>
       followed() != null && episode().position == const Duration(minutes: 2));
+    expect(find.byType(SnackBar), findsNothing, reason: 'nothing is said of a show followed on another device');
 
     // Listened to here, from there on.
     await player.playEpisode(episode());

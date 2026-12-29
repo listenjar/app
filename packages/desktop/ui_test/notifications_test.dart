@@ -19,36 +19,12 @@ import 'harness/harness.dart';
 const _loud = 'The loud show';
 const _quiet = 'The quiet neighbour';
 
-/// The system, as the Mac's runner answers for it (Notifications.swift).
-final class _System {
-  var access = 'unasked';
-  var saysYes = false;
-  final asked = <String>[];
-  final shown = <({String title, String body, String link})>[];
+const _client = 'notifications';
 
-  Future<Object?> answer(MethodCall call) async {
-    if (call.method != 'show') asked.add(call.method);
-    switch (call.method) {
-      case 'access':
-        return access;
-      case 'ask':
-        if (access == 'unasked') access = saysYes ? 'on' : 'off';
-        return access == 'on';
-      case 'show':
-        final {'title': title as String, 'body': body as String, 'link': link as String} = call.arguments as Map;
-        shown.add((title: title, body: body, link: link));
-    }
-    return null;
-  }
-}
-
-void main() => uiTest('The shows a listener chose notify of new episodes', (ui) async {
+void main() => uiTest('The shows a listener chose notify of new episodes', counted: (client: _client, asks: false), (ui) async {
   final (library, podcasts) = (ui.services.library, ui.services.podcasts);
   final messenger = ui.tester.binding.defaultBinaryMessenger;
-  final system = _System();
-  const channel = MethodChannel('listenjar/notifications');
-  messenger.setMockMethodCallHandler(channel, system.answer);
-  addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+  final system = Notifier(ui);
 
   Future<Podcast> follow(String title) => podcasts.follow(ui.podcast.feedOf(title), CancellationToken());
   final (loud, quiet) = (await follow(_loud), await follow(_quiet));
@@ -154,4 +130,10 @@ void main() => uiTest('The shows a listener chose notify of new episodes', (ui) 
   await ui.until('the page to say so', () => held.evaluate().isNotEmpty);
   await ui.away(() => system.access = 'on');
   await ui.until('it gone', () => held.evaluate().isEmpty);
+
+  // Counted: each time one was turned on, and where. Never when the system
+  // said no, nor one turned off.
+  const name = 'notifications_turned_on';
+  final counted = await ui.heard('it counted', () => told(_client), (t) => t.events.where((e) => e.name == name).length == 2);
+  expect([for (final e in counted.events) if (e.name == name) e.properties], [{'from': 'show_menu'}, {'from': 'settings'}]);
 });

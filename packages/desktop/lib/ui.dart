@@ -1382,8 +1382,9 @@ final class _EveryMinuteState extends State<EveryMinute> {
 /// Says what happened, at the bottom of the window, with the [next] step to
 /// take if there's one; what went wrong, when
 /// given an [error] the installed app wouldn't have ([wantsApp]) or one of
-/// Cloudflare's ([notAPerson]), as [problem] does.
-void tell(BuildContext context, String message, {Object? error, bool youtube = false, SnackBarAction? next}) {
+/// Cloudflare's ([notAPerson]), as [problem] does. It takes the place of the
+/// note there now, or with [after] comes once that one has had its time.
+void tell(BuildContext context, String message, {Object? error, bool youtube = false, SnackBarAction? next, bool after = false}) {
   final (said, action) = switch (error) {
     final e when notAPerson(e) => (notConfirmed, SnackBarAction(label: 'Sign in', onPressed: _toSignIn(context))),
     final e when wantsApp(e, youtube: youtube) => (
@@ -1396,13 +1397,13 @@ void tell(BuildContext context, String message, {Object? error, bool youtube = f
     ),
     _ => (message, next),
   };
-  ScaffoldMessenger.maybeOf(context)
-    ?..hideCurrentSnackBar()
-    ..showSnackBar(SnackBar(
-      content: Text(said),
-      action: action,
-      duration: action != null ? const Duration(seconds: 8) : const Duration(seconds: 4),
-    ));
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  if (!after) messenger?.hideCurrentSnackBar();
+  messenger?.showSnackBar(SnackBar(
+    content: Text(said),
+    action: action,
+    duration: action != null ? const Duration(seconds: 8) : const Duration(seconds: 4),
+  ));
 }
 
 // The episode sheet.
