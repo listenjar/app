@@ -4,12 +4,18 @@
 // empty, and that's no fault, nor is YouTube's server failing for a moment; a
 // show unfollowed while YouTube answers lets go of the answer. What's
 // reported says each thing once, and one YouTube refusal wherever it's met. A
-// playlist of Shorts alone, which YouTube shows as a grid, is none of that.
+// playlist of Shorts alone, which YouTube shows as a grid, is none of that, nor
+// is what the app can't mend: a download YouTube refuses for a reason, which
+// the listener is told, a gateway's error, and a check nobody passed.
 import 'dart:convert';
+import 'dart:io' show HttpStatus;
 
 import 'package:cancellation_token/cancellation_token.dart';
+import 'package:desktop/backend/api.dart' show ApiStatusException;
 import 'package:desktop/diagnostics.dart';
 import 'package:desktop/faststart.dart' show NotRewritable;
+import 'package:desktop/human_check.dart' show HumanCheckFailed;
+import 'package:desktop/library.dart' show DownloadState;
 import 'package:desktop/links.dart' show parseYouTubeLink;
 import 'package:desktop/sound.dart' show SoundException;
 import 'package:desktop/youtube.dart' show MediaUnavailable;
@@ -17,6 +23,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:logging/logging.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:youtubei/youtubei.dart' show InnertubeError;
 
 import 'harness/harness.dart';
 import 'harness/sign_in.dart';
@@ -88,12 +95,22 @@ void main() => uiTest(
       await podcasts.refresh(library.podcast(show)!);
       expect(library.podcast(show)!.refreshError, isNull);
     }
+    await const YouTube().listing(_one, [
+      for (final video in _videos('1')) {...video, if (video['id'] == 'unread10003') 'live_offline': true},
+    ]);
+    final live = library.episodes(shows.first).firstWhere((e) => e.youtubeId == 'unread10003');
+    await ui.services.downloads.download(live);
+    await ui.until('its download refused', () => library.episode(live.id)!.downloadState == DownloadState.failed);
+    expect(library.episode(live.id)!.downloadError, 'It’s live or yet to start, and plays here once it has ended');
+
     await const YouTube().listing(_one, _videos('1'), failPage: 0);
     await podcasts.refresh(library.podcast(shows.first)!);
     expect(library.podcast(shows.first)!.refreshError, contains('503'));
     Logger('player').warning('Playback failed', const MediaUnavailable(), StackTrace.current);
     Logger('stream').warning('Fetching a stream failed', const MediaUnavailable(), StackTrace.current);
     Logger('sound').warning('Load failed', const SoundException('interrupted'), StackTrace.current);
+    Logger('account').warning('Sign-in failed', const ApiStatusException(HttpStatus.gatewayTimeout), StackTrace.current);
+    Logger('youtube').warning('Search failed', const InnertubeError('fetch', null, cause: HumanCheckFailed()), StackTrace.current);
     Logger('sync').warning('Syncing failed', const NotRewritable('FormatException: truncated moov box'), StackTrace.current);
 
     // Unfollowed while YouTube answers: nothing of the answer is kept.
