@@ -689,7 +689,7 @@ download page (`apps/web/src/lib/downloads.ts` in the monorepo).
 YouTube shows some videos, and at times any video, only to people who are signed in: "Sign in to
 confirm you're not a bot". Where it says so, the app has a button, and Settings has the account
 ([youtube_sign_in.dart](packages/desktop/lib/youtube_sign_in.dart)). The approach is
-[ytm-rs](https://github.com/grapedjuice/ytm-rs)'s, in code of our own (its licence is the GPL, ours the MPL).
+[ytm-rs](https://github.com/grapedjuice/aeri)'s, in code of our own (its licence is the GPL, ours the MPL).
 
 The listener signs in on Google's own page, in the system's web view, and the app takes the cookies
 that page leaves for youtube.com once `SAPISID` is among them. It never sees the password, and the web
