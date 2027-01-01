@@ -475,7 +475,8 @@ final class Analytics extends ChangeNotifier {
 
   /// [event] as the server's clock stamps it: [skew] from this device's, and
   /// never past its now, as one stamped before this device's clock went
-  /// back would be. Reported once, if that's a clock that's off.
+  /// back would be. Logged once, if that's a clock that's off, which is the
+  /// device's own and put right here.
   NewEvent _onServerClock(NewEvent event, Duration skew) {
     final at = DateTime.tryParse(event.time ?? '');
     if (at == null) return event;
@@ -485,7 +486,7 @@ final class Analytics extends ChangeNotifier {
     final by = on.difference(at);
     if (!_toldClock && by.abs() >= _offClock) {
       _toldClock = true;
-      _log.warning('Events go by the server’s clock', ClockOff(by));
+      _log.info('Events go by the server’s clock', ClockOff(by));
     }
     return NewEvent.fromJson({...event.toJson(), 'time': on.toIso8601String()});
   }

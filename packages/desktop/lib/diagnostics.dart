@@ -39,7 +39,7 @@ import 'analytics.dart' show AnalyticsDropped, AnalyticsRefused, ClockOff;
 import 'artwork.dart' show UnreadablePicture;
 import 'backend/api.dart' show ApiStatusException;
 import 'faststart.dart' show NotRewritable;
-import 'human_check.dart' show HumanCheckFailed;
+import 'human_check.dart' show HumanCheckFailed, notAPerson;
 import 'playback_diagnostics.dart' show PlaybackHang, capturePlaybackContext;
 import 'rss.dart' show FeedStatus, NotAFeed;
 import 'signin.dart' show SignInRefused;
@@ -185,7 +185,8 @@ bool _external(Object error) => switch (error) {
   // A newer load took its place.
   SoundException(message: 'interrupted') => true,
   VideoUnavailable() || PlanLimit() || SignInRefused() || FeedStatus() || NotAFeed() => true,
-  _ => false,
+  // Nobody was there to press Cloudflare's box, or it wouldn't have them.
+  _ => notAPerson(error),
 };
 
 /// YouTube saying a channel or playlist doesn't exist: gone from YouTube, not

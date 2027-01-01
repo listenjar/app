@@ -15,6 +15,7 @@ import 'db.dart';
 import 'package:youtubei/youtubei.dart' show InnertubeError;
 
 import 'backups.dart' if (dart.library.js_interop) 'backups_web.dart';
+import 'backend/api.dart' show ApiStatusException;
 import 'chapters.dart' show Chapter;
 import 'log.dart';
 import 'migrations.dart';
@@ -41,6 +42,9 @@ final class TransferStatusException implements Exception {
 bool passing(Object e) => switch (e) {
   _ when net.unreachable(e) => true,
   TransferStatusException(:final statusCode) => statusCode >= 500,
+  // Of what stands before Listenjar's server, or before the listener: the
+  // server's own failures are 500.
+  ApiStatusException(statusCode: HttpStatus.badGateway || HttpStatus.serviceUnavailable || HttpStatus.gatewayTimeout) => true,
   InnertubeError(:final cause?) => passing(cause),
   InnertubeError(:final message) => _youTubeServerError.hasMatch(message),
   _ => false,

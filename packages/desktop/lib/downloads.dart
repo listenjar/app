@@ -366,7 +366,7 @@ final class Downloads {
         return;
       }
       _log.warning('Download of ${episode.id} failed', e, stack);
-      _library.setDownload(episode.id, DownloadState.failed, error: '$e');
+      _library.setDownload(episode.id, DownloadState.failed, error: e is StateError ? e.message : '$e');
       return;
     } finally {
       if (identical(_youtubeRunning[episode.id], token)) _youtubeRunning.remove(episode.id);
@@ -420,7 +420,7 @@ final class Downloads {
     final session = await _youtube.session(token);
     final (media, reason) = await session.media(id, channel: false, token: token);
     if (reason == processingReason) throw const VideoUnavailable(processingReason);
-    if (media == null) throw StateError(reason ?? 'YouTube won’t give this video’s audio');
+    if (media == null) throw reason != null ? VideoUnavailable(reason) : StateError('YouTube won’t give this video’s audio');
     _library.fillVideoDetails(episode.id, title: media.title, description: media.description, publishedAt: media.publishedAt);
     // Chapters are best-effort so a refusal never stops an offline download.
     if (_library.youtubeChapters(id) == null) {
@@ -469,7 +469,7 @@ final class Downloads {
     PictureFormat? format;
     for (var attempt = 0; ; attempt++) {
       final (playback, reason) = await session.playback(id, token, fresh: attempt > 0, fallback: attempt >= 2);
-      if (playback == null) throw StateError(reason ?? 'YouTube won’t give this video');
+      if (playback == null) throw reason != null ? VideoUnavailable(reason) : StateError('YouTube won’t give this video');
       final chosen = format = switch (format) {
         null => _pictureFor(playback.pictures),
         final f => YouTube.samePicture(playback, f) ?? _pictureFor(playback.pictures),
