@@ -3,7 +3,8 @@
 // one YouTube lists a message for in place of videos follows and refreshes
 // empty, and that's no fault, nor is YouTube's server failing for a moment; a
 // show unfollowed while YouTube answers lets go of the answer. What's
-// reported says each thing once, and one YouTube refusal wherever it's met.
+// reported says each thing once, and one YouTube refusal wherever it's met. A
+// playlist of Shorts alone, which YouTube shows as a grid, is none of that.
 import 'dart:convert';
 
 import 'package:cancellation_token/cancellation_token.dart';
@@ -25,6 +26,7 @@ const _password = 'correct horse';
 const _one = 'PLunreadoneaaaaaa';
 const _two = 'PLunreadtwoaaaaaa';
 const _emptied = 'PLunreademptiedaa';
+const _shorts = 'UUSHunreadshorts00000000';
 
 List<Map<String, Object?>> _videos(String n) => [
   {'id': 'unread${n}0003', 'title': 'After it $n', 'duration_seconds': 600},
@@ -38,6 +40,13 @@ void main() => uiTest(
     await const YouTube().listing(_one, _videos('1'));
     await const YouTube().listing(_two, _videos('2'));
     await const YouTube().listing(_emptied, [{'id': 'unreadmessage', 'message': true}]);
+    await const YouTube().channel(
+      'UC${_shorts.substring(4)}',
+      handle: 'unreadshorts',
+      name: 'In a minute',
+      tabs: ['featured', 'shorts'],
+      shorts: const [(id: 'unreadshrt2', title: 'The later Short'), (id: 'unreadshrt1', title: 'The first Short')],
+    );
     await backend.account(email: _email, password: _password, plan: Plan.paid);
   },
   (ui) async {
@@ -60,6 +69,11 @@ void main() => uiTest(
     expect(library.podcast(emptied.id)!.refreshError, isNull);
     expect(library.episodes(emptied.id), isEmpty);
 
+    final shorts = await podcasts.followYouTube(parseYouTubeLink('https://www.youtube.com/playlist?list=$_shorts')!, CancellationToken());
+    await ui.until('its Shorts', () => library.podcast(shorts.id)?.refreshedAt != null || library.podcast(shorts.id)?.refreshError != null);
+    expect(library.podcast(shorts.id)!.refreshError, isNull);
+    expect({for (final e in library.episodes(shorts.id)) e.title}, {'The later Short', 'The first Short'});
+
     final reported = <Map<String, Object?>>[];
     Diagnostics(
       Uri.parse('https://kaput.example.com'),
@@ -70,7 +84,7 @@ void main() => uiTest(
       allowed: () => true,
     ).start();
 
-    for (final show in [...shows, emptied.id]) {
+    for (final show in [...shows, emptied.id, shorts.id]) {
       await podcasts.refresh(library.podcast(show)!);
       expect(library.podcast(show)!.refreshError, isNull);
     }

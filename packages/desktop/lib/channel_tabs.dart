@@ -155,15 +155,23 @@ final class PlaylistListing extends ChangeNotifier {
       final channel = await _channel(fresh).asCancellable(token);
       final session = await _youtube.session(token);
       final had = _page == null ? const <SearchResult>[] : playlists;
-      final page = switch (_page) {
-        null => await session.firstPlaylists(channel, tab, token),
-        final last => await session.nextPlaylists(last, token),
+      final seen = {for (final p in had) p.id};
+      final found = <SearchResult>[];
+      // Of a YouTube.js that's replaced, it's read from the start again, on
+      // to what isn't listed yet.
+      var page = switch (_page) {
+        final last? when session.playlistsGoOn(last) => last,
+        _ => null,
       };
+      final again = page == null;
+      do {
+        page = page == null ? await session.firstPlaylists(channel, tab, token) : await session.nextPlaylists(page, token);
+        found.addAll([for (final p in page.playlists) if (seen.add(p.id)) p]);
+      } while (again && found.isEmpty && page.more);
       _life.throwIfCancelled();
       _page = page;
       ended = !page.more;
-      final seen = {for (final p in had) p.id};
-      playlists = [...had, for (final p in page.playlists) if (seen.add(p.id)) p];
+      playlists = [...had, ...found];
     } on CancelledException {
       if (!_life.isCancelled) error = 'YouTube took too long to answer';
     } catch (e, stack) {

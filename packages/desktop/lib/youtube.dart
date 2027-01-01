@@ -620,12 +620,16 @@ final class YouTubeService {
   void warmUpAccount() =>
     unawaited(session(_life).then((session) => session._cacheTvPlayer()).then<void>((_) {}, onError: (_) {}));
 
-  /// Checks for YouTube.js releases hourly; once one verifies,
-  /// the next call starts a session with it.
-  void watchReleases() => bundles.watch((_) async {
+  /// Checks for YouTube.js releases hourly; once one verifies, the session
+  /// goes on with it.
+  void watchReleases() => bundles.watch((release) async {
     // A session starting now runs the bundle before this one.
     await _starting?.then<void>((_) {}, onError: (_) {});
-    await restart();
+    try {
+      await _session?.startOver(_life, bundle: release.source);
+    } on BundleError catch (e) {
+      await bundles.reject(release, e);
+    }
   });
 
   Future<YouTube> session(CancellationToken token) async {
@@ -670,35 +674,48 @@ final class YouTubeService {
   /// The app was asleep: whatever its connections were, they may be gone.
   void wake() => closeIdle(_http);
 
-  /// Ends the session; the next call starts afresh. Calls already accepted
-  /// finish first.
+  /// Has the session start YouTube.js over, or goes on as it is where that
+  /// fails.
   Future<void> restart() async {
-    final session = _session;
-    _session = null;
-    await session?.close();
+    try {
+      await _session?.startOver(_life);
+    } on CancelledException {
+      // The app is closing.
+    } catch (e) {
+      _log.info('Couldn’t start YouTube.js over', e);
+    }
   }
 
   Future<void> close() async {
     _life.cancel();
     bundles.close();
-    await restart().catchError((_) {});
+    final session = _session;
+    _session = null;
+    await session?.close().catchError((_) {});
     _http.close(force: true);
   }
 }
 
 /// One YouTube session: one YouTube.js runtime, reused for every request.
 final class YouTube {
-  YouTube._(this._innertube, this._open, this._cache, this._account, this._fetch, this._life) {
+  YouTube._(this._innertube, this._create, this._bundle, this._cache, this._account, this._fetch, this._life) {
     _account.state.addListener(_accountChanged);
   }
 
-  /// Replaced by [_renew] when YouTube takes this one for a bot.
+  /// Replaced by [_renew] when YouTube takes this one for a bot, and by
+  /// [startOver].
   Innertube _innertube;
   var _generation = 0;
 
+  /// Opens a YouTube.js of a bundle, null for the built-in one.
+  final Future<Innertube> Function(Uint8List? bundle, {required bool player, YouTubeSignedIn? account}) _create;
+
+  /// The bundle [_innertube] runs.
+  Uint8List? _bundle;
+
   /// Opens another YouTube.js like [_innertube], with its JavaScript player
   /// or without, signed in to [account] if given.
-  final Future<Innertube> Function({required bool player, YouTubeSignedIn? account}) _open;
+  Future<Innertube> _open({required bool player, YouTubeSignedIn? account}) => _create(_bundle, player: player, account: account);
 
   /// Where YouTube.js keeps the session data, and with it who YouTube takes
   /// this session for, for as long as nothing removes it.
@@ -726,7 +743,7 @@ final class YouTube {
       return timed(request, token);
     }
     final cache = UniversalCache(true, '${(await getApplicationCacheDirectory()).path}/youtube');
-    Future<Innertube> open({required bool player, YouTubeSignedIn? account}) => Innertube.create(
+    Future<Innertube> create(Uint8List? bundle, {required bool player, YouTubeSignedIn? account}) => Innertube.create(
       bundle: bundle,
       lang: 'en',
       location: 'US',
@@ -762,7 +779,7 @@ final class YouTube {
       },
       token: token,
     );
-    final youtube = YouTube._(await open(player: false), open, cache, account, fetch, token);
+    final youtube = YouTube._(await create(bundle, player: false), create, bundle, cache, account, fetch, token);
     // Ready for the first request that needs it.
     unawaited(youtube._ensurePlayer(youtube._innertube, token).then<void>((_) {}, onError: (_) {}));
     return youtube;
@@ -889,6 +906,7 @@ final class YouTube {
   Future<bool> _renew(CancellationToken token, {Innertube? expected}) => _replaceSession(
     'renew session',
     dropSession: true,
+    letFinish: true,
     last: _renewed,
     cooldown: _renewEvery,
     mark: (at) => _renewed = at,
@@ -901,6 +919,7 @@ final class YouTube {
   Future<bool> _restart(CancellationToken token, {Innertube? expected}) => _replaceSession(
     'restart runtime',
     dropSession: false,
+    letFinish: false,
     last: _restarted,
     cooldown: _restartEvery,
     mark: (at) => _restarted = at,
@@ -908,12 +927,31 @@ final class YouTube {
     expected: expected,
   );
 
+  /// Goes on with a YouTube.js started afresh, of [bundle] if given. Whoever
+  /// holds this session keeps it, and what runs on the YouTube.js before
+  /// finishes there. Throws when the new one doesn't start ([BundleError]
+  /// when it's [bundle] that doesn't), and goes on as it was.
+  Future<void> startOver(CancellationToken token, {Uint8List? bundle}) async {
+    while (_replacing != null) {
+      await _replacing?.then<void>((_) {}, onError: (_) {});
+    }
+    token.throwIfCancelled();
+    await _replaceSession('start over', dropSession: false, letFinish: true, bundle: bundle, token: token);
+    _limited = null;
+    if (_signedIn case (:final yt, account: _)) _dropAccount(yt);
+  }
+
+  /// Replaces [_innertube], with one of another [bundle] if given, no sooner
+  /// than [cooldown] after the [last] time. What runs on the one before
+  /// finishes there if [letFinish].
   Future<bool> _replaceSession(
     String label, {
     required bool dropSession,
-    required DateTime? last,
-    required Duration cooldown,
-    required void Function(DateTime at) mark,
+    required bool letFinish,
+    Uint8List? bundle,
+    DateTime? last,
+    Duration cooldown = Duration.zero,
+    void Function(DateTime at)? mark,
     required CancellationToken token,
     Innertube? expected,
   }) async {
@@ -928,9 +966,14 @@ final class YouTube {
     final replacing = _replacing = traced(_log, label, () async {
       // It opens a YouTube.js from the same session data unless dropSession.
       await _retrieving?.then<void>((_) {}, onError: (_) {});
-      final playerId = _playerId ?? _innertube.session.player?.player_id;
+      // Another bundle analyses the player for itself ([_ensurePlayer]).
+      final playerId = bundle != null ? null : _playerId ?? _innertube.session.player?.player_id;
       if (dropSession) await _cache.remove(_sessionData);
-      final fresh = await _open(player: false);
+      final fresh = await _create(bundle ?? _bundle, player: false);
+      if (bundle != null) {
+        _bundle = bundle;
+        _playerId = _tvPlayerId = null;
+      }
       if (playerId != null && playerId.isNotEmpty) {
         try {
           await fresh.createPlayer(playerId);
@@ -944,9 +987,10 @@ final class YouTube {
       _playbacks.clear();
       _recentPlaybackInfo.clear();
       _playbackInfos.clear();
-      _retire(old, closeNow: !dropSession);
+      _retire(old, closeNow: !letFinish);
+      if (bundle != null) unawaited(_ensurePlayer(fresh, _life).then<void>((_) {}, onError: (_) {}));
     }).whenComplete(() {
-      mark(DateTime.now());
+      mark?.call(DateTime.now());
       _replacing = null;
     });
     await replacing.asCancellable(token);
@@ -1024,6 +1068,15 @@ final class YouTube {
   static const _rotateEvery = Duration(minutes: 10);
   static const _rotateAgain = Duration(minutes: 1);
   DateTime? _rotationTried;
+
+  /// Whether [page] can be read on from ([nextPage]): its YouTube.js, which
+  /// holds what comes next, is replaced now and then.
+  bool goesOn(ListingPage page) => _goesOn(page._yt);
+
+  /// The same of a channel's playlists ([nextPlaylists]).
+  bool playlistsGoOn(PlaylistsPage page) => _goesOn(page._yt);
+
+  bool _goesOn(Innertube? yt) => yt == null || _current(yt);
 
   /// Whether [yt] is one requests are made with now: this session's, or the
   /// account's.
@@ -1590,8 +1643,7 @@ final class YouTube {
     if (!channel.tab_urls.contains(ChannelTab.shorts.slug)) return const ListingPage._(videos: [], next: null);
     ListingPage listing(YT.Feed page) => ListingPage._(
       videos: [
-        for (final short in page.shorts)
-          if (_shortId(short) case final id?) Video(id: id, title: _titled(short.overlay_metadata.primary_text?.toString())),
+        for (final short in page.shorts) ?_shortVideo(short),
       ],
       next: page.has_continuation ? (token) async => listing(await page.getContinuation(token: token)) : null,
       yt: page.has_continuation ? yt : null,
@@ -1602,7 +1654,7 @@ final class YouTube {
   /// [page]'s videos, less what isn't one.
   static List<Video> _videos(YT.Playlist page) => [
     for (final item in page.items)
-      if (item is YTNodes.PlaylistVideo || item is YTNodes.LockupView)
+      if (item is YTNodes.PlaylistVideo || item is YTNodes.LockupView || item is YTNodes.ShortsLockupView)
         ?_videoOrNull(item),
   ];
 
@@ -2327,6 +2379,12 @@ String? _channelId(String? id) => id != null && youtubeChannelId.hasMatch(id) ? 
 /// A playlist YouTube would keep of a channel's, had it any such video.
 bool _noSuchList(InnertubeError e) => e.message.contains('playlist does not exist');
 
+/// A Short as a listing has it: its title, and no more.
+Video? _shortVideo(YTNodes.ShortsLockupView short) => switch (_shortId(short)) {
+  final id? => Video(id: id, title: _titled(short.overlay_metadata.primary_text?.toString())),
+  null => null,
+};
+
 String? _shortId(YTNodes.ShortsLockupView short) {
   final id = switch (short.on_tap_endpoint?.payload) {
     {'videoId': final String id} => id,
@@ -2565,6 +2623,10 @@ Video _playlistVideo(YTNodes.YTNode item) {
         live: _liveBadged(content_type, badges),
         published: _metadataRows(item).expand((row) => row).map(listedAge).nonNulls.firstOrNull,
       );
+    // In a playlist of Shorts alone, which YouTube shows as a grid of them,
+    // with no more than their titles.
+    case YTNodes.ShortsLockupView():
+      return _shortVideo(item) ?? (throw const UnreadItem('ShortsLockupView with an odd id'));
     default:
       throw UnreadItem(switch (item) {
         YTNodes.LockupView(:final content_type, :final content_id) => 'LockupView $content_type ${content_id == null ? 'without an id' : 'with an odd id'}',

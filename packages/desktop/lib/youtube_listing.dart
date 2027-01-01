@@ -100,7 +100,11 @@ final class YouTubeListing extends ChangeNotifier {
         _glanced = true;
         if (await _glance(session, token)) return;
       }
-      var page = _page;
+      // Of a YouTube.js that's replaced, it's read from the start again.
+      var page = switch (_page) {
+        final last? when session.goesOn(last) => last,
+        _ => null,
+      };
       if (page == null) _ids.clear();
       final from = page == null ? 0 : shown;
       final videos = <Video>[];
