@@ -36,8 +36,17 @@ final class BrowserHttp extends HttpOverrides {
 }
 
 final class _Client implements HttpClient {
+  Duration _idleTimeout = const Duration(seconds: 15);
   @override
-  Duration idleTimeout = const Duration(seconds: 15);
+  Duration get idleTimeout => _idleTimeout;
+
+  /// The browser keeps its own connections. The app cuts this short when
+  /// those there are may be dead (net.dart's closeIdle), as the tunnel's may.
+  @override
+  set idleTimeout(Duration timeout) {
+    if (timeout < _idleTimeout) unawaited(doubtTunnel());
+    _idleTimeout = timeout;
+  }
   @override
   Duration? connectionTimeout;
   @override
@@ -166,7 +175,7 @@ final class _Request implements HttpClientRequest {
         // a request that names another site.
         referrerPolicy: 'no-referrer',
       );
-      var response = await (_direct(uri) ? _fetch(uri, init) : (await tunnel()).fetch('$uri'.toJS, init).toDart);
+      var response = await (_direct(uri) ? _fetch(uri, init) : tunnelled(uri.host, (await tunnel()).fetch('$uri'.toJS, init).toDart));
       final unchanged = conditional &&
         response.status == HttpStatus.ok &&
         (ifNoneMatch != null
@@ -316,7 +325,8 @@ final class _Response extends Stream<List<int>> implements HttpClientResponse {
             await (resumed = Completer()).future;
             continue;
           }
-          final read = await reader.read().toDart;
+          final next = reader.read().toDart;
+          final read = await (_direct(_asked) ? next : tunnelled(_asked.host, next));
           if (read.done) break;
           if (read.value case final JSUint8Array chunk?) chunks.add(chunk.toDart);
         }
