@@ -491,12 +491,15 @@ final class Player extends BaseAudioHandler with ChangeNotifier {
   }
 
   /// The sound's source failed while loaded: through a network
-  /// failure it loads again where it was, and plays on if it was playing.
+  /// failure it loads again where it was, and plays on if it was playing. So
+  /// it does once after YouTube refused its stream, and the links that
+  /// replaced it: loading, it takes whichever sound YouTube gives, where the
+  /// stream could go on with the same one alone.
   void _playbackFailed(Object said) {
     final e = _cause(said, _source);
     // A load in flight, or about to be, tries again or reports on its own.
     if (_preparing != null || _current == null || !_prepared) return;
-    if (!_transient(e) || _failures + 1 >= _attempts) {
+    if (e is MediaUnavailable ? _failures > 0 : !_transient(e) || _failures + 1 >= _attempts) {
       final playing = _sound.playing;
       _resumeAt = _at;
       _library.savePosition(_current!.id, _at, notify: true);

@@ -476,7 +476,8 @@ final class _BrowserSound implements Sound {
     recordPlaybackEvent('sound.error code=${said.code} ${said.message}');
     final failure = SoundException(
       said.message.isEmpty ? 'The browser couldn’t play this' : said.message,
-      transient: said.code == web.MediaError.MEDIA_ERR_NETWORK,
+      // Offline, the browser says it can't play what it couldn't fetch.
+      transient: said.code == web.MediaError.MEDIA_ERR_NETWORK || !isBrowserOnline,
     );
     _log.info('The browser gave up: code ${said.code}, ${said.message}');
     // It couldn't open what it was given. A podcast's file often sits behind

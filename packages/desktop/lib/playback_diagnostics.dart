@@ -30,6 +30,13 @@ Map<String, Object?>? Function()? playbackVideoSnapshot;
 Map<String, Object?>? Function()? playbackPlayerSnapshot;
 Map<String, Object?>? Function()? playbackStreamSnapshot;
 
+/// Whether YouTube's streams come at a fair pace: half a megabyte in the last
+/// ten seconds.
+bool get streamFlows => switch (playbackStreamSnapshot?.call()) {
+  {'bytesLast10s': final int bytes} => bytes >= 512 << 10,
+  _ => false,
+};
+
 const _maxEvents = 32;
 final _clock = Stopwatch()..start();
 final _events = Queue<({int atMs, String text})>();

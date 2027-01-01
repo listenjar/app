@@ -1,7 +1,8 @@
 // YouTube refuses a playback client's media stream (HTTP 403): streaming
 // falls back to the alternative client and plays on; when every client is
 // refused, repeated range retries log the refusal once instead of flooding
-// diagnostics.
+// diagnostics. One refused midway loads again, and plays on if YouTube gives
+// it by then.
 import 'dart:io';
 
 import 'package:cancellation_token/cancellation_token.dart';
@@ -14,13 +15,21 @@ import 'harness/harness.dart';
 import 'harness/silent_player.dart';
 
 const _playlist = 'PLstreamfallback1';
+const _midway = 'PLstreamfallback2';
+
+Future<void> _publishMidway({required bool refused}) => const YouTube().listing(_midway, [
+  {'id': 'fallback003', 'title': 'Refused midway', 'media_fixture': 'audio/rounded-fragment-times.mp4', 'media_forbidden': refused},
+]);
 
 void main() => uiTest(
   'streaming falls back to TV when VISIONOS media is refused, and deduplicates persistent 403 logs',
-  before: (_) => const YouTube().listing(_playlist, [
-    {'id': 'fallback001', 'title': 'VisionOS refused', 'media_fixture': 'audio/rounded-fragment-times.mp4', 'native_media_forbidden': true},
-    {'id': 'fallback002', 'title': 'All refused', 'media_fixture': 'audio/rounded-fragment-times.mp4', 'media_forbidden': true},
-  ]),
+  before: (_) async {
+    await const YouTube().listing(_playlist, [
+      {'id': 'fallback001', 'title': 'VisionOS refused', 'media_fixture': 'audio/rounded-fragment-times.mp4', 'native_media_forbidden': true},
+      {'id': 'fallback002', 'title': 'All refused', 'media_fixture': 'audio/rounded-fragment-times.mp4', 'media_forbidden': true},
+    ]);
+    await _publishMidway(refused: false);
+  },
   (ui) async {
     final player = ui.services.player;
     final token = CancellationToken();
@@ -64,5 +73,20 @@ void main() => uiTest(
       } catch (_) {}
     }
     expect(warnings.length, 1, reason: 'persistent MediaUnavailable logs once across repeated range retries');
+
+    // Refused while it plays: it loads again, once.
+    await player.playEpisode(await video('fallback003'));
+    await ui.until('the third video loaded', () => !player.loading && player.prepared);
+    await _publishMidway(refused: true);
+    final before = SilentSound.loaded.length;
+    await expectLater(() async {
+      final response = await (await client.getUrl(SilentSound.loaded.last)).close();
+      await response.drain<void>();
+    }(), throwsA(isA<HttpException>()));
+    await _publishMidway(refused: false);
+    SilentSound.fail();
+    await ui.until('it loaded again', () => SilentSound.loaded.length > before && !player.loading && player.prepared);
+    expect(player.problem, isNull);
+    expect(player.playing, isTrue);
   },
 );

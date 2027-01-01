@@ -12,13 +12,16 @@ enum SoundState { idle, loading, buffering, ready, completed }
 
 /// The sound couldn't be opened or went on failing.
 final class SoundException implements Exception {
-  const SoundException(this.message, {this.transient = false});
+  const SoundException(this.message, {this.transient = false, this.detail});
   final String message;
+
+  /// What the player said of it besides, for a report: `Connection refused`.
+  final String? detail;
 
   /// The network, as far as libmpv says: the next try may not meet it.
   final bool transient;
   @override
-  String toString() => message;
+  String toString() => detail == null ? message : '$message: $detail';
 }
 
 abstract class Sound {

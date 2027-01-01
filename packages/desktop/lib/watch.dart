@@ -203,6 +203,7 @@ final class Watch extends ChangeNotifier with WidgetsBindingObserver {
   double _videoFreezeAudioStart = 0;
   String? _videoStuckReason;
   DateTime? _videoStuckSince;
+  int _videoStuckFrames = 0;
   double _videoStuckAudioStart = 0;
   bool _reportedVideoFreeze = false;
 
@@ -720,7 +721,8 @@ final class Watch extends ChangeNotifier with WidgetsBindingObserver {
     final diag = p.diagnostics;
     final behind = (_player.position - p.position).inMicroseconds / Duration.microsecondsPerSecond;
     final (String?, Duration, double) anomaly = switch (null) {
-      _ when p.seeking => ('video_seeking_stuck', const Duration(seconds: 10), 4.0),
+      // On a slow network it's only late, while the stream still comes.
+      _ when p.seeking => ('video_seeking_stuck', streamFlows ? const Duration(seconds: 30) : const Duration(seconds: 10), 4.0),
       _ when p.ready && diag?['connected'] == false => ('video_detached', const Duration(seconds: 6), 3.0),
       _ when s.running && diag?['paused'] == true => ('video_paused_while_running', const Duration(seconds: 6), 3.0),
       _ when behind.abs() > 3.5 => ('video_desync_stuck', const Duration(seconds: 10), 4.0),
@@ -732,8 +734,10 @@ final class Watch extends ChangeNotifier with WidgetsBindingObserver {
       _videoStuckSince = null;
       return;
     }
-    if (_videoStuckReason != reason || _videoStuckSince == null) {
+    // A frame shown since is one seek done, and another under way.
+    if (_videoStuckReason != reason || _videoStuckSince == null || _videoStuckFrames != p.frames) {
       _videoStuckReason = reason;
+      _videoStuckFrames = p.frames;
       _videoStuckSince = now;
       _videoStuckAudioStart = audioSec;
       return;

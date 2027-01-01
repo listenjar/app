@@ -329,6 +329,16 @@ final class MpvSound implements Sound {
   bool _wanted = false;
   _File _file = const _NoFile();
 
+  /// Why FFmpeg last couldn't reach [_opened], where the end of the file says
+  /// "loading failed". libmpv tells it after that end as often as before, so
+  /// it's kept while the same address is tried again. The reason alone: the
+  /// rest of the line names the host, and so the podcast. Null too when the
+  /// host answered with an error: FFmpeg only warns of that, and media_kit
+  /// can't read a warning whose words, the host's own, aren't UTF-8.
+  String? _complaint;
+  Uri? _opened;
+  static final _reason = RegExp(r'TLS/SSL session: -?\d+|resolve hostname|(?<=: )[A-Za-z][A-Za-z ]+$');
+
   /// What was fetched has run out, libmpv says.
   bool _starved = false;
   late final _seek = MpvSeek(() {
@@ -357,6 +367,9 @@ final class MpvSound implements Sound {
       await _native.setProperty(name, value);
     }
     await _native.command(mpvOneSegment);
+    _subscriptions.add(_player.stream.log.listen((line) {
+      if (line.prefix == 'ffmpeg') _complaint = _reason.firstMatch(line.text.trim())?[0] ?? _complaint;
+    }));
     await MpvSeek.observe(_native, _seek);
     await observeMpvProperties(_native, const {}, (name, format, data) {
       switch (name) {
@@ -409,8 +422,8 @@ final class MpvSound implements Sound {
       // The file before, replaced or stopped, ends too.
       if (end.reason != mpv.mpv_end_file_reason.MPV_END_FILE_REASON_ERROR) return;
       final said = _native.mpv.mpv_error_string(end.error).cast<Utf8>().toDartString();
-      final failure = SoundException(said, transient: end.error == mpv.mpv_error.MPV_ERROR_LOADING_FAILED);
-      _log.info('libmpv: $said (${end.error})');
+      final failure = SoundException(said, transient: end.error == mpv.mpv_error.MPV_ERROR_LOADING_FAILED, detail: _complaint);
+      _log.info('libmpv: $said (${end.error}), $_complaint');
       final file = _file;
       _file = const _NoFile();
       _settle();
@@ -543,6 +556,8 @@ final class MpvSound implements Sound {
   Future<void> load(Uri url, {required Duration from}) async {
     final opening = _Opening();
     _replace(opening);
+    if (_opened != url) _complaint = null;
+    _opened = url;
     _clock.set(from);
     _settle();
     await _ready;
