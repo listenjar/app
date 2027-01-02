@@ -609,8 +609,10 @@ _Answer _decodeAnswer(String kept) {
 /// reads it from the browser's User-Agent instead.
 final _os = System.values.where((s) => s.name == Platform.operatingSystem).firstOrNull;
 
-/// A phone's screen is narrower than this, in logical pixels, as Android has it.
-const _phoneWidth = 600;
+/// A phone's screen is narrower than this, in logical pixels, as Android has
+/// it. Apple's widest phone is an iPhone Duo open, 669, and its narrowest iPad
+/// a mini, 744.
+final _phoneWidth = Platform.isIOS ? 700 : 600;
 
 /// What the app is on. A computer's system is only ever on a computer. A
 /// phone's is on tablets too, and its screen tells them apart: the whole

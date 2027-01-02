@@ -21,6 +21,9 @@ import UIKit
     if let registrar = engine.registrar(forPlugin: "Appearance") {
       Appearance.register(with: registrar)
     }
+    if let registrar = engine.registrar(forPlugin: "Duo") {
+      Duo.register(with: registrar)
+    }
     if let registrar = engine.registrar(forPlugin: "YouTubeSignIn") {
       YouTubeSignIn.register(with: registrar)
     }
@@ -103,7 +106,7 @@ import UIKit
   /// What a scene shows (SceneDelegate.swift): the engine has one at a time.
   static func viewController() -> FlutterViewController {
     engine.viewController = nil
-    return FlutterViewController(engine: engine, nibName: nil, bundle: nil)
+    return AppViewController(engine: engine, nibName: nil, bundle: nil)
   }
 }
 

@@ -522,7 +522,7 @@ final class _ShowPageState extends State<ShowPage> {
         },
       );
     }
-    final wide = MediaQuery.sizeOf(context).width >= wideWidth;
+    final wide = wideSleeve(context);
     final handle = Uri.decodeComponent(link.id);
     return SleevePage(
       artwork: null,
@@ -584,7 +584,7 @@ final class _ShowPageState extends State<ShowPage> {
   Widget _info(BuildContext context, Podcast? show, Feed? feed, bool own, {List<PodcastEpisode>? listed}) {
     final s = Services.of(context);
     final text = Theme.of(context).textTheme;
-    final wide = MediaQuery.sizeOf(context).width >= wideWidth;
+    final wide = wideSleeve(context);
     final about = (show?.description ?? '').replaceAll(RegExp(r'<[^>]+>'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
     // A show gone through in order plays on from its first unplayed episode.
     final newest = listed != null

@@ -13,6 +13,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'browser.dart' if (dart.library.js_interop) 'browser_web.dart';
+import 'duo.dart' show foldOf;
 import 'fullscreen.dart' if (dart.library.js_interop) 'fullscreen_web.dart';
 import 'jump_pill.dart';
 import 'keys.dart';
@@ -728,10 +729,20 @@ final class _FullscreenState extends State<_Fullscreen> with WidgetsBindingObser
 
   // Swiping down, upright on a touch screen.
 
-  /// Where the picture rests: as large as fits, in the middle.
+  /// The half of the screen that stands, of a phone half closed as a laptop:
+  /// the picture's, with the controls on the half that lies, where they stay.
+  Rect? _standing(Size screen) => switch (foldOf(context)) {
+    (:final at, upright: false, bent: true) when !_computer => Rect.fromLTRB(0, 0, screen.width, at.top),
+    _ => null,
+  };
+
+  /// Where the picture rests: as large as fits, in the middle, or down by the
+  /// controls, clear of the camera.
   Rect _resting(Size screen) {
-    final fitted = applyBoxFit(BoxFit.contain, Size(Services.of(context).watch.aspect, 1), screen).destination;
-    return Alignment.center.inscribe(fitted, Offset.zero & screen);
+    final standing = _standing(screen);
+    final room = standing ?? Offset.zero & screen;
+    final fitted = applyBoxFit(BoxFit.contain, Size(Services.of(context).watch.aspect, 1), room.size).destination;
+    return (standing == null ? Alignment.center : Alignment.bottomCenter).inscribe(fitted, room);
   }
 
   /// Now Playing's frame on the screen, if it's there.
@@ -822,7 +833,13 @@ final class _FullscreenState extends State<_Fullscreen> with WidgetsBindingObser
   Widget build(BuildContext context) {
     final s = Services.of(context);
     final still = MediaQuery.disableAnimationsOf(context);
+    final screen = MediaQuery.sizeOf(context);
     final swipes = !_computer && MediaQuery.orientationOf(context) == Orientation.portrait;
+    final standing = _standing(screen);
+    final shown = _shown || standing != null;
+    // On the picture, wherever it has the screen.
+    Widget over(Widget child) =>
+      standing == null ? child : Positioned.fromRect(rect: standing, child: Stack(fit: StackFit.expand, children: [child]));
     return Keys(
       bindings: [
         (on: const SingleActivator(LogicalKeyboardKey.escape, includeRepeats: false), run: _leave, typing: true),
@@ -868,7 +885,7 @@ final class _FullscreenState extends State<_Fullscreen> with WidgetsBindingObser
                         // Its own shape, so a swipe moves the picture and
                         // not black around it.
                         Positioned.fromRect(
-                          rect: _resting(MediaQuery.sizeOf(context)),
+                          rect: _resting(screen),
                           child: Transform(
                             alignment: Alignment.center,
                             transform: Matrix4.translationValues(pose.offset.dx, pose.offset.dy, 0)..multiply(Matrix4.diagonal3Values(scale, scale, 1)),
@@ -879,13 +896,26 @@ final class _FullscreenState extends State<_Fullscreen> with WidgetsBindingObser
                             ),
                           ),
                         ),
-                      if (!_swiping) _captions(s, size: _computer ? 26 : 19, bottom: _shown || s.player.jumped.value != null ? (_computer ? 150 : 120) : 40),
-                      if (!_swiping) const WatchNotice(),
-                      if (e != null && !_shown && !_swiping) _jumpBar(s.player),
+                      if (!_swiping)
+                        over(_captions(
+                          s,
+                          size: _computer ? 26 : 19,
+                          bottom: standing != null ? 16 : shown || s.player.jumped.value != null ? (_computer ? 150 : 120) : 40,
+                        )),
+                      if (!_swiping) over(const WatchNotice()),
+                      if (e != null && !shown && !_swiping) _jumpBar(s.player),
                       // With animations off they go at once: a fade of no
                       // length would end inside this build, where its onEnd
                       // can't set state.
-                      if (e != null && (_shown || (_controlsMounted && !still)))
+                      if (e != null && standing != null && !_swiping)
+                        Positioned(
+                          left: 0,
+                          right: 0,
+                          top: foldOf(context)!.at.bottom,
+                          bottom: 0,
+                          child: MediaQuery.removePadding(context: context, removeTop: true, child: _touchControls(context, s, onPicture: false)),
+                        )
+                      else if (e != null && (_shown || (_controlsMounted && !still)))
                         AnimatedOpacity(
                           opacity: _shown ? 1 : 0,
                           duration: still ? Duration.zero : const Duration(milliseconds: 200),
@@ -1019,8 +1049,9 @@ final class _FullscreenState extends State<_Fullscreen> with WidgetsBindingObser
   /// A phone's or tablet's: the title at the top, the transport in the
   /// middle of the dimmed picture, and at the very bottom the bar under one
   /// row of the time, speed, sharpness and leaving. Every target is 44
-  /// points at least.
-  Widget _touchControls(BuildContext context, Services s) {
+  /// points at least. Not [onPicture], they have the half of the phone under
+  /// it ([_standing]).
+  Widget _touchControls(BuildContext context, Services s, {bool onPicture = true}) {
     final text = Theme.of(context).textTheme;
     final settings = s.library.settings;
     final player = s.player;
@@ -1030,7 +1061,7 @@ final class _FullscreenState extends State<_Fullscreen> with WidgetsBindingObser
     final still = MediaQuery.disableAnimationsOf(context);
     return Stack(fit: StackFit.expand, children: [
       // Enough to read the transport over any picture.
-      const IgnorePointer(child: ColoredBox(color: Color(0x59000000))),
+      if (onPicture) const IgnorePointer(child: ColoredBox(color: Color(0x59000000))),
       Column(children: [
         _shade(
           Alignment.topCenter,

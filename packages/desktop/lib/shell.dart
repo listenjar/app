@@ -24,6 +24,8 @@ import 'backend_sync.dart' show BackendSync;
 import 'card.dart' show settleDownloads;
 import 'cloud.dart';
 import 'downloads_page.dart';
+import 'duo.dart';
+import 'feeds.dart' show Feeds;
 import 'follow_note.dart' show notesOver;
 import 'home_page.dart';
 import 'keys.dart';
@@ -69,6 +71,12 @@ const _phoneSections = [Section.home, Section.library, Section.search, Section.s
 /// From this width the sidebar shows.
 const wideWidth = 760.0;
 
+/// Whether the sidebar has every section. An iPhone Duo's has the shows
+/// followed alone: its tabs stay where they are as it opens, on the side
+/// (duo.dart), and what they lack is where a phone has it.
+bool sidebarHasSections(BuildContext context) =>
+  MediaQuery.sizeOf(context).width >= wideWidth && DuoWindow.barOf(context) == null;
+
 /// How far macOS's titlebar reaches into the window: the window's content
 /// runs under it, its buttons floating over the top left, and an empty
 /// unified toolbar makes it 52pt (macos/Runner/MainFlutterWindow.swift).
@@ -112,6 +120,10 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
 
   /// The sidebar's edge is being dragged.
   bool _resizing = false;
+
+  /// Whether there are shows for an iPhone Duo's sidebar; without any, the
+  /// page has its room.
+  bool _following = false;
   final _navigators = {for (final s in Section.values) s: GlobalKey<NavigatorState>()};
 
   /// Each section's pages, and the sidebar show's.
@@ -189,6 +201,7 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
 
   Navigation? _navigation;
   Library? _library;
+  Feeds? _feeds;
   BackendSync? _sync;
 
   /// The browser's address bar, in one.
@@ -208,6 +221,12 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
       _library = library..addListener(_libraryChanged);
       _railWidth = library.sidebarWidth;
     }
+    final feeds = Services.of(context).feeds;
+    if (feeds != _feeds) {
+      _feeds?.removeListener(_followingChanged);
+      _feeds = feeds..addListener(_followingChanged);
+    }
+    _following = _follows();
     final router = switch (Router.maybeOf(context)?.routerDelegate) {
       final AddressRouter router => router,
       _ => null,
@@ -252,8 +271,19 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
   void _libraryChanged() {
     final id = _sidebarShow;
     if (id != null && _library?.podcast(id) == null) _go(Section.library);
+    _followingChanged();
     // A show's address may say what it's called.
     _frontChanged();
+  }
+
+  bool _follows() => switch ((_library, _feeds)) {
+    (final library?, final feeds?) => library.podcasts.isNotEmpty || pendingFeeds(library, feeds.feeds).isNotEmpty,
+    _ => false,
+  };
+
+  void _followingChanged() {
+    final following = _follows();
+    if (following != _following) setState(() => _following = following);
   }
 
   bool _reporting = false;
@@ -435,6 +465,7 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
     _navigation?.episode.removeListener(_frontChanged);
     _router?.onBrowse = null;
     _library?.removeListener(_libraryChanged);
+    _feeds?.removeListener(_followingChanged);
     if (_sync?.onCheckoutPlan == _checkoutPlanArrived) _sync?.onCheckoutPlan = null;
     _lifecycle.dispose();
     search.dispose();
@@ -483,6 +514,27 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
     });
   }
 
+  /// Opens [show] in Library, in place of what was open there, from an iPhone
+  /// Duo's sidebar: its tabs are a phone's, and with the phone closed the show
+  /// is still in front, a step back from Library. Picked again, it goes back
+  /// to the show's own page.
+  void _openFollowed(Podcast show) {
+    final navigator = _navigators[Section.library]!.currentState;
+    final open = _pages[Section.library]!.routes.skip(1).firstOrNull;
+    setState(() {
+      _section = Section.library;
+      _sidebarShow = null;
+    });
+    if (open?.settings.arguments case ShowPage(podcastId: final id) when id == show.id) {
+      navigator?.popUntil((r) => r == open);
+    } else {
+      unawaited(navigator?.pushAndRemoveUntil(_SwapRoute(ShowPage(podcastId: show.id)), (r) => r.isFirst));
+    }
+  }
+
+  /// A show picked in the sidebar.
+  void _pick(Podcast show) => DuoWindow.barOf(context) == null ? _goShow(show) : _openFollowed(show);
+
   /// The sidebar's row the listener is at: the one walked to while its page
   /// is in front, otherwise the one with the pill.
   _RailRow _railAt(List<_RailRow> rows) {
@@ -516,7 +568,7 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
       case (section: final section?, show: _, feed: _):
         _go(section);
       case (section: _, show: final show?, feed: _):
-        _goShow(shows.firstWhere((p) => p.id == show));
+        _pick(shows.firstWhere((p) => p.id == show));
       case (section: _, show: _, feed: final feed?):
         openFeed(feed);
     }
@@ -659,9 +711,20 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
     final wide = window >= wideWidth;
     final mac = defaultTargetPlatform == TargetPlatform.macOS;
     final s = Services.of(context);
-    final railWidth = _railFit(_railWidth ?? _railDefault, window);
+    // An iPhone Duo's tabs, on its side, which the page runs on under.
+    final bar = DuoWindow.barOf(context);
+    final padding = DuoWindow.paddingOf(context);
+    final start = bar == null ? 0.0 : padding.left;
+    final rail = wide && (bar == null || _following);
+    // Half closed, as a book, its sidebar has one page and what's open the
+    // other.
+    final book = switch (foldOf(context)) {
+      (:final at, upright: true, bent: true) when bar != null && rail => at,
+      _ => null,
+    };
+    final railWidth = book != null ? book.left - start - _railInset : _railFit(_railWidth ?? _railDefault, window - start - padding.right);
     // Where the sidebar ends: pages pad their left by this.
-    final railEdge = _railInset + railWidth;
+    final railEdge = book?.right ?? (rail ? start + _railInset + railWidth : start);
     // A section or the sidebar's show may have come to the front.
     _frontChanged();
     return Keys(
@@ -689,7 +752,7 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
           if (navigator != null && await navigator.maybePop()) return;
           if (_section != Section.home || _sidebarShow != null) _go(Section.home);
         },
-        child: notesOver(context, left: wide ? railEdge : 0, above: wide ? _miniPlayer : 0, child: Scaffold(
+        child: notesOver(context, left: wide ? railEdge : start, right: bar == null && !wide ? 0 : padding.right, above: wide ? _miniPlayer : 0, child: _barred(bar, Scaffold(
           body: wide
             ? Stack(children: [
                 // The page fills the window and runs on under the
@@ -701,10 +764,10 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
                 Positioned.fill(
                   child: MediaQuery(
                     data: MediaQuery.of(context).copyWith(
-                      padding: MediaQuery.paddingOf(context).copyWith(
+                      padding: padding.copyWith(
                         left: railEdge,
-                        top: mac ? 0 : MediaQuery.paddingOf(context).top,
-                        bottom: MediaQuery.paddingOf(context).bottom + _miniPlayer,
+                        top: mac ? 0 : padding.top,
+                        bottom: padding.bottom + _miniPlayer,
                       ),
                     ),
                     child: _ShowingScope(showing: _showing, child: _stacks()),
@@ -712,51 +775,79 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
                 ),
                 Positioned(
                   left: railEdge,
-                  right: 0,
-                  bottom: MediaQuery.paddingOf(context).bottom,
+                  right: padding.right,
+                  bottom: padding.bottom,
                   child: _OnHeight(
                     onHeight: (h) => setState(() => _miniPlayer = h),
-                    child: const MiniPlayer(wide: true),
+                    // A book's page is as narrow as a phone.
+                    child: MiniPlayer(wide: book == null),
                   ),
                 ),
-                Positioned(
-                  left: _railInset,
-                  top: _railInset,
-                  bottom: math.max(_railInset, MediaQuery.paddingOf(context).bottom),
-                  width: railWidth + _railGrip,
-                  child: _Sidebar(
-                    section: _sidebarShow == null ? _section : null,
-                    showing: _showing,
-                    scroll: _railScroll,
-                    rowKey: (row) => _railKeys.putIfAbsent(row, GlobalKey.new),
-                    onGo: _go,
-                    onShow: _goShow,
-                    width: railWidth,
-                    onResize: (width) => _resize(width == null ? null : _railFit(width, window)),
-                    onDragging: _dragging,
+                if (rail)
+                  Positioned(
+                    left: start + _railInset,
+                    top: _railInset,
+                    bottom: math.max(_railInset, padding.bottom),
+                    width: railWidth + _railGrip,
+                    child: _Sidebar(
+                      section: _sidebarShow == null ? _section : null,
+                      sections: bar == null,
+                      showing: _showing,
+                      scroll: _railScroll,
+                      rowKey: (row) => _railKeys.putIfAbsent(row, GlobalKey.new),
+                      onGo: _go,
+                      onShow: _pick,
+                      width: railWidth,
+                      // The fold is where a half closed phone has the edge.
+                      onResize: book != null ? null : (width) => _resize(width == null ? null : _railFit(width, window - start - padding.right)),
+                      onDragging: _dragging,
+                    ),
                   ),
-                ),
                 // Dragged past its limits, the edge leaves the pointer:
                 // it keeps its cursor, and nothing under it lights up.
                 if (_resizing)
                   const Positioned.fill(child: MouseRegion(cursor: SystemMouseCursors.resizeColumn)),
               ])
             // No top inset here: a show's artwork runs under the status
-            // bar; pages pad themselves by it (PageBody, SleevePage).
+            // bar; pages pad themselves by it (PageBody, SleevePage), and by
+            // an iPhone Duo's tabs, which it runs under too.
+            : bar != null
+            ? MediaQuery(
+                data: MediaQuery.of(context).copyWith(padding: padding),
+                child: _ShowingScope(showing: _showing, child: _stacks()),
+              )
             : SafeArea(top: false, bottom: false, child: _ShowingScope(showing: _showing, child: _stacks())),
           // The page runs on under the mini player and the tab bar, and
           // pads its end by their height (Scaffold's MediaQuery padding).
           extendBody: !wide,
           bottomNavigationBar: wide
             ? null
+            : bar != null
+            ? Padding(
+                padding: padding.copyWith(top: 0),
+                child: const MiniPlayer(wide: false),
+              )
             : Column(mainAxisSize: MainAxisSize.min, children: [
                 const MiniPlayer(wide: false),
                 _PhoneBar(section: _section, onGo: _go),
               ]),
-        )),
+        ))),
       ),
     );
   }
+
+  /// [page] with an iPhone Duo's tabs over it, at the foot of the room for
+  /// them, by the thumb. Over the whole window, so a keyboard covers them, as
+  /// it does a phone's.
+  Widget _barred(BarSide? bar, Widget page) => Stack(children: [
+    // Keyed: the page stays as the phone opens and the tabs go.
+    Positioned.fill(key: const ValueKey('page'), child: page),
+    if (bar case (left: _, :final room))
+      Positioned.fromRect(
+        rect: Rect.fromLTRB(room.left, math.max(room.top, room.bottom - _SideBar.height), room.right, room.bottom),
+        child: _SideBar(section: _section, showing: _showing, onGo: _go),
+      ),
+  ]);
 }
 
 /// A stack's routes, bottom first, as its navigator says; [changed] on each
@@ -944,9 +1035,39 @@ final class _RailTone {
   final Color tint, edge, shadow, fg, soft, faint, accent, held, hover;
 }
 
+/// What floats over the page, in the tone of the page in front.
+Widget _toned(Showing showing, Widget Function(BuildContext context, _RailTone tone) builder) => ListenableBuilder(
+  listenable: showing,
+  builder: (context, _) => TweenAnimationBuilder<double>(
+    // In dark mode every page is ink.
+    tween: Tween(end: showing.onInk || brand.Surface.of(context).onInk ? 1 : 0),
+    duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : brand.toneSpeed,
+    curve: brand.easeOutExpo,
+    builder: (context, t, _) => builder(context, _RailTone(t)),
+  ),
+);
+
+/// The glass [child] floats over the page on, [radius] round its corners.
+Widget _glassPanel(_RailTone tone, double radius, Widget child) => DecoratedBox(
+  decoration: BoxDecoration(
+    borderRadius: BorderRadius.circular(radius),
+    boxShadow: [BoxShadow(color: tone.shadow, offset: const Offset(0, 8), blurRadius: 28, spreadRadius: -10)],
+  ),
+  child: Stack(children: [
+    Positioned.fill(
+      child: Glass(
+        tint: tone.tint,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(radius), side: BorderSide(color: tone.edge)),
+      ),
+    ),
+    child,
+  ]),
+);
+
 final class _Sidebar extends StatelessWidget {
   const _Sidebar({
     required this.section,
+    required this.sections,
     required this.showing,
     required this.scroll,
     required this.rowKey,
@@ -959,139 +1080,171 @@ final class _Sidebar extends StatelessWidget {
 
   /// The section in front; null while a show the sidebar opened is.
   final Section? section;
+
+  /// Whether the sections are in it, over the shows; else the shows alone
+  /// ([sidebarHasSections]).
+  final bool sections;
   final Showing showing;
   final ScrollController scroll;
   final Key Function(_RailRow) rowKey;
   final void Function(Section) onGo;
   final void Function(Podcast) onShow;
 
-  /// The panel's width; the space past it is its edge's, to drag.
+  /// The panel's width; the space past it is its edge's, to drag, unless it
+  /// stays as it is.
   final double width;
-  final ValueChanged<double?> onResize;
+  final ValueChanged<double?>? onResize;
   final ValueChanged<bool> onDragging;
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: showing,
-    builder: (context, _) => TweenAnimationBuilder<double>(
-      // In dark mode every page is ink.
-      tween: Tween(end: showing.onInk || brand.Surface.of(context).onInk ? 1 : 0),
-      duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : brand.toneSpeed,
-      curve: brand.easeOutExpo,
-      builder: (context, t, _) {
-        final tone = _RailTone(t);
-        return Stack(children: [
-          Positioned(left: 0, top: 0, bottom: 0, width: width, child: _panel(context, tone)),
-          Positioned(
-            right: 0,
-            // Below macOS's titlebar, whose drags move the window.
-            top: math.max(MediaQuery.paddingOf(context).top - _railInset, _railRadius),
-            bottom: _railRadius,
-            width: _railGrip + 2,
-            child: _RailEdge(tone: tone, width: width, onResize: onResize, onDragging: onDragging),
-          ),
-        ]);
-      },
-    ),
-  );
+  Widget build(BuildContext context) => _toned(showing, (context, tone) => Stack(children: [
+    Positioned(left: 0, top: 0, bottom: 0, width: width, child: _panel(context, tone)),
+    if (onResize case final onResize?)
+      Positioned(
+        right: 0,
+        // Below macOS's titlebar, whose drags move the window.
+        top: math.max(MediaQuery.paddingOf(context).top - _railInset, _railRadius),
+        bottom: _railRadius,
+        width: _railGrip + 2,
+        child: _RailEdge(tone: tone, width: width, onResize: onResize, onDragging: onDragging),
+      ),
+  ]));
 
   Widget _panel(BuildContext context, _RailTone tone) {
     final s = Services.of(context);
     final mac = defaultTargetPlatform == TargetPlatform.macOS;
-    const shape = RoundedRectangleBorder(borderRadius: BorderRadius.all(Radius.circular(_railRadius)));
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(_railRadius),
-        boxShadow: [BoxShadow(color: tone.shadow, offset: const Offset(0, 8), blurRadius: 28, spreadRadius: -10)],
+    return _glassPanel(tone, _railRadius, Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      // macOS's window buttons sit in the panel's top; elsewhere the
+      // mark does. Either way it's the window's handle.
+      if (sections) GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onPanStart: (_) => windowCommand('startDrag'),
+        onDoubleTap: () => windowCommand('zoom'),
+        child: mac
+          ? SizedBox(height: math.max(MediaQuery.paddingOf(context).top - _railInset, 18))
+          : Padding(
+              padding: const EdgeInsets.fromLTRB(18, 18, 18, 14),
+              child: Align(alignment: Alignment.centerLeft, child: logo(height: 20)),
+            ),
       ),
-      child: Stack(children: [
-        Positioned.fill(
-          child: Glass(
-            tint: tone.tint,
-            shape: shape.copyWith(side: BorderSide(color: tone.edge)),
-          ),
-        ),
-        Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          // macOS's window buttons sit in the panel's top; elsewhere the
-          // mark does. Either way it's the window's handle.
-          GestureDetector(
-            behavior: HitTestBehavior.translucent,
-            onPanStart: (_) => windowCommand('startDrag'),
-            onDoubleTap: () => windowCommand('zoom'),
-            child: mac
-              ? SizedBox(height: math.max(MediaQuery.paddingOf(context).top - _railInset, 18))
-              : Padding(
-                  padding: const EdgeInsets.fromLTRB(18, 18, 18, 14),
-                  child: Align(alignment: Alignment.centerLeft, child: logo(height: 20)),
+      Expanded(
+        child: ListenableBuilder(
+          listenable: Listenable.merge([s.library, s.feeds]),
+          builder: (context, _) {
+            final downloading = s.library.unfinishedDownloads().length;
+            final shows = s.library.podcasts;
+            final pending = pendingFeeds(s.library, s.feeds.feeds);
+            return ListView(controller: scroll, padding: const EdgeInsets.fromLTRB(8, 0, 8, 8), children: [
+              if (sections) for (final item in _railSections)
+                _RailItem(
+                  key: rowKey(_sectionRow(item)),
+                  tone: tone,
+                  // A show in front takes the pill; its section keeps
+                  // its accent.
+                  selected: item == section && !shows.any((p) => p.id == showing.show) && !pending.any((f) => f.id == showing.feed),
+                  icon: GlyphIcon(item.icon, size: 18, color: item == section ? tone.accent : tone.soft),
+                  label: item.label,
+                  count: switch (item) {
+                    Section.downloads when downloading > 0 => '$downloading',
+                    _ => null,
+                  },
+                  onTap: () => onGo(item),
                 ),
-          ),
+              if (shows.isNotEmpty || pending.isNotEmpty) ...[
+                Padding(
+                  padding: sections ? const EdgeInsets.fromLTRB(10, 20, 10, 6) : const EdgeInsets.fromLTRB(10, 16, 10, 8),
+                  // Alone, it's the panel's title.
+                  child: Text('Following', style: sections
+                    ? Theme.of(context).textTheme.labelSmall!.copyWith(color: tone.faint, fontSize: 11.5, fontWeight: FontWeight.w600)
+                    : Theme.of(context).textTheme.titleSmall!.copyWith(color: tone.fg, fontSize: 15, fontWeight: FontWeight.w700)),
+                ),
+                for (final show in shows)
+                  _RailItem(
+                    key: rowKey(_showRow(show.id)),
+                    tone: tone,
+                    selected: show.id == showing.show,
+                    icon: Artwork(url: show.artworkUrl, title: show.title, size: sections ? 22 : 30, radius: sections ? 5 : 7),
+                    label: show.title,
+                    tall: !sections,
+                    onTap: () => onShow(show),
+                  ),
+                for (final feed in pending)
+                  _RailItem(
+                    key: rowKey(_feedRow(feed.id)),
+                    tone: tone,
+                    selected: feed.id == showing.feed,
+                    icon: Artwork(url: feed.imageUrl, title: feed.title, size: sections ? 22 : 30, radius: sections ? 5 : 7),
+                    label: feed.title,
+                    tall: !sections,
+                    onTap: () => Navigation.of(context).openFeed(feed.id),
+                  ),
+              ],
+            ]);
+          },
+        ),
+      ),
+      if (sections) Padding(
+        padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+        child: _RailItem(
+          tone: tone,
+          selected: section == Section.settings,
+          icon: GlyphIcon(Section.settings.icon, size: 18, color: section == Section.settings ? tone.accent : tone.soft),
+          label: Section.settings.label,
+          onTap: () => onGo(Section.settings),
+        ),
+      ),
+    ]));
+  }
+}
+
+/// An iPhone Duo's tabs: the phone bar's, down the side iOS puts an app's
+/// bars, on the sidebar's glass. Icons alone, as iOS has them there: a word
+/// under each would be cut short.
+final class _SideBar extends StatelessWidget {
+  const _SideBar({required this.section, required this.showing, required this.onGo});
+  final Section section;
+  final Showing showing;
+  final void Function(Section) onGo;
+
+  static const _pad = 4.0;
+  static const _each = 52.0;
+  static final height = _each * _phoneSections.length + 2 * _pad;
+
+  @override
+  Widget build(BuildContext context) {
+    // Downloads live in Library on phones.
+    final at = _phoneSections.contains(section) ? section : Section.library;
+    final speed = MediaQuery.disableAnimationsOf(context) ? Duration.zero : brand.quick;
+    return _toned(showing, (context, tone) => _glassPanel(tone, 28, Padding(
+      padding: const EdgeInsets.all(_pad),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        for (final item in _phoneSections)
           Expanded(
-            child: ListenableBuilder(
-              listenable: Listenable.merge([s.library, s.feeds]),
-              builder: (context, _) {
-                final downloading = s.library.unfinishedDownloads().length;
-                final shows = s.library.podcasts;
-                final pending = pendingFeeds(s.library, s.feeds.feeds);
-                return ListView(controller: scroll, padding: const EdgeInsets.fromLTRB(8, 0, 8, 8), children: [
-                  for (final item in _railSections)
-                    _RailItem(
-                      key: rowKey(_sectionRow(item)),
-                      tone: tone,
-                      // A show in front takes the pill; its section keeps
-                      // its accent.
-                      selected: item == section && !shows.any((p) => p.id == showing.show) && !pending.any((f) => f.id == showing.feed),
-                      icon: GlyphIcon(item.icon, size: 18, color: item == section ? tone.accent : tone.soft),
-                      label: item.label,
-                      count: switch (item) {
-                        Section.downloads when downloading > 0 => '$downloading',
-                        _ => null,
-                      },
-                      onTap: () => onGo(item),
+            child: Tooltip(
+              message: item.label,
+              excludeFromSemantics: true,
+              child: Semantics(
+                button: true,
+                selected: item == at,
+                label: item.label,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => onGo(item),
+                  child: AnimatedContainer(
+                    duration: speed,
+                    curve: brand.easeOutExpo,
+                    decoration: BoxDecoration(
+                      color: item == at ? tone.held : tone.held.withValues(alpha: 0),
+                      borderRadius: BorderRadius.circular(24),
                     ),
-                  if (shows.isNotEmpty || pending.isNotEmpty) ...[
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(10, 20, 10, 6),
-                      child: Text(
-                        'Following',
-                        style: Theme.of(context).textTheme.labelSmall!.copyWith(color: tone.faint, fontSize: 11.5, fontWeight: FontWeight.w600),
-                      ),
-                    ),
-                    for (final show in shows)
-                      _RailItem(
-                        key: rowKey(_showRow(show.id)),
-                        tone: tone,
-                        selected: show.id == showing.show,
-                        icon: Artwork(url: show.artworkUrl, title: show.title, size: 22, radius: 5),
-                        label: show.title,
-                        onTap: () => onShow(show),
-                      ),
-                    for (final feed in pending)
-                      _RailItem(
-                        key: rowKey(_feedRow(feed.id)),
-                        tone: tone,
-                        selected: feed.id == showing.feed,
-                        icon: Artwork(url: feed.imageUrl, title: feed.title, size: 22, radius: 5),
-                        label: feed.title,
-                        onTap: () => Navigation.of(context).openFeed(feed.id),
-                      ),
-                  ],
-                ]);
-              },
+                    child: Center(child: GlyphIcon(item.icon, size: 24, color: item == at ? tone.accent : tone.fg)),
+                  ),
+                ),
+              ),
             ),
           ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
-            child: _RailItem(
-              tone: tone,
-              selected: section == Section.settings,
-              icon: GlyphIcon(Section.settings.icon, size: 18, color: section == Section.settings ? tone.accent : tone.soft),
-              label: Section.settings.label,
-              onTap: () => onGo(Section.settings),
-            ),
-          ),
-        ]),
       ]),
-    );
+    )));
   }
 }
 
@@ -1179,9 +1332,12 @@ final class _RailEdgeState extends State<_RailEdge> {
 
 /// A row of the sidebar: a section, or a show by its artwork.
 final class _RailItem extends StatefulWidget {
-  const _RailItem({super.key, required this.tone, required this.selected, required this.icon, required this.label, required this.onTap, this.count});
+  const _RailItem({super.key, required this.tone, required this.selected, required this.icon, required this.label, required this.onTap, this.count, this.tall = false});
   final _RailTone tone;
   final bool selected;
+
+  /// As tall as a finger needs.
+  final bool tall;
   final Widget icon;
   final String label;
   final VoidCallback onTap;
@@ -1213,21 +1369,21 @@ final class _RailItemState extends State<_RailItem> {
         child: GestureDetector(
           onTap: widget.onTap,
           child: Container(
-            height: 34,
+            height: widget.tall ? 44 : 34,
             padding: const EdgeInsets.symmetric(horizontal: 10),
             decoration: BoxDecoration(
               color: selected ? tone.held : _hover ? tone.hover : null,
               borderRadius: BorderRadius.circular(10),
             ),
             child: Row(children: [
-              SizedBox(width: 22, child: Center(child: widget.icon)),
+              SizedBox(width: widget.tall ? 30 : 22, child: Center(child: widget.icon)),
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
                   widget.label,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: text.labelLarge!.copyWith(fontSize: 13.5, color: tone.fg, fontWeight: selected ? FontWeight.w600 : FontWeight.w500),
+                  style: text.labelLarge!.copyWith(fontSize: widget.tall ? 15 : 13.5, color: tone.fg, fontWeight: selected ? FontWeight.w600 : FontWeight.w500),
                 ),
               ),
               if (widget.count case final count?)
@@ -1348,8 +1504,9 @@ final class _PageBodyState extends State<PageBody> {
   Widget build(BuildContext context) {
     final width = MediaQuery.sizeOf(context).width;
     final wide = width >= wideWidth;
-    // The sidebar floats over the page's left, and an iPhone held sideways
-    // has its camera at either end (MediaQuery padding).
+    // The sidebar floats over the page's left, an iPhone Duo's tabs over
+    // either side, and an iPhone held sideways has its camera at either end
+    // (MediaQuery padding).
     final EdgeInsets(:left, :top, :right, :bottom) = MediaQuery.paddingOf(context);
     final gutter = ((width - left - right) * 0.04).clamp(16.0, 40.0);
     final controls = top + (wide ? 16 : 6);
@@ -1466,7 +1623,7 @@ final class _PageBar extends StatelessWidget {
               // From the sidebar's edge: glass never sits on glass.
               if (glass > 0)
                 Positioned(
-                  left: left,
+                  left: DuoWindow.edgeOf(context),
                   top: 0,
                   right: 0,
                   bottom: 0,
@@ -1623,6 +1780,25 @@ void leavePage(BuildContext context) {
   final route = ModalRoute.of(context);
   if (route == null || !route.isActive) return;
   route.isCurrent ? Navigator.of(context).pop() : Navigator.of(context).removeRoute(route);
+}
+
+/// A page put in place of the one in front, which fades in, as the sidebar's
+/// does, and leaves as any page pushed.
+final class _SwapRoute extends MaterialPageRoute<void> {
+  _SwapRoute(Widget page) : super(settings: RouteSettings(arguments: page), builder: (_) => pageSurface(page));
+
+  bool _in = false;
+
+  @override
+  Duration get transitionDuration => const Duration(milliseconds: 220);
+
+  @override
+  Widget buildTransitions(BuildContext context, Animation<double> animation, Animation<double> secondaryAnimation, Widget child) {
+    _in = _in || animation.isCompleted;
+    if (_in) return super.buildTransitions(context, animation, secondaryAnimation, child);
+    if (MediaQuery.disableAnimationsOf(context)) return child;
+    return FadeTransition(opacity: animation.drive(CurveTween(curve: brand.easeOutExpo)), child: child);
+  }
 }
 
 // Each page is a Material of its own, so its ink (an InkWell's hover, focus

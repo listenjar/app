@@ -16,6 +16,7 @@ import 'package:material_ui/material_ui.dart';
 import 'addresses.dart' show sharedEpisodeAddress;
 import 'backend/api.dart' show Plan;
 import 'chapters.dart';
+import 'duo.dart' show foldOf;
 import 'follow_note.dart' show notesOver;
 import 'jump_pill.dart';
 import 'keys.dart';
@@ -841,7 +842,7 @@ final class NowPlaying extends StatelessWidget {
               return LayoutBuilder(
                 builder: (context, box) {
                   final inset = MediaQuery.paddingOf(context);
-                  return box.maxWidth - inset.horizontal >= 900
+                  return box.maxWidth - inset.horizontal >= 840
                     ? SafeArea(minimum: const EdgeInsets.only(bottom: 32), child: _wide(context, s, e, box))
                     : _Narrow(episode: e, box: box, inset: inset);
                 },
@@ -1089,6 +1090,9 @@ final class NowPlaying extends StatelessWidget {
     );
   }
 
+  /// [child] with the page's [bar] over it, if that's its own.
+  Widget _underBar(Widget? bar, Widget child) => bar == null ? child : Column(children: [bar, Expanded(child: child)]);
+
   /// Roughly what the title, the scrubber and the controls take under the
   /// cover, so a short window shrinks the cover before pushing them off.
   static const _underCover = 250.0;
@@ -1097,17 +1101,28 @@ final class NowPlaying extends StatelessWidget {
     // Laid out for the episode, not the tab, so switching never moves it.
     final video = s.player.canWatch(e);
     final aspect = _aspect(s, e);
-    const between = 48.0;
-    final columns = box.maxWidth - MediaQuery.paddingOf(context).horizontal - 2 * 56 - between;
-    final side = max(_SidePanel.least, columns * (video ? 4 / 12 : 4 / 9));
+    final inset = MediaQuery.paddingOf(context);
+    final room = box.maxWidth - inset.horizontal;
+    final gutter = room < 960 ? 32.0 : 56.0;
+    // Half closed, as a book, a phone has the player on one page and the panel
+    // on the other, with nothing on the fold.
+    final book = switch (foldOf(context)) {
+      (:final at, upright: true, bent: true) => at,
+      _ => null,
+    };
+    final between = book != null ? book.width + 2 * 12 : gutter - 8;
+    final side = book != null
+      ? max(0.0, box.maxWidth - inset.right - 16 - book.right - 12)
+      : max(_SidePanel.least, (room - 2 * gutter - between) * (video ? 4 / 12 : 4 / 9));
+    final bar = _topBar(context, s, e);
     return Column(children: [
-      _topBar(context, s, e),
+      if (book == null) bar,
       Expanded(
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(56, 8, 56, 0),
+          padding: EdgeInsets.fromLTRB(gutter, book == null ? 8 : 0, book == null ? gutter : 16, 0),
           child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Expanded(
-              child: Center(
+              child: _underBar(book == null ? null : bar, Center(
                 child: ConstrainedBox(
                   constraints: BoxConstraints(maxWidth: video ? 1200 : 480),
                   child: LayoutBuilder(builder: (context, column) {
@@ -1130,9 +1145,9 @@ final class NowPlaying extends StatelessWidget {
                     );
                   }),
                 ),
-              ),
+              )),
             ),
-            const SizedBox(width: between),
+            SizedBox(width: between),
             SizedBox(
               width: side,
               child: _SidePanel(key: ValueKey(e.id), episode: e, player: s.player, transcripts: s.transcripts, notes: _notes(context, s, e)),
@@ -1220,7 +1235,16 @@ final class _NarrowState extends State<_Narrow> {
     // The frame as wide as the page, but no taller than what the player
     // leaves of the window, so the controls stay in the first screenful.
     final aspect = page._aspect(s, e);
-    final tallest = (box.maxHeight - inset.vertical - _Stage.barHeight - _Stage.above - NowPlaying._underCover).clamp(120.0, aspect > 1 ? 640.0 : 420.0);
+    // A phone half closed, as a laptop, has the frame on the half that stands
+    // and the controls on the one that lies, with nothing on the fold.
+    final laptop = switch (foldOf(context)) {
+      (:final at, upright: false, bent: true) => at,
+      _ => null,
+    };
+    final tallest = (laptop != null
+      ? laptop.top - 12 - inset.top - _Stage.barHeight - _Stage.above
+      : box.maxHeight - inset.vertical - _Stage.barHeight - _Stage.above - NowPlaying._underCover
+    ).clamp(120.0, aspect > 1 ? 640.0 : 420.0);
     final width = (box.maxWidth - inset.horizontal - 48).clamp(0.0, tallest * aspect).clamp(160.0, double.infinity).toDouble();
     final stage = _Stage(
       inset: inset,
@@ -1275,7 +1299,7 @@ final class _NarrowState extends State<_Narrow> {
     return CustomScrollView(controller: _page, physics: NowPlaying._physics(context), slivers: [
       SliverPersistentHeader(pinned: true, delegate: stage),
       SliverPadding(
-        padding: gutter + const EdgeInsets.only(top: 16, bottom: 8),
+        padding: gutter + EdgeInsets.only(top: laptop == null ? 16 : max(16, laptop.bottom + 12 - stage.maxExtent), bottom: 8),
         sliver: SliverToBoxAdapter(
           child: NowPlaying._mouseGrip(Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             page._identity(context, e),

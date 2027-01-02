@@ -60,7 +60,57 @@ open class UIWindowScene: UIScene {
   open var windows: [UIWindow] { [] }
 }
 
-open class UIViewController: UIResponder {}
+open class UIViewController: UIResponder {
+  open var view: UIView! = UIView()
+  open func viewWillLayoutSubviews() {}
+  open func viewDidLayoutSubviews() {}
+}
+
+open class UIView: UIResponder {
+  open var frame: CGRect = .zero
+  open var bounds: CGRect { .zero }
+  open var superview: UIView? { nil }
+  open var traitCollection: UITraitCollection { UITraitCollection() }
+  open var effectiveUserInterfaceLayoutDirection: UIUserInterfaceLayoutDirection { .leftToRight }
+  public func edgeInsets(for region: LayoutRegion) -> UIEdgeInsets { UIEdgeInsets() }
+  public func reservedRegions(kind: ReservedRegion.Kind, options: ReservedRegion.QueryOptions = []) -> [ReservedRegion] { [] }
+
+  public struct LayoutRegion {
+    public static func bar(onEdge edge: UIRectEdge, extent: CGFloat) -> LayoutRegion { LayoutRegion() }
+  }
+
+  public struct ReservedRegion {
+    public enum Kind { case division }
+    public struct QueryOptions: OptionSet {
+      public let rawValue: Int
+      public init(rawValue: Int) { self.rawValue = rawValue }
+      public static let includeInactive = QueryOptions(rawValue: 1)
+    }
+    public var frame: CGRect { .zero }
+    public var isActive: Bool { false }
+  }
+}
+
+open class UITraitCollection: NSObject {
+  public enum VerticalBarEdge { case unspecified, leading, trailing }
+  public var verticalBarEdge: VerticalBarEdge { .unspecified }
+  public var displayScale: CGFloat { 3 }
+}
+
+public enum UIUserInterfaceLayoutDirection { case leftToRight, rightToLeft }
+
+public struct UIRectEdge: OptionSet {
+  public let rawValue: UInt
+  public init(rawValue: UInt) { self.rawValue = rawValue }
+  public static let left = UIRectEdge(rawValue: 2)
+  public static let right = UIRectEdge(rawValue: 8)
+}
+
+public struct UIEdgeInsets {}
+
+extension CGRect {
+  public func inset(by insets: UIEdgeInsets) -> CGRect { self }
+}
 
 open class UIWindow: UIResponder {
   public init(windowScene: UIWindowScene) {}

@@ -18,6 +18,8 @@
 		4C5A1D432F0B000100A1B2C3 /* BackgroundRefresh.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C5A1D422F0B000100A1B2C3 /* BackgroundRefresh.swift */; };
 		4C5A1D452F0B000100A1B2C3 /* Transfers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C5A1D442F0B000100A1B2C3 /* Transfers.swift */; };
 		4C5A1D472F0B000100A1B2C3 /* Pushes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C5A1D462F0B000100A1B2C3 /* Pushes.swift */; };
+		4C5A1D492F0B000100A1B2C3 /* Duo.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C5A1D482F0B000100A1B2C3 /* Duo.swift */; };
+		4C5A1D4B2F0B000100A1B2C3 /* Workarounds.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C5A1D4A2F0B000100A1B2C3 /* Workarounds.swift */; };
 		4C5A1D412F0B000100A1B2C3 /* Notifications.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C5A1D402F0B000100A1B2C3 /* Notifications.swift */; };
 		4C5A1D132F0B000100A1B2C3 /* AppleSignIn.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C5A1D122F0B000100A1B2C3 /* AppleSignIn.swift */; };
 		4C5A1D152F0B000100A1B2C3 /* Store.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C5A1D142F0B000100A1B2C3 /* Store.swift */; };
@@ -85,6 +87,8 @@
 		4C5A1D422F0B000100A1B2C3 /* BackgroundRefresh.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundRefresh.swift; sourceTree = "<group>"; };
 		4C5A1D442F0B000100A1B2C3 /* Transfers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Transfers.swift; sourceTree = "<group>"; };
 		4C5A1D462F0B000100A1B2C3 /* Pushes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Pushes.swift; sourceTree = "<group>"; };
+		4C5A1D482F0B000100A1B2C3 /* Duo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Duo.swift; sourceTree = "<group>"; };
+		4C5A1D4A2F0B000100A1B2C3 /* Workarounds.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Workarounds.swift; sourceTree = "<group>"; };
 		4C5A1D402F0B000100A1B2C3 /* Notifications.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Notifications.swift; sourceTree = "<group>"; };
 		4C5A1D122F0B000100A1B2C3 /* AppleSignIn.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleSignIn.swift; sourceTree = "<group>"; };
 		4C5A1D142F0B000100A1B2C3 /* Store.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Store.swift; sourceTree = "<group>"; };
@@ -179,6 +183,8 @@
 				4C5A1D422F0B000100A1B2C3 /* BackgroundRefresh.swift */,
 				4C5A1D442F0B000100A1B2C3 /* Transfers.swift */,
 				4C5A1D462F0B000100A1B2C3 /* Pushes.swift */,
+				4C5A1D482F0B000100A1B2C3 /* Duo.swift */,
+				4C5A1D4A2F0B000100A1B2C3 /* Workarounds.swift */,
 				4C5A1D402F0B000100A1B2C3 /* Notifications.swift */,
 				4C5A1D122F0B000100A1B2C3 /* AppleSignIn.swift */,
 				4C5A1D142F0B000100A1B2C3 /* Store.swift */,
@@ -388,6 +394,8 @@
 				4C5A1D432F0B000100A1B2C3 /* BackgroundRefresh.swift in Sources */,
 				4C5A1D452F0B000100A1B2C3 /* Transfers.swift in Sources */,
 				4C5A1D472F0B000100A1B2C3 /* Pushes.swift in Sources */,
+				4C5A1D492F0B000100A1B2C3 /* Duo.swift in Sources */,
+				4C5A1D4B2F0B000100A1B2C3 /* Workarounds.swift in Sources */,
 				4C5A1D412F0B000100A1B2C3 /* Notifications.swift in Sources */,
 				4C5A1D132F0B000100A1B2C3 /* AppleSignIn.swift in Sources */,
 				4C5A1D152F0B000100A1B2C3 /* Store.swift in Sources */,

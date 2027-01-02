@@ -32,6 +32,7 @@ import 'count_prompt.dart';
 import 'diagnostics.dart';
 import 'directory.dart';
 import 'downloads.dart';
+import 'duo.dart';
 import 'feeds.dart';
 import 'in_app_purchase.dart';
 import 'keys.dart';
@@ -777,9 +778,11 @@ class _AppState extends State<App> with WidgetsBindingObserver {
   // macOS's window buttons are the status bar (shell.dart).
   Widget _window(BuildContext context, Widget? child) => windowInsets(
     context,
-    brand.bars(
-      brand.Surface.of(context),
-      child: kDebugMode && WidgetsApp.debugAllowBannerOverride ? Banner(message: 'DEBUG', location: BannerLocation.topEnd, child: child!) : child!,
+    DuoWindow(
+      child: brand.bars(
+        brand.Surface.of(context),
+        child: kDebugMode && WidgetsApp.debugAllowBannerOverride ? Banner(message: 'DEBUG', location: BannerLocation.topEnd, child: child!) : child!,
+      ),
     ),
   );
 

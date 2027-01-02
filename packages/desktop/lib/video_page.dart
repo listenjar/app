@@ -17,7 +17,6 @@ import 'marks.dart';
 import 'menu.dart';
 import 'shared_links.dart' show addVideoToOwnPodcast, openChannelOfShow;
 import 'share_sheet.dart' show showShareSheet;
-import 'shell.dart' show wideWidth;
 import 'show_page.dart' show removeShow;
 import 'sleeve.dart';
 import 'theme.dart' as brand;
@@ -217,7 +216,7 @@ Widget videoInfo(
   required List<Widget> under,
 }) {
   final text = Theme.of(context).textTheme;
-  final wide = MediaQuery.sizeOf(context).width >= wideWidth;
+  final wide = wideSleeve(context);
   return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
     ?channel,
     Text(title, style: text.headlineMedium!.copyWith(color: brand.snow, fontSize: wide ? 34 : 26, height: 1.12)),

@@ -49,7 +49,8 @@ final class LibraryPage extends StatelessWidget {
           title: 'Library',
           maxWidth: 1100,
           actions: [
-            if (wide) ...[
+            // Where the sidebar doesn't have Downloads, More here does.
+            if (sidebarHasSections(context)) ...[
               TextButton.icon(
                 style: p.button(brand.Tone.quiet, brand.ButtonSize.sm),
                 onPressed: () => unawaited(createPodcast(context)),

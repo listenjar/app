@@ -16,12 +16,13 @@ import 'package:flutter/physics.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'duo.dart';
 import 'free_plan.dart';
 import 'library.dart';
 import 'marks.dart';
 import 'menu.dart';
 import 'net_image.dart';
-import 'shell.dart' show Shown, wideWidth;
+import 'shell.dart' show Shown;
 import 'theme.dart' as brand;
 import 'ui.dart';
 import 'zoom.dart' show ZoomTarget;
@@ -113,6 +114,13 @@ Future<({Color? vivid, double topLuminance})?> _read(ImageProvider provider) asy
 const _glassOnInk = Color(0x1FFFFFFF);
 
 // The page.
+
+/// The page's width, past the sidebar and an iPhone Duo's tabs.
+double _widthOf(BuildContext context) => MediaQuery.sizeOf(context).width - MediaQuery.paddingOf(context).horizontal;
+
+/// Whether a sleeve has room for the artwork beside its title: what the
+/// narrowest window with a sidebar leaves a page.
+bool wideSleeve(BuildContext context) => _widthOf(context) >= 534;
 
 /// A sleeve page: [info] (kicker, title, actions) under the hero on a
 /// phone, beside the artwork on a wide window, then [children], all on ink.
@@ -223,7 +231,11 @@ final class _SleevePageState extends State<SleevePage> with TickerProviderStateM
     super.dispose();
   }
 
-  bool get _wide => MediaQuery.sizeOf(context).width >= wideWidth;
+  double get _pageWidth => _widthOf(context);
+  bool get _wide => wideSleeve(context);
+
+  /// Where the picture and the glass start.
+  double get _edge => DuoWindow.edgeOf(context);
 
   /// Just under the status bar, or a Mac's window buttons (shell.dart's
   /// windowInsets).
@@ -317,12 +329,11 @@ final class _SleevePageState extends State<SleevePage> with TickerProviderStateM
       final light = brand.easeOutExpo.transform(_light.value);
       final size = MediaQuery.sizeOf(context);
       // The page runs on under the sidebar's glass, and the glow with it.
-      final left = MediaQuery.paddingOf(context).left;
-      final width = size.width - left;
+      final width = size.width - _edge;
       // Behind the artwork: the wide header's, or the foot of the hero.
       final (cx, cy, r) = _wide
-        ? (left + width * 0.3, _controlsBottom() + 140, math.min(width * 0.75, 760.0))
-        : (size.width / 2, math.min(size.width, size.height * 0.7) + 40, size.width * 0.95);
+        ? (MediaQuery.paddingOf(context).left + _pageWidth * 0.3, _controlsBottom() + 140, math.min(_pageWidth * 0.75, 760.0))
+        : (_edge + width / 2, _heroHeight + 40, width * 0.95);
       final height = cy + r + 24;
       return Positioned(
         left: 0,
@@ -349,11 +360,11 @@ final class _SleevePageState extends State<SleevePage> with TickerProviderStateM
     },
   );
 
-  /// The page's side padding: past the sidebar, and at its right.
+  /// The page's side padding: past the sidebar and an iPhone Duo's tabs.
   (double, double) _sides() {
-    final left = MediaQuery.paddingOf(context).left;
-    final gutter = _wide ? ((MediaQuery.sizeOf(context).width - left) * 0.04).clamp(16.0, 40.0) : 16.0;
-    return (left + gutter, gutter);
+    final EdgeInsets(:left, :right) = MediaQuery.paddingOf(context);
+    final gutter = _wide ? (_pageWidth * 0.04).clamp(16.0, 40.0) : 16.0;
+    return (left + gutter, right + gutter);
   }
 
   /// [SleevePage.results], in the page's column under the controls.
@@ -402,7 +413,7 @@ final class _SleevePageState extends State<SleevePage> with TickerProviderStateM
           else ...[
             SliverToBoxAdapter(child: _hero()),
             SliverToBoxAdapter(
-              child: Padding(padding: const EdgeInsets.fromLTRB(16, 20, 16, 0), child: info),
+              child: Padding(padding: EdgeInsets.fromLTRB(side, 20, gutter, 0), child: info),
             ),
           ],
           SliverToBoxAdapter(
@@ -432,9 +443,10 @@ final class _SleevePageState extends State<SleevePage> with TickerProviderStateM
   /// bar, its lower quarter fading out, so the ink and the glow behind it
   /// carry on with no edge.
   Widget _hero() {
-    final size = MediaQuery.sizeOf(context);
-    final height = math.min(size.width, size.height * 0.7);
-    return ZoomTarget(
+    final height = _heroHeight;
+    return Padding(
+      padding: EdgeInsets.only(left: _edge),
+      child: ZoomTarget(
       child: SizedBox(
       height: height,
       child: ShaderMask(
@@ -448,8 +460,12 @@ final class _SleevePageState extends State<SleevePage> with TickerProviderStateM
         child: _Picture(url: widget.artwork, title: widget.title, letter: height * 0.42),
       ),
       ),
+      ),
     );
   }
+
+  /// As tall as the page is wide, and no more than leaves room for the title.
+  double get _heroHeight => math.min(_pageWidth, MediaQuery.sizeOf(context).height * 0.7);
 
   /// A wide window's header: the artwork large beside [info], lit from
   /// behind by its glow. It gives way before the title does: 240px with
@@ -477,8 +493,9 @@ final class _SleevePageState extends State<SleevePage> with TickerProviderStateM
     final (side, gutter) = _sides();
     final spare = math.max(0.0, MediaQuery.sizeOf(context).width - side - gutter - _columnWidth) / 2;
     final edge = _wide ? 24.0 : 16.0;
-    final left = MediaQuery.paddingOf(context).left + edge + (canPop ? 44 + 8 : 0);
-    final right = edge + (actions == 0 ? 0 : 44.0 * actions + 8);
+    final padding = MediaQuery.paddingOf(context);
+    final left = padding.left + edge + (canPop ? 44 + 8 : 0);
+    final right = padding.right + edge + (actions == 0 ? 0 : 44.0 * actions + 8);
     return (math.max(side + spare, left), math.max(gutter + spare, right));
   }
 
@@ -488,8 +505,10 @@ final class _SleevePageState extends State<SleevePage> with TickerProviderStateM
     builder: (context, _) {
       final fold = _fold.value;
       final side = _wide ? 24.0 : 16.0;
-      // Clear of the sidebar floating over the page's left.
+      // Clear of the sidebar floating over the page's left, and of an iPhone
+      // Duo's camera and clock.
       final left = MediaQuery.paddingOf(context).left + side;
+      final right = MediaQuery.paddingOf(context).right + side;
       final top = _controlsTop();
       // Over the phone's hero the controls float on the picture; on a wide
       // window, on ink.
@@ -505,7 +524,7 @@ final class _SleevePageState extends State<SleevePage> with TickerProviderStateM
           // From the sidebar's edge: glass never sits on glass.
           if (fold > 0)
             Positioned(
-              left: MediaQuery.paddingOf(context).left,
+              left: _edge,
               top: 0,
               right: 0,
               bottom: 0,
@@ -520,7 +539,7 @@ final class _SleevePageState extends State<SleevePage> with TickerProviderStateM
           if (fold > 0 && !widget.typing)
             Positioned(
               left: left + 60,
-              right: side + 60 + 44.0 * math.max(0, widget.actions.length - 1),
+              right: right + 60 + 44.0 * math.max(0, widget.actions.length - 1),
               top: top,
               height: 44,
               child: Opacity(
@@ -575,7 +594,7 @@ final class _SleevePageState extends State<SleevePage> with TickerProviderStateM
             ),
           if (actions.isNotEmpty)
             Positioned(
-              right: side,
+              right: right,
               top: top,
               child: _GlassControl(
                 glass: 1 - fold,

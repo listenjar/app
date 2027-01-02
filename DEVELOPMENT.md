@@ -259,6 +259,11 @@ app:scripts`, then `flutter run -d windows|linux|ios|<android device>` in `packa
   app needs GTK 3, and what sound and video take: ALSA's, PulseAudio's (or PipeWire's in its place) and
   VAAPI's libraries.
 - iOS needs Xcode.
+- iPhone Duo: run it on Xcode's simulator of one (iOS 27.1 or later) with `dart tool/dev.dart <udid>`;
+  Xcode's Device menu opens, half closes and turns it. What iOS says of its bars and its fold comes from
+  [Duo.swift](packages/desktop/ios/Runner/Duo.swift), until Flutter says it. As the phone opens, the fade to
+  the other screen is where a wrong layout flashes by: record it with `xcrun simctl io <udid> recordVideo
+  --display=3` (1 is the outer screen). `ui_test/duo_test.dart` lays the app out in every pose on a Mac.
 - libmpv takes each platform's first build minutes longer, once per machine: `moon run app:libmpv-<platform>`
   ([packages/libmpv](packages/libmpv/README.md)). Windows' is built on a Mac or Linux: copy it from there.
 

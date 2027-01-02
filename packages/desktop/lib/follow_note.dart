@@ -76,16 +76,17 @@ void _show(BuildContext root, _Said said, {bool after = false}) {
 }
 
 /// Where the note goes over the Scaffold in [child]: in the middle of the
-/// page, which starts at [left], and clear of what floats over its bottom,
-/// [above] tall. No wider than a line of it reads well.
-Widget notesOver(BuildContext context, {double left = 0, double above = 0, required Widget child}) {
+/// page, which starts at [left] and ends [right] short of the window, and
+/// clear of what floats over its bottom, [above] tall. No wider than a line of
+/// it reads well.
+Widget notesOver(BuildContext context, {double left = 0, double right = 0, double above = 0, required Widget child}) {
   final theme = Theme.of(context).snackBarTheme;
   final window = MediaQuery.sizeOf(context).width;
-  final side = math.max(12.0, (window - left - 480) / 2);
-  final width = math.max(1.0, window - left - 2 * side);
+  final side = math.max(12.0, (window - left - right - 480) / 2);
+  final width = math.max(1.0, window - left - right - 2 * side);
   return SnackBarTheme(
     data: theme.copyWith(
-      insetPadding: EdgeInsets.fromLTRB(left + side, 0, side, above + 10),
+      insetPadding: EdgeInsets.fromLTRB(left + side, 0, right + side, above + 10),
       // Only the note floats, but a bar's width counts as if it did when it
       // chooses whether its action goes under its words: a quarter of the
       // window less Material's own margins, as ever.

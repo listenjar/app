@@ -1468,6 +1468,9 @@ final class _SheetRoute extends ModalBottomSheetRoute<void> {
     isScrollControlled: true,
     useSafeArea: true,
     showDragHandle: true,
+    // On a phone half closed, the half in the hand, or the one with the page
+    // (duo.dart).
+    anchorPoint: const Offset(double.maxFinite, double.maxFinite),
     shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(brand.radiusSheet))),
   );
   final bool panels;

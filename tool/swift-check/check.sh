@@ -43,5 +43,5 @@ module macos Sparkle
 module macos passkeys_darwin
 check ios ios/Runner/AppDelegate.swift ios/Runner/SceneDelegate.swift ios/Runner/SharedLinks.swift \
   ios/Runner/YouTubeSignIn.swift ios/Runner/Notifications.swift ios/Runner/BackgroundRefresh.swift \
-  ios/Runner/Pushes.swift
+  ios/Runner/Pushes.swift ios/Runner/Duo.swift ios/Runner/Workarounds.swift
 check macos macos/Runner/AppDelegate.swift
