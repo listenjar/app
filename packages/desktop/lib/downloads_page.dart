@@ -30,9 +30,10 @@ final class DownloadsPage extends StatelessWidget {
         final done = all.where((e) => e.downloaded).toList();
         final going = all.where((e) => !e.downloaded).toList();
         final bytes = done.fold(0, (sum, e) => sum + s.library.downloadBytes(e));
-        return PageBody(children: [
-          if (pushed) backButton(context, 'Library'),
-          pageTitle(context, 'Downloads', actions: [
+        return PageBody(
+          title: 'Downloads',
+          back: pushed ? 'Library' : null,
+          actions: [
             if (done.any((e) => e.played))
               TextButton(
                 style: p.button(brand.Tone.quiet, brand.ButtonSize.sm),
@@ -48,30 +49,32 @@ final class DownloadsPage extends StatelessWidget {
               onPressed: () => Navigator.of(context).push(pageRoute(const StoragePage(back: 'Downloads'))),
               child: const Text('Storage'),
             ),
-          ]),
-          if (done.isNotEmpty)
-            Text(
-              '${done.length} ${done.length == 1 ? 'episode' : 'episodes'} · ${formatBytes(bytes)} on this device',
-              style: Theme.of(context).textTheme.bodySmall!.copyWith(color: p.fgSoft),
-            ),
-          if (all.isEmpty) ...[
-            const SizedBox(height: 16),
-            EmptyState(
-              title: 'Nothing downloaded',
-              body: 'Download an episode to play it without a connection. '
-                '${Platform.isIOS || Platform.isAndroid ? 'Downloads carry on while the app is in the background.' : 'Downloads carry on while Listenjar is open.'} '
-                'Shows can download their new episodes on their own, from each show’s menu or in Settings.',
-            ),
           ],
-          if (going.isNotEmpty) ...[
-            sectionHeading(context, 'Downloading', top: 20),
-            rowsPanel([for (final e in going) EpisodeRow(episode: e, withShow: true, trailing: _cancel(context, e))]),
+          children: [
+            if (done.isNotEmpty)
+              Text(
+                '${done.length} ${done.length == 1 ? 'episode' : 'episodes'} · ${formatBytes(bytes)} on this device',
+                style: Theme.of(context).textTheme.bodySmall!.copyWith(color: p.fgSoft),
+              ),
+            if (all.isEmpty) ...[
+              const SizedBox(height: 16),
+              EmptyState(
+                title: 'Nothing downloaded',
+                body: 'Download an episode to play it without a connection. '
+                  '${Platform.isIOS || Platform.isAndroid ? 'Downloads carry on while the app is in the background.' : 'Downloads carry on while Listenjar is open.'} '
+                  'Shows can download their new episodes on their own, from each show’s menu or in Settings.',
+              ),
+            ],
+            if (going.isNotEmpty) ...[
+              sectionHeading(context, 'Downloading', top: 20),
+              rowsPanel([for (final e in going) EpisodeRow(episode: e, withShow: true, trailing: _cancel(context, e))]),
+            ],
+            if (done.isNotEmpty) ...[
+              sectionHeading(context, 'On this device', top: going.isEmpty ? 20 : 32),
+              rowsPanel([for (final e in done) EpisodeRow(episode: e, withShow: true)]),
+            ],
           ],
-          if (done.isNotEmpty) ...[
-            sectionHeading(context, 'On this device', top: going.isEmpty ? 20 : 32),
-            rowsPanel([for (final e in done) EpisodeRow(episode: e, withShow: true)]),
-          ],
-        ]);
+        );
       },
     );
   }

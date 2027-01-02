@@ -67,6 +67,7 @@ final class Account extends ChangeNotifier {
   Account() {
     // Now, as [restore] uses both up, likely before the first frame asks.
     cameBackFromSignIn = _fromGoogle != null || _fromApple != null;
+    cameBackToConnect = (_fromGoogle?.link ?? false) || (_fromApple?.link ?? false);
   }
 
   final _config = currentConfig();
@@ -112,6 +113,10 @@ final class Account extends ChangeNotifier {
   /// Whether this start is the page's return from Google or Apple: Settings
   /// or the plans, where it left from, says how it went.
   late final bool cameBackFromSignIn;
+
+  /// Whether that was to connect one to whoever is signed in, which Settings'
+  /// sign-in methods started.
+  late final bool cameBackToConnect;
 
   /// How connecting a Google account went when the page came back from
   /// Google for it, with what went wrong if anything did, until Settings'

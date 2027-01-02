@@ -45,8 +45,10 @@ final class LibraryPage extends StatelessWidget {
           for (final feed in pending) _feedEntry(context, feed),
           for (final show in shows) _showEntry(context, show, feedOf(s.feeds, show)),
         ];
-        return PageBody(maxWidth: 1100, children: [
-          pageTitle(context, 'Library', actions: [
+        return PageBody(
+          title: 'Library',
+          maxWidth: 1100,
+          actions: [
             if (wide) ...[
               TextButton.icon(
                 style: p.button(brand.Tone.quiet, brand.ButtonSize.sm),
@@ -64,48 +66,50 @@ final class LibraryPage extends StatelessWidget {
               ],
             ] else
               _PhoneActions(shows: count > 0),
-          ]),
-          const UpdateNotice(padding: EdgeInsets.only(top: 8, bottom: 16)),
-          if (s.account.user != null && s.feeds.storageFull) ...[const SizedBox(height: 8), const StorageFullNotice(), const SizedBox(height: 16)],
-          if (s.feeds.feedsError case final error? when s.account.user != null) ...[
-            const SizedBox(height: 8),
-            problem(context, failure('Couldn’t load your Listenjar podcasts', error, other: 'Sync again in Settings.'), error: error),
-            const SizedBox(height: 16),
           ],
-          if (count == 0) ...[
-            const SizedBox(height: 16),
-            EmptyState(
-              title: 'Nothing here yet',
-              body: 'Shows you follow collect here, with their new episodes counted, and so do podcasts you make from YouTube videos. '
-                'Search for a show, or paste its RSS link into search.',
-              actions: [
-                brand.accentShadow(
-                  enabled: true,
-                  child: TextButton(
-                    style: p.button(brand.Tone.accent),
-                    onPressed: () => Navigation.of(context).openSearch(youtube: false),
-                    child: const Text('Find a podcast'),
+          children: [
+            const UpdateNotice(padding: EdgeInsets.only(top: 8, bottom: 16)),
+            if (s.account.user != null && s.feeds.storageFull) ...[const SizedBox(height: 8), const StorageFullNotice(), const SizedBox(height: 16)],
+            if (s.feeds.feedsError case final error? when s.account.user != null) ...[
+              const SizedBox(height: 8),
+              problem(context, failure('Couldn’t load your Listenjar podcasts', error, other: 'Sync again in Settings.'), error: error),
+              const SizedBox(height: 16),
+            ],
+            if (count == 0) ...[
+              const SizedBox(height: 16),
+              EmptyState(
+                title: 'Nothing here yet',
+                body: 'Shows you follow collect here, with their new episodes counted, and so do podcasts you make from YouTube videos. '
+                  'Search for a show, or paste its RSS link into search.',
+                actions: [
+                  brand.accentShadow(
+                    enabled: true,
+                    child: TextButton(
+                      style: p.button(brand.Tone.accent),
+                      onPressed: () => Navigation.of(context).openSearch(youtube: false),
+                      child: const Text('Find a podcast'),
+                    ),
                   ),
-                ),
-                TextButton(
-                  style: p.button(brand.Tone.quiet),
-                  onPressed: () => importOpml(context),
-                  child: const Text('Import from another app'),
-                ),
-              ],
-            ),
-          ] else ...[
-            Text(
-              '$count ${count == 1 ? 'show' : 'shows'}',
-              style: Theme.of(context).textTheme.bodySmall!.copyWith(color: p.fgSoft),
-            ),
-            SizedBox(height: wide ? 20 : 14),
-            switch (s.library.showsView) {
-              ShowsView.covers => _CoverWall(entries: entries, compact: !wide),
-              ShowsView.list => rowsPanel([for (final e in entries) _ShowRow(key: e.key, entry: e, narrow: !wide)]),
-            },
+                  TextButton(
+                    style: p.button(brand.Tone.quiet),
+                    onPressed: () => importOpml(context),
+                    child: const Text('Import from another app'),
+                  ),
+                ],
+              ),
+            ] else ...[
+              Text(
+                '$count ${count == 1 ? 'show' : 'shows'}',
+                style: Theme.of(context).textTheme.bodySmall!.copyWith(color: p.fgSoft),
+              ),
+              SizedBox(height: wide ? 20 : 14),
+              switch (s.library.showsView) {
+                ShowsView.covers => _CoverWall(entries: entries, compact: !wide),
+                ShowsView.list => rowsPanel([for (final e in entries) _ShowRow(key: e.key, entry: e, narrow: !wide)]),
+              },
+            ],
           ],
-        ]);
+        );
       },
     );
   }

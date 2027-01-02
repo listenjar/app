@@ -1,7 +1,10 @@
-// Settings' sign-in methods: what signs the listener in, a link to change
-// their password, connecting Google, removing each, and the last one staying.
+// Settings' sign-in methods, a page over the account's: what signs the
+// listener in, a link to change their password, connecting Google, removing
+// each, and the last one staying. On a phone, where the page is a long one,
+// the way back is there at its end too.
 import 'dart:io';
 
+import 'package:desktop/settings_page.dart' show SettingsPane;
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher_platform_interface/link.dart' show LinkDelegate;
 import 'package:url_launcher_platform_interface/url_launcher_platform_interface.dart';
@@ -28,7 +31,9 @@ void main() => uiTest(
     }
 
     await ui.signIn('ways@example.com', 'correct horse');
+    await ui.until('the account', () => said('Delete account…'));
 
+    await ui.click(find.text(SettingsPane.signInMethods.title));
     await ui.until('the passkey', () => said('iCloud Keychain'));
     expect(find.textContaining('Synced to your devices · added '), findsOneWidget);
     expect(find.text('Connect Google'), findsOneWidget);
@@ -66,6 +71,12 @@ void main() => uiTest(
     await remove(google);
     await ui.until('the refusal', () => said('Keep at least one way to sign in'));
     expect(find.text(google), findsOneWidget);
+
+    await ui.window(const Size(390, 500));
+    await ui.tester.drag(find.text('Passkeys'), const Offset(0, -400));
+    await ui.until('the page scrolled', () => find.text('Passkeys').hitTestable().evaluate().isEmpty);
+    await ui.click(button('Account'));
+    await ui.until('the account again', () => said('Delete account…'));
   },
 );
 

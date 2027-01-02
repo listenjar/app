@@ -19,7 +19,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:share_plus/share_plus.dart';
 
 import 'android_calls.dart' if (dart.library.js_interop) 'android_calls_web.dart' show androidSdk;
-import 'cloud.dart' show AccountExits, AccountPanel, accountAvatar;
+import 'cloud.dart' show AccountAccess, AccountPanel, accountAvatar;
 import 'count_prompt.dart' show openWhatIsCounted, whatIsCounted;
 import 'feeds.dart' show Feeds;
 import 'library.dart';
@@ -60,14 +60,20 @@ enum SettingsPane {
   youtube('YouTube account', Glyphs.video),
   links('YouTube links', Glyphs.link),
   updates('Updates', Glyphs.downloadCircle),
-  privacy('Privacy', Glyphs.shield);
+  privacy('Privacy', Glyphs.shield),
+
+  /// Opened from the account's page, not Settings' first ([over]).
+  signInMethods('Sign-in methods', Glyphs.lock);
 
   const SettingsPane(this.title, this.icon);
   final String title;
   final Glyph icon;
 
+  /// The page it opens from, where that isn't Settings' first.
+  SettingsPane? get over => this == signInMethods ? account : null;
+
   /// Its address.
-  String get path => '/settings/$name';
+  String get path => this == signInMethods ? '${account.path}/sign-in-methods' : '/settings/$name';
 
   /// The pane at [path], if it's one's.
   static SettingsPane? at(String path) =>
@@ -89,8 +95,7 @@ final class SettingsPage extends StatelessWidget {
         Widget row(SettingsPane pane, [String? value]) => _paneRow(context, pane, value, () => open(pane));
         final bytes = storedBytes(s.library);
         final version = updates.value?.version ?? '';
-        return PageBody(maxWidth: 720, children: [
-          pageTitle(context, 'Settings'),
+        return PageBody(title: 'Settings', maxWidth: 720, children: [
           const UpdateNotice(padding: EdgeInsets.only(top: 12)),
           const SizedBox(height: 12),
           rowsPanel([AccountCard(onTap: () => open(SettingsPane.account))]),
@@ -302,19 +307,20 @@ final class SettingsPanePage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (pane == SettingsPane.notifications) return const NotificationsPage();
+    if (pane == SettingsPane.signInMethods) return const SignInMethodsPage();
     final s = Services.of(context);
     return ListenableBuilder(
       listenable: Listenable.merge([s.library, s.account, s.analytics, s.youtube.account.state, _youTubeLinks]),
       builder: (context, _) => pane == SettingsPane.account && s.account.user == null
         ? SignInScreen(account: s.account)
-        : PageBody(maxWidth: 720, children: [
-        backButton(context, 'Settings'),
-        pageTitle(context, pane.title),
+        : PageBody(title: pane.title, back: 'Settings', maxWidth: 720, children: [
         const SizedBox(height: 12),
         ...switch (pane) {
           SettingsPane.account => [
             const AccountPanel(),
-            if (s.account.user case final user?) ...[SignInMethodsSection(key: ValueKey(user.id)), const AccountExits()],
+            AccountAccess(
+              onSignInMethods: () => unawaited(Navigator.of(context).push(pageRoute(const SettingsPanePage(SettingsPane.signInMethods)))),
+            ),
           ],
           SettingsPane.playback => _playback(context, s),
           SettingsPane.downloads => _downloads(context, s),
@@ -339,8 +345,8 @@ final class SettingsPanePage extends StatelessWidget {
               _action(context, 'Export for another podcast app', 'Saves every podcast you follow, and your RSS feeds, as an OPML file.', () => unawaited(exportOpml(context))),
             ]),
           ],
-          // NotificationsPage, above.
-          SettingsPane.notifications => const [],
+          // NotificationsPage and SignInMethodsPage, above.
+          SettingsPane.notifications || SettingsPane.signInMethods => const [],
           SettingsPane.youtube => _youTube(context, s),
           SettingsPane.links => _links(context),
           SettingsPane.updates => [const _Updates()],

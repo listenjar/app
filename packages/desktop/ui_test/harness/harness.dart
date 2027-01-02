@@ -30,6 +30,7 @@ import 'package:desktop/youtube.dart' show YouTubeService;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
+import 'package:logging/logging.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart' show databaseFactory, databaseFactoryFfiNoIsolate;
@@ -97,6 +98,8 @@ void uiTest(
         ),
       );
       final ui = Ui._(tester, services, backend);
+      final warnings = Logger.root.onRecord.where((r) => r.level >= Level.WARNING).listen((r) => ui._warnings.add('${r.message} ${r.error ?? ''}'));
+      addTearDown(warnings.cancel);
       await tester.pumpWidget(app.App(services: services, links: IncomingLinks(const [])));
       binding
         ..handleAppLifecycleStateChanged(AppLifecycleState.resumed)
@@ -152,9 +155,21 @@ final class Ui {
   Future<void> until(String what, bool Function() done) async {
     final waited = Stopwatch()..start();
     while (!done()) {
-      if (waited.elapsed > const Duration(seconds: 30)) fail('Waited too long for $what');
+      if (waited.elapsed > const Duration(seconds: 30)) fail('Waited too long for $what. $_meanwhile');
       await tester.pump(const Duration(milliseconds: 20));
     }
+  }
+
+  /// What the app warned of in its log since the test began.
+  final _warnings = <String>[];
+
+  /// For a wait that failed: what was there instead, and what went wrong.
+  String get _meanwhile {
+    final texts = tester.widgetList<Text>(find.byType(Text).hitTestable());
+    return [
+      'On screen: ${texts.map((text) => text.data ?? text.textSpan?.toPlainText() ?? '').join(' | ')}',
+      if (_warnings.isNotEmpty) 'The app warned: ${_warnings.join('; ')}',
+    ].join('\n');
   }
 
   /// Asks [ask] until what it answers is [enough], at most half a minute.
@@ -176,8 +191,14 @@ final class Ui {
     await _still();
   }
 
-  /// Opens Settings from the sidebar, then [pane]'s page from its first.
+  /// Opens Settings from the sidebar, then [pane]'s page from its first, or
+  /// from the page it's opened from.
   Future<void> settings(SettingsPane pane) async {
+    if (pane.over case final over?) {
+      await settings(over);
+      await until('the way to ${pane.title}', () => find.text(pane.title).evaluate().isNotEmpty);
+      return click(find.text(pane.title));
+    }
     await sidebar('Settings');
     // Settings opens as it was left; a second tap goes back to its first page.
     if (find.byType(SettingsPage).evaluate().isEmpty) await sidebar('Settings');

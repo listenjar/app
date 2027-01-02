@@ -117,9 +117,9 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
   /// Each section's pages, and the sidebar show's.
   late final _pages = {for (final s in Section.values) s: _Pages(_frontChanged)};
 
-  /// Pages opened before the first frame, each over its section's own page
-  /// as its stack starts ([_push]).
-  final _starting = <Section, Widget>{};
+  /// Pages opened before the first frame, over their section's own page as
+  /// its stack starts ([_push]).
+  final _starting = <Section, List<Widget>>{};
   late var _showPages = _Pages(_frontChanged);
 
   /// The show the sidebar opened, in front of every section; null while a
@@ -375,11 +375,14 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
     // Links from the launch wait for the first frame.
     WidgetsBinding.instance.addPostFrameCallback((_) => _linksArrived());
     // Back from Google's page, in a browser: where the listener left from,
-    // the plans or the account's page in Settings, says how it went.
+    // the plans, or the account's page or its sign-in methods in Settings,
+    // says how it went.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final plans = takePlansReturn();
       if (!mounted || !Services.of(context).account.cameBackFromSignIn) return;
-      plans == null ? openSettings(SettingsPane.account) : unawaited(showPlansAgain(context, plans));
+      plans == null
+        ? openSettings(Services.of(context).account.cameBackToConnect ? SettingsPane.signInMethods : SettingsPane.account)
+        : unawaited(showPlansAgain(context, plans));
     });
     // The macOS menus' items (macos/Runner/AppDelegate.swift). Settings…
     // closes Now Playing and any dialog over the shell first.
@@ -547,44 +550,43 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
 
   void _openPage(Widget page) {
     if (_sidebarShow != null) {
-      _front?.push(_route(page));
+      _front?.push(pageRoute(page));
     } else {
-      _push(_section == Section.settings ? Section.library : _section, page);
+      _push(_section == Section.settings ? Section.library : _section, [page]);
     }
   }
 
   @override
-  void openFeed(String feedId) => _push(Section.library, ShowPage.feed(feedId: feedId), fresh: true);
+  void openFeed(String feedId) => _push(Section.library, [ShowPage.feed(feedId: feedId)], fresh: true);
 
-  /// Settings as it was left, or on [pane]'s page over its first.
+  /// Settings as it was left, or on [pane]'s page, over the pages it opens
+  /// from.
   @override
-  void openSettings([SettingsPane? pane]) =>
-    pane == null ? _go(Section.settings) : _push(Section.settings, SettingsPanePage(pane), fresh: true);
+  void openSettings([SettingsPane? pane]) => pane == null
+    ? _go(Section.settings)
+    : _push(Section.settings, [if (pane.over case final over?) SettingsPanePage(over), SettingsPanePage(pane)], fresh: true);
 
-  /// Shows [section] with [page] on top; [fresh] first goes back to the
-  /// section's first page.
-  void _push(Section section, Widget page, {bool fresh = false}) {
+  /// Shows [section] with [pages] on top, the last in front; [fresh] first
+  /// goes back to the section's first page.
+  void _push(Section section, List<Widget> pages, {bool fresh = false}) {
     setState(() {
       _section = section;
       _sidebarShow = null;
     });
     // Before the first frame, while the stack isn't there yet: it starts
-    // with the page on its first one, so that frame shows it.
+    // with the pages on its first one, so that frame shows them.
     if (_navigators[section]!.currentState == null) {
-      _starting[section] = page;
+      _starting[section] = pages;
       return;
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final navigator = _navigators[section]!.currentState;
       if (fresh) navigator?.popUntil((r) => r.isFirst);
-      navigator?.push(_route(page));
+      for (final page in pages) {
+        navigator?.push(pageRoute(page));
+      }
     });
   }
-
-  // iOS slides a page in as its own pages do, so an edge swipe takes it
-  // back; the fade has no back gesture.
-  static Route<void> _route(Widget page) =>
-    defaultTargetPlatform == TargetPlatform.iOS ? pageRoute(page) : _page(page);
 
   @override
   void openNowPlaying() => unawaited(showNowPlaying(context));
@@ -616,25 +618,6 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
     search.ask(query: query, youtube: youtube);
   }
 
-  static Route<void> _page(Widget page) => PageRouteBuilder<void>(
-    // What it is, for its address.
-    settings: RouteSettings(arguments: page),
-    pageBuilder: (_, _, _) => pageSurface(page),
-    transitionDuration: const Duration(milliseconds: 220),
-    reverseTransitionDuration: const Duration(milliseconds: 160),
-    transitionsBuilder: (context, animation, _, child) {
-      if (MediaQuery.disableAnimationsOf(context)) return child;
-      final curved = CurvedAnimation(parent: animation, curve: brand.easeOutExpo);
-      return FadeTransition(
-        opacity: curved,
-        child: SlideTransition(
-          position: Tween(begin: const Offset(0.03, 0), end: Offset.zero).animate(curved),
-          child: child,
-        ),
-      );
-    },
-  );
-
   Widget _root(Section section) => switch (section) {
     Section.home => const HomePage(),
     Section.library => const LibraryPage(),
@@ -654,8 +637,8 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
             key: _navigators[section],
             observers: [_pages[section]!],
             onGenerateInitialRoutes: (_, _) => [
-              _page(_root(section)),
-              if (_starting.remove(section) case final page?) _route(page),
+              _fadeRoute(_root(section)),
+              for (final page in _starting.remove(section) ?? const <Widget>[]) pageRoute(page),
             ],
           ),
         ),
@@ -664,7 +647,7 @@ final class _ShellState extends State<Shell> implements NavigationTarget {
           child: Navigator(
             key: _showNavigator,
             observers: [_showPages],
-            onGenerateRoute: (_) => _page(_sidebarShowPage(show)),
+            onGenerateRoute: (_) => _fadeRoute(_sidebarShowPage(show)),
           ),
         ),
     ],
@@ -1316,9 +1299,30 @@ final class _PhoneBar extends StatelessWidget {
 }
 
 /// A section's scrolling page: a centred column with the dashboard's
-/// gutters (DESIGN.md "Layout").
-final class PageBody extends StatelessWidget {
-  const PageBody({super.key, required this.children, this.rows, this.maxWidth = 960, this.controller});
+/// gutters (DESIGN.md "Layout"), under a title bar that stays in sight
+/// (DESIGN.md "Paper title bar").
+final class PageBody extends StatefulWidget {
+  const PageBody({
+    super.key,
+    this.title,
+    this.back,
+    this.actions = const [],
+    required this.children,
+    this.rows,
+    this.maxWidth = 960,
+    this.controller,
+  });
+
+  /// The page's name, large over [children], and in the bar once that has
+  /// gone under it.
+  final String? title;
+
+  /// What the page under this one is called, for the way back to it; null on
+  /// a section's first page.
+  final String? back;
+
+  /// Beside the large title.
+  final List<Widget> actions;
   final List<Widget> children;
 
   /// A sliver under [children], for a list too long to build whole.
@@ -1327,17 +1331,36 @@ final class PageBody extends StatelessWidget {
   final ScrollController? controller;
 
   @override
+  State<PageBody> createState() => _PageBodyState();
+}
+
+final class _PageBodyState extends State<PageBody> {
+  /// How tall the large title is: it wraps, and grows with the text size.
+  final _title = ValueNotifier<double>(0);
+
+  @override
+  void dispose() {
+    _title.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final width = MediaQuery.sizeOf(context).width;
-    // The sidebar floats over the page's left (MediaQuery padding).
-    final left = MediaQuery.paddingOf(context).left;
-    final gutter = ((width - left) * 0.04).clamp(16.0, 40.0);
-    final mac = defaultTargetPlatform == TargetPlatform.macOS;
+    final wide = width >= wideWidth;
+    // The sidebar floats over the page's left, and an iPhone held sideways
+    // has its camera at either end (MediaQuery padding).
+    final EdgeInsets(:left, :top, :right, :bottom) = MediaQuery.paddingOf(context);
+    final gutter = ((width - left - right) * 0.04).clamp(16.0, 40.0);
+    final controls = top + (wide ? 16 : 6);
+    // Where the page starts: under the way back, or where there's none, up
+    // in the bar's place, which the bar has only once the title has left it.
+    final start = widget.back != null ? controls + 48 : top + (defaultTargetPlatform == TargetPlatform.macOS && wide ? 40 : 24);
     return Scrollbar(
-      controller: controller,
+      controller: widget.controller,
       child: CustomScrollView(
-        controller: controller,
-        primary: controller == null,
+        controller: widget.controller,
+        primary: widget.controller == null,
         // Scrolling on a phone puts the keyboard away, as iOS and Android
         // pages do. Not on a computer: a trackpad's scroll is a drag too,
         // and would take focus out of the field being typed in.
@@ -1346,28 +1369,42 @@ final class PageBody extends StatelessWidget {
           _ => ScrollViewKeyboardDismissBehavior.manual,
         },
         slivers: [
-          SliverPadding(
-            padding: EdgeInsets.fromLTRB(
-              left + gutter,
-              MediaQuery.paddingOf(context).top + (mac && width >= wideWidth ? 40 : 24),
-              gutter,
-              MediaQuery.paddingOf(context).bottom + 40,
+          _SliverBar(
+            start: start,
+            height: controls + 52,
+            child: _PageBar(
+              title: widget.title,
+              back: widget.back,
+              controls: controls,
+              gutter: gutter,
+              under: _title,
+              above: controls + 52 - start,
             ),
+          ),
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(left + gutter, 0, right + gutter, bottom + 40),
             // Every page starts at the same left edge; a narrower one ends
             // sooner instead of moving to the middle.
             sliver: SliverLayoutBuilder(
               builder: (context, box) {
-                final column = math.min(box.crossAxisExtent, 960.0);
+                final column = math.min(box.crossAxisExtent, _columnWidth);
                 final start = (box.crossAxisExtent - column) / 2;
                 return SliverPadding(
-                  padding: EdgeInsets.only(left: start, right: box.crossAxisExtent - start - math.min(column, maxWidth)),
+                  padding: EdgeInsets.only(left: start, right: box.crossAxisExtent - start - math.min(column, widget.maxWidth)),
                   sliver: SliverMainAxisGroup(slivers: [
                     // One node to a screen reader, named by its text, as a
                     // ListView's child is.
                     SliverToBoxAdapter(
-                      child: Semantics(container: true, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children)),
+                      child: Semantics(
+                        container: true,
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                          if (widget.title case final title?)
+                            _OnHeight(onHeight: (h) => mounted ? _title.value = h : null, child: pageTitle(context, title, actions: widget.actions)),
+                          ...widget.children,
+                        ]),
+                      ),
                     ),
-                    ?rows,
+                    ?widget.rows,
                   ]),
                 );
               },
@@ -1379,13 +1416,214 @@ final class PageBody extends StatelessWidget {
   }
 }
 
-/// A page pushed onto a section's stack, sliding in as the platform does
-/// (with iOS's back swipe).
-Route<void> pageRoute(Widget page) => MaterialPageRoute<void>(
-  // What it is, for its address.
+/// The widest a page's column gets.
+const _columnWidth = 960.0;
+
+/// A [PageBody]'s title bar: the way [back], always there, and the page's
+/// name once the large one has gone under it, on glass as soon as anything
+/// has. Both come as far as the page has been pushed, and go the same way.
+final class _PageBar extends StatelessWidget {
+  const _PageBar({
+    required this.title,
+    required this.back,
+    required this.controls,
+    required this.gutter,
+    required this.under,
+    required this.above,
+  });
+  final String? title;
+  final String? back;
+
+  /// Where the controls start, from the page's top.
+  final double controls;
+  final double gutter;
+
+  /// The large title's height, and how much of it starts out in the bar's
+  /// place.
+  final ValueListenable<double> under;
+  final double above;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = brand.Surface.of(context);
+    final EdgeInsets(:left, :right) = MediaQuery.paddingOf(context);
+    final position = Scrollable.of(context).position;
+    return LayoutBuilder(
+      builder: (context, box) {
+        // Over the page's column, as PageBody lays it out.
+        final start = left + gutter + math.max(0.0, box.maxWidth - left - right - gutter * 2 - _columnWidth) / 2;
+        return ListenableBuilder(
+          listenable: Listenable.merge([position, under]),
+          builder: (context, _) {
+            final pushed = position.hasPixels ? math.max(0.0, position.pixels) : 0.0;
+            // With a way back, the title starts right under it. Without,
+            // the title is in the bar's own place, which is clear until
+            // what's under the title gets there.
+            final first = back == null ? math.max(0.0, under.value - above) : 0.0;
+            final glass = ((pushed - first) / 16).clamp(0.0, 1.0);
+            final named = ((pushed - first - under.value * 0.4) / 20).clamp(0.0, 1.0);
+            return Stack(children: [
+              // From the sidebar's edge: glass never sits on glass.
+              if (glass > 0)
+                Positioned(
+                  left: left,
+                  top: 0,
+                  right: 0,
+                  bottom: 0,
+                  child: Opacity(
+                    opacity: glass,
+                    child: Glass(tint: p.onInk ? brand.glassDark : brand.glassLight, bottom: BorderSide(color: p.line)),
+                  ),
+                ),
+              Positioned(
+                left: start - backInset,
+                top: controls,
+                right: right + gutter,
+                height: 44,
+                // A bar's height is its own, so its words grow only so far.
+                child: MediaQuery.withClampedTextScaling(
+                  maxScaleFactor: 1.5,
+                  child: NavigationToolbar(
+                    leading: switch (back) { null => null, final back => backButton(context, back) },
+                    // The large title says it to a screen reader.
+                    middle: title == null || named == 0
+                      ? null
+                      : ExcludeSemantics(
+                          child: Opacity(
+                            opacity: named,
+                            child: Text(
+                              title!,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.titleMedium!.copyWith(fontSize: 17, fontWeight: FontWeight.w700, letterSpacing: -0.34),
+                            ),
+                          ),
+                        ),
+                  ),
+                ),
+              ),
+            ]);
+          },
+        );
+      },
+    );
+  }
+}
+
+/// A bar [height] tall that stays at the top of its page, over what scrolls
+/// under it; the page starts [start] below its top, which may be up in the
+/// bar's place. What's scrolled to (a focused field, say) stops clear of it.
+final class _SliverBar extends SingleChildRenderObjectWidget {
+  const _SliverBar({required this.start, required this.height, required super.child});
+  final double start;
+  final double height;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderSliverBar(start, height);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderSliverBar renderObject) => renderObject
+    ..start = start
+    ..height = height;
+}
+
+final class _RenderSliverBar extends RenderSliver with RenderObjectWithChildMixin<RenderBox>, RenderSliverHelpers {
+  _RenderSliverBar(this._start, this._height);
+
+  double _start;
+  set start(double value) {
+    if (value == _start) return;
+    _start = value;
+    markNeedsLayout();
+  }
+
+  double _height;
+  set height(double value) {
+    if (value == _height) return;
+    _height = value;
+    markNeedsLayout();
+  }
+
+  // As RenderSliverPinnedPersistentHeader, but for what it lays out over.
+  @override
+  void performLayout() {
+    child!.layout(constraints.asBoxConstraints(minExtent: _height, maxExtent: _height));
+    final room = math.max(0.0, constraints.remainingPaintExtent - constraints.overlap);
+    final paint = math.min(_height, room);
+    final layout = (_start - constraints.scrollOffset).clamp(0.0, paint);
+    geometry = SliverGeometry(
+      scrollExtent: _start,
+      // Pulled down past its start, the page leaves the bar where it is.
+      paintOrigin: constraints.overlap,
+      paintExtent: paint,
+      layoutExtent: layout,
+      maxPaintExtent: _height,
+      maxScrollObstructionExtent: _height,
+      cacheExtent: layout > 0 ? -constraints.cacheOrigin + layout : layout,
+      hasVisualOverflow: true,
+    );
+  }
+
+  @override
+  double childMainAxisPosition(RenderBox child) => 0;
+
+  @override
+  bool hitTestChildren(SliverHitTestResult result, {required double mainAxisPosition, required double crossAxisPosition}) =>
+    hitTestBoxChild(BoxHitTestResult.wrap(result), child!, mainAxisPosition: mainAxisPosition, crossAxisPosition: crossAxisPosition);
+
+  @override
+  void applyPaintTransform(RenderObject child, Matrix4 transform) => applyPaintTransformForBoxChild(child as RenderBox, transform);
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    if (geometry!.visible) context.paintChild(child!, offset);
+  }
+
+  @override
+  void describeSemanticsConfiguration(SemanticsConfiguration config) {
+    super.describeSemanticsConfiguration(config);
+    config.addTagForChildren(RenderViewport.excludeFromScrolling);
+  }
+}
+
+/// A page pushed onto a section's stack, every one the same way. A phone's
+/// or a tablet's slides in as its system's own do, so an edge swipe or
+/// Android's back takes it away under the finger. In a window on a computer
+/// it fades in where it is: sliding, it would cross the whole window, and the
+/// sidebar's glass with it.
+Route<void> pageRoute(Widget page) => switch (defaultTargetPlatform) {
+  TargetPlatform.iOS || TargetPlatform.android => MaterialPageRoute<void>(
+    // What it is, for its address.
+    settings: RouteSettings(arguments: page),
+    builder: (_) => pageSurface(page),
+  ),
+  _ => _fadeRoute(page),
+};
+
+Route<void> _fadeRoute(Widget page) => PageRouteBuilder<void>(
   settings: RouteSettings(arguments: page),
-  builder: (_) => pageSurface(page),
+  pageBuilder: (_, _, _) => pageSurface(page),
+  transitionDuration: const Duration(milliseconds: 220),
+  reverseTransitionDuration: const Duration(milliseconds: 160),
+  transitionsBuilder: (context, animation, _, child) {
+    if (MediaQuery.disableAnimationsOf(context)) return child;
+    final curved = CurvedAnimation(parent: animation, curve: brand.easeOutExpo);
+    return FadeTransition(
+      opacity: curved,
+      child: SlideTransition(
+        position: Tween(begin: const Offset(0.03, 0), end: Offset.zero).animate(curved),
+        child: child,
+      ),
+    );
+  },
 );
+
+/// Takes the page [context] is of off its stack, and any over it stay.
+void leavePage(BuildContext context) {
+  final route = ModalRoute.of(context);
+  if (route == null || !route.isActive) return;
+  route.isCurrent ? Navigator.of(context).pop() : Navigator.of(context).removeRoute(route);
+}
 
 // Each page is a Material of its own, so its ink (an InkWell's hover, focus
 // or pressed highlight) paints with the page. On the Scaffold's Material it
@@ -1397,28 +1635,25 @@ Widget pageSurface(Widget page) => Builder(builder: (context) {
   return brand.bars(p, child: Material(color: p.ground, child: page));
 });
 
-/// A back button for pages pushed onto a section; [tall], 44 points, with
-/// its arrow where the page's text starts.
-Widget backButton(BuildContext context, String label, {bool tall = false}) {
-  final p = brand.Surface.of(context);
-  return Align(
-    alignment: Alignment.centerLeft,
-    child: Container(
-      padding: EdgeInsets.only(bottom: tall ? 0 : 12),
-      transform: tall ? Matrix4.translationValues(-6, 0, 0) : null,
-      child: TextButton.icon(
-        style: p.button(brand.Tone.quiet, brand.ButtonSize.sm).copyWith(
-          minimumSize: WidgetStatePropertyAll(Size(0, tall ? 44 : 32)),
-          padding: WidgetStatePropertyAll(EdgeInsets.only(left: tall ? 0 : 6, right: 12)),
-          backgroundColor: WidgetStateProperty.fromMap({WidgetState.hovered: p.held, WidgetState.any: const Color(0x00000000)}),
-        ),
-        onPressed: () => Navigator.of(context).maybePop(),
-        icon: const GlyphIcon(Glyphs.chevronLeft, size: 20),
-        label: Text(label),
-      ),
-    ),
-  );
-}
+/// How far before its arrow a [backButton] starts: laid out this much to the
+/// left, its arrow is on the line the page's text starts at.
+const backInset = 14.0;
+
+/// The way back from a page pushed onto a section, 44 points tall, by what
+/// the page under it is called.
+Widget backButton(BuildContext context, String label) => TextButton.icon(
+  style: brand.Surface.of(context).button(brand.Tone.quiet, brand.ButtonSize.sm).copyWith(
+    minimumSize: const WidgetStatePropertyAll(Size(44, 44)),
+    padding: const WidgetStatePropertyAll(EdgeInsets.only(left: 8, right: 14)),
+    backgroundColor: WidgetStateProperty.fromMap({
+      WidgetState.hovered: brand.Surface.of(context).held,
+      WidgetState.any: const Color(0x00000000),
+    }),
+  ),
+  onPressed: () => Navigator.of(context).maybePop(),
+  icon: const GlyphIcon(Glyphs.chevronLeft, size: 20),
+  label: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+);
 
 const _windowChannel = MethodChannel('listenjar/window');
 

@@ -1,9 +1,10 @@
-// Settings' sign-in methods, for whoever is signed in: their passkeys, the
-// Apple Accounts and Google accounts that sign them in and their password,
-// each added and removed here (signin.dart). Removing an Apple Account tells
-// Apple too, so it no longer lists Listenjar. A password is set or changed by an emailed
-// link, so a stolen session can't swap it. An account keeps at least one way
-// in: the API refuses to remove the last, and the panel says so.
+// Settings' sign-in methods, a page over the account's, for whoever is
+// signed in: their passkeys, the Apple Accounts and Google accounts that sign
+// them in and their password, each added and removed here (signin.dart).
+// Removing an Apple Account tells Apple too, so it no longer lists Listenjar.
+// A password is set or changed by an emailed link, so a stolen session can't
+// swap it. An account keeps at least one way in: the API refuses to remove
+// the last, and the panel says so.
 import 'dart:async';
 
 import 'package:cancellation_token/cancellation_token.dart';
@@ -18,10 +19,11 @@ import 'cloud.dart' show failure;
 import 'keys.dart';
 import 'marks.dart';
 import 'os.dart';
+import 'shell.dart' show PageBody, leavePage;
 import 'sign_in_form.dart' show closeGooglePage, openGooglePage, tooManyEmails;
 import 'signin.dart';
 import 'theme.dart' as brand;
-import 'ui.dart' show Services, rowsPanel, sectionHeading, spokenDate;
+import 'ui.dart' show Services, rowsPanel, spokenDate;
 
 /// What the panel last did, or couldn't.
 typedef _Said = ({bool ok, String text});
@@ -31,15 +33,61 @@ const _lastOne = 'Keep at least one way to sign in. Add another before removing 
 /// Below this the actions of a way in go under its words.
 const _narrow = 520.0;
 
-/// The heading and the panel. One per signed-in listener: key it by them.
-final class SignInMethodsSection extends StatefulWidget {
-  const SignInMethodsSection({super.key});
+/// The page. Once nobody is signed in it leaves for the account's, which is
+/// the ways in then.
+final class SignInMethodsPage extends StatefulWidget {
+  const SignInMethodsPage({super.key});
 
   @override
-  State<SignInMethodsSection> createState() => _SignInMethodsState();
+  State<SignInMethodsPage> createState() => _SignInMethodsPageState();
 }
 
-final class _SignInMethodsState extends State<SignInMethodsSection> {
+final class _SignInMethodsPageState extends State<SignInMethodsPage> {
+  Account? _account;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final account = Services.of(context).account;
+    if (account == _account) return;
+    _account?.removeListener(_changed);
+    _account = account..addListener(_changed);
+    _changed();
+  }
+
+  @override
+  void dispose() {
+    _account?.removeListener(_changed);
+    super.dispose();
+  }
+
+  void _changed() {
+    // After the frame: this page may be opening in it.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !_account!.restoring && _account!.user == null) leavePage(context);
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Services.of(context).account,
+    builder: (context, _) => PageBody(title: 'Sign-in methods', back: 'Account', maxWidth: 720, children: [
+      const SizedBox(height: 12),
+      if (Services.of(context).account.user case final user?) _SignInMethods(key: ValueKey(user.id)),
+    ]),
+  );
+}
+
+/// The panel. One per signed-in listener: key it by them.
+final class _SignInMethods extends StatefulWidget {
+  const _SignInMethods({super.key});
+
+  @override
+  State<_SignInMethods> createState() => _SignInMethodsState();
+}
+
+final class _SignInMethodsState extends State<_SignInMethods> {
   final _life = CancellationToken();
   late final Account _account = Services.of(context).account;
 
@@ -246,7 +294,6 @@ final class _SignInMethodsState extends State<SignInMethodsSection> {
           (on: const SingleActivator(LogicalKeyboardKey.escape), run: () => setState(() => _confirming = null), typing: false),
       ],
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        sectionHeading(context, 'Sign-in methods'),
         if (_said case final said?) ...[
           _Message(said),
           const SizedBox(height: 12),
@@ -412,26 +459,28 @@ final class _SignInMethodsState extends State<SignInMethodsSection> {
   }) {
     final p = brand.Surface.of(context);
     final text = Theme.of(context).textTheme;
+    final words = Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        // A long email goes on: its end says which of two it is.
+        Text(title, style: text.titleMedium!.copyWith(fontSize: 15), maxLines: 2, overflow: TextOverflow.ellipsis),
+        const SizedBox(height: 2),
+        Text(meta, style: text.bodySmall!.copyWith(color: p.fgSoft, fontSize: 13)),
+      ]),
+    );
+    final buttons = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: _removal(key, name: title, what: what, remove: remove, removed: removed),
+    );
     return DecoratedBox(
       decoration: BoxDecoration(color: p.well, borderRadius: BorderRadius.circular(12)),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(14, 8, 6, 8),
-        child: Wrap(
-          alignment: WrapAlignment.spaceBetween,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          spacing: 12,
-          children: [
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 4),
-              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(title, style: text.titleMedium!.copyWith(fontSize: 15), maxLines: 1, overflow: TextOverflow.ellipsis),
-                const SizedBox(height: 2),
-                Text(meta, style: text.bodySmall!.copyWith(color: p.fgSoft, fontSize: 13)),
-              ]),
-            ),
-            Row(mainAxisSize: MainAxisSize.min, children: _removal(key, name: title, what: what, remove: remove, removed: removed)),
-          ],
-        ),
+        // Asking, it's two buttons, which go under the words on a phone. In
+        // large text there's no room for one beside them either.
+        child: _confirming == key || _busy == key || MediaQuery.textScalerOf(context).scale(1) > 1.3
+          ? Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, spacing: 12, children: [words, buttons])
+          : Row(children: [Expanded(child: words), const SizedBox(width: 12), buttons]),
       ),
     );
   }

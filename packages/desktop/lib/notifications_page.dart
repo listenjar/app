@@ -91,6 +91,8 @@ final class _NotificationsPageState extends State<NotificationsPage> {
         final first = _first ??= {for (final p in able) if (p.notify) p.id};
         final shows = [...able.where((p) => first.contains(p.id)), ...able.where((p) => !first.contains(p.id))];
         return PageBody(
+          title: 'Notifications',
+          back: 'Settings',
           maxWidth: 720,
           rows: shows.isEmpty
             ? null
@@ -100,8 +102,6 @@ final class _NotificationsPageState extends State<NotificationsPage> {
                 indexOf: (key) => switch (shows.indexWhere((p) => ValueKey(p.id) == key)) { -1 => null, final at => at },
               ),
           children: [
-            backButton(context, 'Settings'),
-            pageTitle(context, 'Notifications'),
             const SizedBox(height: 12),
             if (shows.isEmpty)
               const EmptyState(

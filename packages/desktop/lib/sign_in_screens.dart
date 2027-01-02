@@ -11,7 +11,7 @@ import 'package:material_ui/material_ui.dart';
 import 'account.dart';
 import 'cloud.dart' show failure;
 import 'plans.dart';
-import 'shell.dart' show backButton, pageRoute, wideWidth;
+import 'shell.dart' show backButton, backInset, leavePage, pageRoute, wideWidth;
 import 'sign_in_form.dart';
 import 'ui.dart' show Services;
 
@@ -97,9 +97,7 @@ final class _SignInEmailPageState extends State<SignInEmailPage> {
   void _signedIn() {
     if (_account?.user == null) return;
     _account?.removeListener(_signedIn);
-    final route = ModalRoute.of(context);
-    if (route == null || !route.isActive) return;
-    route.isCurrent ? Navigator.of(context).pop() : Navigator.of(context).removeRoute(route);
+    leavePage(context);
   }
 
   @override
@@ -146,16 +144,16 @@ final class _Page extends StatelessWidget {
             hasScrollBody: false,
             child: Padding(
               padding: EdgeInsets.fromLTRB(
-                padding.left + side,
-                padding.top + (wide ? 40 : 12),
+                padding.left + side - backInset,
+                padding.top + (wide ? 40 : 6),
                 padding.right + side,
                 padding.bottom + (wide ? 40 : 10),
               ),
               child: Semantics(
                 container: true,
                 child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  backButton(context, back, tall: true),
-                  Expanded(child: child),
+                  Align(alignment: Alignment.centerLeft, child: backButton(context, back)),
+                  Expanded(child: Padding(padding: const EdgeInsets.only(left: backInset), child: child)),
                 ]),
               ),
             ),

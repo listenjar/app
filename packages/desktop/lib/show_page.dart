@@ -267,9 +267,8 @@ final class _ShowPageState extends State<ShowPage> {
         final feed = show == null ? byFeed : feedOf(s.feeds, show);
         final feedId = feed?.id ?? widget.feedId;
         if (show == null && feed == null) {
-          return PageBody(children: [
-            backButton(context, 'Back'),
-            const EmptyState(title: 'This show is gone', body: 'It was removed from your library.'),
+          return const PageBody(back: 'Back', children: [
+            EmptyState(title: 'This show is gone', body: 'It was removed from your library.'),
           ]);
         }
         if (show != null && show.isYouTube) return Shown(show: show.id, child: VideoSleeve(show: show, said: _video, startAt: widget.startAt));

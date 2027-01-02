@@ -331,8 +331,7 @@ final class _SearchPageState extends State<SearchPage> {
     final s = Services.of(context);
     return ListenableBuilder(
       listenable: Listenable.merge([s.library, s.account, s.feeds]),
-      builder: (context, _) => PageBody(children: [
-        pageTitle(context, 'Search'),
+      builder: (context, _) => PageBody(title: 'Search', children: [
         const SizedBox(height: 12),
         _searchField(context),
         const SizedBox(height: 12),

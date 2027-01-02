@@ -2,9 +2,9 @@
 // the person's answer to the API, which sends the browser on to the app,
 // which signs in, named as Apple named the person. Settings then lists the
 // Apple Account, and keeps it while it is the only way in.
-import 'package:desktop/settings_page.dart' show SettingsPane;
 import 'dart:io';
 
+import 'package:desktop/settings_page.dart' show SettingsPane;
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher_platform_interface/link.dart' show LinkDelegate;
 import 'package:url_launcher_platform_interface/url_launcher_platform_interface.dart';
@@ -52,8 +52,9 @@ void main() => uiTest(
     // Apple names a person only the first time: the account keeps it.
     expect(find.textContaining(RegExp(r'^Person [a-z0-9]{6}$')), findsOneWidget);
 
-    await ui.until('the Apple Account', () => said('Apple Account') && find.text('Connect another').evaluate().isNotEmpty);
     final address = (email.evaluate().first.widget as Text).data!;
+    await ui.settings(SettingsPane.signInMethods);
+    await ui.until('the Apple Account', () => said('Apple Account') && find.text('Connect another').evaluate().isNotEmpty);
     await ui.click(named('Remove $address'));
     await ui.click(named('Yes, remove $address'));
     await ui.until('the refusal', () => said('Keep at least one way to sign in'));

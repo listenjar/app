@@ -43,6 +43,10 @@ final class HomePage extends StatelessWidget {
           color: p.link,
           onRefresh: () => s.podcasts.refreshAll(force: true),
           child: PageBody(
+            title: 'Listen Now',
+            actions: [
+              if (following) _RefreshButton(refreshing: s.podcasts.refreshingAll, onPressed: () => s.podcasts.refreshAll(force: true)),
+            ],
             // As many as there are, so built as they scroll into view.
             rows: !following || latest.isEmpty
               ? null
@@ -58,9 +62,6 @@ final class HomePage extends StatelessWidget {
                   row: (context, i) => EpisodeRow(key: ValueKey(latest[i].id), episode: latest[i], withShow: true),
                 ),
             children: [
-              pageTitle(context, 'Listen Now', actions: [
-                if (following) _RefreshButton(refreshing: s.podcasts.refreshingAll, onPressed: () => s.podcasts.refreshAll(force: true)),
-              ]),
               const UpdateNotice(padding: EdgeInsets.only(top: 12)),
               if (!following) ...[
                 const SizedBox(height: 16),

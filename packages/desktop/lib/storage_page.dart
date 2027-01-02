@@ -111,9 +111,7 @@ final class _StoragePageState extends State<StoragePage> {
           unawaited(tidyDownloads(s.library, s.downloads));
         }
 
-        return PageBody(maxWidth: 720, children: [
-          backButton(context, widget.back),
-          pageTitle(context, 'Storage'),
+        return PageBody(title: 'Storage', back: widget.back, maxWidth: 720, children: [
           const SizedBox(height: 12),
           if (parts.isEmpty)
             const EmptyState(

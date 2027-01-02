@@ -240,8 +240,8 @@ final class StorageFullNotice extends StatelessWidget {
 
 /// Settings' Listenjar account, once someone is signed in (before that,
 /// sign_in_screens.dart): who, their plan and storage, and what to do with
-/// them (making room, the plan, syncing now). Signing out and deleting the
-/// account close the page, under the ways to sign in ([AccountExits]).
+/// them (making room, the plan, syncing now). The ways in and out of the
+/// account close the page ([AccountAccess]).
 final class AccountPanel extends StatefulWidget {
   const AccountPanel({super.key});
 
@@ -397,8 +397,8 @@ final class _AccountPanelState extends State<AccountPanel> {
           onPressed: s.feeds.loading ? null : s.feeds.syncNow,
         ),
       ]),
-      // A note under the rows, as Sign-in methods has one: on a plan whose
-      // library syncs (backend_sync.dart).
+      // A note under the rows, as Sign-in methods has one on its page: on a
+      // plan whose library syncs (backend_sync.dart).
       if (user.plan == Plan.paid) ...[
         const SizedBox(height: 10),
         Text('Your library, classic podcasts too, is the same on every device you sign in on.', style: soft),
@@ -407,16 +407,24 @@ final class _AccountPanelState extends State<AccountPanel> {
   }
 }
 
-/// The end of the account's page: signing out ([signOut]), and deleting the
-/// account with all its RSS feeds ([deleteAccount]).
-final class AccountExits extends StatelessWidget {
-  const AccountExits({super.key});
+/// The end of the account's page: the ways to sign in to it, on a page of
+/// their own (sign_in_methods.dart), signing out ([signOut]), and deleting
+/// the account with all its RSS feeds ([deleteAccount]).
+final class AccountAccess extends StatelessWidget {
+  const AccountAccess({super.key, required this.onSignInMethods});
+  final VoidCallback onSignInMethods;
 
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.only(top: 32),
+      padding: const EdgeInsets.only(top: 24),
       child: rowsPanel([
+        _row(
+          title: 'Sign-in methods',
+          body: 'Passkeys, Apple, Google and your password',
+          trailing: GlyphIcon(Glyphs.chevronRight, color: brand.Surface.of(context).fgSoft),
+          onPressed: onSignInMethods,
+        ),
         _row(title: 'Sign out…', onPressed: () => unawaited(signOut(context))),
         _row(
           title: 'Delete account…',

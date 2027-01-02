@@ -16,8 +16,7 @@ void main() => uiTest(
 
     await ui.signIn('gone@example.com', 'correct horse');
 
-    // The ways in load last and push the page's end down: click once they're there.
-    await ui.until('the account', () => said('Change password'));
+    await ui.until('the account', () => said('Delete account…'));
     await ui.click(find.text('Delete account…'));
     await ui.until('the question', () => said('Delete your Listenjar account?'));
     expect(canDelete(), isFalse);
